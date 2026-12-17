@@ -1601,7 +1601,10 @@ export function createRouter(ctx: AppContext) {
   ctx.threadReader = async (wanted) => {
     const row = threadNamed(ctx.storage, wanted)
     const slug = row?.slug ?? wanted
-    const { threads } = await ctx.board.snapshot()
+    let { threads } = await ctx.board.snapshot()
+    // A thread storage holds and the cached board does not yet show (one `spawn-child` started a moment
+    // ago) is read off a board refreshed for it, not refused.
+    if (row && !threads.some((t) => t.id === slug)) threads = ctx.board.refresh().threads
     const view = threads.find((t) => t.id === slug)
     if (!view) return undefined
     let messages: readonly TranscriptMessage[] | undefined
@@ -1725,46 +1728,83 @@ export function createRouter(ctx: AppContext) {
     return read.filter((b) => b !== undefined)
   }
 
+  /** Where locateThread found a thread: the open project holding it (undefined for THIS one), that
+   *  project's storage and URL slug, and the thread's row. */
+  interface FoundThread { open: OpenProject | undefined; storage: Storage; project: string; row: SessionRow }
+
   /**
-   * Where a `frizzctl steer` target lives: `undefined` for THIS project, else the other project's URL
-   * slug and the inbox that delivers there. Throws, with the fix in the message, when it is nowhere.
+   * THE THREAD A `frizzctl` COMMAND NAMES. ONE resolution for every command that takes another thread:
+   * `thread`, `steer`, `ask-thread`, `watch-thread`, `takeover`, `label --thread`, and every action of
+   * `controlThread` (archive, pin, rename, snooze, goal --thread, answer, manage). `to` is a slug or a
+   * session id (threadNamed); the command line has already taken it out of whatever link it was handed
+   * (frizz-tools.mjs threadRef). `project` is a `--project`, or the `/project/<slug>/` of that link.
    *
-   *   · `project` named (a `--project`, or the `/project/<slug>/` of a link the command was handed):
-   *     that project and only that one (openProjectNamed).
-   *   · none: this project first — so a slug that is ALSO taken elsewhere still means the thread
-   *     beside the sender, as it did before steer crossed projects — then every other open project. A
-   *     slug only one of them has is that thread; one several have is refused rather than guessed.
+   *   · `project` named: that project and only that one (openProjectNamed).
+   *   · none: this project first — so a slug that is ALSO taken elsewhere still means the thread beside
+   *     the caller — then every other open project. A slug only one of them has is that thread; one
+   *     several have is refused rather than guessed.
+   *
+   * Refused, with the fix in the message, when nothing holds it; `outcome` says what the refusal left
+   * undone ("nothing was sent").
+   *
+   * Until 2026-12-17 the commands found their thread four ways. Three of them read storage and agreed,
+   * but `frizzctl thread` and `threads --find` read the board through its sidebar's band predicate, which
+   * draws no row for a child thread, so a child was "no thread" to them by the very slug `spawn-child` had
+   * printed, while `manage stop` reached it. thread-resolution.test.ts drives every command that takes a
+   * thread through this, by every spelling a worker holds.
    */
-  function resolveSteerTarget(to: string, project: string | undefined): { project: string; inbox: ThreadInbox } | undefined {
-    const reachable = (open: OpenProject) => {
-      if (!open.threadInbox) {
-        throw new RpcRefusal(`project \`${projectSlugOf(open.project.id)}\` is open in Frizz but not taking messages yet; retry in a moment`)
-      }
-      return { project: projectSlugOf(open.project.id), inbox: open.threadInbox }
+  async function locateThread(to: string, project: string | undefined, outcome?: string): Promise<FoundThread> {
+    const so = outcome ? `, so ${outcome}` : ""
+    const answering = (open: OpenProject): Storage => {
+      if (!open.storage) throw new RpcRefusal(`project \`${projectSlugOf(open.project.id)}\` is open in Frizz but not answering yet; retry in a moment`)
+      return open.storage
     }
+    const here = (row: SessionRow): FoundThread => ({ open: undefined, storage: ctx.storage, project: projectSlugOf(ctx.project.id), row })
+    const there = (open: OpenProject, row: SessionRow): FoundThread => ({ open, storage: answering(open), project: projectSlugOf(open.project.id), row })
     if (project) {
-      const open = openProjectNamed(project, "none of its threads can be reached from here")
-      if (!open) {
-        if (!threadNamed(ctx.storage, to)) throw new RpcRefusal(`no thread \`${to}\` in this project (\`${project}\`)`)
-        return undefined
-      }
-      if (!open.storage || !threadNamed(open.storage, to)) {
-        throw new RpcRefusal(`no thread \`${to}\` in project \`${projectSlugOf(open.project.id)}\`. Pass the slug exactly as a thread link names it (\`/thread/<slug>\`)`)
-      }
-      return reachable(open)
+      const open = openProjectNamed(project, `none of its threads can be reached from here${so}`)
+      const row = threadNamed(open ? answering(open) : ctx.storage, to)
+      if (row) return open ? there(open, row) : here(row)
+      await refuseName(to, so)
+      throw new RpcRefusal(open
+        ? `no thread \`${to}\` in project \`${projectSlugOf(open.project.id)}\`${so}. Pass the slug exactly as a thread link names it (\`/thread/<slug>\`)`
+        : `no thread \`${to}\` in this project (\`${project}\`)${so}`)
     }
-    if (threadNamed(ctx.storage, to)) return undefined
-    const holders = otherOpenProjects().filter((open) => open.storage && threadNamed(open.storage, to))
-    if (holders.length === 1) return reachable(holders[0])
+    const own = threadNamed(ctx.storage, to)
+    if (own) return here(own)
+    const holders = otherOpenProjects().flatMap((open) => {
+      const row = open.storage ? threadNamed(open.storage, to) : undefined
+      return row ? [there(open, row)] : []
+    })
+    if (holders.length === 1) return holders[0]!
     if (holders.length > 1) {
       throw new RpcRefusal(
         `no thread \`${to}\` in this project, and ${holders.length} other projects have one ` +
-        `(${holders.map((open) => `\`${projectSlugOf(open.project.id)}\``).join(", ")}). Pass \`--project <slug>\` to say which`,
+        `(${holders.map((h) => `\`${h.project}\``).join(", ")})${so}. Pass \`--project <slug>\` to say which`,
       )
     }
+    await refuseName(to, so)
     throw new RpcRefusal(
-      `no thread \`${to}\` in this project or any other open one. Pass the slug exactly as a thread link names ` +
-      "it (`/thread/<slug>`), or the thread's full link, which names its project too",
+      `no thread \`${to}\` in this project or any other open one${so}. Pass the slug or session id exactly as a ` +
+      "thread link names it (`/thread/<slug>`), or the thread's full link, which names its project too",
+    )
+  }
+
+  /** A NAME WHERE A SLUG GOES. Workers are told about threads by name ("tell the releaser"), and every
+   *  command takes a slug. Handed a name no open project holds as a slug or session id, this says which
+   *  threads that name matches and acts on none: a thread picked by its title is a guess at who is meant.
+   *  Returns when the name matches nothing, for the caller to refuse in its own words. */
+  async function refuseName(to: string, so: string): Promise<void> {
+    if (threadNamed(ctx.storage, to) || otherOpenProjects().some((open) => open.storage && threadNamed(open.storage, to))) return
+    const { matches } = findBoardThreads(to, await searchableBoards(), { limit: 5 })
+    if (!matches.length) return
+    const named = matches.map((m) => {
+      const where = [m.project.slug === projectSlugOf(ctx.project.id) ? "this project" : `project \`${m.project.slug}\``, m.band, m.parent ? `under «${m.parent.title}»` : ""]
+      return `\`${m.slug}\` «${m.title}» (${where.filter(Boolean).join(", ")})`
+    })
+    throw new RpcRefusal(
+      `no thread has the slug \`${to}\`${so}. Threads whose name matches it: ${named.join("; ")}. ` +
+      "Pass the slug of the one you mean, with `--project <slug>` for a thread on another project",
     )
   }
 
@@ -1772,43 +1812,26 @@ export function createRouter(ctx: AppContext) {
    * Both ends of a message one worker sends another (`steerThread`, `askThread`): the sender, verified here
    * because the call always lands on the sender's own project, and the thread that will RECEIVE it. That is
    * the named thread, or the one that took it over (continuationOf), since the wait is on whoever answers.
-   * `row` is undefined only for a slug nothing here holds, which `inbox` then refuses in its own words.
    */
   async function addressThread(input: { from: string; to: string; project?: string }, command: "steer" | "ask-thread") {
     const sender = ctx.storage.getSession(input.from)
     if (!sender) throw new RpcRefusal(`the calling thread ${input.from} is not registered in this project`)
-    // A NAME WHERE A SLUG GOES. Workers are told about threads by name ("tell the releaser"), and a
-    // steer only takes a slug. Handed a name, it says which threads that name matches and sends
-    // nothing: a message delivered to a thread picked by its title is a guess at who reads it.
-    const known = threadNamed(ctx.storage, input.to) || otherOpenProjects().some((open) => open.storage && threadNamed(open.storage, input.to))
-    if (!known) {
-      const { matches } = findBoardThreads(input.to, await searchableBoards(), { limit: 5 })
-      if (matches.length) {
-        const named = matches.map((m) => `\`${m.slug}\` «${m.title}» (${m.project.slug === projectSlugOf(ctx.project.id) ? "this project" : `project \`${m.project.slug}\``}, ${m.band})`)
-        throw new RpcRefusal(
-          `no thread has the slug \`${input.to}\`, so nothing was sent. Threads whose name matches it: ${named.join("; ")}. ` +
-          "Pass the slug of the one you mean, with `--project <slug>` for a thread on another project",
-        )
-      }
-    }
     const here = projectSlugOf(ctx.project.id)
-    const target = resolveSteerTarget(input.to, input.project)
-    if (!target) {
-      const named = threadNamed(ctx.storage, input.to)
-      const row = named && continuationOf(named)
-      if (input.from === (row?.slug ?? input.to)) {
-        throw new RpcRefusal(named && row && named.slug !== row.slug
-          ? `«${threadTitleOf(named)}» was taken over by this thread, so its work is already yours and nothing was sent`
+    const at = await locateThread(input.to, input.project, "nothing was sent")
+    const row = continuationOf(at.row, at.storage)
+    if (!at.open) {
+      if (input.from === row.slug) {
+        throw new RpcRefusal(at.row.slug !== row.slug
+          ? `«${threadTitleOf(at.row)}» was taken over by this thread, so its work is already yours and nothing was sent`
           : `That is your own thread. \`frizzctl ${command}\` messages ANOTHER thread; to keep a note for yourself, write it to your scratch directory`)
       }
-      return { sender, row, slug: row?.slug, own: true, project: { id: ctx.project.id, slug: here }, storage: ctx.storage, inbox: receiveThreadMessage, from: { slug: sender.slug, title: threadTitleOf(sender) } }
+      return { sender, row, slug: row.slug, own: true, project: { id: ctx.project.id, slug: here }, storage: ctx.storage, inbox: receiveThreadMessage, from: { slug: sender.slug, title: threadTitleOf(sender) } }
     }
-    const remote = otherOpenProjects().find((open) => projectSlugOf(open.project.id) === target.project)
-    const named = remote?.storage ? threadNamed(remote.storage, input.to) : undefined
-    const row = named && remote?.storage ? continuationOf(named, remote.storage) : undefined
+    const inbox = at.open.threadInbox
+    if (!inbox) throw new RpcRefusal(`project \`${at.project}\` is open in Frizz but not taking messages yet; retry in a moment`)
     return {
-      sender, row, slug: row?.slug ?? threadFenceKey(input.to), own: false,
-      project: { id: remote?.project.id ?? target.project, slug: target.project }, storage: remote?.storage, inbox: target.inbox,
+      sender, row, slug: row.slug, own: false,
+      project: { id: at.open.project.id, slug: at.project }, storage: at.storage, inbox,
       from: { slug: sender.slug, title: threadTitleOf(sender), project: here },
     }
   }
@@ -1844,39 +1867,6 @@ export function createRouter(ctx: AppContext) {
     const row = project?.storage.getSession(ask.thread_slug)
     const title = row ? threadTitleOf(row) : ask.to_title
     return ask.project_id === ctx.project.id ? `«${title}»` : `«${title}» on ${project?.slug ?? projectSlugOf(ask.project_id)}`
-  }
-
-  function resolveControlTarget(to: string, project: string | undefined): { project: string; controller: ThreadController } | undefined {
-    const reachable = (open: OpenProject) => {
-      if (!open.threadController) {
-        throw new RpcRefusal(`project \`${projectSlugOf(open.project.id)}\` is open in Frizz but not accepting thread controls yet; retry in a moment`)
-      }
-      return { project: projectSlugOf(open.project.id), controller: open.threadController }
-    }
-    if (project) {
-      const open = openProjectNamed(project, "none of its threads can be controlled from here")
-      if (!open) {
-        if (!threadNamed(ctx.storage, to)) throw new RpcRefusal(`no thread \`${to}\` in this project (\`${project}\`)`)
-        return undefined
-      }
-      if (!open.storage || !threadNamed(open.storage, to)) {
-        throw new RpcRefusal(`no thread \`${to}\` in project \`${projectSlugOf(open.project.id)}\`. Pass the slug exactly as a thread link names it (\`/thread/<slug>\`)`)
-      }
-      return reachable(open)
-    }
-    if (threadNamed(ctx.storage, to)) return undefined
-    const holders = otherOpenProjects().filter((open) => open.storage && threadNamed(open.storage, to))
-    if (holders.length === 1) return reachable(holders[0]!)
-    if (holders.length > 1) {
-      throw new RpcRefusal(
-        `no thread \`${to}\` in this project, and ${holders.length} other projects have one ` +
-        `(${holders.map((open) => `\`${projectSlugOf(open.project.id)}\``).join(", ")}). Pass \`--project <slug>\` to say which`,
-      )
-    }
-    throw new RpcRefusal(
-      `no thread \`${to}\` in this project or any other open one. Pass the slug exactly as a thread link names ` +
-      "it (`/thread/<slug>`), or the thread's full link, which names its project too",
-    )
   }
 
   function buildControlledQuestionAnswer(
@@ -4332,7 +4322,7 @@ export function createRouter(ctx: AppContext) {
     //
     // ANY PROJECT THIS FRIZZ SERVES (maintainer 2026-10-26). The call always lands on the SENDER's project — the
     // command addresses its own — and that is where the sender is verified. The target is then found by
-    // resolveSteerTarget, and one in another project is delivered by THAT project's router
+    // locateThread, and one in another project is delivered by THAT project's router
     // (AppContext.threadInbox): wake, queue, reopen and the ledger behave exactly as within one project,
     // and the wrapper names the sender's project so the reply finds its way back. Starting a thread on
     // another board is `spawnThread`, below.
@@ -4349,10 +4339,10 @@ export function createRouter(ctx: AppContext) {
         // `threads:` until the target steers back (child-threads.ts awaitedThreads). Recorded BEFORE the
         // delivery, so a reply quick enough to land while this call is still returning finds the row to end.
         const sentAtMs = Date.now()
-        if (to.slug) ctx.storage.recordThreadSteer({ slug: to.sender.slug, toProject: to.project.slug, toSlug: to.slug, sentAtMs })
-        const receipt = await to.inbox({ from: to.from, to: input.to, message: input.message, sender: threadPermissionOf(to.sender) }).catch((err: unknown) => {
+        ctx.storage.recordThreadSteer({ slug: to.sender.slug, toProject: to.project.slug, toSlug: to.slug, sentAtMs })
+        const receipt = await to.inbox({ from: to.from, to: to.slug, message: input.message, sender: threadPermissionOf(to.sender) }).catch((err: unknown) => {
           // A message that never arrived is no wait: end it as answered, so a park naming it is refused.
-          if (to.slug) ctx.storage.recordThreadSteerReply({ slug: to.sender.slug, fromProject: to.project.slug, fromSlug: to.slug, atMs: Date.now() })
+          ctx.storage.recordThreadSteerReply({ slug: to.sender.slug, fromProject: to.project.slug, fromSlug: to.slug, atMs: Date.now() })
           throw err
         })
         // A STEER ANSWERS NO QUESTION, even one to the thread that asked it: the receipt says which are still
@@ -4376,7 +4366,6 @@ export function createRouter(ctx: AppContext) {
       }, async () => {
         const to = await addressThread(input, "ask-thread")
         const { storage, row } = to
-        if (!storage || !row) throw new RpcRefusal(`no thread \`${input.to}\` in this project`)
         const where = to.own ? {} : { project: to.project.slug }
         // THE SAME QUESTION TWICE IS ONE QUESTION. A worker whose call timed out cannot know whether it
         // landed, and asks again; a second row would have the other thread answer it twice.
@@ -4509,19 +4498,11 @@ export function createRouter(ctx: AppContext) {
             throw new RpcRefusal(`that link names a thread of project \`${input.project}\`, and a takeover only moves a thread within its own project: the two share a checkout. Nothing was taken over. Start the new thread on that thread's project`)
           }
         }
-        const source = threadNamed(ctx.storage, input.source)
-        if (!source) {
-          const { matches } = findBoardThreads(input.source, await searchableBoards(), { limit: 5 })
-          const here = matches.filter((m) => m.project.slug === projectSlugOf(ctx.project.id))
-          if (here.length) {
-            const named = here.map((m) => `\`${m.slug}\` «${m.title}» (${m.band})`)
-            throw new RpcRefusal(`no thread here has the slug \`${input.source}\`, so nothing was taken over. Threads whose name matches it: ${named.join("; ")}. Pass the slug of the one the human means`)
-          }
-          if (matches.length) {
-            throw new RpcRefusal(`\`${input.source}\` is not a thread of this project, and a takeover only moves a thread within its own project: the two share a checkout. Start the new thread on that thread's project`)
-          }
-          throw new RpcRefusal(`no thread has the slug \`${input.source}\`, so nothing was taken over. \`frizzctl threads --find <words>\` finds a thread by its name`)
+        const at = await locateThread(input.source, input.project, "nothing was taken over")
+        if (at.open) {
+          throw new RpcRefusal(`«${threadTitleOf(at.row)}» (\`${at.row.slug}\`) is a thread of project \`${at.project}\`, and a takeover only moves a thread within its own project: the two share a checkout. Nothing was taken over. Start the new thread on that thread's project`)
         }
+        const source = at.row
         if (source.slug === caller.slug) throw new RpcRefusal("That is your own thread. `frizzctl takeover` moves ANOTHER thread's work onto yours")
         // ONE TAKEOVER AT A TIME PER THREAD. Everything below awaits (the transcript fold, the stop), so two
         // calls naming one source would both pass the checks that follow and both commit. The reservation is
@@ -5562,8 +5543,7 @@ export function createRouter(ctx: AppContext) {
       handler: async ({ input }) => {
         // An experiment (Settings.threadLabels): off, no surface draws a label, so none is set either.
         if (!ctx.getSettings().threadLabels) throw new RpcRefusal("labels are an experiment that is switched off on this machine (Settings → Experiments → Labels)")
-        const row = ctx.storage.getSession(input.slug)
-        if (!row) throw new RpcRefusal(`thread ${input.slug} is not a thread of this project`)
+        const { row, storage, open } = await locateThread(input.slug, input.project, "no label changed")
         const fold = (names: readonly string[] | undefined): string[] => (names ?? []).map((raw) => {
           const label = normalizeThreadLabel(raw)
           if (!label) throw new RpcRefusal(threadLabelProblem(raw))
@@ -5573,9 +5553,10 @@ export function createRouter(ctx: AppContext) {
         const remove = new Set(fold(input.remove))
         const labels = sortThreadLabels([...(parseLabels(row.labels) ?? []), ...add].filter((label) => !remove.has(label)))
         if (labels.length > THREAD_LABELS_PER_THREAD) throw new RpcRefusal(`a thread can carry at most ${THREAD_LABELS_PER_THREAD} labels`)
-        ctx.storage.setLabels(input.slug, labels)
-        ctx.board.refresh()
-        return { slug: input.slug, title: row.title?.trim() || input.slug, labels }
+        storage.setLabels(row.slug, labels)
+        const board = open?.board ?? ctx.board
+        board.refresh()
+        return { slug: row.slug, title: row.title?.trim() || row.slug, labels }
       },
     }),
 
@@ -5912,16 +5893,12 @@ export function createRouter(ctx: AppContext) {
       input: ReadThreadInput,
       output: ThreadReading,
       handler: async ({ input }) => {
-        const open = input.project ? openProjectNamed(input.project, "its threads cannot be read from here") : undefined
-        const reader = open ? open.threadReader : ctx.threadReader
-        if (!reader) throw new RpcRefusal(`project \`${projectSlugOf(open?.project.id ?? ctx.project.id)}\` is open in Frizz but not answering reads yet; retry in a moment`)
-        const reading = await reader(input.slug)
-        if (!reading) {
-          throw new RpcRefusal(
-            `no thread \`${input.slug}\` on the \`${projectSlugOf(open?.project.id ?? ctx.project.id)}\` board. Give its slug or session id ` +
-            "(`frizzctl threads --find <words>` finds one by name), and `--project` for a thread on another board",
-          )
-        }
+        const at = await locateThread(input.slug, input.project)
+        const reader = at.open ? at.open.threadReader : ctx.threadReader
+        if (!reader) throw new RpcRefusal(`project \`${at.project}\` is open in Frizz but not answering reads yet; retry in a moment`)
+        const reading = await reader(at.row.slug)
+        // Storage holds it, so only a board that draws it as no thread at all (a foreign session) is left.
+        if (!reading) throw new RpcRefusal(`«${threadTitleOf(at.row)}» (\`${at.row.slug}\`) is not a thread the \`${at.project}\` board shows, so it cannot be read`)
         return reading
       },
     }),
@@ -5948,36 +5925,26 @@ export function createRouter(ctx: AppContext) {
           })
         }
         const wanted = input.target && input.target !== "self" ? input.target : sender.slug
-        const known = threadNamed(ctx.storage, wanted) || otherOpenProjects().some((open) => open.storage && threadNamed(open.storage, wanted))
-        if (!known) {
-          const { matches } = findBoardThreads(wanted, await searchableBoards(), { limit: 5 })
-          if (matches.length) {
-            const named = matches.map((m) => `\`${m.slug}\` «${m.title}» (${m.project.slug === selfProject ? "this project" : `project \`${m.project.slug}\``}, ${m.band})`)
-            throw new RpcRefusal(
-              `no thread has the slug \`${wanted}\`, so nothing changed. Threads whose name matches it: ${named.join("; ")}. ` +
-              "Pass the slug of the one you mean, with `--project <slug>` for a thread on another project",
-            )
-          }
-        }
-        const remote = resolveControlTarget(wanted, input.project)
-        if (!remote) {
-          const local = threadNamed(ctx.storage, wanted)
+        const at = await locateThread(wanted, input.project, "nothing changed")
+        if (!at.open) {
           return executeThreadControl({
             from: { slug: sender.slug, title: threadTitleOf(sender) },
-            target: local?.slug ?? wanted,
-            self: local?.slug === sender.slug,
+            target: at.row.slug,
+            self: at.row.slug === sender.slug,
             sender: senderPerm,
             command: input.command,
           })
         }
-        const receipt = await remote.controller({
+        const controller = at.open.threadController
+        if (!controller) throw new RpcRefusal(`project \`${at.project}\` is open in Frizz but not accepting thread controls yet; retry in a moment`)
+        const receipt = await controller({
           from: { slug: sender.slug, title: threadTitleOf(sender), project: selfProject },
-          target: wanted,
+          target: at.row.slug,
           self: false,
           sender: senderPerm,
           command: input.command,
         })
-        return { ...receipt, project: remote.project }
+        return { ...receipt, project: at.project }
       },
     }),
 
@@ -6644,17 +6611,8 @@ export function createRouter(ctx: AppContext) {
         const row = ctx.storage.getSession(input.slug)
         if (!row) throw new RpcRefusal(`thread ${input.slug} is not registered`)
         if (row.state === "archived" || row.archived === 1) throw new RpcRefusal("Reopen this thread before registering a thread watch on it")
-        const open = input.project ? openProjectNamed(input.project, "its threads cannot be watched from here") : undefined
-        const storage = open ? open.storage : ctx.storage
-        if (!storage) throw new RpcRefusal(`project \`${projectSlugOf(open!.project.id)}\` is open in Frizz but not answering yet; retry in a moment`)
-        const target = threadNamed(storage, input.target)
-        const where = projectSlugOf(open?.project.id ?? ctx.project.id)
-        if (!target) {
-          throw new RpcRefusal(
-            `no thread \`${input.target}\` on the \`${where}\` board. Give its slug, session id or link ` +
-            "(`frizzctl threads --find <words>` finds one by name), and `--project` for a thread on another board",
-          )
-        }
+        const at = await locateThread(input.target, input.project, "nothing is watched")
+        const { open, row: target } = at
         if (!open && target.slug === input.slug) throw new RpcRefusal("a thread cannot watch itself — your own rests already come back to you")
         const events = watchEventsAsked(input.on, THREAD_WATCH_DEFAULT_EVENTS)
         const forAsked = parseAwaitingDurationRaw(input.for)

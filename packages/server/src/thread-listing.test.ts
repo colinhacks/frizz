@@ -175,6 +175,16 @@ test("a child thread has no row of its own: its open parent names it, and a chil
     { slug: "child-rested", title: "child-rested", runtime: "turn-idle" },
   ], "open children under drawnUnderParent's rule, archived ones left out")
   assert.equal(listed.threads.find((t) => t.slug === "child-on-a-prompt")?.children, undefined)
+
+  // Still a thread, read or found by its own name: its band is where its own state puts it, and it says
+  // whose it is. The child the human must answer rows on its own and names no parent.
+  const found = findBoardThreads("child", [{ project: PROJECT, threads: board }], { nowMs: NOW })
+  const bySlug = new Map(found.matches.map((m) => [m.slug, m]))
+  assert.deepEqual([...bySlug.keys()].sort(), ["child-archived", "child-on-a-prompt", "child-rested", "child-working"])
+  assert.deepEqual(bySlug.get("child-working")?.parent, { slug: "parent", title: "parent" })
+  assert.equal(bySlug.get("child-working")?.band, "active")
+  assert.equal(bySlug.get("child-archived")?.band, "done")
+  assert.equal(bySlug.get("child-on-a-prompt")?.parent, undefined)
 })
 
 test("`listThreads` reads this board, or another project's from that project's own tenant", async (t) => {

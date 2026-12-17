@@ -5,8 +5,8 @@ import {
   hasStandingQuestion,
   isDirectSubAgent,
   normalizeThreadLabel,
+  ownBandAt,
   SPINNING_UP_TITLE,
-  threadBandAt,
   UNTITLED_THREAD_TITLE,
   type FindThreadsResult,
   type ListThreadsResult,
@@ -18,17 +18,43 @@ import {
 
 // `frizzctl threads` — one board, reduced to what another agent needs to know about each thread on it.
 // Pure: the router hands it a board snapshot and a clock, so the readout is pinned here without a server.
-// Where a thread SITS is threadBandAt's (the sidebar's own predicates); everything else is a fact read
-// off the view, never a second guess at the band.
+// Where a thread SITS is ownBandAt's (the sidebar's own predicates, read for a child thread too, which the
+// sidebar draws under its parent); everything else is a fact read off the view, never a second guess at
+// the band.
 
 const BAND_ORDER: readonly ThreadBand[] = ["rested", "active", "snoozed", "done"]
 const LAST_LINE_MAX = 200
 
-/** One thread as a listing row, or `null` for a row the sidebar never draws. `children` are its open
- *  child threads, which have no row of their own (drawnUnderParent) and are listed on their parent's. */
-export function threadListing(t: ThreadView, nowMs: number, children: readonly ThreadView[] = []): ThreadListing | null {
-  const band = threadBandAt(t, nowMs)
+/** Who is whose on one board: each parent's open child threads, and every thread by slug, for a child's
+ *  parent. Built once per board and handed to each threadListing. */
+export interface BoardFamily {
+  childrenOf: ReadonlyMap<string, readonly ThreadView[]>
+  byId: ReadonlyMap<string, ThreadView>
+}
+
+export function boardFamily(threads: readonly ThreadView[]): BoardFamily {
+  const childrenOf = new Map<string, ThreadView[]>()
+  for (const t of threads) {
+    if (!t.parentSlug || !drawnUnderParent(t) || t.state === "archived") continue
+    childrenOf.set(t.parentSlug, [...(childrenOf.get(t.parentSlug) ?? []), t])
+  }
+  return { childrenOf, byId: new Map(threads.map((t) => [t.id, t])) }
+}
+
+const NO_FAMILY: BoardFamily = { childrenOf: new Map(), byId: new Map() }
+
+/** One thread as a listing row, or `null` for a view that is not a thread of the board (a legacy file row,
+ *  a foreign session). A CHILD THREAD the board draws only under its parent is still a thread, and still
+ *  gets its row here: its band is where its own state would put it (ownBandAt), and `parent` says whose it
+ *  is. Until 2026-12-17 this answered `null` for one, because it asked the sidebar's question (does the
+ *  board draw a row?) where `frizzctl thread` and `threads --find` needed this one (is it a thread, and
+ *  where does it stand?), so neither could read a child by the slug `spawn-child` printed. Whether a
+ *  listing of the whole board shows the child as a row of its own is listBoardThreads' to decide. */
+export function threadListing(t: ThreadView, nowMs: number, family: BoardFamily = NO_FAMILY): ThreadListing | null {
+  const band = ownBandAt(t, nowMs)
   if (!band) return null
+  const children = family.childrenOf.get(t.id) ?? []
+  const parent = drawnUnderParent(t) && t.parentSlug ? family.byId.get(t.parentSlug) : undefined
   const inFlight = t.runtime === "running" || t.runtime === "spawning"
   const asked = (t.questions ?? []).filter((q) => q.standing !== false).length
   // A native ask, an ask fenced in chat and a permission prompt are each one more thing the human owes
@@ -53,6 +79,7 @@ export function threadListing(t: ThreadView, nowMs: number, children: readonly T
     shells: (t.bgShells ?? []).filter((s) => s.state === "running").length,
     watches: (t.watches ?? []).filter((w) => w.state === "armed" && w.kind !== "shell").map(watchLabel),
     ...(children.length ? { children: children.map((c) => ({ slug: c.id, title: displayTitle(c), runtime: c.runtime })) } : {}),
+    ...(drawnUnderParent(t) && t.parentSlug ? { parent: { slug: t.parentSlug, title: parent ? displayTitle(parent) : t.parentSlug } } : {}),
     ...(t.limitPause ? { limited: true as const } : {}),
     ...(t.networkBlock ? { networkBlocked: true as const } : {}),
     ...(t.crashed ? { crashed: true as const } : {}),
@@ -89,12 +116,15 @@ export function listBoardThreads(
   const nowMs = opts.nowMs ?? Date.now()
   const counts = { rested: 0, active: 0, snoozed: 0, done: 0 }
   const rows: ThreadListing[] = []
-  const childrenOf = openChildren(threads)
+  const family = boardFamily(threads)
   // A label narrows the counts too, so "2 more in Done" is about the label's threads and not the board's.
   const label = opts.label === undefined ? undefined : (normalizeThreadLabel(opts.label) ?? opts.label)
   for (const t of threads) {
     if (label !== undefined && !t.labels?.includes(label)) continue
-    const row = threadListing(t, nowMs, childrenOf.get(t.id))
+    // A child the board draws under its parent is no row of the board's here either: its parent's row
+    // names it (`children`), and `frizzctl thread` reads it.
+    if (drawnUnderParent(t)) continue
+    const row = threadListing(t, nowMs, family)
     if (!row) continue
     counts[row.band] += 1
     if (row.band === "done" && !opts.all) continue
@@ -102,16 +132,6 @@ export function listBoardThreads(
   }
   rows.sort((a, b) => BAND_ORDER.indexOf(a.band) - BAND_ORDER.indexOf(b.band) || recency(b) - recency(a) || a.slug.localeCompare(b.slug))
   return { project, threads: rows, counts }
-}
-
-/** Each parent's open child threads, which the board draws under it rather than as rows of their own. */
-function openChildren(threads: readonly ThreadView[]): Map<string, ThreadView[]> {
-  const childrenOf = new Map<string, ThreadView[]>()
-  for (const t of threads) {
-    if (!t.parentSlug || !drawnUnderParent(t) || t.state === "archived") continue
-    childrenOf.set(t.parentSlug, [...(childrenOf.get(t.parentSlug) ?? []), t])
-  }
-  return childrenOf
 }
 
 // ── `frizzctl threads --find`: A THREAD BY ITS NAME, ON EVERY BOARD ──────────────────────────────────
@@ -180,11 +200,12 @@ export function findBoardThreads(
   const nowMs = opts.nowMs ?? Date.now()
   const found: { match: ThreadMatch; rank: number; board: number }[] = []
   boards.forEach((board, index) => {
-    const childrenOf = openChildren(board.threads)
+    // A child thread is found by its own name too, though the board draws it under its parent.
+    const family = boardFamily(board.threads)
     for (const t of board.threads) {
       const hit = nameMatch({ id: t.id, title: t.title, aiTitle: t.aiTitle, shown: displayTitle(t) }, query)
       if (!hit) continue
-      const row = threadListing(t, nowMs, childrenOf.get(t.id))
+      const row = threadListing(t, nowMs, family)
       if (!row) continue
       found.push({ match: { ...row, project: board.project, ...(hit.matchedName ? { matchedName: hit.matchedName } : {}) }, rank: hit.rank, board: index })
     }

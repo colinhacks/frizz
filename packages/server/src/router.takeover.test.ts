@@ -313,7 +313,7 @@ test("a takeover is refused, changing nothing, while the source is working, unkn
     unchanged()
     h.tele.set("x", { ...resting })
     await assert.rejects(h.router.takeoverThread.handler({ input: { from: "y", source: "y" } }), /your own thread/)
-    await assert.rejects(h.router.takeoverThread.handler({ input: { from: "y", source: "no-such-thread" } }), /no thread has the slug `no-such-thread`/)
+    await assert.rejects(h.router.takeoverThread.handler({ input: { from: "y", source: "no-such-thread" } }), /no thread `no-such-thread` in this project or any other open one, so nothing was taken over/)
     await assert.rejects(h.router.takeoverThread.handler({ input: { from: "ghost", source: "x" } }), /not registered/)
     unchanged()
 

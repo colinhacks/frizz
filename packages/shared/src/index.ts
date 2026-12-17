@@ -5491,6 +5491,13 @@ export function sectionAt(t: ThreadView, nowMs: number): SectionKey | null {
   // A CHILD THREAD is drawn under its parent, never in a band of its own — unless the human must answer
   // it (drawnUnderParent). Ahead of the Done rule, so an archived child does not fill the Done band.
   if (drawnUnderParent(t)) return null
+  return ownSectionAt(t, nowMs)
+}
+
+/** The section a thread's own state puts it in, whether or not the board draws its row there: `sectionAt`
+ *  without the child gate, for `ownBandAt`. */
+function ownSectionAt(t: ThreadView, nowMs: number): SectionKey | null {
+  if (t.kind !== "session") return null
   // Archived → Done, UNLESS it's actively running: a live, in-flight session must never sit under Done
   // (maintainer, hit 3×). It shows in the Active band with its spinner while it works, and drops back
   // to Done only once it comes to rest still-archived. (A user BUMP un-archives it for good via
@@ -7074,7 +7081,20 @@ export type ThreadBand = z.infer<typeof ThreadBand>
  *  one sidebar, and says nothing about whether the thread is working, waiting or finished. */
 export function threadBandAt(t: ThreadView, nowMs: number): ThreadBand | null {
   if (t.kind !== "session" || t.foreign === true) return null
-  const section = sectionAt(t, nowMs)
+  return bandOfSection(t, sectionAt(t, nowMs))
+}
+
+/** The band a thread's own state puts it in, a child thread the board draws only under its parent
+ *  included: `threadBandAt` without the child gate. Whether the board draws a row for a thread is one
+ *  question, and whether the thread exists and where it stands is another. `frizzctl thread` and
+ *  `threads --find` read a child with this, because answering the second with the first is what made a
+ *  child unreadable by the slug `spawn-child` printed (2026-12-17). */
+export function ownBandAt(t: ThreadView, nowMs: number): ThreadBand | null {
+  if (t.kind !== "session" || t.foreign === true) return null
+  return bandOfSection(t, ownSectionAt(t, nowMs))
+}
+
+function bandOfSection(t: ThreadView, section: SectionKey | null): ThreadBand | null {
   if (section === "inactive") return "done"
   if (section === "snoozed") return "snoozed"
   if (section === "active") return inActiveBand(t) ? "active" : "rested"
@@ -7109,6 +7129,9 @@ export const ThreadListing = z.object({
   /** CHILD THREADS it started (`frizzctl spawn-child`) that are still open. A child is never a row of its
    *  own here, as on the board (drawnUnderParent), so this is how another thread finds one to steer. */
   children: z.array(z.object({ slug: ThreadSlug, title: z.string(), runtime: RuntimeState }).strict()).optional(),
+  /** The thread that started this one with `frizzctl spawn-child`, while the board draws it under that
+   *  parent rather than as a row of its own. Its `band` is then where its own state would put it. */
+  parent: z.object({ slug: ThreadSlug, title: z.string() }).strict().optional(),
   /** What its armed watches are on: `owner/repo#N` for a PR or issue, the prompt for a timer, the
    *  command for a command watch. */
   watches: z.array(z.string()),

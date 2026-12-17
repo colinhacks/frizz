@@ -43,7 +43,10 @@ export function sortThreadLabels(labels: Iterable<string>): string[] {
 // Add and remove, never a whole-list write: a tab still showing yesterday's labels, or a worker labeling
 // its own thread while the human labels it in the header, each changes only the names it means to.
 export const EditThreadLabelsInput = z.object({
+  /** The thread: its slug or session id, resolved as every command that takes a thread resolves one. */
   slug: ThreadSlug,
+  /** Another project's board, for `frizzctl label --thread` handed a link into that board. */
+  project: z.string().trim().min(1).optional(),
   add: z.array(z.string().max(200)).max(THREAD_LABELS_PER_THREAD).optional(),
   remove: z.array(z.string().max(200)).max(200).optional(),
 }).strict()

@@ -1,7 +1,6 @@
 import {
   boardQueuedThread,
   displayTitle,
-  drawnUnderParent,
   humanTypedMessagesIn,
   isDirectSubAgent,
   queuedThread,
@@ -11,7 +10,7 @@ import {
   type ThreadView,
   type TranscriptMessage,
 } from "@frizz/shared"
-import { threadListing } from "./thread-listing.ts"
+import { boardFamily, threadListing } from "./thread-listing.ts"
 
 // `frizzctl thread` — ONE thread as another thread reads it (2026-12-07, for an orchestrator thread that
 // reads threads as they come to rest and steers the ones whose question has a clear answer). Pure: the
@@ -63,8 +62,9 @@ export function threadReading(
   project: ThreadReading["project"],
   opts: { nowMs: number; board: readonly ThreadView[]; messages?: readonly TranscriptMessage[]; unavailable?: string; interactions?: readonly InteractionRecord[] },
 ): ThreadReading | undefined {
-  const children = opts.board.filter((t) => t.parentSlug === view.id && drawnUnderParent(t) && t.state !== "archived")
-  const thread = threadListing(view, opts.nowMs, children)
+  const family = boardFamily(opts.board)
+  const children = family.childrenOf.get(view.id) ?? []
+  const thread = threadListing(view, opts.nowMs, family)
   if (!thread) return undefined
   const human = opts.messages ? lastHumanMessage(opts.messages) : undefined
   const since = opts.messages ? signOffsAfter(opts.messages, human?.index ?? -1) : { signOffs: [], omitted: 0 }

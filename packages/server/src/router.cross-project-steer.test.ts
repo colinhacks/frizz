@@ -172,7 +172,7 @@ test("refusals name the fix: an ambiguous slug, an unknown project, a closed one
 
   await assert.rejects(
     frizz.router.steerThread.handler({ input: { from: "sender", to: "shared-name", message: "which?" } }),
-    /no thread `shared-name` in this project, and 2 other projects have one \(`nub`, `other`\)\. Pass `--project <slug>`/,
+    /no thread `shared-name` in this project, and 2 other projects have one \(`nub`, `other`\), so nothing was sent\. Pass `--project <slug>`/,
   )
   await assert.rejects(
     frizz.router.steerThread.handler({ input: { from: "sender", to: "shared-name", project: "nope", message: "x" } }),

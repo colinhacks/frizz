@@ -2004,21 +2004,33 @@ const THREAD_KEY = /^([^~]+)~(.+)$/
 // The project out of any link into a board (`…/project/<p>/…`), for `spawn-thread --project`.
 const PROJECT_SEGMENT = /\/project\/([^/?#)\s]+)/
 
-/** The thread `--to` (and `--project`) names, however it was written: a bare slug, a thread link, a board
- *  URL. The project goes along when the link or the flag names one.
- * @param {Record<string, unknown>} args @param {string} verb @returns {{ to: string, project: string }} */
-function threadAddress(args, verb) {
-  const raw = typeof args.to === "string" ? args.to.trim() : ""
-  if (!raw) throw new Error(`\`to\` is required — the slug of the thread to ${verb}, or a link naming it`)
+/** The thread a command was handed, however it was written — a bare slug or session id, the
+ *  `[title](/thread/<slug>)` link `spawn-thread` and `spawn-child` print, a board URL, a Console key — and
+ *  the project that link or `--project` names. ONE parser for every command that takes another thread;
+ *  the server then resolves what it returns with one resolver (router.ts locateThread). Until 2026-12-17
+ *  seven handlers each carried their own copy of these lines, two of them partial, and `--project` was
+ *  read three ways.
+ * @param {unknown} rawThread @param {unknown} [rawProject] @returns {{ slug: string, project: string }} */
+function threadRef(rawThread, rawProject) {
+  const raw = typeof rawThread === "string" ? rawThread.trim() : ""
+  const rawProj = typeof rawProject === "string" ? rawProject.trim() : ""
+  const named = rawProj ? decodeURIComponent(PROJECT_SEGMENT.exec(rawProj)?.[1] ?? rawProj) : ""
   const linkedThread = THREAD_LINK.exec(raw)
   const linkedSlug = decodeURIComponent(linkedThread?.[1] ?? linkedThread?.[2] ?? raw)
   const keyed = linkedThread ? THREAD_KEY.exec(linkedSlug) : null
   const linked = PROJECT_LINK.exec(raw)?.[1] ?? (keyed ? encodeURIComponent(keyed[1]) : undefined)
-  const named = typeof args.project === "string" ? args.project.trim() : ""
   if (named && linked && decodeURIComponent(linked) !== named) {
     throw new Error(`\`--project ${named}\` disagrees with the link, which names project \`${decodeURIComponent(linked)}\`; pass one of them`)
   }
-  return { to: keyed ? keyed[2] : linkedSlug, project: named || (linked ? decodeURIComponent(linked) : "") }
+  return { slug: keyed ? keyed[2] : linkedSlug, project: named || (linked ? decodeURIComponent(linked) : "") }
+}
+
+/** The thread `--to` (and `--project`) names, for `steer` and `ask-thread`.
+ * @param {Record<string, unknown>} args @param {string} verb @returns {{ to: string, project: string }} */
+function threadAddress(args, verb) {
+  if (typeof args.to !== "string" || !args.to.trim()) throw new Error(`\`to\` is required — the slug of the thread to ${verb}, or a link naming it`)
+  const { slug, project } = threadRef(args.to, args.project)
+  return { to: slug, project }
 }
 
 /** @param {{ project?: string, slug: string }} result */
@@ -2121,15 +2133,10 @@ async function steer(args) {
 async function takeover(args) {
   const raw = typeof args.source === "string" ? args.source.trim() : ""
   if (!raw) throw new Error("`source` is required — the slug of the thread to take over, or a link naming it")
-  const linkedThread = THREAD_LINK.exec(raw)
-  const linkedSlug = decodeURIComponent(linkedThread?.[1] ?? linkedThread?.[2] ?? raw)
-  const keyed = linkedThread ? THREAD_KEY.exec(linkedSlug) : null
-  const source = keyed ? keyed[2] : linkedSlug
   // A link's project IS passed on, read as `steer` reads it: a takeover stays within this project, and
   // two projects can each have a thread of the same slug. Without it, a link to another project's thread
   // would take over this project's namesake. The server refuses a project that is not its own.
-  const linked = PROJECT_LINK.exec(raw)?.[1] ?? (keyed ? encodeURIComponent(keyed[1]) : undefined)
-  const project = linked ? decodeURIComponent(linked) : ""
+  const { slug: source, project } = threadRef(raw)
   // THE CALLER IS THE ENV'S, never the model's: the work moves onto the thread that runs this.
   const result = (await callRpc("takeoverThread", { from: threadSlug(), source, ...(project ? { project } : {}) }))?.result
   if (!result?.slug || typeof result.orientation !== "string") throw new Error(`takeoverThread returned no receipt: ${JSON.stringify(result)?.slice(0, 300)}`)
@@ -2248,8 +2255,7 @@ async function label(args) {
   const action = /** @type {Record<string, string>} */ ({ rm: "remove", drop: "remove", ls: "list" })[said] ?? said
   if (!["add", "remove", "list"].includes(action)) throw new Error("`action` is `add`, `remove` or `list`")
   const raw = typeof args.thread === "string" ? args.thread.trim() : ""
-  const linkedThread = raw ? THREAD_LINK.exec(raw) : null
-  const slug = raw ? decodeURIComponent(linkedThread?.[1] ?? linkedThread?.[2] ?? raw) : threadSlug()
+  const { slug, project } = raw ? threadRef(raw) : { slug: threadSlug(), project: "" }
   const names = typeof args.labels === "string" ? args.labels.split(",").map((n) => n.trim()).filter(Boolean) : []
   if (action === "list") {
     if (names.length) throw new Error("`list` takes no label names")
@@ -2257,14 +2263,18 @@ async function label(args) {
     if (!Array.isArray(listing?.threads)) throw new Error(`listThreads returned no listing: ${JSON.stringify(listing)?.slice(0, 300)}`)
     const counts = new Map()
     for (const t of listing.threads) for (const name of t.labels ?? []) counts.set(name, (counts.get(name) ?? 0) + 1)
-    const target = listing.threads.find((/** @type {any} */ t) => t.slug === slug)
+    // Another thread is READ, as `frizzctl thread` reads it: a child thread is no row of the board's
+    // listing (its parent's row names it), and a thread on another board is on none of this one's.
+    const target = raw
+      ? (await callRpc("readThread", { slug, ...(project ? { project } : {}) }))?.result?.thread
+      : listing.threads.find((/** @type {any} */ t) => t.slug === slug)
     const own = target?.labels?.length ? target.labels.join(", ") : "none"
     const board = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     const boardLines = board.length ? board.map(([name, n]) => `  ${name}  (${plural(n, "thread")})`).join("\n") : "  none yet"
     return `${raw ? `«${target?.title ?? slug}»` : "This thread"} carries: ${own}.\n\nLabels on the board, Done included:\n${boardLines}`
   }
   if (!names.length) throw new Error(`\`${action}\` needs at least one label name: \`frizzctl label ${action} bug\``)
-  const result = (await callRpc("editThreadLabels", { slug, ...(action === "add" ? { add: names } : { remove: names }) }))?.result
+  const result = (await callRpc("editThreadLabels", { slug, ...(project ? { project } : {}), ...(action === "add" ? { add: names } : { remove: names }) }))?.result
   if (!result?.slug || !Array.isArray(result.labels)) throw new Error(`editThreadLabels returned no receipt: ${JSON.stringify(result)?.slice(0, 300)}`)
   const whose = raw ? `«${result.title}» (\`${result.slug}\`)` : "This thread"
   return `${whose} now carries: ${result.labels.length ? result.labels.join(", ") : "no labels"}.`
@@ -2301,6 +2311,8 @@ const plural = (/** @type {number} */ n, /** @type {string} */ one, many = `${on
  * @param {any} t @param {number} nowMs */
 function threadFacts(t, nowMs) {
   const facts = []
+  // A child thread reports to its parent, which the board draws it under.
+  if (t.parent) facts.push(`child thread of «${t.parent.title}» (\`${t.parent.slug}\`)`)
   if (t.runtime === "running" || t.runtime === "spawning") facts.push(t.doing ? `turn in flight: ${t.doing}` : "turn in flight")
   if (t.runtime === "perm-prompt") facts.push("on a permission prompt")
   if (t.questions > 0) facts.push(`${plural(t.questions, "question")} open`)
@@ -2389,17 +2401,7 @@ function foundReport(found, { caller, nowMs }) {
 async function thread(args) {
   const raw = typeof args.slug === "string" ? args.slug.trim() : ""
   if (!raw) throw new Error("`slug` is required — the thread's slug or session id, or a link naming it (`frizzctl threads --find <words>` finds one)")
-  const linkedThread = THREAD_LINK.exec(raw)
-  const linkedSlug = decodeURIComponent(linkedThread?.[1] ?? linkedThread?.[2] ?? raw)
-  const keyed = linkedThread ? THREAD_KEY.exec(linkedSlug) : null
-  const slug = keyed ? keyed[2] : linkedSlug
-  const linked = PROJECT_LINK.exec(raw)?.[1] ?? (keyed ? encodeURIComponent(keyed[1]) : undefined)
-  const rawProject = typeof args.project === "string" ? args.project.trim() : ""
-  const named = rawProject ? decodeURIComponent(PROJECT_SEGMENT.exec(rawProject)?.[1] ?? rawProject) : ""
-  if (named && linked && decodeURIComponent(linked) !== named) {
-    throw new Error(`\`--project ${named}\` disagrees with the link, which names project \`${decodeURIComponent(linked)}\`; pass one of them`)
-  }
-  const project = named || (linked ? decodeURIComponent(linked) : "")
+  const { slug, project } = threadRef(raw, args.project)
   const reading = (await callRpc("readThread", { slug, ...(project ? { project } : {}) }))?.result
   if (!reading?.thread || !reading.queue) throw new Error(`readThread returned no reading: ${JSON.stringify(reading)?.slice(0, 300)}`)
   if (args.json === true) return JSON.stringify(reading, null, 2)
@@ -2618,8 +2620,7 @@ async function watchThread(args) {
   if (action === "drop") {
     const raw = typeof args.id === "string" ? args.id.trim() : typeof args.target === "string" ? args.target.trim() : ""
     if (!raw) throw new Error("`drop` takes the `thw_…` id or the watched thread's slug — `frizzctl watch-thread list` prints them")
-    const linked = THREAD_LINK.exec(raw)
-    const id = linked ? decodeURIComponent(linked[1] ?? linked[2] ?? raw) : raw
+    const id = threadRef(raw).slug
     const result = (await callRpc("dropOwnThreadWatch", { slug, id }))?.result
     const head = result?.dropped ? `Thread watch on ${id} dropped. It will not wake you.` : `No ARMED thread watch ${id} on this thread — it already ended, or it is not one of yours.`
     return `${head}\n\n${armedThreadWatchList(result)}`
@@ -2629,17 +2630,7 @@ async function watchThread(args) {
   if (!raw) throw new Error("`add` takes the thread to watch — its slug, session id or link (`frizzctl threads --find <words>` finds one)")
   const forRaw = typeof args.for === "string" ? args.for.trim() : ""
   if (!forRaw) throw new Error("`--for` is required — how long to watch, as a duration like `2h` or `7d` (max 30d)")
-  const linkedThread = THREAD_LINK.exec(raw)
-  const linkedSlug = decodeURIComponent(linkedThread?.[1] ?? linkedThread?.[2] ?? raw)
-  const keyed = linkedThread ? THREAD_KEY.exec(linkedSlug) : null
-  const target = keyed ? keyed[2] : linkedSlug
-  const linked = PROJECT_LINK.exec(raw)?.[1] ?? (keyed ? encodeURIComponent(keyed[1]) : undefined)
-  const rawProject = typeof args.project === "string" ? args.project.trim() : ""
-  const named = rawProject ? decodeURIComponent(PROJECT_SEGMENT.exec(rawProject)?.[1] ?? rawProject) : ""
-  if (named && linked && decodeURIComponent(linked) !== named) {
-    throw new Error(`\`--project ${named}\` disagrees with the link, which names project \`${decodeURIComponent(linked)}\`; pass one of them`)
-  }
-  const project = named || (linked ? decodeURIComponent(linked) : "")
+  const { slug: target, project } = threadRef(raw, args.project)
   const text = (/** @type {unknown} */ v) => (typeof v === "string" && v.trim() ? v.trim() : undefined)
   const on = text(args.on)
   const settle = text(args.settle)
@@ -3671,18 +3662,8 @@ function goalReport(rp) {
  * @param {unknown} rawTarget @param {unknown} rawProject @returns {{ target: string | undefined, project: string }} */
 function parseThreadTarget(rawTarget, rawProject) {
   const raw = typeof rawTarget === "string" ? rawTarget.trim() : ""
-  const rawProj = typeof rawProject === "string" ? rawProject.trim() : ""
-  const named = rawProj ? decodeURIComponent(PROJECT_SEGMENT.exec(rawProj)?.[1] ?? rawProj) : ""
-  if (!raw || raw === "self") return { target: raw === "self" ? "self" : undefined, project: named }
-  const linkedThread = THREAD_LINK.exec(raw)
-  const linkedSlug = decodeURIComponent(linkedThread?.[1] ?? linkedThread?.[2] ?? raw)
-  const keyed = linkedThread ? THREAD_KEY.exec(linkedSlug) : null
-  const target = keyed ? keyed[2] : linkedSlug
-  const linked = PROJECT_LINK.exec(raw)?.[1] ?? (keyed ? encodeURIComponent(keyed[1]) : undefined)
-  if (named && linked && decodeURIComponent(linked) !== named) {
-    throw new Error(`\`--project ${named}\` disagrees with the link, which names project \`${decodeURIComponent(linked)}\`; pass one of them`)
-  }
-  const project = named || (linked ? decodeURIComponent(linked) : "")
+  if (!raw || raw === "self") return { target: raw === "self" ? "self" : undefined, project: threadRef("", rawProject).project }
+  const { slug: target, project } = threadRef(raw, rawProject)
   return { target, project }
 }
 

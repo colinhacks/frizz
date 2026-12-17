@@ -141,7 +141,7 @@ test("watch-thread refuses itself, an unknown thread, a bad --on and an archived
   const add = (input: Record<string, unknown>) => frizz.router.addOwnThreadWatch.handler({ input: { slug: "me", for: "1d", ...input } as never })
 
   await assert.rejects(add({ target: "me" }), /a thread cannot watch itself/)
-  await assert.rejects(add({ target: "missing" }), /no thread `missing` on the `frizz` board/)
+  await assert.rejects(add({ target: "missing" }), /no thread `missing` in this project or any other open one, so nothing is watched/)
   await assert.rejects(add({ target: "other", on: "rests" }), /`--on rests`/)
   await assert.rejects(add({ target: "other", for: "soon" }), /`--for soon` is not a duration/)
   // The same slug on ANOTHER board is a different thread, and may be watched.

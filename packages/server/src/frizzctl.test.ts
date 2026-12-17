@@ -573,7 +573,7 @@ test("`label` adds and removes on this thread or another, takes several words, a
 
     const other = await run(["label", "rm", "bug", "--thread", "http://localhost:9393/project/frizz/thread/old-fix"], { env: worker(fake, "the-caller") })
     assert.equal(other.code, 0, other.stderr)
-    assert.deepEqual(fake.seen.at(-1)?.body, { slug: "old-fix", remove: ["bug"] })
+    assert.deepEqual(fake.seen.at(-1)?.body, { slug: "old-fix", project: "frizz", remove: ["bug"] }, "a link's project rides along, as every command that takes a thread sends it")
     assert.match(other.stdout, /^«Fix the resolver» \(`old-fix`\) now carries: no labels\.\n$/)
 
     const list = await run(["label", "list"], { env: worker(fake, "the-caller") })
