@@ -66,9 +66,8 @@ import type { ComponentProps, KeyboardEvent as ReactKeyboardEvent, PointerEvent 
 // Sections: FOUR bands top→bottom, in the names ARCHITECTURE.md § Board nomenclature fixes — RESTED
 // (everything at rest = the queue's own rows, a.k.a. the cue), ACTIVE (the rows currently spinning),
 // then a labeled DIMMED HELD band (every declared clock/hourglass/timed wait), then DONE — each split
-// by a bare <hr>, and Active, Snoozed and Done collapsible. Rested and Active are ONE <section> (the
-// queue never collapses); the <hr> between them is the whole distinction, so never describe a rested
-// row as active. A thread merely awaiting its OWN sub-agents is INTERNAL work
+// by a bare <hr>, and every band collapsible (the queue too, since 2026-12-17). Rested and Active are ONE
+// <section>; the <hr> between them is the whole distinction, so never describe a rested row as active. A thread merely awaiting its OWN sub-agents is INTERNAL work
 // and stays spinning in Active undimmed; only external waiters drop into the dimmed band (groups.ts
 // isSnoozed).
 // Needs-you renders as the row INDICATOR + the queue; awaiting as the hint gloss.
@@ -172,10 +171,21 @@ export function Sidebar() {
   // THE PANE: the marked row is the thread on screen.
   const { railRef, activeId } = usePaneMarker()
   const doneRevealRef = useRef<((slug: string) => boolean) | null>(null)
-  const revealStateRef = useRef({ running, heldThreads, externalSessions, doneRows: done.rows, collapsed })
-  revealStateRef.current = { running, heldThreads, externalSessions, doneRows: done.rows, collapsed }
+  const revealStateRef = useRef({ pinned: sections.pinned, rested, running, heldThreads, externalSessions, doneRows: done.rows, collapsed })
+  revealStateRef.current = { pinned: sections.pinned, rested, running, heldThreads, externalSessions, doneRows: done.rows, collapsed }
   useEffect(() => registerSidebarRevealer((slug) => {
     const s = revealStateRef.current
+    // A pin with a Queue row too is revealed through the Queue, where the pane's marker stands.
+    if (s.rested.some((t) => t.id === slug)) {
+      if (!s.collapsed.queue) return false
+      setBandFolded("queue", false)
+      return true
+    }
+    if (s.pinned.some((t) => t.id === slug)) {
+      if (!s.collapsed.pinned) return false
+      setBandFolded("pinned", false)
+      return true
+    }
     if (s.running.some((t) => t.id === slug)) {
       if (!s.collapsed.running) return false
       setBandFolded("running", false)
@@ -286,13 +296,22 @@ export function Sidebar() {
               SPINNING shows no age, as in the Running band: it has not come to rest, and its spinner is the
               reading. A pinned row that holds a queue card is dated whatever it has running, as the cue
               dates it (PinnedBand). The shelf keeps its drag order even when the same threads also
-              appear in Queue. Its yellow dots flag queue membership, not unread status.
-              LABELED since 2026-09-19, like every band below it, and NOT collapsible — the header is the static form of SectionHeader, so it lines up with the
-              collapsible Running/Snoozed/Done headers. */}
+              appear in Queue. Its yellow dots flag a queued pin with no Queue row, not unread status.
+              LABELED since 2026-09-19, like every band below it. COLLAPSIBLE since 2026-12-17, as All
+              projects' had been since 2026-12-01; folded, its header wears the queue dot while it hides a
+              dotted row. */}
           {sections.pinned.length > 0 && (
             <section aria-label="Pinned">
-              <SectionHeader label="Pinned" count={sections.pinned.length} />
-              <PinnedBand threads={sections.pinned} railRef={railRef} activeId={activeId} onReorder={filtering ? reorderFilteredPins : undefined} />
+              <SectionHeader
+                label="Pinned"
+                count={sections.pinned.length}
+                collapsed={collapsed.pinned}
+                onToggle={() => toggleBandFold("pinned")}
+                dot={collapsed.pinned && sections.pinned.some(pinWearsQueueDot)}
+              />
+              {!collapsed.pinned && (
+                <PinnedBand threads={sections.pinned} railRef={railRef} activeId={activeId} queueFolded={collapsed.queue} onReorder={filtering ? reorderFilteredPins : undefined} />
+              )}
               {/* The separating rule is drawn only when the Rested/Active section actually follows:
                   Snoozed, Done and External each draw their OWN rule above themselves, so drawing one
                   here too would double it whenever that section is empty. */}
@@ -300,8 +319,8 @@ export function Sidebar() {
             </section>
           )}
           {/* RESTED + ACTIVE — two rule-separated bands (see groups.ts orderActive/partitionActive), each
-              under a label since 2026-09-19. The QUEUE label is static: you can't hide your queue.
-              RUNNING is COLLAPSIBLE since 2026-11-11,
+              under a label since 2026-09-19. QUEUE is COLLAPSIBLE since 2026-12-17 (static until then),
+              and opens by default; RUNNING is COLLAPSIBLE since 2026-11-11,
               and OPEN by default since 2026-11-14; every band's fold
               is remembered per project (lib/sidebarBands.ts). Folded, a dispatch still ticks its count
               at the click; its StartingRow is drawn only while the band is open. The labels use the maintainer's own words for the bands —
@@ -320,8 +339,10 @@ export function Sidebar() {
               Snoozed only looked like a row that had failed to load (maintainer 2026-11-06). */}
           {openCount > 0 && (
             <>
-              {rested.length > 0 && <SectionHeader label="Queue" count={rested.length} />}
-              {rested.map((t) => (
+              {rested.length > 0 && (
+                <SectionHeader label="Queue" count={rested.length} collapsed={collapsed.queue} onToggle={() => toggleBandFold("queue")} />
+              )}
+              {!collapsed.queue && rested.map((t) => (
                 <div key={t.id}>
                   <ThreadRow t={t} active={activeId === t.id} restedAge />
                   <SubAgentRows t={t} />
@@ -470,12 +491,24 @@ function reorderBoardPins(ids: readonly string[]): Promise<unknown> {
 /** The band's members, order aside: a pin or an unpin changes them, a reorder does not. */
 const membersKey = (ids: readonly string[]) => [...ids].sort().join("\n")
 
-export function PinnedBand({ threads, railRef, activeId, leading, onReorder = reorderBoardPins }: {
+/**
+ * Whether a pinned row wears the queue dot: it is in the queue and the rail draws it no Queue row. With
+ * Settings › Queue › Include pinned threads on, every queued pin has its Queue row, so no pin is dotted
+ * (2026-12-17); off, a pinned ask is dotted and its report is not (boardQueuedThread). A folded Pinned
+ * header wears the dot for the rows it hides (SectionHeader `dot`).
+ */
+export function pinWearsQueueDot(t: ThreadView): boolean {
+  return shelfOnly(t) && boardQueuedThread(t)
+}
+
+export function PinnedBand({ threads, railRef, activeId, leading, queueFolded = false, onReorder = reorderBoardPins }: {
   threads: readonly ThreadView[]
   railRef: RefObject<HTMLDivElement | null>
   activeId: string | null
   /** A mark before each row's indicator — the Console's project square. */
   leading?: (t: ThreadView) => ReactNode
+  /** The Queue band is folded, so a pin with a Queue row takes the pane's marker in its place. */
+  queueFolded?: boolean
   /** Write the band's new order, top first. */
   onReorder?: (ids: readonly string[]) => Promise<unknown>
 }) {
@@ -635,8 +668,9 @@ export function PinnedBand({ threads, railRef, activeId, leading, onReorder = re
           >
             {/* Undated only while it SPINS: actively running and holding no queue card. A queued row with
                 live work out (an open question beside a running sub-agent) wears the queue's glyph, not a
-                spinner, and the cue would date it — so it is dated here too. */}
-            <ThreadRow t={t} active={activeId === t.id && shelfOnly(t)} leading={leading?.(t)} restedAge={t.needsYou === true || !isActivelyRunning(t)} queueDot={boardQueuedThread(t) && activeId !== t.id} />
+                spinner, and the cue would date it — so it is dated here too. The pane's marker stands on a
+                pin's Queue row while one is drawn, and on the pin itself otherwise. */}
+            <ThreadRow t={t} active={activeId === t.id && (shelfOnly(t) || queueFolded)} leading={leading?.(t)} restedAge={t.needsYou === true || !isActivelyRunning(t)} queueDot={pinWearsQueueDot(t) && activeId !== t.id} />
             <SubAgentRows t={t} />
           </div>
         )
@@ -676,11 +710,11 @@ export function StartingRow({ entry, leading }: { entry: PendingDispatchEntry; l
 }
 
 // A section header: an optional collapse caret, the label, and the count. ONE source of truth for
-// every band header so they can never visually drift apart again. Running (since 2026-11-11), Snoozed,
-// Done, External, and All projects' Pinned band (since 2026-12-01) are collapsible; a project board's
-// Pinned and every board's Queue omit onToggle and render as a static div with a caret-width spacer, so a
-// non-collapsible label still aligns with the collapsible ones.
-export function SectionHeader({ label, count, collapsed, onToggle }: { label: string; count: number; collapsed?: boolean; onToggle?: () => void }) {
+// every band header so they can never visually drift apart again. Every band on the rail folds since
+// 2026-12-17 (a project's Pinned and every Queue were the last to); a header given no onToggle still
+// renders as a static div with a caret-width spacer, so its label lines up with the collapsible ones.
+// `dot` is the rows' queue dot, worn by a folded band while it hides a dotted row.
+export function SectionHeader({ label, count, collapsed, onToggle, dot = false }: { label: string; count: number; collapsed?: boolean; onToggle?: () => void; dot?: boolean }) {
   const inner = (
     <>
       {onToggle ? (
@@ -693,6 +727,12 @@ export function SectionHeader({ label, count, collapsed, onToggle }: { label: st
       {/* Count rides right next to its label (not floated to the far edge) — it's meaningful data,
           not a margin ornament; raised contrast so it actually reads. */}
       <span className="ml-1.5 tabular-nums text-muted-60">{count}</span>
+      {dot && (
+        <>
+          <span data-band-queue-dot aria-hidden className="ml-1.5 size-1.5 shrink-0 rounded-full bg-accent" />
+          <span className="sr-only">, some in the queue</span>
+        </>
+      )}
     </>
   )
   // A WHOLE-PIXEL HEADER: `leading-4` makes it 24px (py-1 + a 16px line). Left to the font's own line
@@ -1045,7 +1085,8 @@ export const ThreadRow = memo(function ThreadRow({
         {/* THE QUEUE DOT (2026-11-17). A row in the Queue band needs none:
             the band is the emphasis, which is why the "?" mark stays gray (sessionStateIndicatorFor). A
             queued row anywhere else had nothing at all, so a pinned question read exactly like a pinned
-            timer park. Plain reports get the same dot when pinned threads are included in Queue.
+            timer park. A pin that also has its Queue row (Settings › Queue › Include pinned threads) needs
+            none either, since 2026-12-17: the Queue band already lists it (pinWearsQueueDot).
             THE OPEN ROW NEVER DRAWS IT.
             EVERY OTHER QUEUED ROW DRAWS IT, read or not. From 2026-11-17 to 2026-12-07 it was UNREAD,
             cleared once the human had opened the rest, so a question read and left standing still counted

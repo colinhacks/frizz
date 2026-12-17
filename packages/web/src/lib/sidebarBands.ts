@@ -3,10 +3,10 @@ import { isConsolePath, projectSlug } from "./base-path.ts"
 
 // WHICH SIDEBAR BANDS ARE FOLDED, remembered per project in this browser (maintainer 2026-11-14).
 //
-// Each band header in the rail is a fold toggle — Running, Snoozed, Done and External, plus Pinned on
-// All projects (a project board's Pinned and every board's Queue never fold). Until 2026-11-14 the folds
-// lived in the store and every load started over from the defaults, so a band opened on a project closed
-// again at the next reload.
+// Each band header in the rail is a fold toggle: Pinned, Queue, Running, Snoozed, Done and External.
+// Pinned folded only on All projects and Queue never folded until 2026-12-17, when both became folds on
+// every board. Until 2026-11-14 the folds lived in the store and every load started over from the
+// defaults, so a band opened on a project closed again at the next reload.
 //
 // PER PROJECT, because what a reader keeps open is a fact about the board: a project with forty
 // terminals open folds External, a quiet one leaves it open. Keyed by the project the page names — the
@@ -19,17 +19,18 @@ import { isConsolePath, projectSlug } from "./base-path.ts"
 // folds, so it can never write a stale copy of them over a change another tab made on B.
 //
 // localStorage, not the server's per-project Settings: this is how one browser draws its rail, like the
-// rest of lib/prefs.ts. The phone's board reads the Pinned fold too: its Queue tab's Pinned shelf folds by
-// it (MobileBoard ShelfHead, 2026-12-02), so a phone keeps each board's shelf folded or open as the rail does.
+// rest of lib/prefs.ts. The phone's board reads the Pinned and Queue folds too: its Queue tab's two heads
+// fold by them (MobileBoard ShelfHead, 2026-12-02 and 2026-12-17), so a phone keeps each board's shelf and
+// queue folded or open as the rail does.
 
-export type FoldingBand = "pinned" | "running" | "snoozed" | "inactive" | "external"
+export type FoldingBand = "pinned" | "queue" | "running" | "snoozed" | "inactive" | "external"
 export type BandFolds = Record<FoldingBand, boolean>
 
-// true = folded. PINNED AND RUNNING OPEN: Pinned holds the threads the operator kept at the top (folded
-// only on All projects when they want it out of the way), and Running holds work in flight (it opened
-// folded from 2026-11-11 to 2026-11-14). Snoozed, Done and External open folded: nothing in them waits on
-// the reader, so each header's count is the glance.
-export const DEFAULT_BAND_FOLDS: Readonly<BandFolds> = Object.freeze({ pinned: false, running: false, snoozed: true, inactive: true, external: true })
+// true = folded. PINNED, QUEUE AND RUNNING OPEN: Pinned holds the threads the operator kept at the top,
+// Queue what waits on them, and Running work in flight (it opened folded from 2026-11-11 to 2026-11-14).
+// Snoozed, Done and External open folded: nothing in them waits on the reader, so each header's count is
+// the glance.
+export const DEFAULT_BAND_FOLDS: Readonly<BandFolds> = Object.freeze({ pinned: false, queue: false, running: false, snoozed: true, inactive: true, external: true })
 
 const BANDS = Object.keys(DEFAULT_BAND_FOLDS) as FoldingBand[]
 const PREFIX = "frizz.sidebarBands.v1:"

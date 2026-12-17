@@ -46,7 +46,7 @@ import { useConsoleDispatchTarget } from "./ConsoleProjectChip.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
 import { QuestionsRow } from "./QuestionsRow.tsx"
 import { RailViewChips } from "./RailViewChips.tsx"
-import { PinnedBand, SectionHeader, StartingRow, SubAgentRows, ThreadRow, usePaneMarker } from "./Sidebar.tsx"
+import { PinnedBand, SectionHeader, StartingRow, SubAgentRows, ThreadRow, pinWearsQueueDot, usePaneMarker } from "./Sidebar.tsx"
 import { StatusRow } from "./StatusRow.tsx"
 
 // THE CONSOLE'S SIDEBAR — a project board's sidebar, drawn from every open project at once.
@@ -102,7 +102,7 @@ export function ConsoleSidebar() {
   const all = useLabelFiltered(unfiltered, labelFilter)
   const direction = useSnapshot(prefs).queueOrder
   const group = useConsoleGroup()
-  // Pinned and Running folds, remembered for All projects like a project's own (lib/sidebarBands.ts).
+  // Pinned, Queue and Running folds, remembered for All projects like a project's own (lib/sidebarBands.ts).
   const folds = useBandFolds()
   const { projects, bySlug } = useConsoleProjectList()
   const order = useMemo(() => projects.map((project) => project.slug), [projects])
@@ -143,10 +143,16 @@ export function ConsoleSidebar() {
   const doneTotalUnfiltered = useDoneTotal(doneBand.length, boardThreads)
   const doneTotal = filtering ? done.rows.length : doneTotalUnfiltered
   const { railRef, activeId } = usePaneMarker()
-  const revealStateRef = useRef({ pinned, runningRows, snoozed, doneRows: done.rows, blocks, group, folds })
-  revealStateRef.current = { pinned, runningRows, snoozed, doneRows: done.rows, blocks, group, folds }
+  const revealStateRef = useRef({ pinned, queueRows, runningRows, snoozed, doneRows: done.rows, blocks, group, folds })
+  revealStateRef.current = { pinned, queueRows, runningRows, snoozed, doneRows: done.rows, blocks, group, folds }
   useEffect(() => registerSidebarRevealer((slug) => {
     const s = revealStateRef.current
+    // A pin with a Queue row too is revealed through the Queue, where the pane's marker stands.
+    if (s.group === "status" && s.queueRows.some((t) => t.id === slug)) {
+      if (!s.folds.queue) return false
+      setBandFolded("queue", false, CONSOLE_BAND_SCOPE)
+      return true
+    }
     if (s.pinned.some((t) => t.id === slug)) {
       if (!s.folds.pinned) return false
       setBandFolded("pinned", false, CONSOLE_BAND_SCOPE)
@@ -235,8 +241,8 @@ export function ConsoleSidebar() {
           {/* The rows keep the column's measure, out of the scrollbar's gutter (above). */}
           <div className={inPane ? "mr-[var(--sbw)]" : "mr-[var(--sbw)] max-columns:mr-0"}>
             {/* PINNED — every pinned thread across every project, in any state, ordered by its pin instant
-                and dragged to rearrange. Collapsible here (and remembered for All projects, lib/sidebarBands)
-                because every project's pins gather in one band (maintainer 2026-12-01). Shown in both
+                and dragged to rearrange. Collapsible (and remembered for All projects, lib/sidebarBands)
+                since 2026-12-01, here first because every project's pins gather in one band. Shown in both
                 groupings above the rest of the list; in By status, Snoozed and Done draw their own rules
                 above themselves when Queue and Running are empty. */}
             {pinned.length > 0 && (
@@ -246,6 +252,7 @@ export function ConsoleSidebar() {
                   count={pinned.length}
                   collapsed={folds.pinned}
                   onToggle={() => toggleBandFold("pinned")}
+                  dot={folds.pinned && pinned.some(pinWearsQueueDot)}
                 />
                 {!folds.pinned && (
                   <PinnedBand
@@ -253,6 +260,8 @@ export function ConsoleSidebar() {
                     railRef={railRef}
                     activeId={activeId}
                     leading={square}
+                    // By project draws every waiting row in its project's block, which never folds.
+                    queueFolded={group === "status" && folds.queue}
                     onReorder={reorderPins}
                   />
                 )}
@@ -265,8 +274,11 @@ export function ConsoleSidebar() {
               <>
                 {queueRows.length + runningCount > 0 && (
                   <>
-                    {queueRows.length > 0 && <SectionHeader label="Queue" count={queueRows.length} />}
-                    {queueRows.map((t) => row(t, { square: true, waiting: true }))}
+                    {/* Collapsible since 2026-12-17, open by default, and remembered for All projects. */}
+                    {queueRows.length > 0 && (
+                      <SectionHeader label="Queue" count={queueRows.length} collapsed={folds.queue} onToggle={() => toggleBandFold("queue")} />
+                    )}
+                    {!folds.queue && queueRows.map((t) => row(t, { square: true, waiting: true }))}
                     {runningCount > 0 && queueRows.length > 0 && <hr className="my-3 border-border/50" />}
                     {/* Collapsible, open by default, and remembered for All projects as a project board's
                         Running fold is for its project (lib/sidebarBands.ts). "By project" has no Running

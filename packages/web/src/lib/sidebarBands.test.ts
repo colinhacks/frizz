@@ -26,8 +26,8 @@ function withStorage(run: (stored: Map<string, string>) => Promise<void> | void)
   }
 }
 
-test("Pinned and Running open by default; Snoozed, Done and External open folded", () => {
-  assert.deepEqual({ ...DEFAULT_BAND_FOLDS }, { pinned: false, running: false, snoozed: true, inactive: true, external: true })
+test("Pinned, Queue and Running open by default; Snoozed, Done and External open folded", () => {
+  assert.deepEqual({ ...DEFAULT_BAND_FOLDS }, { pinned: false, queue: false, running: false, snoozed: true, inactive: true, external: true })
   assert.deepEqual(parseBandFolds(null), DEFAULT_BAND_FOLDS)
 })
 
@@ -42,8 +42,8 @@ test("a fold is written to this project's own key, and another project keeps its
   setBandFolded("running", true, "alpha")
   toggleBandFold("snoozed", "alpha")
   toggleBandFold("pinned", "@console")
-  assert.deepEqual(JSON.parse(stored.get("frizz.sidebarBands.v1:alpha")!), { pinned: false, running: true, snoozed: false, inactive: true, external: true })
-  assert.deepEqual(JSON.parse(stored.get("frizz.sidebarBands.v1:@console")!), { pinned: true, running: false, snoozed: true, inactive: true, external: true })
+  assert.deepEqual(JSON.parse(stored.get("frizz.sidebarBands.v1:alpha")!), { pinned: false, queue: false, running: true, snoozed: false, inactive: true, external: true })
+  assert.deepEqual(JSON.parse(stored.get("frizz.sidebarBands.v1:@console")!), { pinned: true, queue: false, running: false, snoozed: true, inactive: true, external: true })
   assert.deepEqual(readBandFolds("beta"), DEFAULT_BAND_FOLDS)
   assert.equal(stored.has("frizz.sidebarBands.v1:beta"), false, "reading a project writes nothing")
 }))

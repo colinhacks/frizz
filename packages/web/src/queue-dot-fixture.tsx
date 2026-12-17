@@ -23,6 +23,7 @@ import "./styles.css"
 //   /queue-dot-fixture.html?surface=console&group=project — the Console's project blocks
 //   &pane=<slug>                                          — the pane's marker on that row (`none` for no pane)
 //   &theme=light                                          — the light theme
+//   &queuePinned=1                                        — Settings › Queue › Include pinned threads on
 
 const T0 = Date.now() - 6 * 3_600_000
 const at = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString()
@@ -85,9 +86,13 @@ const ROWS: [string, string, string, number, Partial<ThreadView>, boolean][] = [
 ]
 
 const PIN = at(10)
+// As the server marks them with the setting on (board.ts): every waiting thread, pinned or not.
+const queuePinned = params.get("queuePinned") === "1"
 const threads = ROWS.map(([project, slug, title, rested, over, pinned]) => {
   const pin = pinned ? { pinnedAt: PIN } : {}
-  return thread(surface === "console" ? threadKey(project, slug) : slug, title, rested, { ...over, ...pin })
+  const waiting = (over.needsYou ?? true) === true
+  const optIn = queuePinned && waiting ? { queuePinnedThreads: true as const } : {}
+  return thread(surface === "console" ? threadKey(project, slug) : slug, title, rested, { ...over, ...pin, ...optIn })
 })
 
 const PROJECTS = ["alpha", "beta"].map((slug) => ({ id: `id-${slug}`, slug, name: slug[0]!.toUpperCase() + slug.slice(1), path: `/fixture/${slug}`, stale: false, iconStatus: "none" }) as unknown as ProjectCard)

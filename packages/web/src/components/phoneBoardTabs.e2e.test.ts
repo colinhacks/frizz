@@ -153,6 +153,18 @@ test("the phone board's four tabs, its ‹, its Pinned shelf, Show and its +", {
     await page.tap(head)
     await page.waitForSelector('section[data-mobile-pinned-shelf="open"] [data-mobile-thread-row]')
 
+    // THE QUEUE FOLDS UNDER ITS HEAD TOO (2026-12-17), wears its asks folded, and leaves the shelf open.
+    const queueHead = '[data-mobile-section-header="queue"]'
+    assert.equal(await page.$eval(queueHead, (h) => h.getAttribute("aria-expanded")), "true")
+    await page.tap(queueHead)
+    await page.waitForFunction((h) => document.querySelector(h)?.getAttribute("aria-expanded") === "false", { timeout: 5_000 }, queueHead)
+    assert.deepEqual(new Set((await rows()).map((r) => r.list)), new Set(["pinned"]), "a folded Queue draws no rows")
+    assert.equal(await badgeDigits(`${queueHead} [data-mobile-shelf-asks]`), queue.filter((r) => isAsk(r.id)).length, "folded, the head wears the Queue's asks")
+    assert.equal(await page.$("[data-mobile-queue-empty]"), null, "a folded Queue does not call itself empty")
+    assert.equal(await badge("queue"), queue.length + pinnedAsks, "the fold changes no count")
+    await page.tap(queueHead)
+    await page.waitForSelector('[data-mobile-row-list="queue"]')
+
     // SETTINGS › QUEUE › SHOW › NEEDS YOU: the asks alone, in the Queue's order; the badge still the whole Queue.
     await page.tap("[data-mobile-settings]")
     const segments = '[data-setting="queue-show"] [data-segment]'

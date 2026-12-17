@@ -121,8 +121,9 @@ import { useLabelFilter, useLabelFiltered } from "../lib/threadLabels.ts"
 //     asks wait on the Projects page's rows (maintainer 2026-12-03). It wore their
 //     sum in the accent, as the Projects tab had, until then.
 //   · PINNED IS A SHELF AT THE HEAD OF THE QUEUE, under a "Pinned" head that folds it, then a "Queue" head
-//     over the rest (ShelfHead). The fold is the rail's own, kept per board (lib/sidebarBands.ts); folded,
-//     the head wears its asks in the accent. Pinned was the top of the Queue until 2026-11-19, unlabeled
+//     over the rest that folds the rest, since 2026-12-17 (ShelfHead). The folds are the rail's own, kept per
+//     board (lib/sidebarBands.ts); folded, a head wears the asks it hides in the accent, the shelf's only
+//     those with no Queue row. Pinned was the top of the Queue until 2026-11-19, unlabeled
 //     (maintainer),
 //     and a tab of its own from then until 2026-12-02.
 //   · THE QUEUE STAYS ONE LIST, ordered by time alone as the desktop cue is (lib/mobileTriage phoneBands).
@@ -779,11 +780,12 @@ function EmptyBand({ label, inset }: { label: string; inset?: number }) {
 
 /**
  * A HEAD OVER A PART OF THE QUEUE TAB, drawn only while the tab has a Pinned shelf: "Pinned", which folds the
- * shelf, then "Queue" over the rest. The rail's band headers in the phone's measure (Sidebar SectionHeader is
- * the desktop's): the label on the rows' 16px gutter, in the second line's muted ink, and the fold's chevron
- * after it, turned down while the shelf is open. No counts: the bar's Queue badge already counts the Queue,
- * and a second number beside it would disagree with it by the pinned asks. Folded, the Pinned head wears
- * those asks in the accent, the one thing that has to show through a fold.
+ * shelf, then "Queue", which folds the rest (2026-12-17, as the rail's Queue band does). The rail's band
+ * headers in the phone's measure (Sidebar SectionHeader is the desktop's): the label on the rows' 16px
+ * gutter, in the second line's muted ink, and the fold's chevron after it, turned down while its part is
+ * open. No counts: the bar's Queue badge already counts the Queue, and a second number beside it would
+ * disagree with it by the pinned asks. Folded, a head wears the asks it hides in the accent, the one thing
+ * that has to show through a fold.
  *
  * Not sticky: the shelf is a few rows, and a head stuck under the header would cover the row the reader is on.
  */
@@ -957,8 +959,10 @@ export function MobileBoard() {
   const queueRows = useMemo(() => (phoneQueueShow === "asks" ? lists.queue.filter(needsAction) : lists.queue), [lists.queue, phoneQueueShow])
   // Counted with `boardAskThread` — the queue rows `needsAction` calls asks — which is also what the server
   // counts for the projects list's badges, so the shelf's badge and the Projects page's count one thing.
-  const pinnedAsks = useMemo(() => lists.pinned.filter(boardAskThread).length, [lists.pinned])
+  // The shelf's are only the asks with no Queue row: one that has its Queue row (Settings › Queue › Include
+  // pinned threads) is the Queue's to count, as the rail dots no such pin (pinWearsQueueDot).
   const shelfOnlyAsks = useMemo(() => lists.pinned.filter((t) => shelfOnly(t) && boardAskThread(t)).length, [lists.pinned])
+  const queueAsks = useMemo(() => queueRows.filter(boardAskThread).length, [queueRows])
   // The registry and every project's counts, for the header's mark and an empty Queue's first paint
   // (queueKnownEmpty below). Polled while the board is up: the desktop rail polls the same key the whole time
   // (ProjectRail), so this costs a phone what it costs a desktop.
@@ -972,9 +976,10 @@ export function MobileBoard() {
     [board, onConsole, boardThreads],
   )
   useRefreshCountsOn(ownCounts)
-  // The Pinned shelf's fold, the rail's own for this board (lib/sidebarBands.ts): open until it is folded,
-  // and remembered per board in this browser.
-  const pinnedFolded = useBandFolds(bandScope()).pinned
+  // The Pinned shelf's and the Queue's folds, the rail's own for this board (lib/sidebarBands.ts): open until
+  // folded, and remembered per board in this browser.
+  const folds = useBandFolds(bandScope())
+  const pinnedFolded = folds.pinned
 
   // A page that opens on another tab or a status list has no aurora entrance to play later (QueueAurora).
   const openedOnQueue = useRef(tab === "queue" && !statusView).current
@@ -1018,6 +1023,9 @@ export function MobileBoard() {
   const [pinnedShelfUp, setPinnedShelfUp] = useState(false)
   const onPinnedShownEmpty = useCallback((empty: boolean | null) => setPinnedShelfUp(empty === false), [])
   const shelfShown = onQueueTab && !!board && (lists.pinned.length > 0 || pinnedShelfUp)
+  // The Queue folds only under its head, which stands only beside a shelf: without one the tab IS the Queue,
+  // with nothing else to show, and a fold left on from a shelf since unpinned must not hide it.
+  const queueFolded = shelfShown && folds.queue
   // The Done tab draws the Done threads down to the oldest the board is sure of: it holds only the newest
   // of them, and reads older pages as the tab is scrolled near its end (lib/doneHistory.ts, DoneMore).
   const doneList = useDoneList(lists.done, boardThreads)
@@ -1037,7 +1045,10 @@ export function MobileBoard() {
   // Queue tab's rows are its open shelf's and the Queue's together. A different list is a different list:
   // switching tabs holds nothing.
   const listKey = statusView ? `status:${statusView}` : tab
-  const shownRows = useMemo(() => (shelfShown && !pinnedFolded ? [lists.pinned, rows] : [rows]), [shelfShown, pinnedFolded, lists.pinned, rows])
+  const shownRows = useMemo(
+    () => [...(shelfShown && !pinnedFolded ? [lists.pinned] : []), ...(queueFolded ? [] : [rows])],
+    [shelfShown, pinnedFolded, queueFolded, lists.pinned, rows],
+  )
   // HOW LONG THE LIST IS, its open shelf's rows included, for the placeholder the next load draws before its
   // board (BoardSkeleton.tsx), up to the placeholder's own rows. Keyed by the project the board names, so a
   // switch cannot file one project's list under the next one's address, and by the list, which is the one a
@@ -1291,7 +1302,7 @@ export function MobileBoard() {
           <>
             {shelfShown ? (
               <section aria-label="Pinned" data-mobile-pinned-shelf={pinnedFolded ? "folded" : "open"}>
-                <ShelfHead label="Pinned" folded={pinnedFolded} asks={pinnedAsks} onToggle={() => toggleBandFold("pinned")} />
+                <ShelfHead label="Pinned" folded={pinnedFolded} asks={shelfOnlyAsks} onToggle={() => toggleBandFold("pinned")} />
                 {/* Its own rows, in the rail's pin order, reading their rest time as the rail's Pinned band
                     does. Folded, not mounted: a fold is not every row leaving. */}
                 {pinnedFolded ? null : (
@@ -1299,14 +1310,19 @@ export function MobileBoard() {
                 )}
               </section>
             ) : null}
-            {shelfShown ? <ShelfHead label={phoneQueueShow === "asks" ? "Needs you" : "Queue"} /> : null}
+            {shelfShown ? (
+              <ShelfHead label={phoneQueueShow === "asks" ? "Needs you" : "Queue"} folded={queueFolded} asks={queueAsks} onToggle={() => toggleBandFold("queue")} />
+            ) : null}
             {/* Mounted while the list is empty too, so its last row can fold away rather than vanish. Keyed
-                by the list and the scope: another list, or another project's, is drawn as it is. */}
-            <div><ThreadRows key={rowsKey} rows={queueRows} list="queue" rowProps={rowProps} onShownEmptyChange={onShownEmptyChange} /></div>
+                by the list and the scope: another list, or another project's, is drawn as it is. Folded, not
+                mounted, as the shelf. */}
+            {queueFolded ? null : (
+              <div><ThreadRows key={rowsKey} rows={queueRows} list="queue" rowProps={rowProps} onShownEmptyChange={onShownEmptyChange} /></div>
+            )}
             {/* The empty Queue draws nothing here when it has the screen: QueueAurora above is its whole empty
                 state. Under a shelf it is a line, on the rows' title column. */}
             {filtering && !shelfShown && listShownEmpty ? <EmptyBand inset={listInset} label={filteredEmptyLine(labelFilter)} /> : null}
-            {shelfShown && listShownEmpty ? (
+            {shelfShown && !queueFolded && listShownEmpty ? (
               <p data-mobile-queue-empty className="m-0 py-2.5 pl-[46px] pr-4 text-[14px] leading-[19px] text-muted">
                 {phoneQueueEmptyLine(phoneQueueShow, shelfOnlyAsks)}
               </p>

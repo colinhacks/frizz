@@ -64,6 +64,20 @@ test("a queued row keeps its dot once it has been read: the dot marks the queue,
   assert.match(render(createElement(ThreadRow, { t: read, queueDot: true })), /data-sidebar-queue-dot/)
 })
 
+test("with pinned threads included in Queue, no pin is dotted: each has its Queue row", () => {
+  const optIn = (t: ThreadView) => ({ ...t, queuePinnedThreads: true }) as ThreadView
+  const html = render(createElement(PinnedBand, { threads: [optIn(ask), optIn(report), parked], railRef: createRef<HTMLDivElement>(), activeId: null }))
+  assert.deepEqual(dotted(html), [])
+  assert.equal(boardQueuedThread(optIn(report)), true, "the report is queued now too")
+})
+
+test("the open pin carries the pane's marker on its Queue row, and on the shelf while the Queue is folded", () => {
+  const opted = { ...ask, queuePinnedThreads: true } as ThreadView
+  const band = (queueFolded: boolean) => render(createElement(PinnedBand, { threads: [opted], railRef: createRef<HTMLDivElement>(), activeId: "ask", queueFolded }))
+  assert.doesNotMatch(band(false), /data-sidebar-scroll-marker/)
+  assert.match(band(true), /data-sidebar-scroll-marker/)
+})
+
 test("the Pinned shelf dots its asks, and neither its reports nor its parks", () => {
   const html = render(createElement(PinnedBand, { threads: [ask, report, parked], railRef: createRef<HTMLDivElement>(), activeId: null }))
   assert.deepEqual(dotted(html), ["ask"])
