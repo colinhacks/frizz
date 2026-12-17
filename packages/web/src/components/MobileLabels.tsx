@@ -5,7 +5,7 @@ import { useBackDismiss } from "../lib/backDismiss.ts"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { setLabelFilter, useLabelFilterControl, useLabelStyle } from "../lib/threadLabels.ts"
 import { MobileBottomSheet, SheetPageTitle } from "./MobileBottomSheet.tsx"
-import { PHONE_HEADER_HIT_Y } from "./PhoneSettingsButton.tsx"
+import { PHONE_HEADER_HIT_SPLIT, PHONE_HEADER_HIT_Y } from "./PhoneSettingsButton.tsx"
 import { editThreadLabel, LabelDotStack, useLabelChoices } from "./ThreadLabels.tsx"
 import { Checkbox } from "./ui/Checkbox.tsx"
 
@@ -128,7 +128,7 @@ export function PhoneLabelFilter() {
         // copied here drew 18.6. The dots are all ink and the tag's box has air, so the dots stood 1px nearer the
         // glass than the tag did, and take that back on their right. Tag, dots, glass and gear share one ink
         // center to the 1/8px.
-        className={`relative flex h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 -mr-[8px] rounded-full px-[11.5px] text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} before:inset-x-0`}
+        className={`relative flex h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 -mr-[8px] rounded-full px-[11.5px] text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} ${PHONE_HEADER_HIT_SPLIT} before:left-0 before:right-[3px]`}
       >
         <Tag size={21} strokeWidth={1.9} />
         {filter.length ? <LabelDotStack names={filter} labelStyle={labelStyle} dot={9} step={7} className="mr-[0.75px]" /> : null}
