@@ -155,7 +155,18 @@ async function openReview(browser: import("puppeteer").Browser, url: string, dra
     top: document.querySelector("[data-drawer-transcript-scroll]")!.scrollTop,
   }))
   // Start at the tail, where every pixel the bar gains shifts the transcript.
-  if (scroll) await page.$eval("[data-drawer-transcript-scroll]", (el) => { el.scrollTop = el.scrollHeight })
+  // Scrolled as a reader scrolls, by the wheel: the transcript keeps a reader where they last scrolled, so a
+  // `scrollTop` written by a script is put back on its next pass (the tap that opens the sheet), and the
+  // test read that as the sheet moving the thread wherever the bar's growth had not already reached the tail.
+  if (scroll) {
+    const box = (await (await page.$("[data-drawer-transcript-scroll]"))!.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.wheel({ deltaY: 4000 })
+    await page.waitForFunction(() => {
+      const el = document.querySelector("[data-drawer-transcript-scroll]")!
+      return el.scrollHeight - el.clientHeight - el.scrollTop < 1
+    })
+  }
   const before = await layout()
   await page.tap(draft ? "[data-question-id]" : "[data-phone-answer-open]")
   await page.waitForSelector("[data-answer-option] button")
