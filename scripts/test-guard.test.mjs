@@ -259,7 +259,8 @@ const STARTS_A_HELPER = [
   '    spawn(process.execPath, [process.env.FIXTURE_HELPER_SCRIPT], { env, detached: true, stdio: "ignore" }).unref();',
   "  }",
   "  while (!fs.existsSync(process.env.FIXTURE_HELPER)) await new Promise((resolve) => setTimeout(resolve, 20));",
-  "  fs.writeFileSync(process.env.FIXTURE_SAW, dir);",
+  '  fs.writeFileSync(process.env.FIXTURE_SAW + ".tmp", dir);',
+  '  fs.renameSync(process.env.FIXTURE_SAW + ".tmp", process.env.FIXTURE_SAW);',
   "  if (process.env.FIXTURE_HANG) await new Promise((resolve) => setTimeout(resolve, 60_000));",
   "});",
 ];
@@ -315,6 +316,10 @@ async function startHelperRun(scratch, { launch, hang = false, stubborn = false,
   fs.writeFileSync(path.join(scratch, "launcher.cjs"), LAUNCHER.join("\n"));
   const env = {
     ...process.env,
+    // Keep every child run under the folder this test owns. Never recursively remove a path
+    // read from a fixture: an empty readiness file passed through dirname names the checkout.
+    TMPDIR: scratch,
+    FRIZZ_TEST_RUN_TMP: scratch,
     FIXTURE_SAW: saw,
     FIXTURE_HELPER: helperFile,
     FIXTURE_HELPER_SCRIPT: path.join(scratch, "helper.cjs"),
@@ -390,12 +395,11 @@ test("a helper that ignores SIGTERM is killed after the grace, and the run still
 test("one Ctrl-C to a run with a nested run inside it removes both runs' folders", { skip: process.platform === "win32" }, async () => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-nested-"));
   let helper = 0;
-  const folders = [];
   try {
     const run = await startHelperRun(scratch, { launch: "launcher", hang: true, stubborn: true, nested: true });
     helper = run.helper;
-    folders.push(run.outerTmp, run.runTmp);
-    assert.notEqual(run.runTmp, run.outerTmp, "the nested run has a folder of its own");
+    assert.equal(path.dirname(run.outerTmp), scratch);
+    assert.equal(path.dirname(run.runTmp), run.outerTmp, "the nested run has a folder of its own inside the outer run");
     process.kill(-run.child.pid, "SIGINT");
     const { code, signal } = await run.exited;
     assert.deepEqual({ code, signal }, { code: 130, signal: null }, "the outer run exits as Ctrl-C ends it");
@@ -404,7 +408,6 @@ test("one Ctrl-C to a run with a nested run inside it removes both runs' folders
     assert.equal(fs.existsSync(run.runTmp), false, `the nested run's folder ${run.runTmp} was removed`);
   } finally {
     if (helper && running(helper)) process.kill(helper, "SIGKILL");
-    for (const folder of folders) if (folder) fs.rmSync(folder, { recursive: true, force: true });
     fs.rmSync(scratch, { recursive: true, force: true });
   }
 });
@@ -424,7 +427,8 @@ const WAITS = [
   'import fs from "node:fs";',
   'import os from "node:os";',
   'test("waits", async () => {',
-  "  fs.writeFileSync(process.env.FIXTURE_SAW, os.tmpdir());",
+  '  fs.writeFileSync(process.env.FIXTURE_SAW + ".tmp", os.tmpdir());',
+  '  fs.renameSync(process.env.FIXTURE_SAW + ".tmp", process.env.FIXTURE_SAW);',
   "  await new Promise((resolve) => setTimeout(resolve, 60_000));",
   "});",
 ];
@@ -433,11 +437,10 @@ test("one Ctrl-C that reaches the run twice, through a launcher in its group, st
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-forwarded-"));
   const saw = path.join(scratch, "saw");
   const exitFile = path.join(scratch, "exit");
-  let runTmp = "";
   try {
     fs.writeFileSync(path.join(scratch, "forwarder.cjs"), FORWARDER.join("\n"));
     fs.writeFileSync(path.join(scratch, "fixture.test.mjs"), WAITS.join("\n"));
-    const env = { ...process.env, FIXTURE_SAW: saw, FIXTURE_EXIT: exitFile };
+    const env = { ...process.env, TMPDIR: scratch, FRIZZ_TEST_RUN_TMP: scratch, FIXTURE_SAW: saw, FIXTURE_EXIT: exitFile };
     delete env.NODE_TEST_CONTEXT;
     delete env.FRIZZ_TEST_LEDGER;
     delete env.FRIZZ_TEST_GUARD_NO_BLOCKING;
@@ -450,14 +453,14 @@ test("one Ctrl-C that reaches the run twice, through a launcher in its group, st
     const exited = new Promise((resolve) => launcher.on("exit", resolve));
     const deadline = Date.now() + 60_000;
     while (!fs.existsSync(saw) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
-    runTmp = fs.readFileSync(saw, "utf8");
+    const runTmp = fs.readFileSync(saw, "utf8");
+    assert.equal(path.dirname(runTmp), scratch);
 
     process.kill(-launcher.pid, "SIGINT");
     await exited;
     assert.deepEqual(JSON.parse(fs.readFileSync(exitFile, "utf8")), { code: 130, signal: null }, "the run exits as one Ctrl-C ends it, not forced out");
     assert.equal(fs.existsSync(runTmp), false, `${runTmp} was removed`);
   } finally {
-    if (runTmp) fs.rmSync(runTmp, { recursive: true, force: true });
     fs.rmSync(scratch, { recursive: true, force: true });
   }
 });
@@ -467,11 +470,10 @@ test("one Ctrl-C that reaches the run twice, through a launcher in its group, st
 test("signals that repeat while cleanup runs, at once or later, do not stop it", { skip: process.platform === "win32" }, async () => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-repeat-"));
   let helper = 0;
-  let runTmp = "";
   try {
     const run = await startHelperRun(scratch, { launch: "launcher", hang: true, stubborn: true });
     helper = run.helper;
-    runTmp = run.runTmp;
+    const runTmp = run.runTmp;
     process.kill(-run.child.pid, "SIGINT");
     process.kill(run.child.pid, "SIGINT");
     // Cleanup is now waiting out the SIGTERM grace on a helper that will not go.
@@ -487,7 +489,6 @@ test("signals that repeat while cleanup runs, at once or later, do not stop it",
     assert.equal(fs.existsSync(runTmp), false, `${runTmp} was removed`);
   } finally {
     if (helper && running(helper)) process.kill(helper, "SIGKILL");
-    if (runTmp) fs.rmSync(runTmp, { recursive: true, force: true });
     fs.rmSync(scratch, { recursive: true, force: true });
   }
 });
