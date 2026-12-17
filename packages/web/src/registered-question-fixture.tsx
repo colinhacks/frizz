@@ -318,6 +318,11 @@ const messages: TranscriptMessage[] = fenceMode === "claimed"
       { role: "assistant", text: tail, tools: [], parts: [{ kind: "text", text: tail }] },
     ]
 
+// A thread at the bottom of a scrollable transcript: the composer takes its height from the scroller
+// above it, as it does in the phone drawer's flex column.
+const scroll = params.has("scroll")
+if (scroll) messages.unshift(say("assistant", ago(20), Array.from({ length: 24 }, (_, i) => `Checked setting ${i + 1}.`).join("\n\n")))
+
 const thread = {
   id: "registered-question-demo",
   title: "Add a settings store",
@@ -359,6 +364,11 @@ const thread = {
 } as unknown as ThreadViewModel
 
 store.board = { projectDir: "/fixture/frizz", threads: [thread] } as BoardSnapshot
+// A "fixture-questions-gone" event takes every open question off the board, as the server does once the
+// last one is answered or the worker withdraws it (phoneAnswerRows.e2e.test.ts).
+window.addEventListener("fixture-questions-gone", () => {
+  store.board = { projectDir: "/fixture/frizz", threads: [{ ...thread, questions: [] as typeof thread.questions }] } as BoardSnapshot
+})
 // ?fence=pending&land=<ms>: the server registers the fence's row a beat after the transcript has it.
 if (fenceMode === "pending" && Number.isFinite(landMs) && landMs > 0) {
   setTimeout(() => {
@@ -408,7 +418,7 @@ createRoot(document.getElementById("root")!).render(
         </RegisteredAnsweringProvider>
       ) : (
         // A <main>, as the pane's column is: the panels that open off the prompt box take it as their boundary.
-        <main className="mx-auto h-screen w-[min(760px,100%)]">
+        <main className={`mx-auto h-screen w-[min(760px,100%)] ${scroll ? "flex flex-col" : ""}`}>
           {/* A drawer's close is what makes the thread view draw the phone's bar (ChatView `phone`). */}
           <ThreadView slug={thread.id} {...(params.get("phone") === "1" ? { onClose: () => {} } : {})} />
         </main>

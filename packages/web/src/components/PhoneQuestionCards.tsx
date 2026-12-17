@@ -113,7 +113,7 @@ export function PhoneAnswerBar({ count, onAnswer, onReply }: { count: number; on
           title="Write a reply instead"
           className="flex size-[42px] shrink-0 items-center justify-center rounded-full border border-border-strong bg-panel text-fg active:bg-hover"
         >
-          <Keyboard aria-hidden size={19} strokeWidth={1.8} />
+          <Keyboard aria-hidden size={19} strokeWidth={1.8} className="-translate-y-[0.5px]" />
         </button>
       )}
       <button
@@ -122,7 +122,8 @@ export function PhoneAnswerBar({ count, onAnswer, onReply }: { count: number; on
         onClick={onAnswer}
         className="flex h-[42px] min-w-0 flex-1 items-center justify-center rounded-full bg-fg px-4 text-[15px] font-semibold text-bg active:opacity-90"
       >
-        {count > 1 ? `Answer ${count} questions` : "Answer"}
+        {/* The 19px keyboard and the 15px label's capitals sat 0.5 and 0.69px low in their pills. */}
+        <span className="-translate-y-[0.045em]">{count > 1 ? `Answer ${count} questions` : "Answer"}</span>
       </button>
     </>
   )

@@ -40,6 +40,7 @@ export type SheetPhase = "entering" | "open" | "leaving"
 interface SheetExit {
   leaving: boolean
   exited: () => void
+  mountPanel: () => () => void
 }
 
 const SheetExitContext = createContext<SheetExit | null>(null)
@@ -59,8 +60,11 @@ const isShown = (node: ReactNode) => node !== null && node !== undefined && node
  * reused it would draw as open while every close path inside it was spent, so a scrim tap did nothing. The
  * leaving one goes at once and the new one rises. A modal sheet's own layer takes every tap meanwhile, so a
  * finger cannot get here; a key or a notification can.
+ *
+ * `onPresenceChange` follows what is drawn, including the exit. Replacing a leaving sheet with a fresh
+ * opening never reports a gap to the owner.
  */
-export function SheetPresence({ children }: { children: ReactNode }) {
+export function SheetPresence({ children, onPresenceChange }: { children: ReactNode; onPresenceChange?: (drawn: boolean) => void }) {
   const shown = isShown(children)
   const [opening, setOpening] = useState(0)
   const [wasShown, setWasShown] = useState(shown)
@@ -71,9 +75,16 @@ export function SheetPresence({ children }: { children: ReactNode }) {
   }
   const lastRef = useRef<ReactNode>(null)
   if (shown) lastRef.current = children
-  // The exit that ends is this opening's: a later one is a different mount, keyed apart.
-  const exit = useMemo<SheetExit>(() => ({ leaving: !shown, exited: () => setGone(opening) }), [shown, opening])
-  if (!shown && gone === opening) return null
+  // A sheet can drop its panel before it closes (the last question was answered or withdrawn). Nobody
+  // is left to report a transition then. A replacement panel in the same opening gets its own exit.
+  const mountPanel = useCallback(() => {
+    setGone(-1)
+    return () => setGone(opening)
+  }, [opening])
+  const exit = useMemo<SheetExit>(() => ({ leaving: !shown, exited: () => setGone(opening), mountPanel }), [shown, opening, mountPanel])
+  const drawn = shown || gone !== opening
+  useLayoutEffect(() => { onPresenceChange?.(drawn) }, [drawn, onPresenceChange])
+  if (!drawn) return null
   return <SheetExitContext.Provider key={opening} value={exit}>{shown ? children : lastRef.current}</SheetExitContext.Provider>
 }
 
@@ -104,6 +115,8 @@ export function useSheetPhase({ animated = true }: { animated?: boolean } = {}):
     const timer = setTimeout(() => setSettled(true), EXIT_FALLBACK_MS + 50)
     return () => clearTimeout(timer)
   }, [entered, settled])
+  const mountPanel = exit?.mountPanel
+  useLayoutEffect(() => mountPanel?.(), [mountPanel])
   const exitedRef = useRef(exit?.exited)
   exitedRef.current = exit?.exited
   // A LEAVING SHEET UNCOVERS WHAT IT HID, from the first frame of its exit, since it takes no taps while it
