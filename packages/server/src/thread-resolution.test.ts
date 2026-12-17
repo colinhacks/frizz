@@ -208,7 +208,7 @@ const ENDINGS = (ref: string) => [["takeover", ref], ["manage", "forget", ref]]
 const NO_THREAD = new Set([
   "ask", "unask", "secret", "done", "activity", "watch", "unwatch", "watch_pr", "watch_issue", "watch_run",
   "watch_board", "monitor", "watch_command", "timer", "title", "link", "unlink", "share", "worktree", "mcp",
-  "decisions", "reply", "inbox", "spawn_thread", "spawn_child", "models", "projects",
+  "decisions", "search", "reply", "inbox", "spawn_thread", "spawn_child", "models", "projects",
 ])
 
 test("every command in the CLI registry is either walked here with a child thread, or takes no thread", () => {
