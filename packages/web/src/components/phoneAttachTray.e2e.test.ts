@@ -92,7 +92,7 @@ for (const layout of LAYOUTS) {
         }
       })
       const spacer = () => page.evaluate(() => document.querySelector<HTMLElement>("[data-keyboard-spacer]")?.getBoundingClientRect().height ?? 0)
-      const attach = () => page.$eval("[data-phone-attach]", (el) => ({ label: el.getAttribute("aria-label"), expanded: el.getAttribute("aria-expanded"), focused: document.activeElement === el }))
+      const attach = () => page.$eval("[data-phone-attach]", (el) => ({ closes: el.getAttribute("data-phone-attach") === "close", expanded: el.getAttribute("aria-expanded"), focused: document.activeElement === el }))
       const promptFocused = () => page.$eval(layout.prompt, (el) => document.activeElement === el)
       // Every frame's top of the tool row, from now until `stop`.
       const sample = async () => {
@@ -123,9 +123,32 @@ for (const layout of LAYOUTS) {
       // ── No keyboard measured yet: the tray guesses 40% of the screen, and rises to it as a keyboard would,
       // carrying the tool row up over several frames rather than in one.
       let stop = await sample()
+      // The + turning into the ×, every frame: on the reply bar this tap also opens the bar, whose toolbar
+      // mounts a + of its own, and that one must turn too rather than arrive turned.
+      await page.evaluate(() => {
+        const w = window as unknown as { turns: number[]; turning: boolean }
+        w.turns = []
+        w.turning = true
+        const tick = () => {
+          if (!w.turning) return
+          const icon = document.querySelector("[data-phone-attach] svg")
+          if (icon) w.turns.push(parseFloat(getComputedStyle(icon).rotate) || 0)
+          requestAnimationFrame(tick)
+        }
+        requestAnimationFrame(tick)
+      })
       await page.tap("[data-phone-attach]")
       await page.waitForSelector("[data-attach-tray]")
       await wait(600)
+      {
+        const turns = await page.evaluate(() => {
+          const w = window as unknown as { turns: number[]; turning: boolean }
+          w.turning = false
+          return w.turns
+        })
+        assert.equal(turns[turns.length - 1], 45, "the + ends as an ×")
+        assert.ok(turns.some((turn) => turn > 1 && turn < 44), `the + turns through the frames between (${turns.map((t) => t.toFixed(0)).join(",")})`)
+      }
       {
         const frames = (await stop()).filter((top, i, all) => i === 0 || top !== all[i - 1])
         const steps = frames.slice(1).map((top, i) => frames[i]! - top)
@@ -200,7 +223,7 @@ for (const layout of LAYOUTS) {
       assert.deepEqual(opened?.rows, ["files", "camera", "paste"])
       assert.deepEqual(opened?.labels, ["Photos and files", "Take photo", "Paste image"])
       assert.equal(await spacer(), 0, "the tray is the strip under the row, not an addition to it")
-      assert.deepEqual(await attach(), { label: "Close attach options", expanded: "true", focused: false })
+      assert.deepEqual(await attach(), { closes: true, expanded: "true", focused: false })
       const inputs = await page.$$eval("[data-attach-tray] input[type=file]", (els) => els.map((el) => ({
         accept: el.getAttribute("accept"),
         capture: el.getAttribute("capture"),
@@ -266,7 +289,7 @@ for (const layout of LAYOUTS) {
       await page.waitForFunction(() => !document.querySelector("[data-attach-tray]"), { timeout: 2_000 })
       await wait(50)
       assert.equal(await spacer(), 0, "the slot goes back to no keyboard")
-      assert.deepEqual(await attach(), { label: "Attach files", expanded: "false", focused: false }, "a tap leaves no focus ring on the +")
+      assert.deepEqual(await attach(), { closes: false, expanded: "false", focused: false }, "a tap leaves no focus ring on the +")
 
       // ── Escape closes the tray first, and nothing under it: the page stays open.
       await page.tap("[data-phone-attach]")
@@ -277,7 +300,21 @@ for (const layout of LAYOUTS) {
       await page.waitForFunction(() => !document.querySelector("[data-attach-tray]"))
       if (layout.name === "the new-thread page") assert.ok(await page.$("[data-phone-new-thread]"), "Escape closed the tray, not the page")
       await wait(50)
-      assert.deepEqual(await attach(), { label: "Attach files", expanded: "false", focused: true }, "the focus goes back to the +")
+      assert.deepEqual(await attach(), { closes: false, expanded: "false", focused: true }, "the focus goes back to the +")
+
+      // ── Opened again while it falls, the tray takes the focus back from the +, so the next Escape is the
+      // tray's again and not the page's.
+      await page.tap("[data-phone-attach]")
+      await wait(500)
+      await page.keyboard.press("Escape")
+      await wait(80)
+      assert.ok(await page.$("[data-attach-tray]"), "the tray is falling")
+      await page.tap("[data-phone-attach]")
+      await wait(500)
+      assert.equal((await tray())?.focused, true, "the tray opened mid-fall has the focus")
+      await page.keyboard.press("Escape")
+      await page.waitForFunction(() => !document.querySelector("[data-attach-tray]"))
+      if (layout.name === "the new-thread page") assert.ok(await page.$("[data-phone-new-thread]"), "the second Escape closed the tray, not the page")
 
       // ── A keyboard measured short never clips the tray: its rows are its floor. An iPhone (2026-12-01) drew
       // two of the rows and clipped the rest; here the latched keyboard is a deliberate 120px, far under them.

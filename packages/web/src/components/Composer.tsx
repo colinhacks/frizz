@@ -807,11 +807,14 @@ export function Composer({
   const closeTray = () => setTrayLeaving(true)
   // Opened, the tray takes the focus the prompt gave up: a hardware keyboard's Escape then has somewhere to
   // land that is the tray's (below), and a screen reader is moved to it.
+  // So does a tray opened again while it was falling: the fall handed the focus to the +, and Escape is only
+  // claimed for a key aimed at the tray.
   const trayWasOpen = useRef(false)
   useLayoutEffect(() => {
-    if (tray === "open" && !trayWasOpen.current) trayRef.current?.focus({ preventScroll: true })
-    trayWasOpen.current = tray === "open"
-  }, [tray])
+    const shown = tray === "open" && !trayLeaving
+    if (shown && !trayWasOpen.current) trayRef.current?.focus({ preventScroll: true })
+    trayWasOpen.current = shown
+  }, [tray, trayLeaving])
   // YIELDING: the prompt has the focus back and the keyboard is on its way. The tray holds the slot until the
   // keyboard's inset has held still for a moment, then goes with the keyboard covering it; with no keyboard at
   // all it goes after a timeout. The keyboard it gave way to is the latch's next reading.
@@ -896,7 +899,9 @@ export function Composer({
     const textareaBox = page ? { minHeight, maxHeight } : expanded ? { minHeight: 44, maxHeight: 176 } : { minHeight: 40, maxHeight: 40 }
     const trayOpen = tray === "open" && !trayLeaving
     // The + opens the attach tray; with the tray open it turns a quarter-and-a-half into an × that closes it,
-    // as the project rail's add row does. (It opened the file input directly until 2026-12-01: lib/attachTray.ts
+    // as the project rail's add row does. On an empty reply bar the tap that opens the tray also opens the bar,
+    // whose toolbar mounts a + of its own already turned: `starting:` gives that one an unturned first frame
+    // to turn from. (It opened the file input directly until 2026-12-01: lib/attachTray.ts
     // has why it no longer does.) Until 2026-12-18 the open tray made it a keyboard key that focused the prompt,
     // and nothing on screen said how to put the tray away: the prompt already brings the keyboard back, so the
     // key was a second way to type and no way to close. An upload in flight spins it, and it waits — except as
@@ -919,7 +924,7 @@ export function Composer({
       >
         {uploading && !trayOpen
           ? <Loader2 size={17} strokeWidth={2.2} className="animate-spin" />
-          : <Plus size={size === 42 ? 19 : 17} strokeWidth={2.2} className={`transition-transform duration-[280ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${trayOpen ? "rotate-45" : ""}`} />}
+          : <Plus size={size === 42 ? 19 : 17} strokeWidth={2.2} className={`transition-transform duration-[280ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${trayOpen ? "rotate-45 starting:rotate-0" : ""}`} />}
       </button>
     )
     const textarea = (
