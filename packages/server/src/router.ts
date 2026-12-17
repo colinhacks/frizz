@@ -76,6 +76,8 @@ import {
   CancelOwnThreadTimerResult,
   ListOwnThreadTimersInput,
   ListOwnThreadActivityInput,
+  OwnInboxInput,
+  OwnInboxResult,
   ListThreadsInput,
   ListThreadsResult,
   ReadThreadInput,
@@ -380,6 +382,7 @@ import { isBrokerClaudeRow, type CommandWatchRow, type SessionRow, type Storage,
 import { childOfRow, syncQuestionFences } from "./question-fences.ts"
 import { liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 import { claimThreadAsk, neverDelivered, newThreadAskId, threadAskerOf, type ThreadAskProject } from "./thread-asks.ts"
+import { finishInboxDelivery, ownInbox, recordInboxMessage } from "./thread-inbox.ts"
 import type { SessionTelemetry } from "./tailer.ts"
 import { backgroundShellLineCount, readableTaskOutput, readBackgroundShellOutput } from "./background-shell-output.ts"
 import { claudeLastTurnEnd, projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
@@ -1378,14 +1381,21 @@ export function createRouter(ctx: AppContext) {
       && permissionIsTighter(sent.sender.permissionMode, receiver.permissionMode)
       ? { sender: sent.sender.permissionMode, receiver: receiver.permissionMode }
       : undefined
+    const id = randomUUID()
+    const message = formatThreadMessage(sent.from, sent.message, { tighter, ask: sent.ask, inboxId: id })
+    const label = sent.ask ? `${sent.ask.kind} ${sent.ask.id}: ` : ""
+    const preview = tighter ? "Sender has tighter permissions; open for details" : deliverableInputText(sent.message).trim().replace(/\s+/g, " ").slice(0, 120)
+    const peer = { id, sender: [sent.from.project, sent.from.slug].filter(Boolean).join("/"), preview: label + preview }
     // Marked before the send, whose reply can rest before the send returns (refileDoneAfterPeerReply).
     if (delivery === "reopened") reopenedByPeer.add(target.slug)
     try {
-      await deliverFollowUp({ slug: target.slug, sessionId: target.session_id, message: formatThreadMessage(sent.from, sent.message, { tighter, ask: sent.ask }) })
+      await deliverFollowUp({ slug: target.slug, sessionId: target.session_id, message }, { peer })
     } catch (err) {
       reopenedByPeer.delete(target.slug)
+      finishInboxDelivery(ctx.storage, target, id, false)
       throw err
     }
+    finishInboxDelivery(ctx.storage, target, id, true)
     // A REPLY ENDS THE WAIT ON IT: if the receiver steered the sender earlier, a `threads:` park naming the
     // sender is over (child-threads.ts awaitedThreads), and this message is the wake. Recorded after the
     // delivery, so a message that never reached the receiver ends nothing.
@@ -1949,7 +1959,12 @@ export function createRouter(ctx: AppContext) {
   // THE FOLLOW-UP DELIVERY, shared by the operator's `followUp` and a worker's `steerThread` (one thread
   // messaging another): both are a message into a thread's next turn, and a second copy of this path
   // would be a second set of runtime branches to keep in step.
-  function deliverFollowUp(sent: z.infer<typeof FollowUpInput>, opts: { release?: boolean; questions?: readonly string[]; todos?: readonly { id: string; done: boolean }[] } = {}): Promise<void> {
+  function deliverFollowUp(sent: z.infer<typeof FollowUpInput>, opts: {
+    peer?: { id: string; sender: string; preview: string }
+    release?: boolean
+    questions?: readonly string[]
+    todos?: readonly { id: string; done: boolean }[]
+  } = {}): Promise<void> {
     // A secret answer's 15 minutes run from here, when the worker is handed its path (rearmSecretsIn).
     rearmSecretsIn(sent.message)
     // A character no provider can be handed (a control code, half of a surrogate pair) is taken out
@@ -1968,7 +1983,7 @@ export function createRouter(ctx: AppContext) {
     // landed (scripted broker stack, 2026-10-14). The id is a UUID because the broker hands it to the
     // SDK as the input's uuid, which is what retires the entry when the record lands.
     const silent = !sent.deliveryId
-    const input = { ...sent, message: deliverableInputText(sent.message), deliveryId: sent.deliveryId ?? randomUUID() }
+    const input = { ...sent, message: deliverableInputText(sent.message), deliveryId: sent.deliveryId ?? opts.peer?.id ?? randomUUID() }
     return keepFailedFollowUp(input, { ...opts, silent }, async (openWriteAhead) => {
       // Every follow-up crosses a TYPED CONTROL CHANNEL now, never a terminal: a codex row goes to the
       // app-server bridge and a claude row to the session broker, each of which owns its own
@@ -2050,6 +2065,8 @@ export function createRouter(ctx: AppContext) {
       // the human had parked back into their queue on every note it took. Its reply stays out of the queue
       // anyway (board peerReplyRest), and the snooze still ends at its own deadline.
       if (row && !fromThread) wakeParkedThreadForFollowUp(ctx, row)
+      // Authored by receiveThreadMessage, never inferred from a pasted envelope.
+      if (row && opts.peer) recordInboxMessage(ctx.storage, row, { ...opts.peer, message: input.message, receivedAt: Date.now() })
       // Every Codex follow-up flows through the app-server bridge — no terminal composer, no queue, no
       // stale-draft class. The bridge owns the steer-vs-start decision atomically and dedups on
       // deliveryId. A LEGACY Codex row (dispatched before the cutover) is migrated on its first
@@ -5803,6 +5820,18 @@ export function createRouter(ctx: AppContext) {
       input: ListOwnThreadTimersInput,
       output: OwnThreadTimersResult,
       handler: async ({ input }) => ({ timers: armedTimerViews(input.slug) }),
+    }),
+
+    // History is not activity. Looking up or archiving a peer message has no delivery,
+    // answer, board or wake side effects. Only a disposition writes an audit entry.
+    ownInbox: mutation({
+      input: OwnInboxInput,
+      output: OwnInboxResult,
+      handler: async ({ input }) => input.mark
+        ? audit("markInboxMessage", {
+            project: thisProject, thread: input.slug, detail: { id: input.id, mark: input.mark },
+          }, () => ownInbox(ctx.storage, input))
+        : ownInbox(ctx.storage, input),
     }),
 
     // EVERY kind of background work this thread has out, with the id its awaiting fence names it by.

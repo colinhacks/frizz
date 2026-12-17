@@ -169,6 +169,7 @@ export type AuditAction =
   | "followUp"
   | "subAgentSteer"
   | "steerThread"
+  | "markInboxMessage"
   | "askThread"
   | "replyThreadAsk"
   /** A thread controlled itself or another thread (`frizzctl archive|pin|rename|snooze|goal|answer|manage`). */

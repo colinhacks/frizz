@@ -5,8 +5,8 @@ import { subscribe, useSnapshot } from "valtio"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
 import { AlarmClock, AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, ChevronsUpDown, FileText, Globe, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, WifiOff, type LucideIcon, type LucideProps } from "lucide-react"
-import { awaitingFenceTitle, awaitingStatus, awaitingSteps, githubReadingStale, RETRY_FOLLOW_UP, runAt, stepsReportOf } from "@frizz/shared"
-import type { AskQuestion, AwaitingHint, BgShellView, PendingAsk, ProviderError, RegisteredQuestionView, SubAgentView, ThreadView as ThreadViewData, TranscriptEdit, TranscriptMessage, TranscriptPart, TranscriptTodo, TranscriptToolCall } from "@frizz/shared"
+import { awaitingFenceTitle, githubReadingStale, RETRY_FOLLOW_UP, runAt, stepsReportOf } from "@frizz/shared"
+import type { AskQuestion, AwaitingHint, BgShellView, PendingAsk, ProviderError, RegisteredQuestionView, SubAgentView, ThreadView as ThreadViewData, TranscriptEdit, TranscriptMessage, TranscriptTodo, TranscriptToolCall } from "@frizz/shared"
 import { store, threadBySlug, pushDrawer, pushSubAgentDrawer, pushBackgroundShellDrawer, showToast } from "../store.ts"
 import { useBackgroundShellLines, usePendingInteractions, useProjectDir, useThreadSnapshot, useTranscript, type ChatMessage, type TranscriptData } from "../hooks.ts"
 import { rpc } from "../api/rpc.ts"
@@ -26,7 +26,7 @@ import { LiveDot } from "./LiveDot.tsx"
 import { resolveFileLanguage } from "../lib/syntaxHighlight.ts"
 import { TodoBlock } from "./TodoBlock.tsx"
 import { followUpParentsIn, splitMessageQuestions, parseQuestionBlock, type QuestionKind, type BlockAnswer, type MessageAnswering } from "../lib/questionBlocks.ts"
-import { splitFenceBlocks, type FenceKind } from "../lib/fenceBlocks.ts"
+import { awaitingDisplay, splitFenceBlocks, type FenceKind } from "../lib/fenceBlocks.ts"
 import { showsRegisteredDoneCard } from "../lib/registeredDone.ts"
 import { useRegisteredDoneBody } from "../lib/registeredDoneBody.ts"
 import { RestedCard, showsRestedCard } from "./RestedCard.tsx"
@@ -118,7 +118,7 @@ import { CHILD_OPEN_TITLE, CHILD_RESTED_DOT_CLASS, CHILD_RESTED_TITLE, CHILD_STA
 import { childOpDismisser } from "../lib/dismissChildOp.ts"
 import { agentCompletionCall, subAgentCompletionOutcome } from "../lib/subAgentCompletion.ts"
 import { agentReading } from "../lib/agentReading.ts"
-import { awaitingBareWithoutThread, awaitingDefersToQuestions, awaitingProseBlock, awaitingStatesNothing, carriesOwedSteps } from "../lib/awaitingPresentation.ts"
+import { awaitingProseBlock, carriesOwedSteps } from "../lib/awaitingPresentation.ts"
 import { ChildOpRow } from "./ChildOpRow.tsx"
 import { ThreadLinks } from "./ThreadLinks.tsx"
 import { TRANSCRIPT_META_LABEL_CLASS, transcriptMetaChevronClass } from "../lib/transcriptMetaLabels.ts"
@@ -1101,7 +1101,7 @@ function VirtualizedThreadTranscript({
   // `messages` here is the presentation list, which shares its indices with
   // the list the model was built over.
   const transcript = useThreadTranscript()
-  const { thread, running, lastAgentIdx, awaitingCut, restingShown, restated, heldIdx, liveRestIdx, doneIdx, paired, inFlightAnswers, settledPlacement, openQuestions } = transcript
+  const { thread, running, lastAgentIdx, hidesAwaiting, doneIdx, paired, inFlightAnswers, settledPlacement, openQuestions } = transcript
   // A marker in a message above the window has no message to render in, so its card goes back to its
   // anchor group.
   const placement = useMemo(() => placedFrom(transcript.placement, windowStart), [transcript.placement, windowStart])
@@ -1110,7 +1110,7 @@ function VirtualizedThreadTranscript({
   // below draws from this list, so the window is cut here; the steer it opens on ends any run before it.
   // The whole list as well as the window's: a turn's changed files read every message it has loaded, drawn or
   // not (lib/turnChanges).
-  const allActivityMessages = useMemo(() => coalesceToolActivityMessages(messages), [messages])
+  const allActivityMessages = useMemo(() => coalesceToolActivityMessages(messages, hidesAwaiting), [messages, hidesAwaiting])
   const coalescedActivityMessages = useMemo(
     () => (windowStart > 0 ? allActivityMessages.filter((entry) => entry.messageIndex >= windowStart) : allActivityMessages),
     [allActivityMessages, windowStart],
@@ -1118,15 +1118,15 @@ function VirtualizedThreadTranscript({
   // A live tool run belongs to the runtime slot, never to history; once it settles the whole run returns
   // as one `Ran N tool calls` disclosure. Then the rest hairlines that only restate their surroundings
   // drop out (isRedundantRestDivider) — LAST, so "the next thing the reader sees" is what this list
-  // draws — with the resting card as the third reason a fence draws nothing (rendersNothingIn).
+  // draws. Hidden waits have already dropped out before the live run and history split.
   const activityMessages = useMemo(() => {
     const entries = running ? historicalToolActivityMessages(coalescedActivityMessages) : coalescedActivityMessages
-    return withoutRedundantRestDividers(entries, rendersNothingIn(entries, awaitingCut, restingShown, heldIdx, restated, liveRestIdx))
-  }, [coalescedActivityMessages, running, awaitingCut, restingShown, heldIdx, restated, liveRestIdx])
+    return withoutRedundantRestDividers(entries, messageRendersNothing)
+  }, [coalescedActivityMessages, running])
   const messageRows = useMemo(() => {
     const rows = buildVirtualTranscriptMessageRows(
       activityMessages.map((entry) => entry.message),
-      rendersNothingIn(activityMessages, awaitingCut, restingShown, heldIdx, restated, liveRestIdx),
+      messageRendersNothing,
       messageGap,
     )
     // A rest the human came back to after a long wait draws as the instant they came back (restGapOf).
@@ -1136,7 +1136,7 @@ function VirtualizedThreadTranscript({
       messageIndex: activityMessages[row.messageIndex].messageIndex,
       restGap: restGapOf(row.message, rows[i + 1]?.message),
     }))
-  }, [activityMessages, awaitingCut, restingShown, heldIdx, restated, liveRestIdx])
+  }, [activityMessages])
   // The slot at the end, off the surface's one model (useRuntimeTail). Its ROW exists
   // whenever the slot draws anything — a rung, or the policy-denial card a rest with no rung still owes.
   const runtimeTail = useRuntimeTail(transcript, coalescedActivityMessages, activityMessages, steerSince)
@@ -3265,10 +3265,10 @@ function humanSend(m: ChatMessage): boolean {
 }
 // Matches exactly when Message returns null (an empty/thinking-only assistant turn) — such a message
 // takes no slot, so the adjacency-spacer walk must SKIP it (else two spacers stack into a double gap).
-export function messageRendersNothing(m: ChatMessage, staleAwaiting?: boolean, restingCardShown?: boolean): boolean {
+export function messageRendersNothing(m: ChatMessage): boolean {
   if (m.kind === "event" || m.kind === "reasoning" || m.role === "user") return false
-  if (m.parts && m.parts.length > 0) return m.parts.every((p) => (p.kind === "tools" ? p.tools.length === 0 : blankText(m, p.text, staleAwaiting, restingCardShown)))
-  return (m.tools?.length ?? 0) === 0 && blankText(m, m.text, staleAwaiting, restingCardShown)
+  if (m.parts?.length) return m.parts.every((p) => (p.kind === "tools" ? !p.tools.length : !p.text.trim()))
+  return !m.tools.length && !m.text.trim()
 }
 
 // The later of two ISO instants, either of which may be missing or unparseable.
@@ -3277,77 +3277,6 @@ function laterInstant(a: string | undefined, b: string | undefined): string | un
   const tb = Date.parse(b ?? "")
   if (!Number.isFinite(tb)) return a
   return Number.isFinite(ta) && ta >= tb ? a : b
-}
-// Whether a message renders is therefore POSITIONAL, and the row builders take a plain
-// `(message) => boolean`. So the position is baked in here, over the very entries the builder is about to
-// walk: same cut as the renderer's own `staleAwaiting`, and keyed on the message OBJECT each entry holds
-// rather than on an index, because that is what the builder will hand back. It has to be the object from
-// THIS list — coalescing REPLACES a message when it absorbs a tool tail (appendToolTail), so identity is
-// stable only within one coalesced list, while the entry's `messageIndex` still points at the original.
-//
-// `restingCardShown` is the same cut from the other side: when the resting card at the tail states the
-// LAST message's wait (restingCardWins: the card takes the slot), that message's fence draws nothing either — the card owns it —
-// so a fence-only last message is as empty as a settled one. Its own set rather than one more member of
-// `stale`, because the two differ on one shape: a settled steps fence keeps its card, a stated one does not.
-//
-// `awaitingCut` is the index a fence goes stale BELOW — past every message while the thread is running,
-// else the last assistant message (ChatView's `awaitingCut`). `restated` names the messages whose fence another
-// card states (lib/restatedFences restingStatement): the resting card, or, when a rung above it takes the
-// slot, the sign-off a title-only re-rest folds into. Read as the transcript's own `hidesAwaiting` reads it.
-export function rendersNothingIn<T extends { message: ChatMessage; messageIndex: number }>(
-  entries: readonly T[],
-  awaitingCut: number,
-  restingCardShown = false,
-  heldIdx = -1,
-  restated: ReadonlySet<number> = NONE_RESTATED,
-  liveRestIdx = -1,
-): (message: ChatMessage) => boolean {
-  const stale = new WeakSet<ChatMessage>()
-  const stated = new WeakSet<ChatMessage>()
-  if (awaitingCut >= 0) for (const entry of entries) if (entry.messageIndex < awaitingCut && entry.messageIndex !== heldIdx && entry.messageIndex !== liveRestIdx) stale.add(entry.message)
-  if (awaitingCut >= 0) for (const entry of entries) if ((restingCardShown && entry.messageIndex === awaitingCut) || restated.has(entry.messageIndex)) stated.add(entry.message)
-  return (message) => messageRendersNothing(message, stale.has(message), stated.has(message))
-}
-const NONE_RESTATED: ReadonlySet<number> = new Set()
-// Does this text draw NOTHING? Ordinarily that is "is it blank", but an ```awaiting fence that is not a
-// LIVE wait draws nothing either (see renderText) — and neither does a live one whose thread is at rest
-// on it, because the resting card below states it; callers pass that case as `restingCardShown` —
-// and the contract invites a worker to reply with the
-// fence ALONE, so a whole message can be one such fence and no prose. Left un-stripped it reports as
-// visible, which spends an adjacency spacer on an empty slot and saves a rest divider with nothing under
-// it. That was already true of a REFUSED fence; it became true of a SETTLED one when the settled body
-// stopped rendering, and 99 of the 6,999 awaiting fences in this machine's transcripts are fence-only,
-// so the case is ordinary rather than theoretical.
-// A LIVE fence that names questions with no prose of its own draws nothing as well (renderText, 2026-10-08):
-// its card is gone and the question cards render after the message, not inside it.
-//
-// A SETTLED fence that handed the human `steps:` keeps its card (renderText), so it is not blank — unless
-// the resting card states it, which is why that reason arrives as its own flag rather than folded in.
-function blankText(m: ChatMessage, text: string, staleAwaiting?: boolean, restingCardShown?: boolean): boolean {
-  if (!m.fenceRefused && !staleAwaiting && !restingCardShown) {
-    if (!text.includes("```awaiting")) return !text.trim()
-    return splitFenceBlocks(text).every((s) => s.kind === "fence" && s.fenceKind === "awaiting" && ((awaitingDefersToQuestions(s.hints) && !awaitingProseBlock(s.body)) || awaitingStatesNothing(s)))
-  }
-  // splitFenceBlocks already drops whitespace-only prose runs, so "every segment is an awaiting fence"
-  // is the whole test. A ```done fence still draws its card and keeps the message visible.
-  return splitFenceBlocks(text).every((s) => s.kind === "fence" && s.fenceKind === "awaiting" && (m.fenceRefused || restingCardShown || !(settledFenceDraws(s.hints) || signOffFenceDraws(m, s))))
-}
-// Does a SETTLED ```awaiting fence still draw its card? Only one that handed the human steps — they are a
-// record of what the human did, not a wait (renderText).
-function settledFenceDraws(hints: readonly AwaitingHint[]): boolean {
-  return awaitingSteps(hints).length > 0
-}
-// …or a kept sign-off's: the newest draws its card, and an earlier one, one that names questions, or a quiet
-// park draws only its prose (renderText).
-function signOffFenceDraws(m: ChatMessage, fence: { hints: readonly AwaitingHint[]; body: string }): boolean {
-  if (!m.keptSignOff) return false
-  return (m.keptSignOff === "newest" && !(awaitingDefersToQuestions(fence.hints) || quietPark(fence.hints) || awaitingBareWithoutThread(fence))) || awaitingProseBlock(fence.body) !== null
-}
-// A `status: working` or `watching` fence: the server keeps such a rest in view only for the words it carries
-// (server sign-offs.ts), and its wait was never the human's to read, so a kept one draws its prose alone.
-function quietPark(hints: readonly AwaitingHint[]): boolean {
-  const status = awaitingStatus(hints)
-  return status === "working" || status === "watching"
 }
 // The leading gap for the shimmer that tails a live transcript. The shimmer is a quiet single-line row
 // — the LIVE continuation of the very meta column that the reasoning rows and tool bands form above
@@ -3401,26 +3330,6 @@ export function withMessageSpacers(
     out.push(render(m, i))
     prev = m
   })
-  return out
-}
-
-// Drop parts that render nothing and re-coalesce the contiguous tool runs they were splitting, so a
-// message's block list matches what the reader actually sees. Mirrors the server's own part-coalescing
-// rule (transcript.ts pushToolPart) for the one case it can't catch: a blank text block BETWEEN two
-// tool_use blocks starts a fresh tools part server-side, and the client would then draw two bands.
-export function normalizeParts(parts: readonly TranscriptPart[]): TranscriptPart[] {
-  const out: TranscriptPart[] = []
-  for (const p of parts) {
-    if (p.kind === "text") {
-      if (!p.text.trim()) continue
-      out.push(p)
-      continue
-    }
-    if (p.tools.length === 0) continue
-    const last = out[out.length - 1]
-    if (last && last.kind === "tools") out[out.length - 1] = { kind: "tools", tools: [...last.tools, ...p.tools] }
-    else out.push(p)
-  }
   return out
 }
 
@@ -5356,74 +5265,21 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
     // controller (which numbers ```question blocks over the flat text in the same order).
     for (const [fi, fseg] of splitFenceBlocks(text).entries()) {
       if (fseg.kind === "fence") {
-        // AN ```awaiting FENCE THAT IS NOT A LIVE WAIT DRAWS NOTHING AT ALL — not the card, and not its
-        // prose either. Skipped here rather than returned as null from the card, so the block list never
-        // carries an empty slot and the spacer either side of it collapses with it.
-        //
-        // REFUSED — frizz declined to arm the park (see TranscriptMessage.fenceRefused), so a card would
-        // assert a wait nothing is holding, and the body is a handoff the worker is about to write again
-        // in its re-fence.
-        //
-        // SETTLED — the worker has spoken since, so whatever the fence named came back or was given up on
-        // (maintainer 2026-08-17; a thread that rested thirty times had painted thirty live-looking waits).
-        // The chrome came off then and the PROSE stayed, on the reasoning that it was the worker's handoff
-        // rather than chrome. Free-standing it reads as an orphan — a paragraph mid-transcript with nothing
-        // left to say what it was — and two passes at styling it only moved the complaint from "why is it
-        // grey" to "why is it here". So the whole block goes (maintainer 2026-08-24, choosing that over a
-        // past-tense card): by nature an awaiting card is never settled, and a wait that is over is not a
-        // card and not a message either.
-        //
-        // `done` is neither: a finished thread stays finished, and its card is the thread's own outcome.
-        //
-        // STATED BY THE RESTING CARD — the third skip. A live fence whose thread is at rest on it is drawn
-        // by the resting card at the tail (AwaitingBackgroundCard opens on this very body), so this block
-        // goes too, for the spacer reason above: FenceCard returning null would still leave its slot's
-        // spacer standing between the prose and that card.
-        //
-        // EXCEPT A SETTLED FENCE THAT HANDED THE HUMAN STEPS (2026-10-08, maintainer). Its
-        // steps are a record of what the human DID — the sign-in, the approval — not a wait, and its card
-        // is the only place they were ever written down. So it keeps the card, stated with no thread: no
-        // live rows, and no Done (nobody is waiting on these steps any more, and a later fence restating
-        // the same steps must not grow a second verb). A refused fence still goes — its re-fence restates it.
-        // When the human's reply was the box's, the box stays, ticked and inert (`stepsDone`). A step the
-        // thread's to-do list still owes stays a box to tick, read off the list itself (AwaitingSteps StepsList).
-        if (fseg.fenceKind === "awaiting" && staleAwaiting && !m.fenceRefused && !restingCardShown && settledFenceDraws(fseg.hints)) {
-          push(<AwaitingBackgroundCard key={`${keyBase}-f${fi}`} fence={{ body: fseg.body, hints: fseg.hints }} stepsDone={stepsDone} />)
-          continue
+        // The same rule that joins tool batches through an invisible wait must skip its slot here,
+        // even when the part also has prose. A kept checklist or sign-off gets no live thread: its
+        // card is a record, not a second place to act on a wait.
+        if (fseg.fenceKind === "awaiting") {
+          const display = awaitingDisplay(m, fseg, [!!staleAwaiting, !!restingCardShown])
+          if (display === "hidden") continue
+          if (display === "prose") {
+            push(<ProseHtml key={`${keyBase}-f${fi}`} md={awaitingProseBlock(fseg.body)!} />)
+            continue
+          }
+          if (display === "steps" || display === "signOff") {
+            push(<AwaitingBackgroundCard key={`${keyBase}-f${fi}`} fence={{ body: fseg.body, hints: fseg.hints }} stepsDone={display === "steps" ? stepsDone : undefined} />)
+            continue
+          }
         }
-        // …AND THE NEWEST SIGN-OFF (2026-11-06, maintainer). A worker that hands off `status: needs_input` and is then woken by a PR
-        // review parks quietly on the next rest, and the hand-off it is still standing on went with the
-        // settled fences. The newest one since the human last spoke keeps its card, stated with no thread
-        // as the steps card above is — no live rows, no verb — while the thread is at rest
-        // (ChatMessage.keptSignOff, lib/signOffs). Since 2026-11-16 every sign-off since then is kept too:
-        // each says what is new since the one before it, so an earlier one's words are no copy of the
-        // newest. Its wait is over, though, so it draws its prose and no card (`"earlier"`): one rest, one
-        // awaiting card. A fence that names questions keeps only its prose, which is all it draws when it
-        // is live, and so does a quiet park, kept since 2026-11-17 for its words alone (server sign-offs.ts).
-        // So does a fence whose card would have nothing to say without its thread: no prose, title, steps or
-        // watched ref (lib/awaitingPresentation awaitingBareWithoutThread, 2026-11-30). And a newest sign-off
-        // whose title the resting fence repeats with no words of its own never reaches here: it is one wait,
-        // so the resting card opens on this fence's body and this fence is `restingCardShown` (lib/restatedFences
-        // restingCardFence, 2026-12-02).
-        if (fseg.fenceKind === "awaiting" && staleAwaiting && !m.fenceRefused && !restingCardShown && m.keptSignOff) {
-          if (m.keptSignOff === "earlier" || awaitingDefersToQuestions(fseg.hints) || quietPark(fseg.hints) || awaitingBareWithoutThread(fseg)) {
-            const prose = awaitingProseBlock(fseg.body)
-            if (prose) push(<ProseHtml key={`${keyBase}-f${fi}`} md={prose} />)
-          } else push(<AwaitingBackgroundCard key={`${keyBase}-f${fi}`} fence={{ body: fseg.body, hints: fseg.hints }} />)
-          continue
-        }
-        if (fseg.fenceKind === "awaiting" && (m.fenceRefused || staleAwaiting || restingCardShown)) continue
-        // A FENCE THAT NAMES QUESTIONS DRAWS NO CARD — the question cards after this rest are its ending
-        // (lib/awaitingPresentation awaitingDefersToQuestions). Its prose is the worker's handoff, so it
-        // stays, as the message's own text.
-        if (fseg.fenceKind === "awaiting" && awaitingDefersToQuestions(fseg.hints)) {
-          const prose = awaitingProseBlock(fseg.body)
-          if (prose) push(<ProseHtml key={`${keyBase}-f${fi}`} md={prose} />)
-          continue
-        }
-        // …AND NEITHER DOES ONE THAT STATES NOTHING — `status: needs_input` alone, under a handoff written
-        // above it or beside a question still open (lib/awaitingPresentation awaitingStatesNothing).
-        if (fseg.fenceKind === "awaiting" && awaitingStatesNothing(fseg)) continue
         push(
           <FenceCard
             key={`${keyBase}-f${fi}`}
@@ -5588,15 +5444,8 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
   }
 
   if (m.parts && m.parts.length > 0) {
-    // Ordered walk (the fix): each part renders where it belongs. A tools part → a card band over its
-    // CONTIGUOUS run (collapseTools folds ×N + merges same-file edits within the run); a text part →
-    // its prose + question cards.
-    // NORMALIZED FIRST: a text part that renders NOTHING (empty/whitespace — a provider emitting a
-    // blank text block between two tool_use blocks) is dropped, and the tools parts it separated
-    // re-merge into one band. Otherwise it splits one batch into two blocks, and the block rhythm
-    // (STEP) would put 14px between two tool cards that the reader sees as adjacent — the same batch
-    // seam withMessageSpacers erases across messages. Order is preserved; only invisible parts go.
-    normalizeParts(m.parts).forEach((part, pi) => {
+    // Tool runs are already contiguous: the live tail and history read the same visible parts.
+    m.parts.forEach((part, pi) => {
       if (part.kind === "tools") {
         const collapsed = collapseTools(part.tools)
         if (collapsed.length) push(<ToolCalls key={`t${pi}`} tools={collapsed} at={m.at} />, toolBandEdges(collapsed))

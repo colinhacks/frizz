@@ -8,8 +8,9 @@
 // actions live in a stable footer), `awaiting` = a compact parked human/timer handoff. Distinct
 // from ```question blocks (their own machinery in questionBlocks.ts) — those never match here.
 
-import { fenceWaitsOnHuman, isDirectSubAgent, signalFenceBlocks, signalFenceOf, splitAwaitingFrontmatter, splitDoneFrontmatter, type AwaitingHint, type ThreadView, type ThreadWatchView, type TranscriptMessage } from "@frizz/shared"
-import { awaitingProseBlock } from "./awaitingPresentation.ts"
+import { awaitingStatus, awaitingSteps, fenceWaitsOnHuman, isDirectSubAgent, signalFenceBlocks, signalFenceOf, splitAwaitingFrontmatter, splitDoneFrontmatter, type AwaitingHint, type ThreadView, type ThreadWatchView, type TranscriptMessage } from "@frizz/shared"
+import type { ChatMessage } from "../hooks.ts"
+import { awaitingBareWithoutThread, awaitingDefersToQuestions, awaitingProseBlock, awaitingStatesNothing } from "./awaitingPresentation.ts"
 import { childThreadState } from "./childThreads.ts"
 
 export type FenceKind = "done" | "awaiting"
@@ -78,6 +79,56 @@ export function splitFenceBlocks(text: string): FenceSegment[] {
   prose += text.slice(lastIndex)
   if (prose.trim()) segments.push({ kind: "prose", text: prose })
   return segments
+}
+
+/** Whether the wait at a transcript index is stale or stated by another card (ThreadSurface). */
+type WaitVisibility = readonly [stale: boolean, stated: boolean]
+export type HidesAwaiting = (index: number) => WaitVisibility
+
+// One decision for the tool run and the card. A "hidden" wait spends neither a slot in the
+// block list nor a break in the calls on either side of it. Only live waits draw live controls.
+export function awaitingDisplay(
+  m: ChatMessage,
+  fence: { hints: readonly AwaitingHint[]; body: string },
+  [stale, stated]: WaitVisibility,
+): "hidden" | "live" | "steps" | "signOff" | "prose" {
+  if (m.fenceRefused || stated) return "hidden"
+  if (stale) {
+    // A checklist is a record of what the human did. Other settled waits, including their bodies,
+    // are gone unless the server kept the message as a sign-off (lib/signOffs).
+    if (awaitingSteps(fence.hints).length) return "steps"
+    if (!m.keptSignOff) return "hidden"
+    // Earlier sign-offs, quiet parks, and waits whose questions or thread already say everything
+    // keep only their words. The newest handoff keeps its card without the live thread.
+    if (m.keptSignOff === "newest" && !awaitingDefersToQuestions(fence.hints) && !quietPark(fence.hints) && !awaitingBareWithoutThread(fence)) return "signOff"
+  } else if (!awaitingDefersToQuestions(fence.hints)) {
+    return awaitingStatesNothing(fence) ? "hidden" : "live"
+  }
+  return awaitingProseBlock(fence.body) ? "prose" : "hidden"
+}
+
+function quietPark(hints: readonly AwaitingHint[]): boolean {
+  const status = awaitingStatus(hints)
+  return status === "working" || status === "watching"
+}
+
+// Only a part with no visible content drops out. Leave mixed prose and card markup intact for
+// the renderer, including its question numbering.
+export function activityText(m: ChatMessage, text: string, visibility: WaitVisibility, continued = false): string {
+  if (!text.includes("```awaiting")) return text.trim() ? text : ""
+  const segments = splitFenceBlocks(text)
+  const wait = segments.find((s) => s.kind === "fence")
+  if (!wait || wait.fenceKind !== "awaiting") return text
+  const display = awaitingDisplay(m, wait, visibility)
+  if (display === "hidden") return segments.length === 1 ? "" : text
+
+  // An ACP message can span multiple attempts to park. Once the agent calls another tool in the
+  // SAME message, the earlier quiet wait cannot be its live rest, even if the message is the last
+  // one. As with earlier signals in splitFenceBlocks, keep its words without reviving its card.
+  if (continued && display === "live" && quietPark(wait.hints) && !awaitingSteps(wait.hints).length) {
+    return segments.map((s) => s.kind === "prose" ? s.text.trimEnd() : awaitingProseBlock(s.body)).filter(Boolean).join("\n\n")
+  }
+  return text
 }
 
 // True when a message carries at least one signal fence — the cheap check ChatView uses to decide a

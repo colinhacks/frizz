@@ -10,6 +10,7 @@
 // alone once it answers ALLDONE lives in backend/_live_recurring_prompt.mts — a live probe, not a unit
 // test, because the only thing worth asserting there is what a real worker does.
 import { test } from "node:test"
+import { ownInbox, recordInboxMessage } from "./thread-inbox.ts"
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -588,6 +589,29 @@ function compactScheduler(
   })
   return { s, storage, slug, delivered, close: () => { void s.stop(); storage.close(); rmSync(dir, { recursive: true, force: true }) } }
 }
+
+test("post-compaction: one inbox hint on the existing wake, no messages replayed or archived by reading", async () => {
+  let at = "2026-08-02T01:00:00.000Z"
+  const h = compactScheduler({ get lastCompactionAt() { return at } } as Partial<SessionTelemetry>)
+  try {
+    const row = h.storage.getSession(h.slug)!
+    for (const id of ["a", "b"]) {
+      recordInboxMessage(h.storage, row, { id, sender: "peer", receivedAt: 1, preview: "SAMPLE", message: "SAMPLE" })
+    }
+    await h.s.tick()
+    await h.s.tick()
+    assert.equal(h.delivered.length, 1)
+    assert.equal(h.delivered[0].split("frizzctl inbox").length, 2)
+    assert.doesNotMatch(h.delivered[0], /SAMPLE/)
+    for (const item of ownInbox(h.storage, { slug: h.slug }).items) {
+      ownInbox(h.storage, { slug: h.slug, id: item.id, mark: "used" })
+    }
+    at = "2026-08-02T02:00:00.000Z"
+    await h.s.tick()
+    assert.equal(h.delivered.length, 2)
+    assert.doesNotMatch(h.delivered[1], /frizzctl inbox/)
+  } finally { h.close() }
+})
 
 test("post-compaction: a compaction after arming delivers the linked doc, once, with its own trailer", async () => {
   const h = compactScheduler({ lastCompactionAt: "2026-08-02T01:00:00.000Z" })

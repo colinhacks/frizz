@@ -2011,6 +2011,18 @@ export const STORAGE_SCHEMA = `
     );
     CREATE INDEX IF NOT EXISTS subagent_steer_timeline
       ON subagent_steer(project_id, thread_slug, subagent_id, sent_at);
+    -- Only peer inputs, not the thread's transcript. A delivery can leave the ledger before the
+    -- recipient processes it. Archiving it here has no bearing on a thread_ask or thread_steer.
+    CREATE TABLE IF NOT EXISTS thread_inbox (
+      project_id TEXT NOT NULL, thread_slug TEXT NOT NULL, session_id TEXT NOT NULL,
+      seq INTEGER NOT NULL, delivery_id TEXT NOT NULL, received_at INTEGER NOT NULL, accepted_at INTEGER,
+      sender TEXT NOT NULL, preview TEXT NOT NULL, message TEXT NOT NULL,
+      mark TEXT CHECK(mark IN ('used','dismissed')),
+      PRIMARY KEY (project_id, thread_slug, session_id, delivery_id),
+      UNIQUE (project_id, thread_slug, session_id, seq)
+    );
+    CREATE INDEX IF NOT EXISTS thread_inbox_unmarked
+      ON thread_inbox(project_id, thread_slug, session_id, seq) WHERE mark IS NULL;
     -- A thread's steers to other threads, and whether each has steered back (2026-12-01, ThreadSteerRow).
     -- One row per target: a newer steer to the same thread starts a new wait.
     CREATE TABLE IF NOT EXISTS thread_steer (
@@ -2062,7 +2074,7 @@ export const STORAGE_TABLES = [
   "session", "settings", "tombstone", "adoption_claim", "adoption_retired_attempt", "retired_op",
   "thread_timer", "pr_watch", "thread_watch", "thread_question", "thread_done", "subagent_steer", "thread_link",
   "command_watch", "thread_human_todo", "thread_worktree", "thread_steer", "thread_human_interaction",
-  "thread_aside", "board_watch", "thread_status_watch", "thread_ask",
+  "thread_aside", "board_watch", "thread_status_watch", "thread_ask", "thread_inbox",
 ] as const
 
 /** Idempotent; run by every createStorage and by frizz-db.ts before an import. */
@@ -3046,6 +3058,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     ) VALUES (@project_id, @slug, @subAgentId, @deliveryId, @message, @sentAtMs)
   `)
   const delThreadSteers = scope.prepare("DELETE FROM thread_steer WHERE project_id = @project_id AND thread_slug = ?")
+  const delInbox = scope.prepare("DELETE FROM thread_inbox WHERE project_id = @project_id AND thread_slug = ?")
   // A forgotten thread's TAKEOVER LINK goes with it (SessionRow.continued_from_slug): a slug is reused, and a
   // link left behind would name the next thread to take the slug as the one that was continued.
   const clearContinuedFromStmt = scope.prepare("UPDATE session SET continued_from_slug = NULL, continued_at = NULL WHERE project_id = @project_id AND continued_from_slug = ?")
@@ -3186,6 +3199,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     delThreadDone.run(existing.slug)
     delSubAgentSteers.run(existing.slug)
     delThreadSteers.run(existing.slug)
+    delInbox.run(existing.slug)
     delSettledAsks.run(existing.slug)
     clearContinuedFromStmt.run(existing.slug)
     delSession.run(existing.slug)

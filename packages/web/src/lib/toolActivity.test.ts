@@ -48,6 +48,86 @@ test("ordinary tool turns coalesce across provider batches while retaining a sta
   assert.equal(compact[0].messageIndex, 0)
 })
 
+const wait = "```awaiting\nstatus: working\ntimers: [tmr_0123456789ab]\nfor: 5m\n```"
+
+test("only visible text separates tool parts, in the live run and the settled digest", () => {
+  const calls = [tool("Read"), tool("Edit"), tool("Grep"), tool("Bash", { status: "pending" })]
+  const message: ChatMessage = {
+    ...toolMessage("run", calls),
+    text: [wait, wait].join("\n\n"),
+    parts: [
+      { kind: "tools", tools: calls.slice(0, 1) },
+      { kind: "text", text: wait },
+      { kind: "tools", tools: calls.slice(1, 2) },
+      { kind: "text", text: " " },
+      { kind: "tools", tools: calls.slice(2, 3) },
+      { kind: "text", text: wait + "\n" },
+      { kind: "tools", tools: calls.slice(3) },
+    ],
+  }
+  const wire = wireMessage(message)
+  const entries = coalesceToolActivityMessages([wire], () => [true, false])
+  assert.deepEqual(liveToolActivityRun(entries)?.tools, calls)
+  assert.deepEqual(liveToolActivityTail(entries), calls.at(-1))
+  assert.deepEqual(historicalToolActivityMessages(entries), [])
+  assert.deepEqual(entries[0].message.parts, [{ kind: "tools", tools: calls }])
+  assert.deepEqual(wire, message, "the original transcript keeps every fence")
+
+  const stated = coalesceToolActivityMessages([wire], () => [false, true])
+  assert.deepEqual(stated[0].message.parts, entries[0].message.parts)
+  const finished = coalesceToolActivityMessages([{
+    ...wire, text: wire.text + "\n\nFinished.", parts: [...wire.parts!, { kind: "text", text: "Finished." }],
+  }], () => [false, false])
+  assert.deepEqual(finished[0].message.parts, [{ kind: "tools", tools: calls }, { kind: "text", text: "Finished." }])
+})
+
+test("more tools in one message end a quiet park but not its words, a checklist or a final wait", () => {
+  const calls = [tool("Read"), tool("Grep")]
+  const withWait = (text: string) => coalesceToolActivityMessages([{
+    ...toolMessage("run", calls),
+    text: text + "\n\n" + wait,
+    parts: [
+      { kind: "tools", tools: calls.slice(0, 1) },
+      { kind: "text", text },
+      { kind: "tools", tools: calls.slice(1) },
+      { kind: "text", text: wait },
+    ],
+  }], () => [false, false])[0].message.parts
+  assert.deepEqual(withWait(wait), [{ kind: "tools", tools: calls }, { kind: "text", text: wait }])
+  const words = withWait("Progress.\n\n" + wait.replace("\n```", "\n---\nStill checking.\n```"))
+  assert.equal(words?.length, 4)
+  assert.deepEqual(words?.[1], { kind: "text", text: "Progress.\n\nStill checking." })
+  const steps = "```awaiting\nsteps:\n  - Check the preview\n```"
+  assert.deepEqual(withWait(steps)?.[1], { kind: "text", text: steps })
+})
+
+test("a hidden wait is transparent across provider messages, not a step, sign-off or reply", () => {
+  const first = toolMessage("start", [tool("Read")])
+  const last = toolMessage("end", [tool("Grep")])
+  const middle = (text: string): ChatMessage => ({
+    ...toolMessage("middle", []), text, parts: [{ kind: "text", text }],
+  })
+  const run = (m: ChatMessage) => coalesceToolActivityMessages([first, m, last], (i) => [i === 1, false])
+  for (const m of [middle(wait), { ...middle(wait), parts: [] }, { ...middle(wait), fenceRefused: true as const }]) {
+    const entries = run(m)
+    assert.equal(entries.length, 1)
+    assert.equal(entries[0].messageIndex, 0)
+    assert.deepEqual(entries[0].message.tools, [...first.tools, ...last.tools])
+  }
+  assert.equal(coalesceToolActivityMessages([first, middle(wait), last], () => [false, false]).length, 3, "a live wait keeps its place")
+  const legacy = coalesceToolActivityMessages([{ ...first, parts: [] }, middle(wait), last], () => [true, false])
+  assert.deepEqual(liveToolActivityRun(legacy)?.tools, [...first.tools, ...last.tools])
+  for (const m of [
+    middle("Progress.\n\n" + wait),
+    middle("```awaiting\nsteps:\n  - Check the preview\n```"),
+    { ...middle("```awaiting\nstatus: needs_input\n---\nCheck the preview.\n```"), keptSignOff: "earlier" as const },
+    middle("```done\n- Updated the preview.\n```"),
+    { ...middle(wait), role: "user" as const },
+  ]) {
+    assert.deepEqual(run(m).map((e) => e.messageIndex), [0, 1, 2])
+  }
+})
+
 test("prose, sub-agent cards AND background launches each split the activity run", () => {
   const background = toolMessage("background", [
     tool("Bash", { command: "nub run dev", backgroundState: "background", status: "pending" }),

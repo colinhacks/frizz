@@ -294,6 +294,10 @@ test("a message from a thread in a tighter mode says so to the receiver: same ha
 
   assert.match(await steer("narrowed", "open"), mark)
   assert.match(await steer("narrowed", "far", nub), mark, "the sender's own project says what it runs as")
+  const [item] = (await nub.router.ownInbox.handler({ input: { slug: "far" } })).items
+  const reopened = await nub.router.ownInbox.handler({ input: { slug: "far", id: item.id } })
+  assert.equal(reopened.message, nub.sent.at(-1)!.text, "history keeps the same permission guidance")
+  assert.doesNotMatch(item.preview, /Push the branch/, "no instruction without its permission boundary")
   assert.doesNotMatch(await steer("peer", "open"), /permission mode/, "equals are colleagues")
   assert.doesNotMatch(await steer("open", "narrowed"), /permission mode/, "and so is a looser sender")
   assert.doesNotMatch(await steer("unknown", "open"), /permission mode/, "a row with no recorded mode claims nothing")

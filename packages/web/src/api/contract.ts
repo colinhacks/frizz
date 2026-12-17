@@ -111,6 +111,8 @@ import type {
   CancelOwnThreadTimerResult,
   ListOwnThreadTimersInput,
   ListOwnThreadActivityInput,
+  OwnInboxInput,
+  OwnInboxResult,
   OwnThreadActivityResult,
   ListThreadsInput,
   ListThreadsResult,
@@ -461,6 +463,7 @@ export interface Api {
   cancelOwnThreadTimer(input: CancelOwnThreadTimerInput): Promise<CancelOwnThreadTimerResult>
   listOwnThreadTimers(input: ListOwnThreadTimersInput): Promise<OwnThreadTimersResult>
   listOwnThreadActivity(input: ListOwnThreadActivityInput): Promise<OwnThreadActivityResult>
+  ownInbox(input: OwnInboxInput): Promise<OwnInboxResult>
   // `frizzctl threads` — a worker's read of a board; the browser has the board itself.
   listThreads(input: ListThreadsInput): Promise<ListThreadsResult>
   // `frizzctl threads --find` — a worker's search of every board by a thread's name.
@@ -731,6 +734,7 @@ export const PROCEDURES = {
   cancelOwnThreadTimer: "mutation",
   listOwnThreadTimers: "mutation",
   listOwnThreadActivity: "mutation",
+  ownInbox: "mutation",
   listThreads: "mutation",
   findThreads: "mutation",
   findDecisions: "mutation",

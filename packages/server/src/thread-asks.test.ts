@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import { recordInboxMessage } from "./thread-inbox.ts"
 import { RpcRefusal } from "@frizz/rpc/server"
 import { isHumanTypedMessage, isThreadAskReminder, isWorkerOnlyWake, parseThreadMessage, threadAskReminderIds, threadAskReminderMessage, type AwaitingHint, type BoardSnapshot } from "@frizz/shared"
 import type { BoardManager } from "./board.ts"
@@ -125,6 +126,76 @@ function harness(t: { after: (fn: () => void) => void }) {
 
 const park = (threads: string | undefined, status: string): AwaitingHint[] =>
   [...(threads ? [{ kind: "thread", value: threads } as AwaitingHint] : []), { kind: "status", value: status }, { kind: "for", value: "2h" }]
+
+test("inbox marks do not answer questions, and answers, steers and corrections stay independent", async (t) => {
+  const { app, lib, ask } = harness(t)
+  app.thread("desk")
+  app.thread("alpha")
+  lib.thread("desk")
+  lib.thread("beta")
+  const id = await ask(app, "desk", "beta", "Sample count?")
+  const question = (await lib.router.ownInbox.handler({ input: { slug: "beta" } })).items[0]
+  assert.notEqual(question.id, id)
+  await lib.router.ownInbox.handler({ input: { slug: "beta", id: question.id, mark: "dismissed" } })
+  assert.equal(lib.storage.listOwedAsks("beta")[0].id, id)
+  assert.equal(app.sent.length, 0)
+  await lib.router.replyThreadAsk.handler({ input: { from: "beta", id, answer: "Seven" } })
+  const inbox = (input = {}) => app.router.ownInbox.handler({ input: { slug: "desk", ...input } })
+  const send = (message: string) => app.router.steerThread.handler({ input: { from: "alpha", to: "desk", message } })
+  await send("Six")
+  await send("Six")
+  const initial = (await inbox()).items
+  const [second, first, answer] = initial
+  assert.deepEqual(initial.map((item) => item.sender), ["alpha", "alpha", "lib/beta"])
+  assert.equal(new Set(initial.map((item) => item.id)).size, 3)
+  assert.ok(answer.preview.includes(id))
+  assert.equal((await inbox({ id: answer.id })).message, app.sent[0].text)
+  assert.ok(app.sent[1].text.includes(`inbox="${first.id}"`))
+  assert.deepEqual((await inbox()).items, initial, "opening an answer is not using it")
+  const mark = { id: first.id, mark: "used" }
+  const used = await inbox(mark)
+  assert.deepEqual(await inbox(mark), used)
+  await assert.rejects(inbox({ ...mark, mark: "dismissed" }), /already marked/i)
+  await assert.rejects(lib.router.ownInbox.handler({ input: { slug: "desk", id: second.id, mark: "used" } }), /no such message/i)
+  await assert.rejects(inbox({ slug: "alpha", id: second.id }), /no such message/i)
+  // The same transport receipt twice cannot resurrect a mark. A new send with the same
+  // words is a distinct input, as is the correction.
+  const { mark: _, acceptedAt, ...receipt } = first
+  assert.ok(acceptedAt)
+  recordInboxMessage(app.storage, app.storage.getSession("desk")!, { ...receipt, message: app.sent[1].text })
+  await send("Correction: eight")
+  assert.deepEqual((await inbox()).items.slice(1), [second, answer])
+  assert.deepEqual((await inbox({ all: true })).items.map((m) => m.mark), [null, null, "used", null])
+  assert.equal((await inbox({ id: first.id })).message, app.sent[1].text)
+  assert.equal(app.sent.length, 4)
+  assert.equal(lib.sent.length, 1)
+  assert.equal((await app.router.markOwnDone.handler({ input: { slug: "desk", body: "- Checked" } })).done, true)
+})
+
+test("inbox pages stay stable across concurrent deliveries and marks; failed sends and a recycled slug leak nothing", async (t) => {
+  const { app } = harness(t)
+  app.thread("alpha")
+  app.thread("desk")
+  const send = (message: string) => app.router.steerThread.handler({ input: { from: "alpha", to: "desk", message } })
+  const inbox = (input = {}) => app.router.ownInbox.handler({ input: { slug: "desk", ...input } })
+  app.fault.deliver = Error("Not sent")
+  await assert.rejects(send("Lost"), /Not sent/)
+  assert.deepEqual(await inbox(), { items: [] })
+  app.fault.deliver = undefined
+  await send("First")
+  await Promise.all(Array.from({ length: 20 }, (_, i) => send("Sample " + i)))
+  const page = await inbox()
+  assert.equal(page.items.length, 20)
+  assert.ok(page.next)
+  await inbox({ id: page.items[0].id, mark: "dismissed" })
+  await send("Last")
+  const older = await inbox({ before: page.next })
+  assert.deepEqual(older.items.map((m) => m.preview), ["First"])
+  assert.equal(older.next, undefined)
+  app.storage.forgetSession("desk")
+  app.thread("desk")
+  assert.deepEqual(await inbox({ all: true }), { items: [] })
+})
 
 test("a thread asked a question is sent back when it rests without answering, and its answer ends it", async (t) => {
   const h = harness(t)
@@ -345,8 +416,16 @@ test("one answer reaches the asker once, however slowly it is delivered", async 
   await assert.rejects(reply(), (err) => err instanceof RpcRefusal && /on its way/.test(err.message), "a retry of a command that timed out")
   h.lib.rest("owner", { done: true })
   await h.tick()
+  const history = () => h.app.router.ownInbox.handler({ input: { slug: "asker", all: true } })
+  const [arriving] = (await history()).items
+  assert.equal(arriving.acceptedAt, null, "the inbox is durable before the bridge returns")
+  await h.app.router.ownInbox.handler({ input: { slug: "asker", id: arriving.id, mark: "used" } })
   arrive()
   assert.equal((await first).outcome, "answered")
+  const received = (await history()).items
+  assert.equal(received.length, 1)
+  assert.ok(received[0].acceptedAt)
+  assert.equal(received[0].mark, "used", "a transport receipt cannot undo the recipient's mark")
   await h.tick()
   assert.deepEqual(h.app.sent.map((s) => parseThreadMessage(s.text)?.ask?.kind), ["answer"], "and Frizz does not give up on it meanwhile")
   await assert.rejects(reply(), /already answered/)

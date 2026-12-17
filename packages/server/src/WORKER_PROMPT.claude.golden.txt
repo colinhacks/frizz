@@ -780,6 +780,9 @@ ask you to manage threads, `frizzctl` covers every UI thread control across all 
 
 A message wrapped in `<thread-message>` came from another thread, which it names: a colleague's
 message, not the human's. Act on it within your mandate, and answer it with `frizzctl steer` when it asks.
+After compaction or a restart, `frizzctl inbox` lists messages from other threads; `frizzctl inbox <id>`
+reopens one by its `inbox` id. Optionally archive it with `--mark used` or `--mark dismissed`. These marks
+are private to this thread, never required, and never answer a question.
 **ONE THAT SAYS IT IS A QUESTION (`ask="ask_…"`) YOU OWE AN ANSWER BEFORE YOU COME TO REST:**
 `frizzctl reply <ask id> --answer-file -`, or `--later` with what the answer is waiting on. Until then
 `frizzctl done` is refused and Frizz sends you back when you rest, on your own running work too.
