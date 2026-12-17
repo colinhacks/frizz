@@ -52,6 +52,7 @@ import { askAside } from "../lib/aside.ts"
 import { offersFork } from "../lib/forkDividers.ts"
 import { useThreadSnapshot, type ChatMessage } from "../hooks.ts"
 import { coalesceToolActivityMessages } from "../lib/toolActivity.ts"
+import type { HidesAwaiting } from "../lib/fenceBlocks.ts"
 import { fitTextareaHeight } from "../lib/textareaHeight.ts"
 
 // INLINE COMMENTS, DRAWN. lib/transcriptComments.ts says what a comment is and what a send carries; this
@@ -149,14 +150,14 @@ function useStableList(next: TranscriptComment[]): TranscriptComment[] {
   return previous.current
 }
 
-export function useTranscriptCommentsController(slug: string, messages: readonly ChatMessage[]): TranscriptComments {
+export function useTranscriptCommentsController(slug: string, messages: readonly ChatMessage[], hidesAwaiting: HidesAwaiting): TranscriptComments {
   const projectDir = useProjectDir()
   const key = draftKey.comments(projectDir, slug)
   const [raw] = useDraft(key)
   const stored = useMemo(() => parseStoredComments(raw), [raw])
   const comments = useStableList(useMemo(() => inTranscriptOrder(stored, messages), [stored, messages]))
-  const messagesRef = useRef(messages)
-  messagesRef.current = messages
+  const transcript = useRef({ messages, hidesAwaiting })
+  transcript.current = { messages, hidesAwaiting }
   const [focus, setFocus] = useState<Focus>(NO_FOCUS)
   const [reveal, setReveal] = useState<Reveal | null>(null)
   const startRef = useRef<(() => void) | null>(null)
@@ -195,7 +196,7 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
       setFocus(NO_FOCUS)
     },
     take: () => {
-      const taken = inTranscriptOrder(parseStoredComments(draftStore.get(key)), messagesRef.current)
+      const taken = inTranscriptOrder(parseStoredComments(draftStore.get(key)), transcript.current.messages)
       draftStore.clear(key)
       setFocus(NO_FOCUS)
       return taken
@@ -222,7 +223,8 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
       // key its card carries (DiffCommentScope). Read off the raw messages it named the message the edit
       // arrived in, which no card is drawn for once a run has more than one: a sent comment on any edit
       // after a run's first message lit nothing (2026-12-08).
-      const edit = sentCommentEdit(coalesceToolActivityMessages(messagesRef.current).map((entry) => entry.message), sentIn, lines)
+      const { messages, hidesAwaiting } = transcript.current
+      const edit = sentCommentEdit(coalesceToolActivityMessages(messages, hidesAwaiting).map((entry) => entry.message), sentIn, lines)
       setReveal((r) => ({ seq: (r?.seq ?? 0) + 1, lines, edit }))
     },
     reveal,

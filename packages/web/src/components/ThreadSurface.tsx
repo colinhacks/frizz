@@ -6,7 +6,7 @@ import { withForkDividers } from "../lib/forkDividers.ts"
 import { useLiveAnswering, type LiveAnswering } from "../lib/answering.ts"
 import { pairAllAnswers, unrenderedAnswers, type PairedAnswer } from "../lib/answersMessage.ts"
 import type { TranscriptShellRecord } from "../lib/childOps.ts"
-import { heldHandoffIndex, liveRestIndex } from "../lib/fenceBlocks.ts"
+import { heldHandoffIndex, liveRestIndex, type HidesAwaiting } from "../lib/fenceBlocks.ts"
 import { useFileDropZone, useFileIntakeHandle, type FileDropZone, type SurfaceFileDrop } from "../lib/fileDrop.ts"
 import { lastAssistantIndex } from "../lib/lastAssistant.ts"
 import { useRegisteredDoneBody } from "../lib/registeredDoneBody.ts"
@@ -190,24 +190,6 @@ export interface ThreadTranscript {
   running: boolean
   /** The last thing the agent SAID (lib/lastAssistant), or -1. */
   lastAgentIdx: number
-  /** NO AWAITING CARD WHILE THE THREAD RUNS. An awaiting card states a REST, and a spinning thread is not
-   *  at rest on anything, so the cut sits past the last message and every fence in the window is stale.
-   *  At rest it is the last thing the agent said, which the resting card at the tail keys on too
-   *  (maintainer 2026-09-24).
-   *  One exception since 2026-12-07: the last rest's card, in place, while the work it named still runs
-   *  (`liveRestIdx`), because on a phone that card is the only place the work is shown. */
-  awaitingCut: number
-  /** The one message before the cut whose fence is NOT stale: the `needs_input` handoff the board is holding
-   *  the thread in the queue for (ThreadView.heldHandoff, lib/fenceBlocks heldHandoffIndex), or -1. */
-  heldIdx: number
-  /** …and, while the thread runs, the last rest's message whose fence names work still running, or -1
-   *  (lib/fenceBlocks liveRestIndex): spared from the cut as the held handoff is, so its card stays. */
-  liveRestIdx: number
-  /** The resting card at the tail states the last message's wait, so that message's fence draws nothing. */
-  restingShown: boolean
-  /** The earlier messages, since the human last came in, whose ```awaiting card the resting card restates
-   *  (lib/restatedFences): their fences draw nothing either, as the last message's does. */
-  restated: ReadonlySet<number>
   /** The body of the kept sign-off a title-only resting fence stands on (lib/restatedFences restingCardFence):
    *  the resting card opens on it, and that sign-off, which is in `restated`, draws nothing. */
   restingHandoff: string | undefined
@@ -215,7 +197,7 @@ export interface ThreadTranscript {
    *  since (stale), or the resting card states it (stated). Message takes them as separate props, and so
    *  do the emptiness predicates — a settled fence that handed the human steps keeps its card, a stated
    *  one does not. */
-  hidesAwaiting: (index: number) => readonly [stale: boolean, stated: boolean]
+  hidesAwaiting: HidesAwaiting
   /** The message whose ```done card draws Mark as done, or -1: on a thread at rest that ended on a done
    *  fence, that one, or the sign-off it only repeated (lib/signOffs restingDoneIndex). Every other done
    *  card is a record the thread has moved past, and draws its card without the verb. The fold never hides
@@ -404,7 +386,12 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
   const opsThread = useOpsHeldForTranscript(thread, messages)
   const run = useMemo(() => queuedRunOf(messages), [messages])
   const queuedRun = useMemo<QueuedRun>(() => ({ held: run.held, steered: run.steered }), [run.held, run.steered])
-  const comments = useTranscriptCommentsController(slug, messages)
+  // One decision for rendering a wait and for joining the calls on either side of it.
+  const hidesAwaiting = useCallback<HidesAwaiting>((index) => [
+    awaitingCut >= 0 && index < awaitingCut && index !== heldIdx && index !== liveRestIdx,
+    (index === lastAgentIdx && restingShown) || restated.has(index),
+  ], [awaitingCut, heldIdx, liveRestIdx, lastAgentIdx, restingShown, restated])
+  const comments = useTranscriptCommentsController(slug, messages, hidesAwaiting)
   const questionNav = useQuestionNavController(messages, openQuestions, placement, source.windowStart)
   const transcript = useMemo<ThreadTranscript>(
     () => ({
@@ -412,13 +399,8 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
       messages,
       running,
       lastAgentIdx,
-      awaitingCut,
-      heldIdx,
-      liveRestIdx,
-      restingShown,
-      restated,
       restingHandoff,
-      hidesAwaiting: (index) => [awaitingCut >= 0 && index < awaitingCut && index !== heldIdx && index !== liveRestIdx, (index === lastAgentIdx && restingShown) || restated.has(index)] as const,
+      hidesAwaiting,
       doneIdx,
       stepsDone,
       openQuestions,
@@ -433,7 +415,7 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
       answeringForMessage,
       opsThread,
     }),
-    [thread, messages, running, lastAgentIdx, awaitingCut, heldIdx, liveRestIdx, restingShown, restated, restingHandoff, doneIdx, stepsDone, openQuestions, fencesLive, fenceQuestions, shadowedByMessage, placement, settledPlacement, suppressedQuestionIds, paired, inFlightAnswers, answeringForMessage, opsThread],
+    [thread, messages, running, lastAgentIdx, hidesAwaiting, restingHandoff, doneIdx, stepsDone, openQuestions, fencesLive, fenceQuestions, shadowedByMessage, placement, settledPlacement, suppressedQuestionIds, paired, inFlightAnswers, answeringForMessage, opsThread],
   )
 
   // The surface is the zone and its prompt box the intake (lib/fileDrop). Files given while no box is

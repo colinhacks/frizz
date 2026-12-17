@@ -1,5 +1,6 @@
-import type { TranscriptMessage, TranscriptToolCall } from "@frizz/shared"
+import type { TranscriptMessage, TranscriptPart, TranscriptToolCall } from "@frizz/shared"
 import type { ChatMessage } from "../hooks.ts"
+import { activityText, type HidesAwaiting } from "./fenceBlocks.ts"
 import { localPathBase } from "./localPathBase.ts"
 import { inQueuedTail } from "./restReply.ts"
 import { abbreviateHome, isRooted, pathPrefixPattern } from "./paths.ts"
@@ -158,6 +159,41 @@ function orphanedPoll(tool: Pick<TranscriptToolCall, "name" | "backgroundState">
   return tool.backgroundState === "unknown" && POLL_TOOL_NAMES.has(normalizedToolName(tool.name))
 }
 
+// Group the parts the reader sees BEFORE finding the live tail. An ACP turn can put several batches
+// in one message, separated only by waits that draw nothing. Joining them at render time is too late:
+// history has already kept all but the last batch, and the live count only knows about that one.
+function visibleActivityMessage(message: ChatMessage, index: number, hidesAwaiting?: HidesAwaiting): ChatMessage {
+  if (message.role !== "assistant" || message.kind || message.queued || message.providerError) return message
+  if (message.parts?.length === 1 && message.parts[0].kind === "tools") return message
+  const visibility = hidesAwaiting?.(index) ?? [false, false]
+  if (!message.parts?.length) {
+    const text = activityText(message, message.text, visibility)
+    return text === message.text ? message : { ...message, text }
+  }
+
+  const lastTool = message.parts.findLastIndex((p) => p.kind === "tools" && p.tools.length > 0)
+  const parts: TranscriptPart[] = []
+  let changed = false
+  for (const [i, part] of message.parts.entries()) {
+    if (part.kind === "text") {
+      const text = activityText(message, part.text, visibility, i < lastTool)
+      if (!text) continue
+      if (text !== part.text) changed = true
+      parts.push(text === part.text ? part : { kind: "text", text })
+      continue
+    }
+    if (!part.tools.length) continue
+    const previous = parts.at(-1)
+    if (previous?.kind === "tools") {
+      parts[parts.length - 1] = { kind: "tools", tools: [...previous.tools, ...part.tools] }
+    } else parts.push(part)
+  }
+  if (!changed && parts.length === message.parts.length) return message
+  // Once the live calls are withheld, an empty parts list falls back to flat text. A hidden wait
+  // must not bring that row back. Keep the original text for question indexing wherever prose remains.
+  return { ...message, parts, text: parts.some((p) => p.kind === "text") ? message.text : "" }
+}
+
 function pureToolMessage(message: ChatMessage): TranscriptToolCall[] | null {
   if (message.role !== "assistant" || message.kind || message.queued) return null
   if (message.parts && message.parts.length > 0) {
@@ -277,9 +313,9 @@ function withoutToolCalls(message: ChatMessage, drop: ReadonlySet<TranscriptTool
 
 function appendToolTail(message: ChatMessage, tools: TranscriptToolCall[], at?: string): ChatMessage {
   const combinedTools = [...message.tools, ...tools]
-  const parts = message.parts?.map((part) =>
-    part.kind === "text" ? part : { ...part, tools: [...part.tools] },
-  ) ?? []
+  // Don't mint a parts list containing only the appended calls: it would mask the legacy flat batch.
+  if (!message.parts?.length) return { ...message, at: at ?? message.at, tools: combinedTools }
+  const parts = [...message.parts]
   let tailIndex = -1
   for (let i = parts.length - 1; i >= 0; i--) {
     const part = parts[i]
@@ -317,11 +353,12 @@ function appendToolTail(message: ChatMessage, tools: TranscriptToolCall[], at?: 
  * latest batch so a pending card's clock still starts from the call it represents. `runStartedAt` keeps
  * the instant `at` is walking away from — the one the runtime slot's own clock counts from.
  */
-export function coalesceToolActivityMessages(messages: readonly ChatMessage[]): ToolActivityMessage[] {
+export function coalesceToolActivityMessages(messages: readonly ChatMessage[], hidesAwaiting?: HidesAwaiting): ToolActivityMessage[] {
   const out: ToolActivityMessage[] = []
   let activityTail: ToolActivityMessage | null = null
 
-  messages.forEach((message, messageIndex) => {
+  messages.forEach((raw, messageIndex) => {
+    const message = visibleActivityMessage(raw, messageIndex, hidesAwaiting)
     if (transparentAssistantMessage(message)) return
     // A QUEUED bubble is pinned to the BOTTOM of the pane and never drawn inline (every row builder
     // skips it — all but the send that ends a rest, lib/restReply, which draws as its landed copy will

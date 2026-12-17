@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
+import { activityText, awaitingDisplay, parseFenceBody } from "../lib/fenceBlocks.ts"
 
 const source = readFileSync(new URL("./ChatView.tsx", import.meta.url), "utf8")
 const renderText = () => {
@@ -9,25 +10,10 @@ const renderText = () => {
   return render
 }
 
-// An ```awaiting fence that is not a LIVE wait draws NOTHING — not the card, and not its prose. Two ways
-// it stops being live: frizz REFUSED the park (the flag the server sets when it folds the correction out
-// of the transcript, transcript.ts markFenceRefused), or the worker has SPOKEN since, which settles by
-// construction whatever the fence named.
-test("a fence that is not a live wait is skipped before it ever reaches a card", () => {
-  assert.match(
-    renderText(),
-    /if \(fseg\.fenceKind === "awaiting" && \(m\.fenceRefused \|\| staleAwaiting \|\| restingCardShown\)\) continue/,
-    "both non-live cases must be skipped, not rendered as an empty card",
-  )
-  // SKIPPED, not returned as null from the card: the block list is interleaved with explicit spacers, so
-  // a slot that renders nothing still spends one.
-  assert.ok(
-    renderText().indexOf("staleAwaiting") < renderText().indexOf("<FenceCard"),
-    "the skip must come before the push, so no block slot is spent on a fence that draws nothing",
-  )
-  // …and `done` is untouched: a finished thread stays finished, whatever frizz thought of its last park
-  // and however long ago it was written.
-  assert.doesNotMatch(renderText(), /(fenceRefused|staleAwaiting)[^\n]*"done"/)
+test("the renderer skips hidden waits before they spend a slot, leaving done cards alone", () => {
+  const render = renderText()
+  assert.match(render, /if \(fseg\.fenceKind === "awaiting"\) \{\s*const display = awaitingDisplay\(m, fseg, \[!!staleAwaiting, !!restingCardShown\]\)\s*if \(display === "hidden"\) continue/)
+  assert.ok(render.indexOf("awaitingDisplay(") < render.indexOf("<FenceCard"))
 })
 
 // A LIVE FENCE THE RESTING CARD STATES IS SKIPPED THE SAME WAY. FenceCard returns null when the thread is
@@ -44,18 +30,14 @@ test("a fence the resting card states never reaches the card either", () => {
   const chat = source
   const shell = readFileSync(new URL("./ThreadSurface.tsx", import.meta.url), "utf8")
   // One message before the cut keeps its fence: the handoff the board holds the thread in the queue for.
-  assert.match(shell, /hidesAwaiting: \(index\) => \[awaitingCut >= 0 && index < awaitingCut && index !== heldIdx && index !== liveRestIdx, \(index === lastAgentIdx && restingShown\) \|\| restated\.has\(index\)\] as const/)
+  assert.match(shell, /\(index === lastAgentIdx && restingShown\) \|\| restated\.has\(index\)/)
   assert.match(chat, /const \[staleAwaiting, restingCardShown\] = t\.hidesAwaiting\(index\)/, "ThreadMessage takes both reasons from the surface")
   assert.equal(chat.match(/restingCardShown=\{/g)?.length, 1, "ThreadMessage is the only site that passes it")
-  // …and the emptiness walk agrees, or a fence-only last message keeps its spacer and its rest divider.
-  const helper = source.match(/export function rendersNothingIn[\s\S]*?\n}/)?.[0]
-  assert.ok(helper, "rendersNothingIn must exist")
-  assert.match(helper, /restingCardShown = false/, "it takes the resting-card reason")
-  // In the same shape as `hidesAwaiting`: the last message only while the resting card draws, and the restated
-  // ones on their own (2026-12-02: with a snooze in the slot, a title-only re-rest folds into the sign-off's card).
-  assert.match(helper, /\(restingCardShown && entry\.messageIndex === awaitingCut\) \|\| restated\.has\(entry\.messageIndex\)\) stated\.add\(entry\.message\)/, "…and marks the last message, and the ones it restates, as stated")
-  assert.match(helper, /messageRendersNothing\(message, stale\.has\(message\), stated\.has\(message\)\)/, "…as its own reason, not one more stale member")
-  assert.equal(chat.match(/rendersNothingIn\([a-zA-Z]+, awaitingCut, restingShown, heldIdx, restated, liveRestIdx\)/g)?.length, 2, "every rendersNothingIn call passes it, the held handoff, the restated fences and the live rest")
+  // The empty-part walk now runs before coalescing. Both the row builder and sent-comment lookup
+  // must get the surface's answer, or the two can assign an edit to different messages.
+  const comments = readFileSync(new URL("./TranscriptComments.tsx", import.meta.url), "utf8")
+  for (const consumer of [chat, comments]) assert.match(consumer, /coalesceToolActivityMessages\(messages, hidesAwaiting\)/)
+  assert.match(shell, /useTranscriptCommentsController\(slug, messages, hidesAwaiting\)/)
 })
 
 // THE TAIL MOUNTS WITH THE TRANSCRIPT, NOT BEFORE IT. The board lands first, so the queue card (the
@@ -101,86 +83,58 @@ test("every awaiting-fence body renders through the block markdown sheet", () =>
   assert.doesNotMatch(code, /md-inline/, "a fence body is block markdown — md-inline gives its lists no markers")
 })
 
-// WHETHER A MESSAGE RENDERS AT ALL IS NOW POSITIONAL, and that is the part with teeth. The contract
-// invites a worker to rest on the fence ALONE, so a whole message can be one awaiting fence and no prose
-// — 99 of the 6,999 awaiting fences in this machine's transcripts are that shape. Once settled, such a
-// message draws nothing, and every surface that walks the transcript has to agree: a predicate that still
-// reports it visible spends an adjacency spacer on an empty slot and saves a rest divider with nothing
-// under it, which is the exact bug the refused-fence strip was added for.
-test("the empty-message predicates take the settled case", () => {
-  assert.match(
-    source,
-    /export function messageRendersNothing\(m: ChatMessage, staleAwaiting\?: boolean, restingCardShown\?: boolean\)/,
-    "messageRendersNothing must accept the message's staleness, and the resting card's claim on it",
-  )
-  const blank = source.match(/function blankText\([\s\S]*?\n}/)?.[0]
-  assert.ok(blank, "blankText must exist")
-  const code = blank.replace(/^\s*\/\/.*$/gm, "")
-  assert.match(code, /if \(!m\.fenceRefused && !staleAwaiting && !restingCardShown\) \{\n\s*if \(!text\.includes\("```awaiting"\)\) return !text\.trim\(\)/, "a settled fence must be stripped exactly as a refused one is")
-  // …and a LIVE fence that names questions with no prose is as empty: renderText draws nothing for it.
-  assert.match(code, /awaitingDefersToQuestions\(s\.hints\) && !awaitingProseBlock\(s\.body\)\) \|\| awaitingStatesNothing\(s\)/)
-  // …except a settled fence that handed the human steps, or the newest sign-off's, which keeps its card
-  // (renderText) — and is stripped again only when it is refused or the resting card states it.
-  assert.match(code, /\(m\.fenceRefused \|\| restingCardShown \|\| !\(settledFenceDraws\(s\.hints\) \|\| signOffFenceDraws\(m, s\)\)\)/)
+test("a wait draws only the content its position leaves visible", () => {
+  const message = { role: "assistant" as const, tools: [], parts: [], text: "" }
+  const wait = (body: string) => "```awaiting\n" + body + "\n```"
+  const steps = wait("steps:\n  - Check the preview")
+  const asks = wait("questions: [example]")
+  const timer = wait("timers: [tmr_0123456789ab]\nstatus: watching\nfor: 5m")
+  const live = [false, false] as const
+  const stale = [true, false] as const
+  const stated = [false, true] as const
+  const askWithProse = wait("questions: [example]\n---\nCheck the preview.")
+  assert.equal(activityText(message, timer, live), timer)
+  assert.equal(activityText(message, timer, stale), "")
+  assert.equal(activityText(message, asks, live), "")
+  assert.equal(activityText(message, askWithProse, live), askWithProse)
+  assert.equal(activityText(message, wait("status: needs_input"), live), "")
+  assert.equal(activityText(message, steps, stale), steps)
+  assert.equal(activityText(message, steps, stated), "")
+  assert.equal(activityText({ ...message, fenceRefused: true }, steps, live), "")
+  const newest = { ...message, keptSignOff: "newest" as const }
+  assert.equal(activityText(newest, timer, stale), "")
+  assert.ok(activityText(newest, wait("title: Checks\nstatus: needs_input"), stale))
+  assert.ok(activityText(newest, wait("status: working\n---\nChecks started."), stale))
 })
 
-// A FENCE THAT NAMES QUESTIONS DRAWS NO CARD (maintainer 2026-10-08). Its prose stays as the
-// message's own text, and the branch sits before the card push so no slot is spent on a card.
-test("a fence that names questions renders its prose and no card", () => {
+// The real drawer and pane are covered by settledSteps.e2e.test.ts and signOffCard.e2e.test.ts.
+test("only live waits get live controls; earlier sign-offs and questions keep just their words", () => {
+  const message = { role: "assistant" as const, tools: [], parts: [], text: "" }
+  const newest = { ...message, keptSignOff: "newest" as const }
+  const earlier = { ...message, keptSignOff: "earlier" as const }
+  const fence = (raw: string) => parseFenceBody(raw, "awaiting")
+  const steps = fence("steps:\n  - Check the preview")
+  const handoff = fence("status: needs_input\n---\nPreview ready.")
+  const ask = fence("questions: [example]\n---\nCheck the preview.")
+  const quiet = fence("status: working\n---\nChecking the preview.")
+  const live = [false, false] as const
+  const stale = [true, false] as const
+  assert.equal(awaitingDisplay(message, steps, live), "live")
+  assert.equal(awaitingDisplay(earlier, steps, stale), "steps")
+  assert.equal(awaitingDisplay(message, handoff, stale), "hidden")
+  assert.equal(awaitingDisplay(earlier, handoff, stale), "prose")
+  assert.equal(awaitingDisplay(newest, handoff, stale), "signOff")
+  assert.equal(awaitingDisplay(newest, quiet, stale), "prose")
+  assert.equal(awaitingDisplay(newest, ask, stale), "prose")
+  assert.equal(awaitingDisplay(message, ask, live), "prose")
+  assert.equal(awaitingDisplay(newest, handoff, [true, true]), "hidden")
   const render = renderText()
-  const branch = render.indexOf('if (fseg.fenceKind === "awaiting" && awaitingDefersToQuestions(fseg.hints))')
-  assert.ok(branch >= 0, "the branch must exist")
-  assert.ok(branch < render.indexOf("<FenceCard"), "it must come before the card push")
-  assert.match(render.slice(branch), /^[^]*?const prose = awaitingProseBlock\(fseg\.body\)\n\s*if \(prose\) push\(<ProseHtml [^\n]*\/>\)\n\s*continue/)
+  assert.match(render, /if \(display === "prose"\) \{\s*push\(<ProseHtml /)
+  assert.match(render, /push\(<AwaitingBackgroundCard key=\{[^\n]+\} fence=\{\{ body: fseg\.body, hints: fseg\.hints \}\} stepsDone=\{display === "steps" \? stepsDone : undefined\} \/>\)/)
 })
 
-// A FENCE THAT STATES NOTHING DRAWS NOTHING (maintainer 2026-11-29). `status: needs_input` alone is the contract's own rest once the handoff
-// is written above the fence or a question is open, and it drew a heading over "Waiting for an external
-// update." — every such card on the boards that day. Skipped before the card push, as the questions case is.
-test("a fence that states nothing draws no card", () => {
-  const render = renderText()
-  const branch = render.indexOf('if (fseg.fenceKind === "awaiting" && awaitingStatesNothing(fseg)) continue')
-  assert.ok(branch >= 0, "the branch must exist")
-  assert.ok(branch > render.indexOf("(m.fenceRefused || staleAwaiting || restingCardShown)) continue"), "…after the settled skip, so it judges only a live fence")
-  assert.ok(branch < render.indexOf("<FenceCard"), "…and before the card push, so no slot is spent on it")
-})
-
-// A SETTLED STEPS FENCE KEEPS ITS CARD (2026-10-08, maintainer). Drawn with NO thread, so it
-// carries no live rows and no Done; settledSteps.e2e.test.ts drives it in the real drawer.
-test("a settled fence that handed the human steps keeps its card, with no thread behind it", () => {
-  const render = renderText()
-  const keep = render.indexOf("settledFenceDraws(fseg.hints)")
-  assert.ok(keep >= 0, "the exception must exist")
-  assert.ok(keep < render.indexOf("(m.fenceRefused || staleAwaiting || restingCardShown)) continue"), "…ahead of the skip it excepts")
-  assert.match(render, /staleAwaiting && !m\.fenceRefused && !restingCardShown && settledFenceDraws\(fseg\.hints\)/, "never for a refused fence, nor one the resting card states")
-  assert.match(render, /push\(<AwaitingBackgroundCard key=\{`[^`]+`\} fence=\{\{ body: fseg\.body, hints: fseg\.hints \}\} stepsDone=\{stepsDone\} \/>\)/, "no `thread`, so no rows and no verb — only the record of a reply that was the box's")
-  assert.match(source, /function settledFenceDraws\(hints: readonly AwaitingHint\[\]\): boolean \{\n\s*return awaitingSteps\(hints\)\.length > 0\n\}/)
-})
-
-// THE NEWEST SIGN-OFF KEEPS ITS CARD (2026-11-06, maintainer). A hand-off followed by quiet parks on PR reviews went with the settled
-// fences. Drawn with no thread, like the steps card, and only on the message the surface marked
-// (ChatMessage.keptSignOff, ThreadSurface useKeptSignOffs); a fence naming questions keeps only its
-// prose, as it does live, and so does an earlier sign-off, whose wait is over. The emptiness predicates read the same mark, so the spacer walk sees the row
-// it will draw. signOffCard.e2e.test.ts drives it on a real stack.
-test("the newest sign-off's settled fence keeps its card, with no thread behind it", () => {
-  const render = renderText()
-  const keep = render.indexOf("&& m.keptSignOff)")
-  assert.ok(keep >= 0, "the exception must exist")
-  assert.ok(keep < render.indexOf("(m.fenceRefused || staleAwaiting || restingCardShown)) continue"), "…ahead of the skip it excepts")
-  assert.match(render, /staleAwaiting && !m\.fenceRefused && !restingCardShown && m\.keptSignOff\)/, "never for a refused fence, nor one the resting card states")
-  const branch = render.slice(keep, render.indexOf("continue", keep + render.slice(keep).indexOf("} else push(")))
-  // …and so does a quiet park, which the server keeps only for its words (server sign-offs.ts).
-  // An EARLIER sign-off's wait is over: it keeps its words and no card, so one rest draws one card.
-  assert.match(branch, /if \(m\.keptSignOff === "earlier" \|\| awaitingDefersToQuestions\(fseg\.hints\) \|\| quietPark\(fseg\.hints\) \|\| awaitingBareWithoutThread\(fseg\)\) \{\n\s*const prose = awaitingProseBlock\(fseg\.body\)\n\s*if \(prose\) push\(<ProseHtml /)
-  assert.match(branch, /\} else push\(<AwaitingBackgroundCard key=\{`[^`]+`\} fence=\{\{ body: fseg\.body, hints: fseg\.hints \}\} \/>\)/, "no `thread`, so no rows and no verb")
-  assert.match(source, /function signOffFenceDraws\(m: ChatMessage, fence: \{ hints: readonly AwaitingHint\[\]; body: string \}\): boolean \{\n\s*if \(!m\.keptSignOff\) return false\n\s*return \(m\.keptSignOff === "newest" && !\(awaitingDefersToQuestions\(fence\.hints\) \|\| quietPark\(fence\.hints\) \|\| awaitingBareWithoutThread\(fence\)\)\) \|\| awaitingProseBlock\(fence\.body\) !== null\n\}/)
-  assert.match(source, /function quietPark\(hints: readonly AwaitingHint\[\]\): boolean \{\n\s*const status = awaitingStatus\(hints\)\n\s*return status === "working" \|\| status === "watching"\n\}/)
-})
-
-// ONE CUT, SHARED. The renderer marks a fence settled by comparing its index against the last assistant
-// message; so must the spacer walk, or a message renders on one path and not the other. `rendersNothingIn`
-// is how the position reaches a row builder that only takes `(message) => boolean`, and it keys on the
-// message OBJECT because coalescing replaces that object when it absorbs a tool tail.
+// The indexed decision belongs to the thread surface. The grouped list has already shed invisible
+// parts, so neither the row builder nor the spacer walk needs a second copy of the cut.
 test("every transcript surface cuts staleness at the same index", () => {
   const lastAssistant = readFileSync(new URL("../lib/lastAssistant.ts", import.meta.url), "utf8")
   const shell = readFileSync(new URL("./ThreadSurface.tsx", import.meta.url), "utf8")
@@ -196,10 +150,7 @@ test("every transcript surface cuts staleness at the same index", () => {
   const scans = (text: string) => text.match(/for \(let i = messages\.length - 1; i >= 0; i--\) if \(messages\[i\]\.role === "assistant"/g)?.length ?? 0
   assert.equal(scans(lastAssistant), 1, "the last-assistant scan must exist exactly once, inside lastAssistantIndex")
   assert.equal(scans(source) + scans(shell), 0, "no surface, and not the shell, carries a second copy")
-  const helper = source.match(/export function rendersNothingIn[\s\S]*?\n}/)?.[0]
-  assert.ok(helper, "rendersNothingIn must exist")
-  assert.match(helper, /new WeakSet<ChatMessage>\(\)/, "it keys on the message object the entry holds")
-  assert.match(helper, /entry\.messageIndex < awaitingCut && entry\.messageIndex !== heldIdx/, "…cut at the same index the renderer uses, sparing the same held handoff")
+  assert.match(shell, /awaitingCut >= 0 && index < awaitingCut && index !== heldIdx && index !== liveRestIdx/, "the held handoff and live rest are spared")
   // NO AWAITING CARD WHILE THE THREAD RUNS (maintainer 2026-09-24, on a screenshot of a park card above a
   // spinning worker). The cut
   // sits past every message while running, so each fence in the window is stale; at rest it is the last
@@ -216,16 +167,13 @@ test("every transcript surface cuts staleness at the same index", () => {
   // SPARED from the cut as the held handoff is, not a lower cut, so a fence the running turn writes stays
   // settled until that turn rests (Pullfrog on colinhacks/frizz#252: a lower cut drew two live cards).
   assert.equal(shell.match(/const awaitingCut = running \? messages\.length : lastAgentIdx/g)?.length, 1, "the cut sits past every message while running")
-  assert.match(helper, /entry\.messageIndex !== liveRestIdx\) stale\.add/, "…sparing the live rest alone, so a fence the running turn writes stays settled")
   assert.match(shell, /const liveRestIdx = useMemo\(\(\) => \(running \? liveRestIndex\(messages, thread, children\) : -1\)/, "…which only the work it named decides")
   assert.doesNotMatch(source, /const awaitingCut = /, "no surface computes a cut of its own")
-  assert.equal(source.match(/\{ [^}]*awaitingCut, restingShown, [^}]*\} = transcript\n/g)?.length, 1, "the thread view reads it from the surface")
+  assert.match(source, /const \{ [^}]*hidesAwaiting, [^}]*\} = transcript/)
   assert.doesNotMatch(source, /lastRest\(|restAnchor\.ts|restedAt/, "the rest anchor is gone; nothing keeps a card at a rest the worker ran past")
   assert.equal(source.match(/staleAwaiting=\{/g)?.length, 1, "the renderer is handed the surface's answer, at ThreadMessage alone")
   assert.doesNotMatch(source, /staleAwaiting=\{lastAgentIdx/, "no surface may still cut at the last message")
-  // Both transcript columns go through it; a bare `messageRendersNothing` handed to a row builder is the
-  // regression — it cannot see position, so it reports a settled fence-only message as visible.
-  assert.doesNotMatch(source, /\n\s+messageRendersNothing,\n/, "no row builder may take the position-blind predicate")
+  assert.doesNotMatch(source, /\bawaitingCut\b/, "the row builder never re-derives the surface's decision")
 })
 
 // ONE AWAITING CARD, EVERY RUNTIME (2026-09-04). A live fence whose thread is NOT at rest on it — mid-turn
