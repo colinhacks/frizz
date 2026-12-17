@@ -432,7 +432,8 @@ for (const layout of LAYOUTS) {
               if (!w.riding) return
               const transcript = document.querySelector<HTMLElement>("[data-fixture-transcript]")!
               const bar = document.querySelector<HTMLElement>("[data-phone-composer=bar]")!
-              w.rides.push([transcript.clientHeight, bar.getBoundingClientRect().top - transcript.lastElementChild!.getBoundingClientRect().bottom])
+              const moving = document.querySelector("[data-attach-tray-moving]") ? 1 : 0
+              w.rides.push([transcript.clientHeight, bar.getBoundingClientRect().top - transcript.lastElementChild!.getBoundingClientRect().bottom, moving])
               requestAnimationFrame(tick)
             }
             requestAnimationFrame(tick)
@@ -447,15 +448,9 @@ for (const layout of LAYOUTS) {
           const heights = frames.map(([height]) => height!)
           const changes = heights.filter((height, i) => i > 0 && height !== heights[i - 1]).length
           assert.ok(changes <= 2, `${what}: the transcript was resized ${changes} times (${[...new Set(heights)].join(",")})`)
-          // The frames of the motion itself: the longest run at one height. Its first frame is read before the
+          // The frames of the motion itself, while the tray is marked moving. The first is read before the
           // transcript's tail-follow has answered the bar opening, so it is left out.
-          const runs: number[][][] = []
-          for (const frame of frames) {
-            const run = runs[runs.length - 1]
-            if (run && run[0]![0] === frame[0]) run.push(frame)
-            else runs.push([frame])
-          }
-          const motion = runs.reduce((a, b) => (b.length > a.length ? b : a)).slice(1).map(([, gap]) => gap!)
+          const motion = frames.filter(([, , moving]) => moving).slice(1).map(([, gap]) => gap!)
           assert.ok(motion.length > 8, `${what}: sampled ${motion.length} frames of motion`)
           assert.ok(Math.max(...motion) - Math.min(...motion) <= 2, `${what}: the transcript's last line rode with the bar (gaps ${motion.map((g) => g.toFixed(0)).join(",")})`)
         }
@@ -463,6 +458,51 @@ for (const layout of LAYOUTS) {
         assert.ok(await page.$("[data-attach-tray]"))
         await ride("closing")
         assert.equal(await page.$("[data-attach-tray]"), null)
+
+        // ── A SHORT THREAD has room to spare under its last message: the transcript slides only as far as the
+        // open layout will scroll it, which is not at all for one message and part of the way for six, and
+        // its last frame of motion is where it settles.
+        for (const messages of [1, 6]) {
+          await page.goto(`${baseUrl}/${layout.url}?messages=${messages}`, { waitUntil: "networkidle0" })
+          await page.waitForSelector("[data-phone-attach]")
+          await page.evaluate(() => {
+            const w = window as unknown as { lines: number[][]; lining: boolean }
+            w.lines = []
+            w.lining = true
+            const tick = () => {
+              if (!w.lining) return
+              const last = document.querySelector<HTMLElement>("[data-fixture-transcript]")!.lastElementChild!
+              w.lines.push([last.getBoundingClientRect().bottom, document.querySelector("[data-attach-tray-moving]") ? 1 : 0])
+              requestAnimationFrame(tick)
+            }
+            requestAnimationFrame(tick)
+          })
+          await page.tap("[data-phone-attach]")
+          await waitForRise()
+          await wait(150)
+          const lines = await page.evaluate(() => {
+            const w = window as unknown as { lines: number[][]; lining: boolean }
+            w.lining = false
+            return w.lines
+          })
+          const moving = lines.filter(([, m]) => m).map(([bottom]) => bottom!)
+          const settled = lines[lines.length - 1]![0]!
+          const trace = lines.map(([bottom, m]) => `${bottom!.toFixed(0)}${m ? "" : "·"}`).join(",")
+          assert.ok(moving.length > 8, `${messages} message(s): sampled ${moving.length} frames of motion`)
+          assert.ok(Math.abs(moving[moving.length - 1]! - settled) <= 2, `${messages} message(s): no jump as the tray settles (${trace})`)
+          if (messages === 1) assert.ok(Math.max(...lines.map(([b]) => b!)) - Math.min(...lines.map(([b]) => b!)) <= 1, `one message never moves (${trace})`)
+        }
+
+        // ── A Tab to one of the rows while the tray rises keeps that row: the tray takes the focus as it opens,
+        // and not once more as it finishes.
+        await page.keyboard.press("Escape")
+        await page.waitForFunction(() => !document.querySelector("[data-attach-tray]"))
+        await page.tap("[data-phone-attach]")
+        await wait(100)
+        await page.keyboard.press("Tab")
+        await waitForRise()
+        await wait(50)
+        assert.ok(await page.evaluate(() => document.activeElement?.hasAttribute("data-attach-tray-row")), "the row Tab reached mid-rise keeps the focus")
       }
 
       assert.deepEqual(errors, [])

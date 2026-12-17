@@ -817,8 +817,13 @@ export function Composer({
   // replaces that button: follow the focus to its replacement after React commits, not on a frame that
   // can run before the fold or after another opening. A tap that moved focus elsewhere keeps it there.
   const restoreAttachFocus = useRef(false)
+  // The tray takes the focus as it opens, or opens again mid-fall, and not once more as it finishes rising:
+  // a Tab to one of its rows meanwhile keeps that row.
+  const trayWas = useRef(tray)
   useLayoutEffect(() => {
-    if (tray === "open" || tray === "rising") trayRef.current?.focus({ preventScroll: true })
+    const was = trayWas.current
+    trayWas.current = tray
+    if ((tray === "open" || tray === "rising") && was !== "rising" && was !== "open") trayRef.current?.focus({ preventScroll: true })
     if (tray === "closed" && restoreAttachFocus.current) attachRef.current?.focus({ preventScroll: true })
     // A reduced-motion exit calls onLeft from the child's layout effect, before this one.
     if (tray !== "leaving") restoreAttachFocus.current = false

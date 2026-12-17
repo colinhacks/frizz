@@ -106,6 +106,18 @@ export interface FollowerReading {
   atTail: boolean
 }
 
+/** How tall the transcript's content is, its own bottom padding included. Read from its children while it
+ *  fits in its box, since its scrollHeight never reports less than the box: a short thread has room to spare. */
+function contentHeight(el: HTMLElement): number {
+  if (el.scrollHeight > el.clientHeight + 1) return el.scrollHeight
+  const origin = el.getBoundingClientRect().top - el.scrollTop
+  let bottom = 0
+  for (const child of el.children) {
+    bottom = Math.max(bottom, child.getBoundingClientRect().bottom - origin + (parseFloat(getComputedStyle(child).marginBottom) || 0))
+  }
+  return bottom + (parseFloat(getComputedStyle(el).paddingBottom) || 0)
+}
+
 export function readFollower(root: HTMLElement | null): FollowerReading | null {
   const el = composerFollower(root)
   return el ? { top: el.scrollTop, atTail: el.scrollHeight - el.scrollTop - el.clientHeight <= 2 } : null
@@ -222,7 +234,15 @@ export const PhoneAttachTray = forwardRef<HTMLDivElement, {
     let follow = 0
     const reading = followFrom.current
     if (follower) {
-      if (motion === "rising") follow = reading?.atTail ? lift : 0
+      if (motion === "rising") {
+        // A transcript read at its tail scrolls, once the tray is up, by as much as its content no longer fits:
+        // the whole lift for a long thread, part of it or none for a short one with room to spare.
+        if (reading?.atTail) {
+          const content = contentHeight(follower)
+          const box = follower.clientHeight
+          follow = Math.max(0, content - (box - lift)) - Math.max(0, content - box)
+        }
+      }
       else if (was === "settled" && reading) {
         // The layout has just grown the transcript: the rows it scrolled down are raised back to where they were.
         follow = Math.max(0, reading.top - (follower.scrollHeight - follower.clientHeight))
