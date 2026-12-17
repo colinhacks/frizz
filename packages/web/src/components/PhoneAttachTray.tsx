@@ -1,4 +1,4 @@
-import { forwardRef, useLayoutEffect, useRef, type InputHTMLAttributes, type RefCallback } from "react"
+import { forwardRef, useLayoutEffect, useRef, type InputHTMLAttributes, type RefCallback, type RefObject } from "react"
 import { Camera, ClipboardPaste, Images, Loader2, type LucideIcon } from "lucide-react"
 import { ATTACHMENT_ACCEPT } from "@frizz/shared"
 import { canPasteImages, pasteImages } from "../lib/clipboardImages.ts"
@@ -31,13 +31,23 @@ import { SHEET_EASE, SHEET_FADE_MS, SHEET_IN_MS, SHEET_OUT_MS } from "../lib/she
 // browser lays that floor out, at whatever size the phone renders the rows, and the tray reports it
 // (`onFloor`) so the composer's arithmetic uses the height it actually draws at (lib/attachTray.ts).
 //
-// IT RISES AND FALLS AS THE KEYBOARD DOES, on the phone sheets' curve (lib/sheetMotion.tsx). Until 2026-12-18
-// it appeared and went in one frame: opened with no keyboard up, the tool row jumped a third of the screen,
-// and a tap outside dropped it back the same way. Its SLOT (the box around the tray) grows from what the
-// composer drew under itself before (`enterFrom`: the keyboard's strip, else `closedGap`) to the tray's
-// height, and shrinks back to `closedGap` before the composer lets it go (`leaving`, then `onLeft`). The tray
-// inside is laid out at its full height and clipped, so its rows ride up with its top edge as a keyboard's
-// keys do. Opened over a keyboard of its own height nothing moves: the keyboard goes down behind it. Under
+// IT RISES AND FALLS AS THE KEYBOARD DOES, on the phone sheets' curve (lib/sheetMotion.tsx), and NOTHING IS
+// LAID OUT WHILE IT MOVES. Until 2026-12-18 it appeared and went in one frame: opened with no keyboard up, the
+// tool row jumped a third of the screen. Its first motion animated the slot's height, which resized the thread's
+// transcript on every frame, and the transcript answers a resize by re-rendering (its virtualizer and its
+// tail-follow): an iPhone visibly lagged. So the layout changes ONCE, and transforms carry the rest:
+//
+//   rising  — the composer is still laid out closed, and the tray hangs under it out of flow (`motion` other
+//             than "settled"). What carries the prompt (the dock it sits in, `data-composer-dock`, else `rider`)
+//             slides up by the tray's height, the tray with it. Once risen the tray takes its place in the
+//             layout and every transform goes in the same frame.
+//   falling — the layout goes back to closed first, and the carrier starts where it was, raised by the tray's
+//             height, and slides down to it.
+//
+// The transcript above (`data-composer-follower`, beside the dock) slides with the carrier when the change in
+// layout would scroll it: a transcript at its tail follows the prompt up as the tray rises, and keeps its rows
+// where they were as the tray falls. One read elsewhere stays where it is and the tray covers or uncovers it,
+// as the keyboard does. Opened over a keyboard nothing moves: the keyboard goes down behind the tray. Under
 // reduced motion the rows fade in and the tray goes at once.
 
 export type AttachTrayRow = "files" | "camera" | "paste"
@@ -79,6 +89,44 @@ export function AttachPicker({ inputRef, picker, onPicked }: { inputRef: RefCall
   )
 }
 
+export type TrayMotion = "settled" | "rising" | "falling"
+
+/** The `id` of every animation that slides the tray and what rides with it. */
+export const TRAY_SLIDE = "attach-tray-slide"
+
+/** The transcript above the composer that slides with it (`data-composer-follower`, beside its dock). */
+function composerFollower(root: HTMLElement | null): HTMLElement | null {
+  return root?.closest("[data-composer-dock]")?.parentElement?.querySelector<HTMLElement>("[data-composer-follower]") ?? null
+}
+
+/** Where the transcript stood when the tap that moves the tray landed: read then, because the same render that
+ *  starts the motion can change its layout (an empty bar opens into its box, a falling tray leaves the layout). */
+export interface FollowerReading {
+  top: number
+  atTail: boolean
+}
+
+export function readFollower(root: HTMLElement | null): FollowerReading | null {
+  const el = composerFollower(root)
+  return el ? { top: el.scrollTop, atTail: el.scrollHeight - el.scrollTop - el.clientHeight <= 2 } : null
+}
+
+/** How far a slide has moved `el` so far. */
+function offsetOf(el: HTMLElement): number {
+  const transform = getComputedStyle(el).transform
+  return transform && transform !== "none" ? new DOMMatrixReadOnly(transform).m42 : 0
+}
+
+/** A CSS length in px, `env()` and all, as the browser resolves it. */
+function cssLengthPx(length: string): number {
+  const probe = document.createElement("div")
+  probe.style.cssText = `position:absolute;visibility:hidden;height:${length}`
+  document.body.append(probe)
+  const px = probe.getBoundingClientRect().height
+  probe.remove()
+  return px
+}
+
 export const PhoneAttachTray = forwardRef<HTMLDivElement, {
   id: string
   /** The keyboard's slot (lib/attachTray.ts keyboardSlot): the tray is at least this tall, taller when its
@@ -92,23 +140,25 @@ export const PhoneAttachTray = forwardRef<HTMLDivElement, {
   /** The row whose pick is uploading, which says so. */
   uploadingRow: AttachTrayRow | null
   onFiles: (files: File[], row: AttachTrayRow) => void
-  /** What the composer drew under its tool row when the tray opened, in px: the keyboard's strip. `null`
-   *  when no keyboard was up, and the tray rises from `closedGap`. */
-  enterFrom: number | null
+  /** "settled": the tray is in the layout. "rising" / "falling": the composer is laid out closed, the tray
+   *  hangs under it, and both slide (header). */
+  motion: TrayMotion
+  /** The composer's root, which the tray hangs under while it moves. */
+  host: RefObject<HTMLElement | null>
+  /** What carries the prompt when no dock holds the composer: the root, or the new-thread page's tool row. */
+  rider: RefObject<HTMLElement | null>
   /** The space the composer draws under its tool row with no tray and no keyboard, as a CSS length (it
-   *  carries the home indicator's inset, which only the phone knows): where the tray rises from and falls to. */
+   *  carries the home indicator's inset, which only the phone knows): the moving tray hangs this far up. */
   closedGap: string
-  /** The composer is closing the tray: it falls to `closedGap`, then `onLeft`. Back to false mid-fall (the +
-   *  tapped again), it rises again from where it was. */
-  leaving: boolean
-  onLeft: () => void
-}>(function PhoneAttachTray({ id, slot, onFloor, uploading, uploadingRow, onFiles, enterFrom, closedGap, leaving, onLeft }, forwardedRef) {
+  /** The transcript as it stood at the tap that started this motion (readFollower). */
+  followFrom: RefObject<FollowerReading | null>
+  onRisen: () => void
+  onFallen: () => void
+}>(function PhoneAttachTray({ id, slot, onFloor, uploading, uploadingRow, onFiles, motion, host, rider, closedGap, followFrom, onRisen, onFallen }, forwardedRef) {
   const inputs = useRef<Partial<Record<AttachTrayRow, HTMLInputElement | null>>>({})
   const box = useRef<HTMLDivElement | null>(null)
-  const slotBox = useRef<HTMLDivElement>(null)
-  const interruptedHeight = useRef<number | null>(null)
-  const onLeftRef = useRef(onLeft)
-  onLeftRef.current = onLeft
+  const onDoneRef = useRef({ onRisen, onFallen })
+  onDoneRef.current = { onRisen, onFallen }
   const rows = useRef<HTMLDivElement>(null)
   const onFloorRef = useRef(onFloor)
   onFloorRef.current = onFloor
@@ -133,58 +183,93 @@ export const PhoneAttachTray = forwardRef<HTMLDivElement, {
     return () => observer.disconnect()
   }, [])
 
-  // THE MOTION (header). The slot's height is animated, never set: once an animation ends the slot is its
-  // content's height again, so the floor, the keyboard's slot and a phone turned mid-way all still apply.
-  const gapPx = () => {
-    const probe = document.createElement("div")
-    probe.style.cssText = `position:absolute;visibility:hidden;height:${closedGap}`
-    document.body.append(probe)
-    const px = probe.getBoundingClientRect().height
-    probe.remove()
-    return px
-  }
-  // One animation per direction. On reversal, read its last frame before canceling it;
-  // the next effect can then measure the natural height and start at exactly that frame. On unmount,
-  // detach the finish handler too: the fallback may have fired while the animation was suspended.
-  useLayoutEffect(() => {
-    const el = slotBox.current
-    if (!el) return
-    const interrupted = interruptedHeight.current
-    interruptedHeight.current = null
-    if (prefersReducedMotion()) {
-      if (leaving) {
-        onLeftRef.current()
-        return
-      }
-      const fade = box.current?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: SHEET_FADE_MS })
-      return () => fade?.cancel()
-    }
-    const height = el.getBoundingClientRect().height
-    const from = interrupted ?? (leaving ? height : enterFrom ?? gapPx())
-    const to = leaving ? gapPx() : height
-    if (typeof el.animate !== "function" || Math.abs(from - to) < 1) {
-      if (leaving) onLeftRef.current()
-      return
-    }
-    const animation = el.animate([{ height: `${from}px` }, { height: `${to}px` }], {
-      duration: leaving ? SHEET_OUT_MS : SHEET_IN_MS, easing: SHEET_EASE, fill: "forwards",
-    })
-    let fallback: ReturnType<typeof setTimeout> | undefined
-    const finish = () => {
-      clearTimeout(fallback)
-      animation.onfinish = null
-      if (leaving) onLeftRef.current()
-      else animation.cancel() // Risen, let the slot follow its content again.
-    }
-    animation.onfinish = finish
-    if (leaving) fallback = setTimeout(finish, SHEET_OUT_MS + 150)
-    return () => {
-      interruptedHeight.current = el.getBoundingClientRect().height
-      clearTimeout(fallback)
+  // THE MOTION (header): transforms only, one set of them at a time.
+  const slides = useRef<{ el: HTMLElement; animation: Animation }[]>([])
+  // Each slide is retired whole: its finish handler goes with it, so a finish delivered late (a tab hidden
+  // past the fallback) can never close an opening that came after it.
+  const stop = () => {
+    for (const { animation } of slides.current) {
       animation.onfinish = null
       animation.cancel()
     }
-  }, [leaving, enterFrom, closedGap])
+    slides.current = []
+  }
+  useLayoutEffect(() => stop, [])
+  const previous = useRef<TrayMotion | null>(null)
+  useLayoutEffect(() => {
+    const was = previous.current
+    previous.current = motion
+    const tray = box.current
+    const root = host.current
+    // Settled: the layout is final, so every transform goes in this same frame.
+    if (motion === "settled" || !tray || !root) {
+      stop()
+      return
+    }
+    // Under reduced motion nothing slides: a fall ends in this same commit (the composer asks for no rise).
+    if (prefersReducedMotion()) {
+      stop()
+      if (motion === "falling") onDoneRef.current.onFallen()
+      return
+    }
+    const dock = root.closest<HTMLElement>("[data-composer-dock]")
+    const carrier = dock ?? rider.current ?? root
+    const follower = composerFollower(root)
+    // Where each one stands now: a reversal starts from there, not from its end.
+    const at = new Map(slides.current.map(({ el }) => [el, offsetOf(el)]))
+    stop()
+    const lift = tray.getBoundingClientRect().height - cssLengthPx(closedGap)
+    let follow = 0
+    const reading = followFrom.current
+    if (follower) {
+      if (motion === "rising") follow = reading?.atTail ? lift : 0
+      else if (was === "settled" && reading) {
+        // The layout has just grown the transcript: the rows it scrolled down are raised back to where they were.
+        follow = Math.max(0, reading.top - (follower.scrollHeight - follower.clientHeight))
+      } else follow = -(at.get(follower) ?? 0)
+    }
+    const rising = motion === "rising"
+    const fresh = was === "settled"
+    const moves: [HTMLElement, number, number][] = [
+      [carrier, at.get(carrier) ?? (fresh ? -lift : 0), rising ? -lift : 0],
+    ]
+    if (!carrier.contains(tray)) moves.push([tray, at.get(tray) ?? (fresh ? -lift : 0), rising ? -lift : 0])
+    if (follower && follow > 0) moves.push([follower, at.get(follower) ?? (fresh ? -follow : 0), rising ? -follow : 0])
+    for (const [el, from, to] of moves) {
+      if (typeof el.animate !== "function") continue
+      const animation = el.animate([{ transform: `translateY(${from}px)` }, { transform: `translateY(${to}px)` }], {
+        id: TRAY_SLIDE,
+        duration: rising ? SHEET_IN_MS : SHEET_OUT_MS,
+        easing: SHEET_EASE,
+        fill: "forwards",
+      })
+      slides.current.push({ el, animation })
+    }
+    const done = () => (rising ? onDoneRef.current.onRisen() : onDoneRef.current.onFallen())
+    const lead = slides.current[0]?.animation
+    if (!lead) {
+      done()
+      return
+    }
+    // A slide that never ends (the tab hidden mid-way) still lands.
+    const fallback = setTimeout(() => {
+      lead.onfinish = null
+      done()
+    }, (rising ? SHEET_IN_MS : SHEET_OUT_MS) + 150)
+    lead.onfinish = () => {
+      clearTimeout(fallback)
+      lead.onfinish = null
+      done()
+    }
+    return () => clearTimeout(fallback)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a slide starts when `motion` turns, and only then
+  }, [motion])
+  // Under reduced motion the rows fade in instead.
+  useLayoutEffect(() => {
+    if (!prefersReducedMotion()) return
+    const fade = box.current?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: SHEET_FADE_MS })
+    return () => fade?.cancel()
+  }, [])
 
   const paste = async () => {
     const images = await pasteImages()
@@ -214,36 +299,38 @@ export const PhoneAttachTray = forwardRef<HTMLDivElement, {
     )
   }
 
+  const floating = motion !== "settled"
   return (
-    // The slot: the box whose height moves. The tray inside keeps its own.
-    <div ref={slotBox} data-attach-tray-slot inert={leaving} className="shrink-0 overflow-hidden">
-      <div
-        ref={(el) => {
-          box.current = el
-          if (typeof forwardedRef === "function") forwardedRef(el)
-          else if (forwardedRef) forwardedRef.current = el
-        }}
-        id={id}
-        data-attach-tray
-        data-scroll-view="one"
-        role="group"
-        aria-label="Attach"
-        // Focused when it opens: that is what takes the focus off the prompt and puts the keyboard away, and it
-        // gives an Escape typed on a hardware keyboard somewhere to land that the composer can claim
-        // (Composer.tsx, and ThreadSheet's `data-claims-escape`).
-        tabIndex={-1}
-        data-claims-escape
-        // A minimum, not a height: the rows are the floor (above).
-        style={{ minHeight: slot }}
-        className="shrink-0 overflow-y-auto overscroll-contain border-t border-border bg-panel pt-1.5 pb-[calc(0.375rem_+_env(safe-area-inset-bottom))] outline-none scrollbar-none"
-      >
-        <div ref={rows} data-attach-tray-rows>
-          {attachRows().map((r) => row(r))}
-        </div>
-        {ATTACH_ROWS.map(({ key, picker }) => picker && (
-          <AttachPicker key={key} inputRef={(el) => { inputs.current[key] = el }} picker={picker} onPicked={(picked) => onFiles(picked, key)} />
-        ))}
+    <div
+      ref={(el) => {
+        box.current = el
+        if (typeof forwardedRef === "function") forwardedRef(el)
+        else if (forwardedRef) forwardedRef.current = el
+      }}
+      id={id}
+      data-attach-tray
+      data-scroll-view="one"
+      role="group"
+      aria-label="Attach"
+      // Focused when it opens: that is what takes the focus off the prompt and puts the keyboard away, and it
+      // gives an Escape typed on a hardware keyboard somewhere to land that the composer can claim
+      // (Composer.tsx, and ThreadSheet's `data-claims-escape`).
+      tabIndex={-1}
+      data-claims-escape
+      // A minimum, not a height: the rows are the floor (above). Moving, it hangs under the composer, out of the
+      // layout, where the composer's closed bottom padding ends (header).
+      style={floating ? { minHeight: slot, top: `calc(100% - ${closedGap})` } : { minHeight: slot }}
+      data-attach-tray-moving={floating ? "" : undefined}
+      // Falling, it takes no taps and no focus: what it was open for is over.
+      inert={motion === "falling"}
+      className={`${floating ? "absolute inset-x-0" : ""} shrink-0 overflow-y-auto overscroll-contain border-t border-border bg-panel pt-1.5 pb-[calc(0.375rem_+_env(safe-area-inset-bottom))] outline-none scrollbar-none`}
+    >
+      <div ref={rows} data-attach-tray-rows>
+        {attachRows().map((r) => row(r))}
       </div>
+      {ATTACH_ROWS.map(({ key, picker }) => picker && (
+        <AttachPicker key={key} inputRef={(el) => { inputs.current[key] = el }} picker={picker} onPicked={(picked) => onFiles(picked, key)} />
+      ))}
     </div>
   )
 })

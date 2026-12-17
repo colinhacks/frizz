@@ -31,7 +31,8 @@ import { openLocalPath } from "../lib/local-file-links.ts"
 import { basename } from "../lib/paths.ts"
 import { useKeyboardInset, useUndoKeyboardPan } from "../lib/keyboardInset.ts"
 import { attachTrayDrawn, attachTrayHeight, keyboardHeightFrom, keyboardSlot, latchKeyboard, yieldDelay, type AttachTrayState, type KeyboardLatch } from "../lib/attachTray.ts"
-import { PhoneAttachTray, type AttachTrayRow } from "./PhoneAttachTray.tsx"
+import { PhoneAttachTray, readFollower, type AttachTrayRow, type FollowerReading } from "./PhoneAttachTray.tsx"
+import { prefersReducedMotion } from "../lib/sheet.ts"
 import { useFileDropZone, type FileIntakeHandle, type SurfaceFileDrop } from "../lib/fileDrop.ts"
 import { BELOW_LINE, useSlashTypeahead } from "./SlashTypeahead.tsx"
 import { useKeptSelection } from "../lib/composerSelection.ts"
@@ -784,10 +785,15 @@ export function Composer({
   // What the tray's rows need (PhoneAttachTray measures it). Kept across openings: the rows do not change.
   const [trayFloor, setTrayFloor] = useState(0)
   const [trayRow, setTrayRow] = useState<AttachTrayRow | null>(null)
-  // What the slot under the tool row held when the tray opened (the keyboard's strip, or null for none): the
-  // tray rises from it (PhoneAttachTray has the motion).
-  const [trayEnterFrom, setTrayEnterFrom] = useState<number | null>(null)
+  // THE TRAY'S MOTION (PhoneAttachTray has it). Rising and leaving, the composer is laid out as if the tray were
+  // closed and the tray hangs under it: the layout changes once, when it is up or as it starts down. It rises
+  // only into the space no keyboard holds; over a keyboard it opens at once, in the keyboard's place.
+  // The transcript above, read at the tap that moves the tray, before that tap's render changes the layout.
+  const trayFollowFrom = useRef<FollowerReading | null>(null)
+  // What carries the prompt on the new-thread page: its tool row (the bar's is its root, or the dock it sits in).
+  const toolRowRef = useRef<HTMLDivElement>(null)
   const openTray = () => {
+    trayFollowFrom.current = readFollower(phoneRootRef.current)
     // The keyboard is still up at the tap, settled, so this is the reading the tray must match. Not while
     // the tray is yielding, though: a keyboard still sliding up would latch a fraction of itself, and the
     // tray already has its height.
@@ -796,21 +802,23 @@ export function Composer({
       // The keyboard's height, not the inset: a panned viewport hides part of it (lib/attachTray.ts).
       keyboardLatch = latchKeyboard(keyboardLatch, keyboardHeightFrom(keyboardInset, window.visualViewport?.offsetTop ?? 0), width)
       setTrayHeight(attachTrayHeight(keyboardLatch, { width, height: window.innerHeight }))
-      setTrayEnterFrom(keyboardInset > 0 ? keyboardInset : null)
-    }
-    setTray("open")
+      setTray(keyboardInset > 0 || prefersReducedMotion() ? "open" : "rising")
+    } else setTray(tray === "leaving" ? "rising" : "open")
     // Inside the tap: the prompt lets go and iOS puts the keyboard away, behind the tray this same render
     // draws. The tray takes the focus once it is mounted (below).
     taRef.current?.blur()
   }
   // Every close of an open tray — the ×, Escape, a tap outside — lets it fall first (PhoneAttachTray).
-  const closeTray = () => setTray((state) => state === "open" ? "leaving" : state === "yielding" ? "closed" : state)
+  const closeTray = () => {
+    trayFollowFrom.current = readFollower(phoneRootRef.current)
+    setTray((state) => state === "open" || state === "rising" ? "leaving" : state === "yielding" ? "closed" : state)
+  }
   // Escape gives focus to the + immediately, so Enter can reverse a fall. When an empty bar folds it
   // replaces that button: follow the focus to its replacement after React commits, not on a frame that
   // can run before the fold or after another opening. A tap that moved focus elsewhere keeps it there.
   const restoreAttachFocus = useRef(false)
   useLayoutEffect(() => {
-    if (tray === "open") trayRef.current?.focus({ preventScroll: true })
+    if (tray === "open" || tray === "rising") trayRef.current?.focus({ preventScroll: true })
     if (tray === "closed" && restoreAttachFocus.current) attachRef.current?.focus({ preventScroll: true })
     // A reduced-motion exit calls onLeft from the child's layout effect, before this one.
     if (tray !== "leaving") restoreAttachFocus.current = false
@@ -861,7 +869,7 @@ export function Composer({
   // beside the page), a menu or a popover. Neither is the composer itself: its rows, the tray, the + and
   // the prompt, which yields to the keyboard on its own focus.
   useEffect(() => {
-    if (tray !== "open") return
+    if (tray !== "open" && tray !== "rising") return
     const onClick = (event: MouseEvent) => {
       const root = phoneRootRef.current
       const target = event.target
@@ -897,7 +905,7 @@ export function Composer({
         ? "px-3 pt-[10px] pb-1 text-[16px] leading-[22px]"
         : "px-[14px] py-[10px] text-[16px] leading-[20px]"
     const textareaBox = page ? { minHeight, maxHeight } : expanded ? { minHeight: 44, maxHeight: 176 } : { minHeight: 40, maxHeight: 40 }
-    const trayOpen = tray === "open"
+    const trayOpen = tray === "open" || tray === "rising"
     const attachLabel = trayOpen ? "Close attach options" : "Attach files"
     // The + opens the attach tray; with the tray open it turns 45° into an × that closes it,
     // as the project rail's add row does. On an empty reply bar the tap that opens the tray also opens the bar,
@@ -964,7 +972,7 @@ export function Composer({
             keptSelection.onFocus(e.currentTarget)
             // Back to typing: the tray holds the slot until the keyboard has filled it (lib/attachTray.ts). A
             // tray falling meanwhile rises again under the coming keyboard.
-            if (trayStateRef.current === "open" || trayStateRef.current === "leaving") setTray("yielding")
+            if (trayStateRef.current === "open" || trayStateRef.current === "rising" || trayStateRef.current === "leaving") setTray("yielding")
           }}
           onBlur={(e) => {
             setFocused(false)
@@ -1012,12 +1020,18 @@ export function Composer({
     // The slot takes the tray's DRAWN height, not the keyboard's alone: where its rows need more, the tray is
     // taller than the keyboard (lib/attachTray.ts attachTrayDrawn). The tray's own CSS minimum would draw the
     // same box either way; this keeps the number the composer reasons with equal to the one on the screen.
-    const slot = keyboardSlot(tray, attachTrayDrawn(trayHeight, trayFloor), keyboardInset)
+    const drawn = attachTrayDrawn(trayHeight, trayFloor)
+    const slot = keyboardSlot(tray, drawn, keyboardInset)
+    const sliding = tray === "rising" || tray === "leaving"
+    const spacer = keyboardInset > 0 && (tray === "closed" || sliding) ? <div aria-hidden data-keyboard-spacer style={{ height: keyboardInset }} /> : null
     const keyboardSpacer = tray !== "closed" ? (
+      <>
+      {spacer}
       <PhoneAttachTray
         ref={trayRef}
         id={trayId}
-        slot={slot}
+        // Out of the layout while it slides, the tray keeps its own height (the slot is the closed one then).
+        slot={sliding ? drawn : slot}
         onFloor={setTrayFloor}
         uploading={uploading}
         uploadingRow={trayRow}
@@ -1025,19 +1039,23 @@ export function Composer({
           setTrayRow(row)
           void takeFiles(files)
         }}
-        enterFrom={trayEnterFrom}
+        motion={tray === "rising" ? "rising" : tray === "leaving" ? "falling" : "settled"}
+        host={phoneRootRef}
+        rider={page ? toolRowRef : phoneRootRef}
         closedGap={page ? PAGE_CLOSED_GAP : BAR_CLOSED_GAP}
-        leaving={tray === "leaving"}
-        onLeft={() => {
+        followFrom={trayFollowFrom}
+        onRisen={() => setTray((state) => state === "rising" ? "open" : state)}
+        onFallen={() => {
           restoreAttachFocus.current = document.activeElement === attachRef.current
           setTray((state) => state === "leaving" ? "closed" : state)
         }}
       />
-    ) : keyboardInset > 0 ? <div aria-hidden data-keyboard-spacer style={{ height: keyboardInset }} /> : null
+      </>
+    ) : spacer
 
     if (page) {
       return (
-        <div ref={phoneRootRef} data-phone-composer="page" className={`flex min-h-0 flex-1 flex-col ${slot > 0 ? "" : "pb-[env(safe-area-inset-bottom)]"}`}>
+        <div ref={phoneRootRef} data-phone-composer="page" className={`relative flex min-h-0 flex-1 flex-col ${slot > 0 ? "" : "pb-[env(safe-area-inset-bottom)]"}`}>
           {/* `overscroll-contain`: a long prompt's scroll stops at its end rather than panning the page
               under the keyboard (lib/touchPanGuard). */}
           <div data-scroll-view="one" className="relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain scrollbar-none">
@@ -1053,7 +1071,8 @@ export function Composer({
             {textarea}
             {attachmentRow}
           </div>
-          <div data-phone-tool-row className="flex min-w-0 shrink-0 items-center gap-2 px-2.5 py-2">
+          {/* Opaque: rising with the tray, it passes over the prompt above it (PhoneAttachTray). */}
+          <div ref={toolRowRef} data-phone-tool-row className="flex min-w-0 shrink-0 items-center gap-2 bg-bg px-2.5 py-2">
             {attachButton(36)}
             {phone.tools}
           </div>

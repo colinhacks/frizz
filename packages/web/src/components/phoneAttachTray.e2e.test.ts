@@ -94,8 +94,10 @@ for (const layout of LAYOUTS) {
       const spacer = () => page.evaluate(() => document.querySelector<HTMLElement>("[data-keyboard-spacer]")?.getBoundingClientRect().height ?? 0)
       const attach = () => page.$eval("[data-phone-attach]", (el) => ({ closes: el.getAttribute("data-phone-attach") === "close", expanded: el.getAttribute("aria-expanded"), focused: document.activeElement === el }))
       const promptFocused = () => page.$eval(layout.prompt, (el) => document.activeElement === el)
+      // The tray and what rides with it slide on animations of their own (PhoneAttachTray TRAY_SLIDE).
       const waitForRise = () => page.waitForFunction(() =>
-        document.querySelector("[data-attach-tray-slot]")?.getAnimations().length === 0, { timeout: 2_000 })
+        Boolean(document.querySelector("[data-attach-tray]:not([data-attach-tray-moving])"))
+          && !document.getAnimations().some((a) => a.id === "attach-tray-slide"), { timeout: 2_000 })
       // Every frame's top of the tool row, from now until `stop`.
       const sample = async () => {
         await page.evaluate((selector) => {
@@ -174,9 +176,9 @@ for (const layout of LAYOUTS) {
       // that opening's own animation may close it.
       await page.tap("[data-phone-attach]")
       const oldFall = await page.evaluateHandle(() => {
-        const fall = document.querySelector("[data-attach-tray-slot]")!.getAnimations()[0]!
-        fall.pause()
-        return fall
+        const slides = document.getAnimations().filter((a) => a.id === "attach-tray-slide")
+        for (const slide of slides) slide.pause()
+        return slides[0]!
       })
       await page.waitForFunction(() => !document.querySelector("[data-attach-tray]"), { timeout: 2_000 })
       await page.tap("[data-phone-attach]")
@@ -192,7 +194,7 @@ for (const layout of LAYOUTS) {
       assert.equal(await tray(), null, "reduced motion closes without waiting for an animation")
       assert.equal((await attach()).focused, true, "the + keeps focus across the immediate fold")
       await page.keyboard.press("Enter")
-      assert.equal(await page.$eval("[data-attach-tray-slot]", (slot) => slot.getAnimations().length), 0)
+      assert.equal(await page.evaluate(() => document.getAnimations().filter((a) => a.id === "attach-tray-slide").length), 0)
       await page.tap("[data-phone-attach]")
       assert.equal(await tray(), null)
       await page.emulateMediaFeatures([])
@@ -346,7 +348,13 @@ for (const layout of LAYOUTS) {
       await page.tap("[data-phone-attach]")
       await waitForRise()
       await page.keyboard.press("Escape")
-      await wait(80)
+      // Held 80ms into the fall, so the tap finds the + where it is (it falls with the tray).
+      await page.evaluate(() => {
+        for (const slide of document.getAnimations().filter((a) => a.id === "attach-tray-slide")) {
+          slide.pause()
+          slide.currentTime = 80
+        }
+      })
       assert.ok(await page.$("[data-attach-tray]"), "the tray is falling")
       await page.tap("[data-phone-attach]")
       await waitForRise()
@@ -406,6 +414,56 @@ for (const layout of LAYOUTS) {
       await page.waitForSelector("[data-attach-tray]")
       await wait(150)
       assert.equal((await tray())?.height, KEYBOARD, `the tray is the ${KEYBOARD}px keyboard, not the ${KEYBOARD - PAN}px strip it covered while panned`)
+
+      if (layout.name === "a thread's reply bar") {
+        // ── NOTHING IS LAID OUT WHILE THE TRAY MOVES: the transcript is resized when the bar opens, once more when
+        // the tray has risen, and not between (a height animated per frame re-rendered a real thread's whole
+        // transcript every frame). Read at its tail, its last line rides up and down with the bar.
+        await page.keyboard.press("Escape")
+        await page.waitForFunction(() => !document.querySelector("[data-attach-tray]"))
+        await page.$eval("[data-fixture-transcript]", (el) => { el.scrollTop = el.scrollHeight })
+        await wait(150)
+        const ride = async (what: string) => {
+          await page.evaluate(() => {
+            const w = window as unknown as { rides: number[][]; riding: boolean }
+            w.rides = []
+            w.riding = true
+            const tick = () => {
+              if (!w.riding) return
+              const transcript = document.querySelector<HTMLElement>("[data-fixture-transcript]")!
+              const bar = document.querySelector<HTMLElement>("[data-phone-composer=bar]")!
+              w.rides.push([transcript.clientHeight, bar.getBoundingClientRect().top - transcript.lastElementChild!.getBoundingClientRect().bottom])
+              requestAnimationFrame(tick)
+            }
+            requestAnimationFrame(tick)
+          })
+          await page.tap("[data-phone-attach]")
+          await wait(700)
+          const frames = await page.evaluate(() => {
+            const w = window as unknown as { rides: number[][]; riding: boolean }
+            w.riding = false
+            return w.rides
+          })
+          const heights = frames.map(([height]) => height!)
+          const changes = heights.filter((height, i) => i > 0 && height !== heights[i - 1]).length
+          assert.ok(changes <= 2, `${what}: the transcript was resized ${changes} times (${[...new Set(heights)].join(",")})`)
+          // The frames of the motion itself: the longest run at one height. Its first frame is read before the
+          // transcript's tail-follow has answered the bar opening, so it is left out.
+          const runs: number[][][] = []
+          for (const frame of frames) {
+            const run = runs[runs.length - 1]
+            if (run && run[0]![0] === frame[0]) run.push(frame)
+            else runs.push([frame])
+          }
+          const motion = runs.reduce((a, b) => (b.length > a.length ? b : a)).slice(1).map(([, gap]) => gap!)
+          assert.ok(motion.length > 8, `${what}: sampled ${motion.length} frames of motion`)
+          assert.ok(Math.max(...motion) - Math.min(...motion) <= 2, `${what}: the transcript's last line rode with the bar (gaps ${motion.map((g) => g.toFixed(0)).join(",")})`)
+        }
+        await ride("opening")
+        assert.ok(await page.$("[data-attach-tray]"))
+        await ride("closing")
+        assert.equal(await page.$("[data-attach-tray]"), null)
+      }
 
       assert.deepEqual(errors, [])
     } finally {

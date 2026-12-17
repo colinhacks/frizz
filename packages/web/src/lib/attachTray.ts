@@ -10,9 +10,11 @@
 // gives the slot back. This file is the arithmetic of that hand-off, pure so it is testable without a phone;
 // Composer.tsx owns the state, PhoneAttachTray.tsx draws it.
 
-/** `closed`: no tray. `open`: the tray holds the slot. `leaving`: the slot is shrinking around the tray.
- *  `yielding`: the prompt has focus again and the tray holds the slot until the keyboard settles (or none comes). */
-export type AttachTrayState = "closed" | "open" | "leaving" | "yielding"
+/** `closed`: no tray. `rising`: the tray slides up, out of the layout, which stays closed until it is up
+ *  (PhoneAttachTray). `open`: the tray holds the slot. `leaving`: the layout is closed again and the tray slides
+ *  down under it. `yielding`: the prompt has focus again and the tray holds the slot until the keyboard settles
+ *  (or none comes). */
+export type AttachTrayState = "closed" | "rising" | "open" | "leaving" | "yielding"
 
 /** The keyboard's height as last measured, and at which layout width: a keyboard read in another
  *  orientation is another keyboard. */
@@ -79,8 +81,9 @@ export function attachTrayDrawn(trayHeight: number, floor: number): number {
  * row up as it arrives, once, instead of the row dropping to the tray's height and then rising again.
  */
 export function keyboardSlot(tray: AttachTrayState, trayHeight: number, keyboardInset: number): number {
-  if (tray === "closed") return keyboardInset
-  if (tray === "open" || tray === "leaving") return trayHeight
+  // A sliding tray is out of the layout: the slot is what it would be with no tray at all.
+  if (tray === "closed" || tray === "rising" || tray === "leaving") return keyboardInset
+  if (tray === "open") return trayHeight
   return Math.max(trayHeight, keyboardInset)
 }
 
