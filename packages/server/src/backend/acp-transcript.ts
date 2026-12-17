@@ -5,6 +5,7 @@ import type { AgentBackend, BuiltCommand, FoldState, NormalizedEvent, ResumeOpts
 import type { AcpPlanEntry } from "./acp-types.ts"
 import { applyEvent } from "../tailer.ts"
 import { todoRows } from "../todo-rows.ts"
+import { createLineFramer, isWholeJsonLine, type LineHandler } from "../line-fold.ts"
 
 // The ACP backend's transcript: a JSONL file FRIZZ writes, one per thread, at
 // `<stateDir>/acp/<frizzSessionId>.jsonl`.
@@ -308,6 +309,17 @@ export interface WrittenTranscriptDialect {
 
 /** The drawer's messages from the raw file. `identityPrefix` seeds `sourceId`s the client keys on. */
 export function projectAcpTranscript(raw: string, identityPrefix = "acp", userProjector?: AcpUserRecordProjector, dialect?: WrittenTranscriptDialect): TranscriptMessage[] {
+  const { handle, out } = createAcpLineProjector(identityPrefix, userProjector, dialect)
+  const framer = createLineFramer(handle, isWholeJsonLine)
+  framer.ingest(raw)
+  framer.finalize()
+  return out
+}
+
+/** The same projection, a line at a time: hand `handle` every line of the file in order (line-fold.ts),
+ *  and `out` holds the drawer's messages for what it has been handed. A retained fold keeps one of these
+ *  per file and hands it only the lines appended since its last read. */
+export function createAcpLineProjector(identityPrefix = "acp", userProjector?: AcpUserRecordProjector, dialect?: WrittenTranscriptDialect): { handle: LineHandler; out: TranscriptMessage[] } {
   const out: TranscriptMessage[] = []
   const pushUser = userProjector?.(out)
   let current: TranscriptMessage | undefined // the open assistant message
@@ -327,7 +339,6 @@ export function projectAcpTranscript(raw: string, identityPrefix = "acp", userPr
   // paragraph break instead of concatenating raw once `reasoning` no longer closes `current`.
   let thoughtSinceText = false
   const openTools = new Map<string, TranscriptToolCall>()
-  const lines = raw.split("\n")
 
   const close = () => { current = undefined; currentMessageId = undefined; currentStep = undefined; thoughtSinceText = false }
   // A record of another step closes the open message. A record that names no step joins it, and a
@@ -358,9 +369,9 @@ export function projectAcpTranscript(raw: string, identityPrefix = "acp", userPr
     msg.tools.push(tool)
   }
 
-  for (let i = 0; i < lines.length; i++) {
-    const rec = parseAcpRecord(lines[i]!)
-    if (!rec || rec.kind.startsWith("opencode-")) continue
+  const handle = (line: string, _byteOffset: number, i: number): void => {
+    const rec = parseAcpRecord(line)
+    if (!rec || rec.kind.startsWith("opencode-")) return
     switch (rec.kind) {
       case "acp-session":
       case "acp-note":
@@ -479,9 +490,5 @@ export function projectAcpTranscript(raw: string, identityPrefix = "acp", userPr
       }
     }
   }
-  return out
-}
-
-export function readAcpTranscriptFile(absPath: string, nativeId = absPath, userProjector?: AcpUserRecordProjector): TranscriptMessage[] {
-  try { return projectAcpTranscript(readFileSync(absPath, "utf8"), `acp:${nativeId}`, userProjector) } catch { return [] }
+  return { handle, out }
 }

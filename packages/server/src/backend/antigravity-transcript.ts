@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import type { TranscriptMessage } from "@frizz/shared"
 import { applyEvent } from "../tailer.ts"
-import { parseAcpLine, parseAcpRecord, projectAcpTranscript, type AcpUserRecordProjector } from "./acp-transcript.ts"
+import { parseAcpLine, parseAcpRecord, projectAcpTranscript, type AcpUserRecordProjector, type WrittenTranscriptDialect } from "./acp-transcript.ts"
 import { antigravityToolShape } from "./antigravity-types.ts"
 import { frizzToolDialect, type OpencodeToolCardBuilder } from "./opencode-transcript.ts"
 import type { AgentBackend, BuiltCommand, FoldState, ResumeOpts, SpawnOpts } from "./types.ts"
@@ -120,7 +120,12 @@ export function cleanAntigravityReasoning(text: string): string {
 }
 
 export function projectAntigravityTranscript(raw: string, identityPrefix: string, buildCards: OpencodeToolCardBuilder, userProjector?: AcpUserRecordProjector): TranscriptMessage[] {
-  return projectAcpTranscript(raw, identityPrefix, userProjector, {
+  return projectAcpTranscript(raw, identityPrefix, userProjector, antigravityDialect(buildCards))
+}
+
+/** How an Antigravity transcript differs from a plain ACP one, for the projector and the retained fold alike. */
+export function antigravityDialect(buildCards: OpencodeToolCardBuilder): WrittenTranscriptDialect {
+  return {
     // Legacy transcripts written before `update_steps` mapped onto `TodoWrite` still render as TodoBlock.
     ...frizzToolDialect((block) => {
       if (block.name === "update_steps") {
@@ -130,9 +135,5 @@ export function projectAntigravityTranscript(raw: string, identityPrefix: string
       return buildCards(block)
     }),
     reasoning: (text) => cleanAntigravityReasoning(text) || null,
-  })
-}
-
-export function readAntigravityTranscriptFile(absPath: string, buildCards: OpencodeToolCardBuilder, nativeId = absPath, userProjector?: AcpUserRecordProjector): TranscriptMessage[] {
-  try { return projectAntigravityTranscript(readFileSync(absPath, "utf8"), `antigravity:${nativeId}`, buildCards, userProjector) } catch { return [] }
+  }
 }
