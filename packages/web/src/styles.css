@@ -3237,6 +3237,24 @@ html[data-vt-door="expand"]::view-transition-old(thread-chat) {
   }
 }
 
+/* THE TINT A MESSAGE WEARS WHEN A SEARCH HIT OPENS ON IT (lib/messageJump.ts), set on the message's own row
+   body in ChatView. Drawn behind the message from the top of its words (`--message-flash-top`, the row's gap),
+   a little wider than its column, and fading over a moment: long enough to find, gone before it is in the way.
+   A tint, not a movement, so reduced motion keeps it. */
+@keyframes frizz-message-flash {
+  0%, 35% { opacity: 1; }
+  100% { opacity: 0; }
+}
+[data-message-flash]::before {
+  content: "";
+  position: absolute;
+  inset: calc(var(--message-flash-top, 0px) - 6px) 12px -6px 12px;
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--frizz-accent) 13%, transparent);
+  pointer-events: none;
+  animation: frizz-message-flash 1800ms cubic-bezier(0, 0, 0.2, 1) forwards;
+}
+
 /* THE RESTART OVERLAY ARRIVES (2026-12-02). It used to cut in between one frame and the next, often while
    someone was typing, since an update's restart starts by itself once its download is done. The scrim
    fades in, the card fades in and rises 8px, and a step the launcher adds later fades in where it lands.

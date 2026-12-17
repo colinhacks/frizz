@@ -157,6 +157,7 @@ import {
   transcriptLandingEpoch,
 } from "../lib/transcriptScrollMemory.ts"
 import { fetchEarlierPage } from "../lib/loadEarlier.ts"
+import { flashMessageRow, settleMessageJump, useMessageJump } from "../lib/messageJump.ts"
 import { TRANSCRIPT_TOP_EVENT } from "../lib/transcriptTop.ts"
 import { applyHeldCorrectionsUnlessReaderScrolls, isIOSWebKit } from "../lib/iosWebKit.ts"
 import { markSmoothScroll, smoothScrollInFlight } from "../lib/smoothScroll.ts"
@@ -448,6 +449,34 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
       setLoadingEarlier(false)
     }
   }, [q, queryClient, slug])
+  // A SEARCH HIT OPENS ON ITS MESSAGE (lib/messageJump): one older than the loaded window is read back to in
+  // one page, and one above the queue window opens the window at its turn. The transcript below scrolls to it
+  // once it is drawn. A message the thread does not have, or one too far back, leaves the thread opening
+  // where it would have.
+  const jump = useMessageJump(slug)
+  useEffect(() => {
+    if (!jump || q.data === undefined) return
+    const at = messages.findIndex((m) => m.sourceId === jump.sourceId)
+    if (at >= 0) {
+      if (at < windowStart) {
+        const boundary = previousUserBoundary(messages, at + 1)
+        setWindowStartId(boundary !== null && boundary > 0 ? messages[boundary]?.sourceId ?? null : null)
+      }
+      return
+    }
+    const cursor = q.data.beforeCursor
+    const expectedKey = q.data.transcriptKey
+    if (!q.data.hasEarlier || !cursor || !expectedKey) return settleMessageJump(jump)
+    if (loadingEarlierRef.current) return
+    loadingEarlierRef.current = true
+    setLoadingEarlier(true)
+    fetchEarlierPage({ slug, cursor, expectedKey, queryClient, refetch: () => q.refetch(), through: jump.sourceId })
+      .catch(() => settleMessageJump(jump))
+      .finally(() => {
+        loadingEarlierRef.current = false
+        setLoadingEarlier(false)
+      })
+  }, [jump, messages, q, queryClient, slug, windowStart])
   // The window opens back one steer at a time, as the card's does, and only then reaches for the server.
   const showEarlier = useCallback(() => {
     if (windowStart === 0) return void loadEarlier()
@@ -1246,6 +1275,10 @@ function VirtualizedThreadTranscript({
   // the page, never a fold that was already shut.
   const heldRowsRef = useRef<ReadonlySet<string>>(new Set())
   const drawnRowsRef = useRef<ReadonlySet<string>>(new Set())
+  // A SEARCH HIT'S MESSAGE IS NEVER FOLDED AWAY (lib/messageJump): held like a row the reader is looking at,
+  // so the jump below has a row to land on, and it stays drawn once the jump is done.
+  const jump = useMessageJump(slug)
+  const revealId = jump?.sourceId
   const built = useMemo(() => {
     const next: VirtualThreadRow[] = [{ key: "head-anchor", kind: "head-anchor" }]
     if (transportFallback) next.push({ key: "transport-fallback", kind: "transport-fallback" })
@@ -1283,6 +1316,8 @@ function VirtualizedThreadTranscript({
     // A held row is one no fold hides (NOTHING FOLDS UNDER THE READER'S EYE, above), and a held lead keeps
     // its tool calls. `inView` is read off the page at most once, and only when a drawn row would hide.
     const held = new Set(heldRowsRef.current)
+    const revealed = revealId === undefined ? undefined : messageRows.find((row) => row.message.sourceId === revealId)
+    if (revealed) held.add(revealed.key)
     const drawnBefore = drawnRowsRef.current
     let inView: ReadonlySet<string> | null = null
     const holds = (r: number) => held.has(messageRows[r].key)
@@ -1377,7 +1412,7 @@ function VirtualizedThreadTranscript({
     })
     if (previousQueued) next.push({ key: "queued-send-now", kind: "queued-send-now" })
     return { rows: next, held, drawnRows }
-  }, [beforeCursor, doneIdx, earlierError, folds, hasEarlier, hasRuntimeRow, loadingEarlier, messageRows, messages, openFolds, pictures, placement, questionGroups, settledByRow, transcriptRef, transportFallback, turnRows, windowStart])
+  }, [beforeCursor, doneIdx, earlierError, folds, hasEarlier, hasRuntimeRow, loadingEarlier, messageRows, messages, openFolds, pictures, placement, questionGroups, revealId, settledByRow, transcriptRef, transportFallback, turnRows, windowStart])
   const rows = built.rows
   useLayoutEffect(() => {
     heldRowsRef.current = built.held
@@ -2878,6 +2913,55 @@ function VirtualizedThreadTranscript({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one jump per reveal seq
   }, [questionReveal?.seq])
 
+  // JUMP TO A SEARCH HIT'S MESSAGE (lib/messageJump), once ChatView has loaded back to it and it is drawn:
+  // the question jump's hold above, aimed at the message, through the opening's longer settling (a thread
+  // opened from the palette is measuring every row from its estimate), and its body tinted once.
+  useEffect(() => {
+    if (!jump) return
+    const scroller = transcriptRef.current
+    const index = rows.findIndex((row) => row.kind === "message" && row.message.sourceId === jump.sourceId)
+    if (!scroller || index < 0) return
+    settleMessageJump(jump)
+    const key = rows[index].key
+    const findBody = () => scroller.querySelector<HTMLElement>(`[data-transcript-row-key="${CSS.escape(key)}"] [data-transcript-message]`)
+    readerMovedRef.current = true
+    followingTailRef.current = false
+    readerScrollRef.current = NO_READER_SCROLL
+    letGoOfTailHold()
+    virtualizer.options.scrollEndThreshold = -1
+    setAtEnd(false)
+    const startedAt = performance.now()
+    readerInputAtRef.current = startedAt
+    const until = startedAt + OPEN_AT_MESSAGE_HOLD_MS
+    let flashed = false
+    const claim = claimScroller({ tail: "aside" })
+    const step = () => {
+      if (!aliveRef.current || performance.now() >= until || readerInputAtRef.current > startedAt) {
+        releaseClaim(claim)
+        syncTailFollow()
+        return
+      }
+      const body = findBody()
+      if (body) {
+        const rect = body.getBoundingClientRect()
+        const top = questionCardScrollTop({ scrollTop: scroller.scrollTop, scrollerTop: scroller.getBoundingClientRect().top, viewportHeight: scroller.clientHeight, cardTop: rect.top, cardHeight: rect.height })
+        if (Math.abs(scroller.scrollTop - top) >= 0.5) scroller.scrollTop = top
+        if (!flashed) {
+          flashed = true
+          flashMessageRow(body)
+        }
+      } else {
+        // Not mounted: go to where the virtualizer places it, which mounts it, and aim on the next frame.
+        const idx = rowsRef.current.findIndex((row) => row.key === key)
+        const offset = idx >= 0 ? virtualizer.getOffsetForIndex(idx, "start")?.[0] : undefined
+        if (offset !== undefined) scroller.scrollTop = offset
+      }
+      claim.frame(step)
+    }
+    step()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refs and stable callbacks; one landing per jump
+  }, [jump, rows])
+
   const virtualItems = virtualizer.getVirtualItems()
   const totalSize = virtualizer.getTotalSize()
 
@@ -2940,7 +3024,7 @@ function VirtualizedThreadTranscript({
                 )}
               </div>
             ) : row.kind === "message" ? (
-              <div className="relative flex flex-col px-6" style={{ paddingTop: row.gap }}>
+              <div data-transcript-message className="relative flex flex-col px-6" style={{ paddingTop: row.gap, "--message-flash-top": `${row.gap}px` } as CSSProperties}>
                 {row.restGap
                   ? <RestGapLine rest={row.message} at={row.restGap} />
                   : <ThreadMessage m={row.message} index={row.messageIndex} showSendButton />}

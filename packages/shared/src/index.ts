@@ -6059,6 +6059,8 @@ export const MessageSearchHit = z.object({
   title: z.string(),
   /** Set for an outside session the board does not show: what `openSession` takes to put it there. */
   olderSession: OlderSession.optional(),
+  /** The matched message's `sourceId`, which the thread opens on (TranscriptEarlierInput.through). */
+  sourceId: z.string().optional(),
   /** A Done thread, which the page's board may not hold to say so itself. */
   archived: z.boolean().optional(),
   /** Who wrote the best-matching message. */
@@ -10204,6 +10206,10 @@ export type ThreadFiles = z.infer<typeof ThreadFiles>
 export const TranscriptEarlierInput = z.object({
   slug: ThreadSlug,
   cursor: TranscriptPageCursor,
+  /** A message's `sourceId`: the page reaches back to the start of the turn holding it, however many pages
+   *  that is, so a search hit can open on its message (the palette's Messages). Refused when the thread has
+   *  no such message before the cursor. */
+  through: z.string().min(1).max(512).optional(),
 }).strict()
 export type TranscriptEarlierInput = z.infer<typeof TranscriptEarlierInput>
 

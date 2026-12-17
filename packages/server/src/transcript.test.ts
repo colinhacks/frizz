@@ -2616,6 +2616,41 @@ test("paged reader: a FAILED send on a codex thread whose rollout has not materi
   }
 })
 
+test("an earlier page through a message reaches back to the start of its turn in one step, and refuses one it does not hold", () => {
+  const h = txHarness()
+  try {
+    h.store.upsertSession(txRow({}))
+    const lines: string[] = []
+    for (let i = 0; i < 155; i++) {
+      lines.push(USER_LINE(`user-${i}`))
+      lines.push(JSON.stringify({ type: "assistant", timestamp: "2026-07-10T18:00:01.000Z", message: { id: `a-${i}`, content: [{ type: "text", text: `assistant-${i}` }] } }))
+    }
+    h.writeJsonl("sid", lines)
+    const latest = readLatestThreadTranscriptPage(h.project, h.store, "t")
+    // The whole history, a page at a time, for the ids of messages far above the latest window.
+    const all = [...latest.messages]
+    for (let cursor = latest.beforeCursor; cursor;) {
+      const page = readEarlierThreadTranscriptPage(h.project, h.store, "t", cursor)
+      all.unshift(...page.messages)
+      cursor = page.beforeCursor
+    }
+    const idOf = (text: string) => all.find((m) => m.text === text)!.sourceId!
+    const plain = readEarlierThreadTranscriptPage(h.project, h.store, "t", latest.beforeCursor!)
+    assert.equal(plain.messages.length, 2, "an ordinary page here is one turn")
+
+    const through = readEarlierThreadTranscriptPage(h.project, h.store, "t", latest.beforeCursor!, undefined, idOf("assistant-1"))
+    assert.equal(through.messages[0].text, "user-1", "it starts at the turn holding the message")
+    assert.equal(through.messages.at(-1)!.sourceId, plain.messages.at(-1)!.sourceId, "and ends where an ordinary page would")
+    assert.equal(through.messages.length, all.findIndex((m) => m.sourceId === latest.messages[0].sourceId) - 2)
+    assert.ok(through.hasEarlier && through.beforeCursor, "with the turn before it still a page away")
+
+    assert.throws(() => readEarlierThreadTranscriptPage(h.project, h.store, "t", latest.beforeCursor!, undefined, latest.messages.at(-1)!.sourceId!), /no such message/, "a message after the cursor")
+    assert.throws(() => readEarlierThreadTranscriptPage(h.project, h.store, "t", latest.beforeCursor!, undefined, "claude:nowhere"), /no such message/)
+  } finally {
+    h.cleanup()
+  }
+})
+
 test("pagination cursor survives restart-like replay and concurrent append, but rejects session replacement", () => {
   const h = txHarness()
   try {

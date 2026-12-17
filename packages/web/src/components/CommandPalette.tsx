@@ -31,6 +31,7 @@ import { useIsMobile } from "../lib/mobile.ts"
 import { useTouchPrimary } from "../lib/touch.ts"
 import { searchDone, type DoneSearch } from "../lib/doneHistory.ts"
 import { openOlderSession, searchSessions, type OlderSessionHit, type SessionSearch } from "../lib/sessionHistory.ts"
+import { requestMessageJump } from "../lib/messageJump.ts"
 import { leadToMatch, searchMessages, type MessageHitRow, type MessageSearch } from "../lib/messageSearch.ts"
 import { threadLinkHref } from "./AppLink.tsx"
 import { isPlainLeftClick } from "../lib/standaloneThreadRoute.ts"
@@ -194,9 +195,23 @@ function PaletteDialog() {
     openThreadFocused(slug) // side drawer: chat, or the frizz doc for a never-spawned thread
   }
 
-  // An older session is put on the board first, then opened as any thread is once the board has it.
-  function openOlder(hit: OlderSessionHit) {
-    openOlderSession(hit).then(jump, (error: unknown) => showToast(error instanceof Error ? error.message : "Couldn't open that session"))
+  // An older session is put on the board first, then opened as any thread is once the board has it. A message
+  // hit's session opens on its message (lib/messageJump), named once the board has given it its id.
+  function openOlder(hit: OlderSessionHit, sourceId?: string) {
+    openOlderSession(hit).then(
+      (slug) => {
+        if (sourceId) requestMessageJump(slug, sourceId)
+        jump(slug)
+      },
+      (error: unknown) => showToast(error instanceof Error ? error.message : "Couldn't open that session"),
+    )
+  }
+
+  // A message hit opens its thread on the message that matched.
+  function openMessage(hit: MessageHitRow, olderSession: MessageHitRow["olderSession"]) {
+    if (olderSession) return openOlder({ ...olderSession, scope: hit.scope, key: hit.key }, hit.sourceId)
+    if (hit.sourceId) requestMessageJump(hit.key, hit.sourceId)
+    jump(hit.key)
   }
 
   // A hit the board has taken since (opened here, or fresh again) is the Threads group's row now.
@@ -419,7 +434,7 @@ function PaletteDialog() {
                     value={`message ${hit.key}`}
                     keywords={[MESSAGE_HIT]}
                     href={olderSession ? undefined : threadLinkHref(hit.key)}
-                    onSelect={() => run(() => (olderSession ? openOlder({ ...olderSession, scope: hit.scope, key: hit.key }) : jump(hit.key)))}
+                    onSelect={() => run(() => openMessage(hit, olderSession))}
                     dimmed={t ? t.state === "archived" : hit.archived === true}
                     tall
                     data-palette-message={hit.key}

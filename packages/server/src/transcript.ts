@@ -5677,6 +5677,7 @@ export function readEarlierThreadTranscriptPage(
   slug: string,
   cursor: string,
   backendFor?: (kind?: string) => AgentBackend,
+  through?: string,
 ): TranscriptPage {
   const payload = decodeTranscriptCursor(cursor)
   if (payload.slug !== slug) throw new Error("transcript cursor belongs to another thread")
@@ -5703,7 +5704,7 @@ export function readEarlierThreadTranscriptPage(
   const projected = projectSnapshot(snapshot, false, threadLifecycleMarks(storage, slug))
   const anchor = projected.findIndex((message) => message.sourceId === payload.anchorSourceId)
   if (anchor < 0) throw new Error("transcript cursor boundary is no longer present")
-  const page = pageProjectedTranscript(projected, anchor)
+  const page = throughPage(projected, anchor, through)
   // SUPPRESSION ONLY — deliberately not the full projection. An earlier page is settled history and a
   // pending send can never belong there, so no queued bubble is ever added here. A CANCELLED send's
   // orphan is the opposite case: the JSONL's `queue-operation enqueue` scrolls into history like any
@@ -5719,6 +5720,28 @@ export function readEarlierThreadTranscriptPage(
     reachedTurnBoundary: page.reachedTurnBoundary,
     transcriptKey: snapshot.transcriptKey,
   }
+}
+
+/** The most one `through` page carries: a search hit deeper in a thread than this opens where it would have. */
+export const TRANSCRIPT_THROUGH_MAX_BYTES = 16 * 1024 * 1024
+
+/**
+ * The earlier page before `anchor`, or with `through`, the page reaching back to the start of the turn that
+ * holds that message (the page an anchor just after it would give), however many ordinary pages away it is.
+ */
+function throughPage(projected: readonly TranscriptMessage[], anchor: number, through: string | undefined): ProjectedEarlierPage {
+  const page = pageProjectedTranscript(projected, anchor)
+  if (through === undefined) return page
+  const target = projected.findIndex((message) => message.sourceId === through)
+  if (target < 0 || target >= anchor) throw new Error("no such message before this page")
+  const head = pageProjectedTranscript(projected, target + 1)
+  if (head.start >= page.start) return page
+  let bytes = 0
+  for (let i = head.start; i < anchor; i++) {
+    bytes += messageBytes(projected[i])
+    if (bytes > TRANSCRIPT_THROUGH_MAX_BYTES) throw new Error("that message is too far back to load at once")
+  }
+  return { start: head.start, messages: projected.slice(head.start, anchor), reachedTurnBoundary: head.reachedTurnBoundary }
 }
 
 // Keep the snapshot and cursor on the physical file; only the projector sees decompressed JSONL.

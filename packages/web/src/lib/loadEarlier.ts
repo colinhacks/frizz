@@ -14,15 +14,17 @@ import { prependEarlierPage } from "./transcriptPagination.ts"
  *  refetched whole instead, the human is told, and the answer is null. `beforePrepend` runs with the page
  *  just before the cache takes it — where a surface captures the viewport it has to hold still. A failed
  *  request throws, and the surface says so in its own place. */
-export async function fetchEarlierPage({ slug, cursor, expectedKey, queryClient, refetch, beforePrepend }: {
+export async function fetchEarlierPage({ slug, cursor, expectedKey, queryClient, refetch, beforePrepend, through }: {
   slug: string
   cursor: string
   expectedKey: string
   queryClient: QueryClient
   refetch: () => Promise<unknown>
   beforePrepend?: (page: TranscriptPage) => void
+  /** Reach back to the turn holding this message in one page (lib/messageJump), not one page's worth. */
+  through?: string
 }): Promise<TranscriptPage | null> {
-  const earlier = await rpc.threadTranscriptEarlier({ slug, cursor })
+  const earlier = await rpc.threadTranscriptEarlier({ slug, cursor, ...(through ? { through } : {}) })
   const current = queryClient.getQueryData<TranscriptData>(["transcript", slug])
   if (!current?.transcriptKey || current.transcriptKey !== expectedKey || earlier.transcriptKey !== expectedKey) {
     await refetch()

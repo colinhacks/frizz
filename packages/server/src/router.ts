@@ -3872,6 +3872,7 @@ export function createRouter(ctx: AppContext) {
           slug: hit.slug,
           title,
           ...(archived ? { archived } : {}),
+          ...(hit.sourceId ? { sourceId: hit.sourceId } : {}),
           ...(older ? { olderSession: { id: older.id, backend: older.backend, title: older.title, titleAuto: older.titleAuto, modifiedAt: new Date(older.modifiedMs).toISOString() } } : {}),
           role: hit.role,
           ...(hit.at ? { at: hit.at } : {}),
@@ -3949,7 +3950,7 @@ export function createRouter(ctx: AppContext) {
       output: TranscriptPage,
       handler: async ({ input }) => {
         await transcriptFoldCaughtUp(ctx.project, ctx.storage, input.slug, ctx.backendFor)
-        const page = readEarlierThreadTranscriptPage(ctx.project, ctx.storage, input.slug, input.cursor, ctx.backendFor)
+        const page = readEarlierThreadTranscriptPage(ctx.project, ctx.storage, input.slug, input.cursor, ctx.backendFor, input.through)
         return retireOpsInPage(input.slug, projectTranscriptPageAgentLifecycles(page, (id) => ctx.tailer.subAgent(input.slug, id), (taskId) => ctx.tailer.subAgentByTaskId?.(input.slug, taskId), ctx.sessionPeerThread))
       },
     }),
