@@ -100,6 +100,10 @@ function uploadBase(project: string | undefined): string {
 const PAGE_CLOSED_GAP = "env(safe-area-inset-bottom)"
 const BAR_CLOSED_GAP = "max(0px, env(safe-area-inset-bottom) - 10px)"
 
+// Even icons in even buttons: Chrome paints a 17px SVG in a 36px disc half a pixel low and right,
+// including the turned +. The same goes for 19px in the resting bar's 42px disc.
+const phoneIconSize = (compact: boolean) => compact ? 18 : 20
+
 export interface PhoneBarApi {
   /** Switch the bar back to the prompt and focus it (opens the keyboard: call it from a tap). */
   editReply: () => void
@@ -783,9 +787,6 @@ export function Composer({
   // What the slot under the tool row held when the tray opened (the keyboard's strip, or null for none): the
   // tray rises from it (PhoneAttachTray has the motion).
   const [trayEnterFrom, setTrayEnterFrom] = useState<number | null>(null)
-  // Closing: the tray is still "open" while it falls, and the composer lets it go once it has (`onLeft`). Read
-  // only while the tray is open, so a stale `true` after another close path means nothing.
-  const [trayLeaving, setTrayLeaving] = useState(false)
   const openTray = () => {
     // The keyboard is still up at the tap, settled, so this is the reading the tray must match. Not while
     // the tray is yielding, though: a keyboard still sliding up would latch a fraction of itself, and the
@@ -797,24 +798,23 @@ export function Composer({
       setTrayHeight(attachTrayHeight(keyboardLatch, { width, height: window.innerHeight }))
       setTrayEnterFrom(keyboardInset > 0 ? keyboardInset : null)
     }
-    setTrayLeaving(false)
     setTray("open")
     // Inside the tap: the prompt lets go and iOS puts the keyboard away, behind the tray this same render
     // draws. The tray takes the focus once it is mounted (below).
     taRef.current?.blur()
   }
   // Every close of an open tray — the ×, Escape, a tap outside — lets it fall first (PhoneAttachTray).
-  const closeTray = () => setTrayLeaving(true)
-  // Opened, the tray takes the focus the prompt gave up: a hardware keyboard's Escape then has somewhere to
-  // land that is the tray's (below), and a screen reader is moved to it.
-  // So does a tray opened again while it was falling: the fall handed the focus to the +, and Escape is only
-  // claimed for a key aimed at the tray.
-  const trayWasOpen = useRef(false)
+  const closeTray = () => setTray((state) => state === "open" ? "leaving" : state === "yielding" ? "closed" : state)
+  // Escape gives focus to the + immediately, so Enter can reverse a fall. When an empty bar folds it
+  // replaces that button: follow the focus to its replacement after React commits, not on a frame that
+  // can run before the fold or after another opening. A tap that moved focus elsewhere keeps it there.
+  const restoreAttachFocus = useRef(false)
   useLayoutEffect(() => {
-    const shown = tray === "open" && !trayLeaving
-    if (shown && !trayWasOpen.current) trayRef.current?.focus({ preventScroll: true })
-    trayWasOpen.current = shown
-  }, [tray, trayLeaving])
+    if (tray === "open") trayRef.current?.focus({ preventScroll: true })
+    if (tray === "closed" && restoreAttachFocus.current) attachRef.current?.focus({ preventScroll: true })
+    // A reduced-motion exit calls onLeft from the child's layout effect, before this one.
+    if (tray !== "leaving") restoreAttachFocus.current = false
+  }, [tray])
   // YIELDING: the prompt has the focus back and the keyboard is on its way. The tray holds the slot until the
   // keyboard's inset has held still for a moment, then goes with the keyboard covering it; with no keyboard at
   // all it goes after a timeout. The keyboard it gave way to is the latch's next reading.
@@ -839,8 +839,8 @@ export function Composer({
       if (!el || !(target instanceof Node) || !(el.contains(target) || target.contains(el))) return
       event.preventDefault()
       event.stopPropagation()
+      attachRef.current?.focus({ preventScroll: true })
       closeTray()
-      requestAnimationFrame(() => attachRef.current?.focus({ preventScroll: true }))
     }
     window.addEventListener("keydown", onKeyDown, true)
     return () => window.removeEventListener("keydown", onKeyDown, true)
@@ -858,8 +858,8 @@ export function Composer({
   //
   // Only a tap on the surface the composer sits in, though — the drawer or new-thread page holding it, or the
   // page. A layer over it is not that surface: the model sheet the tool row opens and its scrim (portaled
-  // beside the page), a menu or a popover. Neither is the composer itself: its rows, the tray, the + that is
-  // the keyboard key, and the prompt, which yields to the keyboard on its own focus.
+  // beside the page), a menu or a popover. Neither is the composer itself: its rows, the tray, the + and
+  // the prompt, which yields to the keyboard on its own focus.
   useEffect(() => {
     if (tray !== "open") return
     const onClick = (event: MouseEvent) => {
@@ -897,8 +897,9 @@ export function Composer({
         ? "px-3 pt-[10px] pb-1 text-[16px] leading-[22px]"
         : "px-[14px] py-[10px] text-[16px] leading-[20px]"
     const textareaBox = page ? { minHeight, maxHeight } : expanded ? { minHeight: 44, maxHeight: 176 } : { minHeight: 40, maxHeight: 40 }
-    const trayOpen = tray === "open" && !trayLeaving
-    // The + opens the attach tray; with the tray open it turns a quarter-and-a-half into an × that closes it,
+    const trayOpen = tray === "open"
+    const attachLabel = trayOpen ? "Close attach options" : "Attach files"
+    // The + opens the attach tray; with the tray open it turns 45° into an × that closes it,
     // as the project rail's add row does. On an empty reply bar the tap that opens the tray also opens the bar,
     // whose toolbar mounts a + of its own already turned: `starting:` gives that one an unturned first frame
     // to turn from. (It opened the file input directly until 2026-12-01: lib/attachTray.ts
@@ -914,8 +915,8 @@ export function Composer({
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => (trayOpen ? closeTray() : openTray())}
         disabled={busy || (uploading && !trayOpen)}
-        title={trayOpen ? "Close attach options" : "Attach files"}
-        aria-label={trayOpen ? "Close attach options" : "Attach files"}
+        title={attachLabel}
+        aria-label={attachLabel}
         aria-expanded={trayOpen}
         aria-controls={trayOpen ? trayId : undefined}
         className={`relative flex shrink-0 items-center justify-center rounded-full border border-border-strong bg-panel text-fg active:bg-hover disabled:opacity-45 ${
@@ -923,8 +924,8 @@ export function Composer({
         }`}
       >
         {uploading && !trayOpen
-          ? <Loader2 size={17} strokeWidth={2.2} className="animate-spin" />
-          : <Plus size={size === 42 ? 19 : 17} strokeWidth={2.2} className={`transition-transform duration-[280ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${trayOpen ? "rotate-45 starting:rotate-0" : ""}`} />}
+          ? <Loader2 size={phoneIconSize(size === 36)} strokeWidth={2.2} className="animate-spin" />
+          : <Plus size={phoneIconSize(size === 36)} strokeWidth={2.2} className={`transition-transform duration-[280ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${trayOpen ? "rotate-45 starting:rotate-0" : ""}`} />}
       </button>
     )
     const textarea = (
@@ -963,10 +964,7 @@ export function Composer({
             keptSelection.onFocus(e.currentTarget)
             // Back to typing: the tray holds the slot until the keyboard has filled it (lib/attachTray.ts). A
             // tray falling meanwhile rises again under the coming keyboard.
-            if (trayStateRef.current === "open") {
-              setTrayLeaving(false)
-              setTray("yielding")
-            }
+            if (trayStateRef.current === "open" || trayStateRef.current === "leaving") setTray("yielding")
           }}
           onBlur={(e) => {
             setFocused(false)
@@ -1029,15 +1027,10 @@ export function Composer({
         }}
         enterFrom={trayEnterFrom}
         closedGap={page ? PAGE_CLOSED_GAP : BAR_CLOSED_GAP}
-        leaving={trayLeaving && tray === "open"}
+        leaving={tray === "leaving"}
         onLeft={() => {
-          // Escape hands the focus to the +, and an empty bar folds once the tray is gone, drawing its + in the
-          // resting row instead: the focus follows it there. (A tap on the × leaves the focus alone: a + focused
-          // from a tap draws its focus ring.)
-          const refocus = document.activeElement === attachRef.current
-          setTrayLeaving(false)
-          setTray("closed")
-          if (refocus) requestAnimationFrame(() => attachRef.current?.focus({ preventScroll: true }))
+          restoreAttachFocus.current = document.activeElement === attachRef.current
+          setTray((state) => state === "leaving" ? "closed" : state)
         }}
       />
     ) : keyboardInset > 0 ? <div aria-hidden data-keyboard-spacer style={{ height: keyboardInset }} /> : null
@@ -1117,7 +1110,7 @@ export function Composer({
           compact ? "size-[36px] after:absolute after:-inset-[4px] after:content-['']" : "size-[42px]"
         }`}
       >
-        {busy ? <Loader2 size={compact ? 17 : 19} strokeWidth={2.4} className="animate-spin" /> : <ArrowUp size={compact ? 17 : 19} strokeWidth={2.4} />}
+        {busy ? <Loader2 size={phoneIconSize(compact)} strokeWidth={2.4} className="animate-spin" /> : <ArrowUp size={phoneIconSize(compact)} strokeWidth={2.4} />}
       </button>
     )
     const primary = (compact: boolean) => (armed ? sendButton(compact) : (phone.idlePrimary?.(compact) ?? sendButton(compact)))

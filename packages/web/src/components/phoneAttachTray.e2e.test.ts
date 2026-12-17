@@ -94,6 +94,8 @@ for (const layout of LAYOUTS) {
       const spacer = () => page.evaluate(() => document.querySelector<HTMLElement>("[data-keyboard-spacer]")?.getBoundingClientRect().height ?? 0)
       const attach = () => page.$eval("[data-phone-attach]", (el) => ({ closes: el.getAttribute("data-phone-attach") === "close", expanded: el.getAttribute("aria-expanded"), focused: document.activeElement === el }))
       const promptFocused = () => page.$eval(layout.prompt, (el) => document.activeElement === el)
+      const waitForRise = () => page.waitForFunction(() =>
+        document.querySelector("[data-attach-tray-slot]")?.getAnimations().length === 0, { timeout: 2_000 })
       // Every frame's top of the tool row, from now until `stop`.
       const sample = async () => {
         await page.evaluate((selector) => {
@@ -159,6 +161,44 @@ for (const layout of LAYOUTS) {
       const guessed = await tray()
       assert.equal(guessed?.height, 338, "with no keyboard measured, the tray is 40% of an 844px screen")
       assert.equal(guessed?.focused, true, "the tray takes the focus")
+
+      // Escape folds an empty reply bar, replacing its toolbar button with a different +. Enter on that
+      // button has to work without a tap. Once a file has been picked the bar no longer folds.
+      await page.keyboard.press("Escape")
+      await page.waitForFunction(() => !document.querySelector("[data-attach-tray]"))
+      assert.equal((await attach()).focused, true, "the + keeps focus across the fold")
+      await page.keyboard.press("Enter")
+      await waitForRise()
+
+      // A hidden tab can outlast the fall's timeout. Deliver the old finish after the next opening: only
+      // that opening's own animation may close it.
+      await page.tap("[data-phone-attach]")
+      const oldFall = await page.evaluateHandle(() => {
+        const fall = document.querySelector("[data-attach-tray-slot]")!.getAnimations()[0]!
+        fall.pause()
+        return fall
+      })
+      await page.waitForFunction(() => !document.querySelector("[data-attach-tray]"), { timeout: 2_000 })
+      await page.tap("[data-phone-attach]")
+      await oldFall.evaluate((fall) => fall.finish())
+      await oldFall.dispose()
+      await waitForRise()
+      assert.equal((await tray())?.focused, true, "a late finish cannot dismiss a new opening")
+
+      // With reduced motion the child finishes in the same commit as the Escape. The resting + still
+      // replaces the toolbar's, and the next Enter still opens the tray.
+      await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }])
+      await page.keyboard.press("Escape")
+      assert.equal(await tray(), null, "reduced motion closes without waiting for an animation")
+      assert.equal((await attach()).focused, true, "the + keeps focus across the immediate fold")
+      await page.keyboard.press("Enter")
+      assert.equal(await page.$eval("[data-attach-tray-slot]", (slot) => slot.getAnimations().length), 0)
+      await page.tap("[data-phone-attach]")
+      assert.equal(await tray(), null)
+      await page.emulateMediaFeatures([])
+      await page.tap("[data-phone-attach]")
+      await waitForRise()
+
       // Back to typing with no keyboard coming (a hardware keyboard): the tray goes after its timeout.
       await page.tap(layout.prompt)
       await page.waitForFunction(() => !document.querySelector("[data-attach-tray]"), { timeout: 2_000 })
@@ -168,8 +208,7 @@ for (const layout of LAYOUTS) {
       // tray's own rows.
       const trayUp = async () => Boolean(await page.$("[data-attach-tray]"))
       await page.tap("[data-phone-attach]")
-      await page.waitForSelector("[data-attach-tray]")
-      await wait(500) // the tool row rises with the tray: tap the chip where it lands
+      await waitForRise() // tap the chip where the tool row lands
       await page.tap("[data-phone-profile-chip]")
       await page.waitForSelector("[data-mobile-model-sheet]")
       await wait(300)
@@ -305,12 +344,12 @@ for (const layout of LAYOUTS) {
       // ── Opened again while it falls, the tray takes the focus back from the +, so the next Escape is the
       // tray's again and not the page's.
       await page.tap("[data-phone-attach]")
-      await wait(500)
+      await waitForRise()
       await page.keyboard.press("Escape")
       await wait(80)
       assert.ok(await page.$("[data-attach-tray]"), "the tray is falling")
       await page.tap("[data-phone-attach]")
-      await wait(500)
+      await waitForRise()
       assert.equal((await tray())?.focused, true, "the tray opened mid-fall has the focus")
       await page.keyboard.press("Escape")
       await page.waitForFunction(() => !document.querySelector("[data-attach-tray]"))

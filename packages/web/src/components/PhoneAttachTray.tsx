@@ -106,7 +106,7 @@ export const PhoneAttachTray = forwardRef<HTMLDivElement, {
   const inputs = useRef<Partial<Record<AttachTrayRow, HTMLInputElement | null>>>({})
   const box = useRef<HTMLDivElement | null>(null)
   const slotBox = useRef<HTMLDivElement>(null)
-  const motion = useRef<Animation | null>(null)
+  const interruptedHeight = useRef<number | null>(null)
   const onLeftRef = useRef(onLeft)
   onLeftRef.current = onLeft
   const rows = useRef<HTMLDivElement>(null)
@@ -143,56 +143,48 @@ export const PhoneAttachTray = forwardRef<HTMLDivElement, {
     probe.remove()
     return px
   }
-  const glide = (from: number, to: number, duration: number) => {
-    const el = slotBox.current
-    motion.current?.cancel()
-    motion.current = null
-    if (!el || typeof el.animate !== "function" || Math.abs(from - to) < 1) return null
-    const animation = el.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration, easing: SHEET_EASE, fill: "forwards" })
-    motion.current = animation
-    return animation
-  }
+  // One animation per direction. On reversal, read its last frame before canceling it;
+  // the next effect can then measure the natural height and start at exactly that frame. On unmount,
+  // detach the finish handler too: the fallback may have fired while the animation was suspended.
   useLayoutEffect(() => {
     const el = slotBox.current
     if (!el) return
+    const interrupted = interruptedHeight.current
+    interruptedHeight.current = null
     if (prefersReducedMotion()) {
-      box.current?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: SHEET_FADE_MS })
+      if (leaving) {
+        onLeftRef.current()
+        return
+      }
+      const fade = box.current?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: SHEET_FADE_MS })
+      return () => fade?.cancel()
+    }
+    const height = el.getBoundingClientRect().height
+    const from = interrupted ?? (leaving ? height : enterFrom ?? gapPx())
+    const to = leaving ? gapPx() : height
+    if (typeof el.animate !== "function" || Math.abs(from - to) < 1) {
+      if (leaving) onLeftRef.current()
       return
     }
-    const rise = glide(enterFrom ?? gapPx(), el.getBoundingClientRect().height, SHEET_IN_MS)
-    // Risen, the slot follows its content again (a `fill` would pin it at this height).
-    if (rise) rise.onfinish = () => { if (motion.current === rise) { rise.cancel(); motion.current = null } }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- on mount only: the props it reads are where the tray came from
-  }, [])
-  const wasLeaving = useRef(false)
-  useLayoutEffect(() => {
-    const el = slotBox.current
-    const was = wasLeaving.current
-    wasLeaving.current = leaving
-    if (!el || leaving === was) return
-    const at = el.getBoundingClientRect().height
-    if (!leaving) {
-      // Opened again mid-fall: rise from where it got to.
-      motion.current?.cancel()
-      motion.current = null
-      const rise = glide(at, el.getBoundingClientRect().height, SHEET_IN_MS)
-      if (rise) rise.onfinish = () => { if (motion.current === rise) { rise.cancel(); motion.current = null } }
-      return
-    }
-    const fall = prefersReducedMotion() ? null : glide(at, gapPx(), SHEET_OUT_MS)
-    if (!fall) {
-      onLeftRef.current()
-      return
-    }
-    // A fall that never ends (the tab hidden mid-way) still lets the tray go.
-    const fallback = setTimeout(() => onLeftRef.current(), SHEET_OUT_MS + 150)
-    fall.onfinish = () => {
+    const animation = el.animate([{ height: `${from}px` }, { height: `${to}px` }], {
+      duration: leaving ? SHEET_OUT_MS : SHEET_IN_MS, easing: SHEET_EASE, fill: "forwards",
+    })
+    let fallback: ReturnType<typeof setTimeout> | undefined
+    const finish = () => {
       clearTimeout(fallback)
-      if (motion.current === fall) onLeftRef.current()
+      animation.onfinish = null
+      if (leaving) onLeftRef.current()
+      else animation.cancel() // Risen, let the slot follow its content again.
     }
-    return () => clearTimeout(fallback)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a fall starts when `leaving` turns, and only then
-  }, [leaving])
+    animation.onfinish = finish
+    if (leaving) fallback = setTimeout(finish, SHEET_OUT_MS + 150)
+    return () => {
+      interruptedHeight.current = el.getBoundingClientRect().height
+      clearTimeout(fallback)
+      animation.onfinish = null
+      animation.cancel()
+    }
+  }, [leaving, enterFrom, closedGap])
 
   const paste = async () => {
     const images = await pasteImages()
@@ -224,34 +216,34 @@ export const PhoneAttachTray = forwardRef<HTMLDivElement, {
 
   return (
     // The slot: the box whose height moves. The tray inside keeps its own.
-    <div ref={slotBox} data-attach-tray-slot className="shrink-0 overflow-hidden">
-    <div
-      ref={(el) => {
-        box.current = el
-        if (typeof forwardedRef === "function") forwardedRef(el)
-        else if (forwardedRef) forwardedRef.current = el
-      }}
-      id={id}
-      data-attach-tray
-      data-scroll-view="one"
-      role="group"
-      aria-label="Attach"
-      // Focused when it opens: that is what takes the focus off the prompt and puts the keyboard away, and it
-      // gives an Escape typed on a hardware keyboard somewhere to land that the composer can claim
-      // (Composer.tsx, and ThreadSheet's `data-claims-escape`).
-      tabIndex={-1}
-      data-claims-escape
-      // A minimum, not a height: the rows are the floor (above).
-      style={{ minHeight: slot }}
-      className="shrink-0 overflow-y-auto overscroll-contain border-t border-border bg-panel pt-1.5 pb-[calc(0.375rem_+_env(safe-area-inset-bottom))] outline-none scrollbar-none"
-    >
-      <div ref={rows} data-attach-tray-rows>
-        {attachRows().map((r) => row(r))}
+    <div ref={slotBox} data-attach-tray-slot inert={leaving} className="shrink-0 overflow-hidden">
+      <div
+        ref={(el) => {
+          box.current = el
+          if (typeof forwardedRef === "function") forwardedRef(el)
+          else if (forwardedRef) forwardedRef.current = el
+        }}
+        id={id}
+        data-attach-tray
+        data-scroll-view="one"
+        role="group"
+        aria-label="Attach"
+        // Focused when it opens: that is what takes the focus off the prompt and puts the keyboard away, and it
+        // gives an Escape typed on a hardware keyboard somewhere to land that the composer can claim
+        // (Composer.tsx, and ThreadSheet's `data-claims-escape`).
+        tabIndex={-1}
+        data-claims-escape
+        // A minimum, not a height: the rows are the floor (above).
+        style={{ minHeight: slot }}
+        className="shrink-0 overflow-y-auto overscroll-contain border-t border-border bg-panel pt-1.5 pb-[calc(0.375rem_+_env(safe-area-inset-bottom))] outline-none scrollbar-none"
+      >
+        <div ref={rows} data-attach-tray-rows>
+          {attachRows().map((r) => row(r))}
+        </div>
+        {ATTACH_ROWS.map(({ key, picker }) => picker && (
+          <AttachPicker key={key} inputRef={(el) => { inputs.current[key] = el }} picker={picker} onPicked={(picked) => onFiles(picked, key)} />
+        ))}
       </div>
-      {ATTACH_ROWS.map(({ key, picker }) => picker && (
-        <AttachPicker key={key} inputRef={(el) => { inputs.current[key] = el }} picker={picker} onPicked={(picked) => onFiles(picked, key)} />
-      ))}
-    </div>
     </div>
   )
 })
