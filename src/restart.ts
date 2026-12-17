@@ -77,6 +77,9 @@ export function farewell(options: {
   const log = options.log ? `\n  log: ${options.log}` : "";
   if (code !== 0) return `\n  Frizz stopped with errors (exit ${code}).${log}\n\n`;
   if (!restart) return `\n  Frizz stopped. Running agents keep going — they are detached daemons.${log}\n\n`;
-  const where = restart === "service" ? "in the background, from the login service" : `in the terminal that ran ${command} restart`;
+  // Printed as the stop lands, before the service is asked: one that fails leaves the board to the terminal that ran the restart (restartFrizz).
+  const where = restart === "service"
+    ? `in the background, from the login service (or, if that fails, in the terminal that ran ${command} restart)`
+    : `in the terminal that ran ${command} restart`;
   return `\n  Frizz is restarting ${where}. Running agents keep going.\n  To run it in this terminal again: ${command} restart --foreground${log}\n\n`;
 }
