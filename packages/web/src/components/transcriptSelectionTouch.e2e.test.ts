@@ -126,7 +126,29 @@ test("a finger's press leaves the Comment button and the selection to the browse
     await commentShows()
     // The bar fades and slides in: a finger taps it where it comes to rest.
     await page.waitForSelector('[data-comment-selection-bar][data-presence="static"]')
-    await tap(COMMENT)
+    // NO DEAD GAP: every point from the pills' top (or "Jump to latest" over them) down to the prompt box,
+    // edge to edge, is Comment or Cancel. A point between them used to reach the transcript, and a tap
+    // there cleared the selection and took the bar away with it.
+    const band = await page.evaluate(() => {
+      const bar = document.querySelector("[data-comment-selection-bar]")!
+      const buttons = [...bar.querySelectorAll("button")]
+      const above = bar.previousElementSibling?.getBoundingClientRect().bottom
+      // Each button draws its pill inside it; a button that is its own pill is measured as one.
+      const top = above ?? Math.min(...buttons.map((b) => (b.querySelector(":scope > span") ?? b).getBoundingClientRect().top))
+      const bottom = document.querySelector("[data-thread-chat-footer]")!.getBoundingClientRect().top
+      const missed: string[] = []
+      for (let y = top + 0.5; y < bottom; y += 2) {
+        for (let x = 0.5; x < innerWidth; x += 2) {
+          const hit = document.elementFromPoint(x, y)
+          // A toast is drawn over everything and takes its own taps.
+          if (!buttons.some((b) => b.contains(hit)) && !hit?.closest("[data-toast]")) missed.push(`${x},${y} ${hit?.outerHTML.slice(0, 80)}`)
+        }
+      }
+      return { missed, corner: { x: 4, y: bottom - 4 } }
+    })
+    assert.deepEqual(band.missed.slice(0, 5), [], "no point around the bar's buttons reaches the transcript")
+    // And a finger's tap in what was the gap, under Comment's pill at the screen's edge, is Comment.
+    await touch(band.corner.x, band.corner.y)
     await page.waitForSelector("[data-comment-sheet] textarea", { visible: true })
     // The sheet slides up and takes the focus itself: a finger taps into its box once it is at rest.
     await page.waitForFunction(() => new Promise<boolean>((done) => {

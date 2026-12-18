@@ -1270,7 +1270,14 @@ export function PhoneCommentsLine(): ReactElement | null {
       {overlay && selection.entries.map(({ key, phase }) => createPortal(
         // LAST in the layer's column, whatever mounted first: "Jump to latest" always stands above it, never
         // under it, so neither moves when the other comes or goes.
-        <PresenceFrame key={key} phase={phase} onSettled={() => selection.settle(key)} className="order-last flex gap-2 self-stretch" data-comment-selection-bar="">
+        // NO DEAD GAP AROUND EITHER BUTTON. A tap that missed a pill landed on the transcript and cleared the
+        // selection, and the bar with it: the layer's 16px padding below and beside the pills, the 8px
+        // between them and the 8px above them (2026-12-18). So the frame takes that space back
+        // from the layer (its `p-4` and `gap-2`, ChatView's data-transcript-overlay) with negative margins,
+        // and each BUTTON fills its share of it, drawing its pill inside: Comment the left and the gap's
+        // left half, Cancel the right. The pills sit where they did; transcriptSelectionTouch.e2e samples
+        // the whole band for a point that misses both.
+        <PresenceFrame key={key} phase={phase} onSettled={() => selection.settle(key)} className="order-last -mx-4 -mb-4 -mt-2 flex self-stretch" data-comment-selection-bar="">
           <button
             type="button"
             data-comment-selection
@@ -1283,19 +1290,23 @@ export function PhoneCommentsLine(): ReactElement | null {
             onClick={(event) => {
               if (event.detail === 0) controller.commentOnSelection()
             }}
-            className={`${SHEET_BUTTON} flex-1 gap-2 rounded-full bg-fg text-bg shadow-lg shadow-shadow-ink/30 active:opacity-90`}
+            className="group flex min-w-0 flex-1 pb-4 pl-4 pr-1 pt-2 outline-none"
           >
-            {/* Its ink sat 0.56px above the word's cap band (ink-align, sans, dark and light, 2026-12-01). */}
-            <MessageSquarePlus size={18} strokeWidth={2} aria-hidden className="translate-y-[0.5px]" />
-            Comment
+            <span className={`${SHEET_BUTTON} w-full gap-2 rounded-full bg-fg text-bg shadow-lg shadow-shadow-ink/30 group-active:opacity-90`}>
+              {/* Its ink sat 0.56px above the word's cap band (ink-align, sans, dark and light, 2026-12-01). */}
+              <MessageSquarePlus size={18} strokeWidth={2} aria-hidden className="translate-y-[0.5px]" />
+              Comment
+            </span>
           </button>
           <button
             type="button"
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => window.getSelection()?.removeAllRanges()}
-            className={`${SHEET_BUTTON} rounded-full border border-border-strong bg-elevated px-[18px] font-medium text-fg/80 shadow-lg shadow-shadow-ink/30 active:bg-panel-2`}
+            className="group flex shrink-0 pb-4 pl-1 pr-4 pt-2 outline-none"
           >
-            Cancel
+            <span className={`${SHEET_BUTTON} rounded-full border border-border-strong bg-elevated px-[18px] font-medium text-fg/80 shadow-lg shadow-shadow-ink/30 group-active:bg-panel-2`}>
+              Cancel
+            </span>
           </button>
         </PresenceFrame>,
         overlay,
