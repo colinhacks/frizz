@@ -78,8 +78,8 @@ test("rows with closed tooltips re-render without rendering any of Radix's toolt
     const counts = await rendered(page)
     // Exact, not "at most": a scan that stopped seeing renders must fail here rather than pass the zeros.
     assert.equal(counts.Row, ROWS * DELTAS, "every row re-renders on every delta")
-    // The rows' tooltips and the help bubble's below them, which the board re-renders too.
-    assert.equal(counts.Tooltip, (ROWS + 1) * DELTAS, "and so does each tooltip, once, as its trigger")
+    // The rows' tooltips and the two help bubbles' below them, which the board re-renders too.
+    assert.equal(counts.Tooltip, (ROWS + 2) * DELTAS, "and so does each tooltip, once, as its trigger")
     assert.deepEqual(radixIn(counts), {}, "and nothing of Radix renders under it")
   })
 })
@@ -189,4 +189,45 @@ test("on a phone, a tap puts up no tooltip and mounts none, and a help bubble st
     await pause()
     assert.equal((await bubble(page))?.text, "What this setting does, at length", "the help bubble opens on tap")
   })
+})
+
+test("a long help bubble opened at the screen's edge stands wholly on screen, from its first frame", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  for (const viewport of [{ width: 1024, height: 768, hasTouch: true }, { width: 390, height: 844, isMobile: true, hasTouch: true }]) {
+    await onFixture(viewport, async (page) => {
+      // Every frame the bubble is drawn in, from the one it mounts in: a bubble placed off screen and then
+      // moved would flash where it does not belong.
+      await page.evaluate(() => {
+        const w = window as unknown as { __frames: { top: number; bottom: number; left: number; right: number; visible: boolean }[] }
+        w.__frames = []
+        const record = () => {
+          const el = document.querySelector('[role="tooltip"]')
+          if (el) {
+            const box = el.getBoundingClientRect()
+            w.__frames.push({ top: box.top, bottom: box.bottom, left: box.left, right: box.right, visible: getComputedStyle(el).visibility !== "hidden" })
+          }
+          requestAnimationFrame(record)
+        }
+        new MutationObserver(() => {
+          const el = document.querySelector('[role="tooltip"]')
+          if (el && w.__frames.length === 0) {
+            const box = el.getBoundingClientRect()
+            w.__frames.push({ top: box.top, bottom: box.bottom, left: box.left, right: box.right, visible: getComputedStyle(el).visibility !== "hidden" })
+          }
+        }).observe(document.body, { childList: true, subtree: true })
+        requestAnimationFrame(record)
+      })
+      const help = await page.evaluate(() => {
+        const box = document.querySelector("[data-tip-help-low]")!.getBoundingClientRect()
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+      })
+      await page.touchscreen.tap(help.x, help.y)
+      await pause(300)
+      const shown = await bubble(page)
+      assert.ok(shown && shown.text.startsWith("Paragraph 1"), `the long help opens on tap at ${viewport.width}px`)
+      assert.ok(shown.bottom - shown.top > 100, "it is a tall paragraph")
+      const frames = await page.evaluate(() => (window as unknown as { __frames: { top: number; bottom: number; left: number; right: number; visible: boolean }[] }).__frames)
+      const off = frames.filter((f) => f.visible && (f.top < 0 || f.left < 0 || f.bottom > viewport.height || f.right > viewport.width))
+      assert.deepEqual(off, [], `at ${viewport.width}x${viewport.height}, no frame draws the bubble past the screen's edge (${JSON.stringify(shown)})`)
+    })
+  }
 })

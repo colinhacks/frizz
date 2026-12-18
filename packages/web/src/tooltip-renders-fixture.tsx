@@ -69,9 +69,20 @@ function Board() {
           <button type="button" data-tip-help aria-label="About this setting" className="flex size-4 items-center justify-center text-muted">?</button>
         </Tooltip>
       </div>
+      {/* A help mark at the screen's bottom-right corner with a long paragraph, the shape of a settings
+          row low in a sheet on a tablet: its bubble must stand on screen, above where it would overflow. */}
+      <div className="fixed inset-x-0 bottom-2 flex justify-end px-3">
+        <Tooltip label={LONG_HELP} side="right" clickable>
+          <button type="button" data-tip-help-low aria-label="About this low setting" className="flex size-4 items-center justify-center text-muted">?</button>
+        </Tooltip>
+      </div>
     </div>
   )
 }
+
+const LONG_HELP = Array.from({ length: 6 }, (_, i) =>
+  `Paragraph ${i + 1} of the help: what this setting changes, when it applies, and what it is set to when nobody has set it.`,
+).join(" ")
 
 createRoot(document.getElementById("root")!).render(
   <TooltipProvider>

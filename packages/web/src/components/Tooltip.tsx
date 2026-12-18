@@ -7,6 +7,7 @@ import {
   useEffect,
   useId,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -84,6 +85,30 @@ function composeRefs<T>(...refs: (Ref<T> | undefined)[]): (node: T | null) => ()
   }
 }
 
+/** The gap the help bubble keeps from the screen's edges, and from its trigger. */
+const EDGE = 12
+const GAP = 8
+
+/**
+ * Where the help bubble stands, given its trigger's box and its own measured size: to the trigger's right
+ * (to its left when the right has no room), its top level with the trigger's less 6px, and moved only as
+ * far as it takes to keep the whole bubble 12px inside the screen. Exported for its test.
+ */
+export function placeBubble(
+  trigger: { left: number; right: number; top: number },
+  bubble: { width: number; height: number },
+  viewportWidth: number,
+  viewportHeight: number,
+): { left: number; top: number } {
+  const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, Math.max(min, max)))
+  const right = trigger.right + GAP
+  const fitsRight = right + bubble.width <= viewportWidth - EDGE
+  const leftOf = trigger.left - GAP - bubble.width
+  const left = fitsRight || leftOf < EDGE ? clamp(right, EDGE, viewportWidth - EDGE - bubble.width) : leftOf
+  const top = clamp(trigger.top - 6, EDGE, viewportHeight - EDGE - bubble.height)
+  return { left, top }
+}
+
 /** Focus the browser would ring: a keyboard's, not a click's or a tap's. */
 function isKeyboardFocus(event: FocusEvent<Element>): boolean {
   try {
@@ -155,14 +180,29 @@ export function Tooltip({
     releasePointer()
     if (closeOpenTooltip === close) closeOpenTooltip = null
   }, [close, releasePointer])
+  // THE HELP BUBBLE'S PLACE, BY ITS OWN SIZE (2026-12-18). It stood at the trigger's top, held off the
+  // screen's edges by a guessed 364px of width and 96px of height, so a paragraph opened low on the screen
+  // ran off the bottom: a Settings help near the foot of a tablet's sheet drew 180px of its 286px below the
+  // edge. Now the bubble is measured as it mounts, before the browser paints, and placed beside the trigger
+  // where it fits whole: level with it, else lifted until its foot is on screen. It is hidden for the one
+  // layout in between, so no frame shows it anywhere else.
+  const bubbleRef = useRef<HTMLSpanElement>(null)
+  const [place, setPlace] = useState<{ left: number; top: number } | null>(null)
+  useLayoutEffect(() => {
+    if (!clickable) return
+    if (!open) {
+      setPlace(null)
+      return
+    }
+    const trigger = triggerRef.current?.getBoundingClientRect()
+    const bubble = bubbleRef.current?.getBoundingClientRect()
+    if (trigger && bubble) setPlace(placeBubble(trigger, bubble, window.innerWidth, window.innerHeight))
+  }, [clickable, open, label])
   const childRef = child?.props.ref
   const ref = useMemo(() => composeRefs(triggerRef, childRef), [childRef])
 
   if (clickable && child) {
     const trigger = cloneElement(child, { "aria-describedby": contentId })
-    const rect = triggerRef.current?.getBoundingClientRect()
-    const left = rect ? Math.min(Math.max(12, rect.right + 8), window.innerWidth - 364) : 12
-    const top = rect ? Math.min(Math.max(12, rect.top - 6), window.innerHeight - 96) : 12
     const onKeyDown = (event: KeyboardEvent<HTMLSpanElement>) => {
       if (event.key === "Escape") {
         event.stopPropagation()
@@ -185,10 +225,13 @@ export function Tooltip({
         {trigger}
         {open && createPortal(
           <span
+            ref={bubbleRef}
             id={contentId}
             role="tooltip"
-            className={`${OVERLAY_Z_CLASS} max-w-[min(22rem,calc(100vw-1.5rem))] rounded-md border border-border bg-elevated px-3 py-2 text-[11px] leading-relaxed text-fg shadow-md shadow-shadow-ink/40 break-words ${whitespace}`}
-            style={{ position: "fixed", left, top }}
+            // `max-h` and its scroll for a paragraph taller than the screen itself; any shorter one stands
+            // whole, placed by its measured size (placeBubble).
+            className={`${OVERLAY_Z_CLASS} max-h-[calc(100dvh-1.5rem)] max-w-[min(22rem,calc(100vw-1.5rem))] overflow-y-auto rounded-md border border-border bg-elevated px-3 py-2 text-[11px] leading-relaxed text-fg shadow-md shadow-shadow-ink/40 break-words ${whitespace}`}
+            style={{ position: "fixed", left: place?.left ?? 0, top: place?.top ?? 0, visibility: place ? undefined : "hidden" }}
           >
             {label}
           </span>,
