@@ -645,7 +645,9 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
       {/* Floating-affordance layer, pinned to the bottom-right of the scroll VIEWPORT. It is a
           sibling of the scroller, so nothing here moves when the transcript scrolls; the layer
           itself is click-through and only its children take pointer events. A column, so the phone's
-          Comment bar (TranscriptOverlayContext) runs the width under "Jump to latest" when both show. */}
+          Comment bar (TranscriptOverlayContext) runs the width under "Jump to latest" when both show.
+          The bar's buttons reach their hit halos over this `p-4` and `gap-2` (TranscriptComments
+          PhoneCommentsLine), so a change to either moves those insets too. */}
       <div
         ref={setJumpOverlay}
         data-transcript-overlay

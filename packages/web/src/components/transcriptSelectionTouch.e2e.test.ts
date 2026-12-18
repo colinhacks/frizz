@@ -132,13 +132,16 @@ test("a finger's press leaves the Comment button and the selection to the browse
     const band = await page.evaluate(() => {
       const bar = document.querySelector("[data-comment-selection-bar]")!
       const buttons = [...bar.querySelectorAll("button")]
-      const above = bar.previousElementSibling?.getBoundingClientRect().bottom
-      // Each button draws its pill inside it; a button that is its own pill is measured as one.
-      const top = above ?? Math.min(...buttons.map((b) => (b.querySelector(":scope > span") ?? b).getBoundingClientRect().top))
+      const pills = Math.min(...buttons.map((b) => b.getBoundingClientRect().top))
+      // Whatever stands above the bar in the layer, whichever of them mounted first.
+      const above = [...bar.parentElement!.children].filter((el) => el !== bar).map((el) => el.getBoundingClientRect().bottom).filter((y) => y <= pills)
+      const top = above.length ? Math.max(...above) : pills
       const bottom = document.querySelector("[data-thread-chat-footer]")!.getBoundingClientRect().top
       const missed: string[] = []
-      for (let y = top + 0.5; y < bottom; y += 2) {
-        for (let x = 0.5; x < innerWidth; x += 2) {
+      // Every pixel: a seam one pixel wide is still a tap that clears the selection. Whole pixels, since
+      // Chrome rounds the point it hit-tests and x = 389.5 would land past a 390px screen's edge.
+      for (let y = Math.ceil(top); y < bottom; y++) {
+        for (let x = 0; x < innerWidth; x++) {
           const hit = document.elementFromPoint(x, y)
           // A toast is drawn over everything and takes its own taps.
           if (!buttons.some((b) => b.contains(hit)) && !hit?.closest("[data-toast]")) missed.push(`${x},${y} ${hit?.outerHTML.slice(0, 80)}`)

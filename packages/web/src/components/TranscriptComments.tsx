@@ -1272,12 +1272,14 @@ export function PhoneCommentsLine(): ReactElement | null {
         // under it, so neither moves when the other comes or goes.
         // NO DEAD GAP AROUND EITHER BUTTON. A tap that missed a pill landed on the transcript and cleared the
         // selection, and the bar with it: the layer's 16px padding below and beside the pills, the 8px
-        // between them and the 8px above them (2026-12-18). So the frame takes that space back
-        // from the layer (its `p-4` and `gap-2`, ChatView's data-transcript-overlay) with negative margins,
-        // and each BUTTON fills its share of it, drawing its pill inside: Comment the left and the gap's
-        // left half, Cancel the right. The pills sit where they did; transcriptSelectionTouch.e2e samples
-        // the whole band for a point that misses both.
-        <PresenceFrame key={key} phase={phase} onSettled={() => selection.settle(key)} className="order-last -mx-4 -mb-4 -mt-2 flex self-stretch" data-comment-selection-bar="">
+        // between them and the 8px above them (2026-12-18). So each button's `before:` box is an invisible
+        // hit halo over its share of that space, as the pending-comments pill's is: Comment's reaches the
+        // layer's left edge and half the gap, Cancel's the right edge and the other half, both down to the
+        // prompt box and up to "Jump to latest". Its insets are the layer's `p-4` and `gap-2` (ChatView's
+        // data-transcript-overlay), each 1px more on Cancel, whose halo is placed inside its border;
+        // transcriptSelectionTouch.e2e samples the whole band for a point that misses both. The frame and
+        // the pills keep their boxes, so nothing measured against them moves.
+        <PresenceFrame key={key} phase={phase} onSettled={() => selection.settle(key)} className="order-last flex gap-2 self-stretch" data-comment-selection-bar="">
           <button
             type="button"
             data-comment-selection
@@ -1290,23 +1292,19 @@ export function PhoneCommentsLine(): ReactElement | null {
             onClick={(event) => {
               if (event.detail === 0) controller.commentOnSelection()
             }}
-            className="group flex min-w-0 flex-1 pb-4 pl-4 pr-1 pt-2 outline-none"
+            className={`${SHEET_BUTTON} relative flex-1 gap-2 rounded-full bg-fg text-bg shadow-lg shadow-shadow-ink/30 before:absolute before:-bottom-4 before:-left-4 before:-right-1 before:-top-2 before:content-[''] active:opacity-90`}
           >
-            <span className={`${SHEET_BUTTON} w-full gap-2 rounded-full bg-fg text-bg shadow-lg shadow-shadow-ink/30 group-active:opacity-90`}>
-              {/* Its ink sat 0.56px above the word's cap band (ink-align, sans, dark and light, 2026-12-01). */}
-              <MessageSquarePlus size={18} strokeWidth={2} aria-hidden className="translate-y-[0.5px]" />
-              Comment
-            </span>
+            {/* Its ink sat 0.56px above the word's cap band (ink-align, sans, dark and light, 2026-12-01). */}
+            <MessageSquarePlus size={18} strokeWidth={2} aria-hidden className="translate-y-[0.5px]" />
+            Comment
           </button>
           <button
             type="button"
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => window.getSelection()?.removeAllRanges()}
-            className="group flex shrink-0 pb-4 pl-1 pr-4 pt-2 outline-none"
+            className={`${SHEET_BUTTON} relative rounded-full border border-border-strong bg-elevated px-[18px] font-medium text-fg/80 shadow-lg shadow-shadow-ink/30 before:absolute before:-bottom-[17px] before:-left-[5px] before:-right-[17px] before:-top-[9px] before:content-[''] active:bg-panel-2`}
           >
-            <span className={`${SHEET_BUTTON} rounded-full border border-border-strong bg-elevated px-[18px] font-medium text-fg/80 shadow-lg shadow-shadow-ink/30 group-active:bg-panel-2`}>
-              Cancel
-            </span>
+            Cancel
           </button>
         </PresenceFrame>,
         overlay,
