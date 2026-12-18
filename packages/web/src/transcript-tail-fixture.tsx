@@ -1,11 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { createRoot } from "react-dom/client"
-import type { BoardSnapshot, SocketServerMsg, ThreadView as ThreadViewModel, TranscriptMessage } from "@frizz/shared"
+import type { BoardDelta, BoardSnapshot, SocketServerMsg, ThreadView as ThreadViewModel, TranscriptMessage } from "@frizz/shared"
 import { ThreadView } from "./components/ChatView.tsx"
+import { DrawerStack } from "./components/DrawerStack.tsx"
+import { PaneLayout } from "./components/ThreadPane.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
 import { writeTranscriptPush } from "./api/transcript-push.ts"
 import { TranscriptTails, cachedMessages } from "./api/wirePatch.ts"
-import { store } from "./store.ts"
+import { applyDelta, setBoard, store, threadSnapshotBySlug } from "./store.ts"
 import "./styles.css"
 
 // A RUNNING THREAD'S TRANSCRIPT, CHANGING UNDER THE READER: the real thread view (ThreadView, as the
@@ -15,6 +17,10 @@ import "./styles.css"
 // held (api/wirePatch.ts) and written to the query cache (api/transcript-push.ts), exactly as api/socket.ts
 // does. threadTranscriptRenders.e2e.test.ts drives `window.__tailFixture` and counts renders with the dev
 // render scan (`?scan=1`).
+//
+// `?surface=drawer` mounts the thread as a phone opens it, in its drawer (DrawerStack → ThreadSheet), and
+// `?surface=pane` as a desktop board does, in its pane (PaneLayout → PaneThread); with neither it is the
+// bare ThreadView. Both hosts re-render on every board delta to the thread, as they do on a live board.
 //
 //   http://localhost:5907/transcript-tail-fixture.html?scan=1
 document.documentElement.dataset.font = "sans"
@@ -96,7 +102,8 @@ const thread = {
   spawnedAt: at(0),
 } as unknown as ThreadViewModel
 
-store.board = { projectDir: "/Users/me/code/acme", threads: [thread] } as BoardSnapshot
+// Through the door the board stream uses, so the fixture's deltas (`touch`) apply as a live board's do.
+setBoard({ projectDir: "/Users/me/code/acme", threads: [thread] } as unknown as BoardSnapshot)
 // The transcript comes down the socket, as on a live page: no interval poll stands beside it.
 store.socketTranscripts = true
 
@@ -123,7 +130,7 @@ function frame(keepEnd: number, sent: TranscriptMessage[]): void {
 
 declare global {
   interface Window {
-    __tailFixture: { narrate(): void; stream(): void; call(): void; finish(): void; messages(): number }
+    __tailFixture: { narrate(): void; stream(): void; call(): void; finish(): void; touch(): void; messages(): number }
   }
 }
 window.__tailFixture = {
@@ -148,8 +155,17 @@ window.__tailFixture = {
     frame(window_.length - 1, [{ ...call(step, "completed"), at: last.at } as TranscriptMessage])
     clock--
   },
+  /** A board delta to this thread that changes nothing its surface draws, as a running turn sends several a
+   *  second: the thread arrives again as a new object, every list in it new, with its last line and its
+   *  activity time moved on. */
+  touch() {
+    const now = threadSnapshotBySlug(SLUG)!
+    const upsert = wire({ ...now, lastActivityAt: at(clock), lastAssistantLine: `Step ${step}, line ${clock++}` })
+    if (!applyDelta({ type: "board-delta", seq: ++seq, upserts: [upsert], removed: [] } as unknown as BoardDelta)) throw new Error("the fixture's delta did not apply")
+  },
   messages: () => window_.length,
 }
+let seq = 1
 
 window.fetch = async (input) => {
   const url = new URL(typeof input === "string" ? input : ((input as Request).url ?? input.toString()), location.origin)
@@ -159,13 +175,25 @@ window.fetch = async (input) => {
   return new Response("", { status: 404 })
 }
 
+const surface = new URLSearchParams(location.search).get("surface")
+if (surface === "drawer") store.drawers = [{ id: 1, kind: "thread", slug: SLUG, routed: true }]
+if (surface === "pane") store.paneSlug = SLUG
+
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
       <div className="relative h-screen bg-bg text-fg text-sm">
-        <div className="mx-auto flex h-screen w-[760px] max-w-full flex-col border-x border-border">
-          <ThreadView slug={SLUG} />
-        </div>
+        {surface === "drawer" ? (
+          <DrawerStack />
+        ) : surface === "pane" ? (
+          <div className="flex h-screen">
+            <PaneLayout sidebar={<aside className="w-full" />} />
+          </div>
+        ) : (
+          <div className="mx-auto flex h-screen w-[760px] max-w-full flex-col border-x border-border">
+            <ThreadView slug={SLUG} />
+          </div>
+        )}
       </div>
     </TooltipProvider>
   </QueryClientProvider>,

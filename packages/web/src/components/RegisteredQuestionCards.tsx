@@ -20,6 +20,8 @@
 // across providers and remounts; secrets, errors and send state remain per hook instance. A stack
 // mounted with no provider above it (a surface that never places) owns its own hook instance.
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useSameWhileEqual } from "../lib/sameWhileEqual.ts"
+import { sameContent } from "../lib/transcript-sync.ts"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Check, X } from "lucide-react"
 import { nameQuestionAnswer, runAt } from "@frizz/shared"
@@ -104,7 +106,9 @@ const PREFILL_EDITED = "2"
 const NO_QUESTIONS: readonly RegisteredQuestionView[] = []
 export function useRegisteredAnswering(thread: ThreadView | undefined): RegisteredAnswering {
   const slug = thread?.id
-  const questions = thread?.questions ?? NO_QUESTIONS
+  // Held while they say the same: a board delta brings the thread's questions as a new list, several a second
+  // while it runs, and the answering this hands its cards and the prompt box would be new on each.
+  const questions = useSameWhileEqual(thread?.questions ?? NO_QUESTIONS, sameContent)
   const projectDir = useProjectDir()
   const readAndAnswerHost = useReadAndAnswerHost()
   // A SECRET's typed value, keyed by question id. In React state and nowhere else: the draft store
@@ -951,7 +955,12 @@ export const RegisteredQuestionStack = memo(function RegisteredQuestionStack({
       )}
     </section>
   )
-})
+}, (a, b) =>
+  // WHAT IT READS OF THE THREAD, compared (2026-12-18): its id and its open questions. The surface hands it the
+  // thread, which is a new object on every board delta to it, several a second while it runs, and almost none
+  // touch the questions.
+  a.questions === b.questions && a.inFlight === b.inFlight && a.showSend === b.showSend && a.className === b.className
+  && a.thread?.id === b.thread?.id && sameContent(a.thread?.questions, b.thread?.questions))
 
 /** EVERY node path in a question's tree — live or not. The draft subscription and the clear-on-send both
  *  need the whole tree, not just what is currently on screen: text typed into a branch, abandoned, and

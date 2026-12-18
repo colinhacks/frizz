@@ -14,7 +14,7 @@ import test from "node:test"
 const baseUrl = process.env.FRIZZ_TRANSCRIPT_TAIL_E2E_URL
 
 type Scan = { reset(): void; records: Map<string, { count: number }> }
-type Fixture = { narrate(): void; stream(): void; call(): void; finish(): void; messages(): number }
+type Fixture = { narrate(): void; stream(): void; call(): void; finish(): void; touch(): void; messages(): number }
 const STEPS = 6
 
 for (const viewport of [{ name: "phone", width: 390, height: 844, isMobile: true, hasTouch: true }, { name: "desktop", width: 1200, height: 900 }]) {
@@ -107,6 +107,55 @@ for (const viewport of [{ name: "phone", width: 390, height: 844, isMobile: true
       assert.ok(settled.mounts >= 2)
       const after = await shown()
       assert.ok(after.includes("c19") && after.includes("s20"), "both are drawn")
+      assert.deepEqual(errors, [])
+    } finally {
+      await browser.close()
+    }
+  })
+}
+
+// WHAT A BOARD DELTA TO THE OPEN THREAD COSTS ITS PROMPT BOX. A running thread's row on the board changes
+// several times a second (its last line, its activity time), and the surface showing it re-renders for each.
+// Until 2026-12-18 the prompt box did too, with its model picker and sheets, and so did the stacks at the
+// transcript's tail: the box rendered 58 times in 13s in a phone's drawer with nobody typing. They read only
+// what they draw of the thread now (hooks.ts useThreadPick, the stacks' memo comparisons), and the surface
+// hands the box props it holds still (ChatView opsLine, phoneBarOverride). Each delta here is the thread
+// again as a new object, every list in it new, with its last line and activity time moved on: nothing the
+// box or the stacks draw. The fixture's standing question keeps the question stack drawn throughout.
+const DELTAS = 8
+const SURFACES = [
+  { name: "a phone's drawer", surface: "drawer", viewport: { width: 390, height: 844, isMobile: true, hasTouch: true } },
+  { name: "a desktop board's pane", surface: "pane", viewport: { width: 1200, height: 900 } },
+]
+for (const { name, surface, viewport } of SURFACES) {
+  test(`in ${name}, a board delta to the open thread renders neither its prompt box nor the stacks at its tail`, { skip: !baseUrl, timeout: 90_000 }, async () => {
+    const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+    const browser = await launchHeadless()
+    try {
+      const page = await browser.newPage()
+      await page.setViewport({ ...viewport, deviceScaleFactor: 1 })
+      const errors: string[] = []
+      page.on("pageerror", (e) => errors.push(String(e)))
+      await page.goto(`${baseUrl}/transcript-tail-fixture.html?scan=1&surface=${surface}`, { waitUntil: "load" })
+      await page.waitForSelector("[data-transcript-source-id]")
+      await page.waitForSelector("[data-thread-composer-box] textarea")
+      await page.waitForSelector("[data-question-id]")
+      await page.waitForFunction(() => Boolean((window as unknown as { __frizzScan?: Scan }).__frizzScan))
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      await page.evaluate(() => (window as unknown as { __frizzScan: Scan }).__frizzScan.reset())
+      for (let i = 0; i < DELTAS; i++) {
+        await page.evaluate(() => (window as unknown as { __tailFixture: Fixture }).__tailFixture.touch())
+        await new Promise((resolve) => setTimeout(resolve, 150))
+      }
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      const renders = await page.evaluate(() => {
+        const records = (window as unknown as { __frizzScan: Scan }).__frizzScan.records
+        const count = (component: string) => records.get(component)?.count ?? 0
+        return { surface: count("ChatView"), box: count("LocalThreadComposerBox"), interactions: count("InteractionStack"), questions: count("RegisteredQuestionStack") }
+      })
+      // The surface itself takes every delta: a scan that stopped seeing them must fail here, not pass the zeros.
+      assert.ok(renders.surface >= DELTAS, `the surface re-renders for each delta (${renders.surface})`)
+      assert.deepEqual({ box: renders.box, interactions: renders.interactions, questions: renders.questions }, { box: 0, interactions: 0, questions: 0 })
       assert.deepEqual(errors, [])
     } finally {
       await browser.close()

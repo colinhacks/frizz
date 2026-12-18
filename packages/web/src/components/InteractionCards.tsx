@@ -123,7 +123,14 @@ export const InteractionStack = memo(function InteractionStack({
       ))}
     </section>
   )
-})
+}, (a, b) =>
+  // WHAT IT READS OF THE THREAD, compared (2026-12-18): the session its requests are asked under. The thread is
+  // a new object on every board delta to it, several a second while it runs.
+  a.className === b.className && a.autoFocusFirst === b.autoFocusFirst && sameInteractionScope(pendingInteractionScope(a.thread), pendingInteractionScope(b.thread)))
+
+function sameInteractionScope(a: { slug: string; sessionId: string } | undefined, b: { slug: string; sessionId: string } | undefined): boolean {
+  return a === b || (!!a && !!b && a.slug === b.slug && a.sessionId === b.sessionId)
+}
 
 type MutationAction = {
   decision: CanonicalInteractionDecision
