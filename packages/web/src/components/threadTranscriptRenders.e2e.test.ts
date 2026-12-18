@@ -276,6 +276,44 @@ for (const { name, surface, viewport } of SURFACES) {
         await settle()
         const named = await shownTitle()
         expect(Boolean(named) && named !== placeholder, `the startup placeholder gives way after its grace (${placeholder} → ${named})`)
+        // THE MENU OPENED BETWEEN DELTAS: the clock moves on with no delta at all, and the menu, opened then,
+        // reads it again from the deadline it was handed. A deadline passed while nothing arrived offers no
+        // Wake now, and one that was tomorrow before midnight is today after it.
+        const openMenu = async () => {
+          await page.click("[data-snooze-menu]")
+          await page.waitForSelector("[role=menu]", { timeout: 3000 })
+          return page.evaluate(() => ({
+            state: document.querySelector("[role=menu]")?.firstElementChild?.textContent ?? "",
+            wakeNow: document.querySelector("[role=menu] .lucide-alarm-clock-off") !== null,
+          }))
+        }
+        const closeMenu = async () => {
+          await page.keyboard.press("Escape")
+          await page.waitForFunction(() => document.querySelector("[role=menu]") === null, { timeout: 3000 })
+        }
+        await touch({ snoozePrompt: "", snoozedUntil: new Date((await pageNow()) + 10_000).toISOString() })
+        await settle()
+        const beforeDeadline = await openMenu()
+        await closeMenu()
+        await advanceClock(20_000)
+        const afterDeadline = await openMenu()
+        await closeMenu()
+        expect(beforeDeadline.wakeNow && !afterDeadline.wakeNow, `a menu opened after its deadline, with no delta since, offers no Wake now (${afterDeadline.state})`)
+        // A minute before midnight, a wake an hour later is tomorrow's; twenty seconds later, it is today's.
+        const toMidnight = await page.evaluate(() => {
+          const now = new Date(Date.now())
+          const before = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 50).getTime()
+          return (before > now.getTime() ? before : before + 86_400_000) - now.getTime()
+        })
+        await advanceClock(toMidnight)
+        await touch({ snoozedUntil: new Date((await pageNow()) + 59 * 60_000 + 10_000).toISOString() })
+        await settle()
+        const beforeMidnight = await openMenu()
+        await closeMenu()
+        await advanceClock(20_000)
+        const afterMidnight = await openMenu()
+        await closeMenu()
+        expect(afterMidnight.state !== beforeMidnight.state, `a menu opened past midnight, with no delta since, names the wake's new day (${beforeMidnight.state} → ${afterMidnight.state})`)
         assert.deepEqual(missed, [], "what the header works out from the clock follows it")
       }
       assert.deepEqual(errors, [])

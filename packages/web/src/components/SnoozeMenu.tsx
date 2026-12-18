@@ -51,6 +51,12 @@ import { sameFields, sameProps } from "../lib/sameWhileEqual.ts"
 // its deadline on the board until its wake has run), so a comparison or a field list cannot see it; the
 // parent works these out as it renders, and the memo compares the answers. The deadline itself is not in
 // SNOOZE_MENU_FIELDS, so the menu cannot read it any other way.
+//
+// …AND THE MENU READS THE CLOCK AGAIN EACH TIME IT RENDERS, from the deadline it was handed. The props are
+// what the parent read at the last delta, and opening the menu is a render with no delta: a deadline that
+// passed since, or a midnight that turned tomorrow's wake into today's, would otherwise open on the old
+// answer, offering Wake now for a snooze that is over or naming the wrong day, until the next delta came.
+// `snoozedWake` is the memo's alone: it tells the memo the words changed at a delta (2026-12-18).
 export const SNOOZE_MENU_FIELDS = ["id", "sessionId", "snoozePrompt", "bgSnoozed", "runtime", "wakesOnItsOwn"] as const
 type SnoozeMenuProps = {
   thread: Pick<ThreadView, (typeof SNOOZE_MENU_FIELDS)[number]>
@@ -64,7 +70,8 @@ export function snoozeMenuClock(thread: Pick<ThreadView, "snoozedUntil">): Snooz
   return { snoozedUntil: until, snoozedWake: until ? formatSnoozeWake(until) : undefined }
 }
 
-export const SnoozeMenu = memo(function SnoozeMenu({ thread, onSnoozed, snoozedUntil, snoozedWake }: SnoozeMenuProps) {
+export const SnoozeMenu = memo(function SnoozeMenu({ thread, onSnoozed, snoozedUntil: handedUntil }: SnoozeMenuProps) {
+  const { snoozedUntil, snoozedWake } = snoozeMenuClock({ snoozedUntil: handedUntil })
   const [open, setOpen] = useState(false)
   // Closing the menu hands focus back to the clock, and the tooltip opens on focus — where it then takes
   // the next Escape for itself, so on /full one Escape closed the menu and the second only closed a
