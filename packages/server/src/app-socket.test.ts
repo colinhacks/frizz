@@ -1974,6 +1974,53 @@ test("deflate: a frame of a patch's size goes out compressed, with an 8 KiB wind
   }
 })
 
+test("deflate: a running thread's board patch, a few hundred bytes, crosses compressed", async () => {
+  // The update a running thread sends most: its newest line, its two clocks, its tool call cleared. Since
+  // that update carries the text once (shared assistant-text.ts) its frame is under 512 bytes, where the
+  // cutoff used to send it raw at more bytes than the longer frame it replaced.
+  const line = (n: number) => `Step ${n}. Release engineering is shipping exactly what you tested: one commit, built hermetically, every artifact traced to its source, published only once every gate it depends on has passed.`
+  const running = (n: number, at: string, liveTool?: ThreadView["liveTool"]) =>
+    view("a", { runtime: "running", lastAssistantLine: line(n), lastActivityAt: at, lastAssistantAt: at, liveTool } as Partial<ThreadView>)
+  const h = await startHarness()
+  try {
+    const c = await connectClient(h.port, "/_frizz/ws?patch=1", { perMessageDeflate: true })
+    assert.match(c.ws.extensions, /permessage-deflate/)
+    await c.next() // hello
+    h.publishDelta([running(1, "2026-12-01T10:00:00.000Z", { name: "Bash", desc: "Running step 1" } as ThreadView["liveTool"])])
+    resume(c.ws, 7)
+    await c.next() // the catch-up, whole
+    // Every frame header from here on: whether it was compressed (RSV1) and its size on the wire.
+    const frames: { rsv1: boolean; wire: number }[] = []
+    let pending = Buffer.alloc(0)
+    ;(c.ws as unknown as { _socket: import("node:net").Socket })._socket.on("data", (chunk: Buffer) => {
+      pending = Buffer.concat([pending, chunk])
+      while (pending.length >= 2) {
+        let len = pending[1]! & 0x7f
+        let off = 2
+        if (len === 126) {
+          if (pending.length < 4) return
+          len = pending.readUInt16BE(2)
+          off = 4
+        }
+        if (pending.length < off + len) return
+        frames.push({ rsv1: (pending[0]! & 0x40) !== 0, wire: off + len })
+        pending = pending.subarray(off + len)
+      }
+    })
+    h.publishDelta([running(2, "2026-12-01T10:00:03.000Z")])
+    const pushed = await c.next()
+    assert.ok(pushed.t === "event" && pushed.event.type === "board-delta" && pushed.event.patches?.length === 1, "it goes as a patch")
+    const payload = Buffer.byteLength(JSON.stringify(pushed))
+    assert.ok(payload >= 128 && payload < 512, `fixture size ${payload}`)
+    assert.equal(frames.length, 1)
+    assert.ok(frames[0]!.rsv1, `a ${payload}-byte patch crossed raw, as ${frames[0]!.wire} bytes`)
+    assert.ok(frames[0]!.wire < payload, `a ${payload}-byte patch crossed as ${frames[0]!.wire} bytes`)
+    c.ws.close()
+  } finally {
+    await h.close()
+  }
+})
+
 test("memo: a busy transcript's push serializes only the messages that changed, and the memo leaves with the last subscriber", async () => {
   // A live window as the fold hands it over: the SAME message objects read after read, one of them
   // mutated in place (a tool result back-filled), one appended.
