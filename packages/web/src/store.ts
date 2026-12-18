@@ -1,6 +1,7 @@
 import { proxy, ref, snapshot, unstable_replaceInternalFunction } from "valtio"
 import type { BoardSnapshot, ThreadView, BoardDelta } from "@frizz/shared"
 import { applyBoardDelta } from "@frizz/shared"
+import { replaceEqualDeep } from "@tanstack/react-query"
 import type { ComposerContextItem } from "./lib/composerContext.ts"
 import type { LightboxImage } from "./lib/lightbox.ts"
 import { disarmFullscreenMorph } from "./lib/fullscreenMorph.ts"
@@ -845,10 +846,40 @@ export function applyDelta(delta: BoardDelta): boolean {
 export function threadsWithDelta(threads: ThreadView[], upserts: ThreadView[], removed: string[]): ThreadView[] {
   const positions = positionsFor(threads)
   const next = { threads: threads.slice() } as BoardSnapshot
-  applyBoardDelta(next, { upserts, removed }, positions)
+  applyBoardDelta(next, { upserts: sharedUpserts(threads, upserts), removed }, positions)
   boardPositions.delete(threads)
   boardPositions.set(next.threads, positions)
   return plainArray(next.threads)
+}
+
+// A THREAD A DELTA REPLACES KEEPS EVERY PART THAT DID NOT CHANGE. A thread a delta sends whole is parsed from
+// JSON, so each of its lists and the objects in them arrive new: a running thread gets several deltas a
+// second, for its last line and its activity time, while its sub-agents, shells and watches say what they
+// said, and every row drawn from those parts took each delta as a change (components/AwaitingBackgroundCard.tsx
+// has the counts).
+//
+// So each field of the new thread is laid over the same field of the one it replaces (replaceEqualDeep): a
+// field, list or object equal to the old one IS the old one. A reader that compares by identity (a memoized
+// row, a hook keyed on a list) then sees only what changed. The thread itself is still the object the
+// delta carried, whose fields are written here once, before the board holds it; after that nothing writes
+// into it (plainThreads), and a part it shares with an earlier snapshot is never changed under that snapshot.
+// A patched delta (api/wirePatch.ts expandBoardDelta) arrives sharing its unchanged parts already, and this
+// gives a thread sent whole (a connection without patches, a thread the server sends whole) the same. A keyframe (setBoard) replaces the board whole and is not shared: it is rare,
+// and it would walk every thread the project has.
+function sharedUpserts(threads: readonly ThreadView[], upserts: ThreadView[]): ThreadView[] {
+  if (upserts.length === 0 || threads.length === 0) return upserts
+  const index = slugIndex(threads)
+  for (const upsert of upserts) {
+    const at = index.get(upsert.id)
+    const before = at === undefined ? undefined : threads[at]
+    if (!before || before.id !== upsert.id || before === upsert) continue
+    const fields = upsert as unknown as Record<string, unknown>
+    const was = before as unknown as Record<string, unknown>
+    for (const key of Object.keys(fields)) {
+      if (Object.hasOwn(was, key) && fields[key] !== was[key]) fields[key] = replaceEqualDeep(was[key], fields[key])
+    }
+  }
+  return upserts
 }
 
 // ONE LOOKUP TABLE PER BOARD STATE, so finding a thread does not cost a walk of every thread the project

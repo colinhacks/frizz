@@ -23,9 +23,9 @@
 // on afterwards is CORRECT, not a bug — a child's <task-notification> lands as a re-invoking user record
 // and the parent genuinely resumes; measured 15/15 times on a live worker thread, with idle windows as
 // short as 0.13s. This card is what makes that alternation legible.)
-import { Fragment, useContext, useEffect, useState, type ReactNode } from "react"
+import { Fragment, memo, useContext, useEffect, useState, type ReactNode } from "react"
 import { Bot, Check, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleSlash, CircleX, Clock, GitMerge, GitPullRequestClosed, Hourglass, ListTodo, Radio, RefreshCw, TerminalSquare, X } from "lucide-react"
-import { githubReadingStale, shortCommit, type AwaitingHint, type GithubIssueStatus, type GithubWatchStatus, type ThreadView, type ThreadWatchView } from "@frizz/shared"
+import { githubReadingStale, shortCommit, type AwaitingHint, type BgShellView, type GithubIssueStatus, type GithubWatchStatus, type ThreadView, type ThreadWatchView } from "@frizz/shared"
 import { awaitingFenceTitle, awaitingStepItems, awaitingSteps, commandRunClause, displayTitle, isDirectSubAgent } from "@frizz/shared"
 import { githubRefUrl } from "../lib/githubRef.ts"
 import { runCounterDanger, runCounterLabel, runRefUrl, runStatusLine, runVerdict, runWatchName } from "../lib/runWatch.ts"
@@ -49,6 +49,8 @@ import { RestSnoozeInBarContext } from "../lib/threadContexts.ts"
 import { useRecommendedAction } from "../lib/sendScope.tsx"
 import { restingCardWins, type RungThread } from "./runtimeStatusRung.ts"
 import { ICON_LABEL_NUDGE } from "../lib/iconAlign.ts"
+import { sameFields, sameProps } from "../lib/sameWhileEqual.ts"
+import { heldCallback, heldKey } from "../lib/heldCallback.ts"
 import { PRIMER, PRIMER_DANGER_LINK } from "../lib/primer.ts"
 import { LinkedHtml } from "./LinkedHtml.tsx"
 import { LiveSteps, StepsList, useStepsList } from "./AwaitingSteps.tsx"
@@ -662,7 +664,15 @@ export function issueStatusLine(status: GithubIssueStatus | undefined): string {
   return `Open · ${status.comments} comment${status.comments === 1 ? "" : "s"}`
 }
 
-export function GithubWatchRow({ watch }: { watch: ThreadWatchView }) {
+// EVERY ROW BELOW IS MEMOIZED, and renders when what it draws changes or its clock ticks (2026-12-18). The
+// lists that draw them (the full page's rail, the awaiting card) render on every board delta to their
+// thread, several a second while it runs, and drew every row again each time: on a phone's thread page,
+// four background shell rows rendered 120 times in 15s. A row is handed the board's own item, which keeps
+// its identity while it says the same (store.ts sharedUpserts), so a plain memo holds for most of them. A
+// sub-agent's and a shell's carry their live progress besides (the tool a child is running, its count of
+// calls), which these rows do not draw, so theirs compare the fields they draw (AGENT_ROW_FIELDS,
+// SHELL_ROW_FIELDS, each the type of its row's prop). A callback a row is handed is held per item (lib/heldCallback.ts).
+export const GithubWatchRow = memo(function GithubWatchRow({ watch }: { watch: ThreadWatchView }) {
   // AN ISSUE ROW is the same four cells with GitHub's issue marks in the first and no CI in the third:
   // its subject has no checks, and a "No checks" reading off it would be a PR fact stated about a thing
   // that has none.
@@ -711,7 +721,7 @@ export function GithubWatchRow({ watch }: { watch: ThreadWatchView }) {
       }
     />
   )
-}
+})
 
 /** A run's mark is the PR row's, by the run's verdict. Held and waiting both use the static attention
  *  circle: neither is moving, and GitHub draws "waiting" in that colour. */
@@ -787,26 +797,30 @@ function declaredShellWatches(thread: Pick<ThreadView, "watches">): ThreadWatchV
   return (thread.watches ?? []).filter((w) => w.kind === "shell" && w.state === "armed")
 }
 
-function ShellWatchRow({ watch, thread, slug, now }: {
-  watch: ThreadWatchView
-  thread: Pick<ThreadView, "bgShells">
+// Handed the shell its target resolves to (resolveShell) rather than the thread, and the watch's two fields
+// rather than the watch, which a fence's own `shells:` build afresh on every render (hintedShellWatches).
+// Its shell compared as BgShellRow compares it, by what the row draws, so the shell's progress passes it by.
+type ShellWatchRowProps = {
+  target: string
+  createdAt: string
+  shell: BgShellView | undefined
   slug: string
   now: number
-}) {
-  const shell = resolveShell(thread, watch.target)
-  if (shell) return <BgShellRow shell={shell} slug={slug} now={now} testId={watch.target} />
-  const elapsed = compactElapsedSince(watch.createdAt, now)
+}
+const ShellWatchRow = memo(function ShellWatchRow({ target, createdAt, shell, slug, now }: ShellWatchRowProps) {
+  if (shell) return <BgShellRow shell={shell} slug={slug} now={now} testId={target} />
+  const elapsed = compactElapsedSince(createdAt, now)
   return (
     <WaitRow
       testKind="shell"
-      testId={watch.target}
+      testId={target}
       mark={<TerminalSquare size={12} className={`${ON_CAP} text-shell`} />}
-      name={watch.target}
-      title={watch.target}
+      name={target}
+      title={target}
       status={elapsed}
     />
   )
-}
+}, sameProps<ShellWatchRowProps>({ target: Object.is, createdAt: Object.is, shell: (a, b) => a === b || (a !== undefined && b !== undefined && sameShellRow(a, b)), slug: Object.is, now: Object.is }))
 
 /** The strip's × for a rail row, in ChildOpRow's words. Whether there is a × at all is the caller's
  *  `childOpDismisser`, as on the strip.
@@ -825,8 +839,11 @@ function railDismiss(onDismiss: (() => void) | undefined, running: boolean, kind
  *  A STALE shell is a process the OS has confirmed gone (CHILD_STALE_SHELL_TITLE), so it drops the
  *  shell blue and says "stale". It read "running · 3h" here until 2026-10-05: a declared watch keeps
  *  its row after the shell it names dies, and that row is the reason the thread is back in the queue. */
-export function BgShellRow({ shell, slug, now, testId, onDismiss, watched }: {
-  shell: ThreadView["bgShells"][number]
+/** What BgShellRow draws of its shell, and so all its memo compares of it. Its `shell` is typed as these fields
+ *  alone, so a field the row starts to read fails the typecheck until it is added here. */
+const SHELL_ROW_FIELDS = ["id", "label", "startedAt", "state", "outputUnavailable", "monitor"] as const
+type BgShellRowProps = {
+  shell: Pick<ThreadView["bgShells"][number], (typeof SHELL_ROW_FIELDS)[number]>
   slug: string
   now: number
   testId?: string
@@ -834,7 +851,9 @@ export function BgShellRow({ shell, slug, now, testId, onDismiss, watched }: {
   // An armed watch names this shell (lib/threadOps shellWatched): the tooltip ends on the line the ops
   // strip's row ends on, so the rail that replaces the strip on /full answers the same question.
   watched?: boolean
-}) {
+}
+const sameShellRow = sameFields<BgShellRowProps["shell"]>(SHELL_ROW_FIELDS)
+export const BgShellRow = memo(function BgShellRow({ shell, slug, now, testId, onDismiss, watched }: BgShellRowProps) {
   const elapsed = compactElapsedSince(shell.startedAt, now)
   const running = shell.state === "running"
   // A CODEX shell has an id (its processId) but no readable output — codex keeps that inside its own
@@ -856,7 +875,7 @@ export function BgShellRow({ shell, slug, now, testId, onDismiss, watched }: {
       dismiss={railDismiss(onDismiss, running, "SHELL", shell.label)}
     />
   )
-}
+}, sameProps<BgShellRowProps>({ shell: sameShellRow, slug: Object.is, now: Object.is, testId: Object.is, onDismiss: Object.is, watched: Object.is }))
 
 // ---- THE ARMED TIMERS ----------------------------------------------------------------------------
 // The fourth kind (2026-08-24). Until then a
@@ -867,7 +886,7 @@ export function BgShellRow({ shell, slug, now, testId, onDismiss, watched }: {
 // all a row could show before descriptions. The `tmr_…` id names nothing to a human and stays in data
 // attributes. THE ROW OPENS THE TIMER'S DRAWER (TimerSheet: when it fires and its whole prompt), as a
 // shell's opens its output; until 2026-11-12 it opened nothing and the prompt lived in a tooltip.
-export function TimerRow({ watch, slug, now }: { watch: ThreadWatchView; slug: string; now: number }) {
+export const TimerRow = memo(function TimerRow({ watch, slug, now }: { watch: ThreadWatchView; slug: string; now: number }) {
   const name = timerWatchLabel(watch)
   return (
     <WaitRow
@@ -881,7 +900,7 @@ export function TimerRow({ watch, slug, now }: { watch: ThreadWatchView; slug: s
       onOpen={() => pushTimerDrawer(slug, watch.target, { label: name })}
     />
   )
-}
+})
 
 /** A timer row's name: its description, else its prompt's first line, else its id. */
 export function timerWatchLabel(watch: ThreadWatchView): string {
@@ -945,7 +964,7 @@ export function commandWatchLabel(watch: ThreadWatchView): string {
 
 // EVERY MONITOR'S ROW OPENS its drawer (MonitorSheet), as a shell's opens its output: a persistent one's
 // script and everything it printed, a check's command and what its last check printed.
-export function CommandWatchRow({ watch, slug, now }: { watch: ThreadWatchView; slug: string; now: number }) {
+export const CommandWatchRow = memo(function CommandWatchRow({ watch, slug, now }: { watch: ThreadWatchView; slug: string; now: number }) {
   const monitor = watch.command?.monitor
   const Mark = monitor ? Radio : RefreshCw
   const name = commandWatchLabel(watch)
@@ -961,7 +980,7 @@ export function CommandWatchRow({ watch, slug, now }: { watch: ThreadWatchView; 
       onOpen={() => pushMonitorDrawer(slug, watch.target, { label: name })}
     />
   )
-}
+})
 
 /** A command watch row's tooltip — the full command, its cadence, and what the last check printed.
  *  Shared with the command watches' panel over the prompt box (QueueOpsSummary). */
@@ -1005,7 +1024,11 @@ export function liveAgents(thread: Pick<ThreadView, "subAgents">) {
   return (thread.subAgents ?? []).filter((a) => isDirectSubAgent(a) && a.state === "running")
 }
 
-export function AgentRow({ agent, slug, now, onDismiss }: { agent: ThreadView["subAgents"][number]; slug: string; now: number; onDismiss?: () => void }) {
+/** What AgentRow draws of its sub-agent, and so all its memo compares of it. Its `agent` is typed as these fields
+ *  alone, so a field the row starts to read fails the typecheck until it is added here. */
+const AGENT_ROW_FIELDS = ["id", "label", "subagentType", "startedAt", "state"] as const
+type AgentRowProps = { agent: Pick<ThreadView["subAgents"][number], (typeof AGENT_ROW_FIELDS)[number]>; slug: string; now: number; onDismiss?: () => void }
+export const AgentRow = memo(function AgentRow({ agent, slug, now, onDismiss }: AgentRowProps) {
   const elapsed = compactElapsedSince(agent.startedAt, now)
   // The profile in the words every other surface names a child's runtime with ("opus 5.5 › High", edition
   // and all — lib/subAgentProfile.ts). It lives in the TOOLTIP, not the status (maintainer 2026-10-08) — the status track is width the title needs,
@@ -1033,7 +1056,7 @@ export function AgentRow({ agent, slug, now, onDismiss }: { agent: ThreadView["s
       dismiss={railDismiss(onDismiss, agent.state === "running", "AGENT", agent.label)}
     />
   )
-}
+}, sameProps<AgentRowProps>({ agent: sameFields(AGENT_ROW_FIELDS), slug: Object.is, now: Object.is, onDismiss: Object.is }))
 
 // ---- THE CHILD THREADS -----------------------------------------------------------------------------
 // A thread this one started with `frizzctl spawn-child` (lib/childThreads), on the full page's rail, in
@@ -1044,28 +1067,38 @@ export function AgentRow({ agent, slug, now, onDismiss }: { agent: ThreadView["s
 // settle, "waiting" while it rests quietly on a wait of its own (its PR's CI, its timer), else "rested".
 // The row opens the child's drawer. No ×: a thread is stopped or archived from its own page,
 // not from a row of its parent's.
-export function ChildThreadRow({ child, now }: { child: ThreadView; now: number }) {
-  const title = displayTitle(child)
-  const state = childThreadState(child)
-  const elapsed = compactElapsedSince(childThreadStartedAt(child), now)
+/** What a child thread's row draws of the child, worked out by the list that draws it: the child is another
+ *  row of the board, new whenever its last line or activity time moves, which the row does not draw. */
+export function childThreadRowView(child: ThreadView) {
+  return {
+    id: child.id,
+    title: displayTitle(child),
+    state: childThreadState(child),
+    startedAt: childThreadStartedAt(child),
+    needsYou: child.needsYou === true,
+    waiting: childThreadWaiting(child),
+  }
+}
+
+export const ChildThreadRow = memo(function ChildThreadRow({ id, title, state, startedAt, needsYou, waiting, now }: ReturnType<typeof childThreadRowView> & { now: number }) {
+  const elapsed = compactElapsedSince(startedAt, now)
   const mark = state === "running"
     ? <Spinner tone="border-accent" />
     : <span aria-hidden className={`inline-block size-3 p-[3px] ${ON_CAP}`}><span className={state === "stale" ? CHILD_STALE_DOT_CLASS : CHILD_RESTED_DOT_CLASS} /></span>
-  const waiting = childThreadWaiting(child)
-  const status = child.needsYou ? CHILD_THREAD_NEEDS_YOU : state === "running" ? elapsed : state === "stale" ? "stale" : waiting ? CHILD_THREAD_WAITING : "rested"
+  const status = needsYou ? CHILD_THREAD_NEEDS_YOU : state === "running" ? elapsed : state === "stale" ? "stale" : waiting ? CHILD_THREAD_WAITING : "rested"
   return (
     <WaitRow
       testKind="thread"
-      testId={child.id}
+      testId={id}
       mark={mark}
       name={title}
-      href={threadLinkHref(child.id)}
-      onOpen={() => openThread(child.id, { drillIn: true })}
-      title={`Open child thread — ${state === "running" ? `working for ${elapsed}` : state === "stale" ? CHILD_THREAD_STALE_TITLE : child.needsYou ? CHILD_THREAD_NEEDS_YOU : waiting ? CHILD_THREAD_WAITING_TITLE : CHILD_THREAD_RESTED_TITLE}`}
+      href={threadLinkHref(id)}
+      onOpen={heldCallback(heldKey("open-thread", id), () => openThread(id, { drillIn: true }))}
+      title={`Open child thread — ${state === "running" ? `working for ${elapsed}` : state === "stale" ? CHILD_THREAD_STALE_TITLE : needsYou ? CHILD_THREAD_NEEDS_YOU : waiting ? CHILD_THREAD_WAITING_TITLE : CHILD_THREAD_RESTED_TITLE}`}
       status={status}
     />
   )
-}
+})
 
 // ---- THE TABLE, AS A PIECE -----------------------------------------------------------------------
 // Every live wait the thread has out, grouped by kind — the resting card's real content, and since
@@ -1148,8 +1181,8 @@ function awaitingWaitGroups(thread: Pick<ThreadView, "id" | "subAgents" | "bgShe
   return [
     { head: "Sub-agents", rows: agents.map((a) => <AgentRow key={a.id ?? a.label} agent={a} slug={thread.id} now={now} />) },
     // Beside the sub-agents, as the full page's rail orders them: work this thread handed to a thread of its own.
-    { head: "Child threads", rows: children.map((c) => <ChildThreadRow key={c.id} child={c} now={now} />) },
-    { head: "Background shells", rows: shells.map((w) => <ShellWatchRow key={w.id} watch={w} thread={thread} slug={thread.id} now={now} />) },
+    { head: "Child threads", rows: children.map((c) => <ChildThreadRow key={c.id} {...childThreadRowView(c)} now={now} />) },
+    { head: "Background shells", rows: shells.map((w) => <ShellWatchRow key={w.id} target={w.target} createdAt={w.createdAt} shell={resolveShell(thread, w.target)} slug={thread.id} now={now} />) },
     { head: "Pull requests", rows: prs.map((w) => <GithubWatchRow key={w.id} watch={w} />) },
     // Its own group, under GitHub's own noun — an issue beside a PR under "Pull requests" would be the
     // one row on the card whose heading lied about it.
@@ -1168,6 +1201,8 @@ function awaitingWaitGroups(thread: Pick<ThreadView, "id" | "subAgents" | "bgShe
  *  never hidden, because a hidden live wait is the thing this table exists to stop. */
 export interface WaitGroup {
   head: string
+  /** What the group is, as its heading's `data-wait-group`: a hook that holds when the heading's words change. */
+  id?: string
   /** The heading's tooltip, for what its few words cannot carry (a Changes group's checkout and base). */
   title?: string
   rows: ReactNode[]
@@ -1193,7 +1228,7 @@ function GroupHeading({ group, first }: { group: WaitGroup; first: boolean }) {
   // break (maintainer 2026-10-08).
   const cls = `px-2 text-[10.5px] uppercase tracking-wide text-muted-45 ${first ? "" : "mt-4"}`
   if (group.headless) return null
-  if (!group.onToggle) return <div className={cls} title={group.title}>{group.head}</div>
+  if (!group.onToggle) return <div className={cls} title={group.title} data-wait-group={group.id}>{group.head}</div>
   // `self-start max-w-full`: WaitGrid is a `flex-col` whose children stretch full-width by default.
   // Stretched, hovering the empty dark space to the right of a heading still lit `hover:text-muted-80`
   // with no background fill, making one heading look like a different resting color than the one below
@@ -1202,6 +1237,7 @@ function GroupHeading({ group, first }: { group: WaitGroup; first: boolean }) {
     <button
       type="button"
       title={group.title}
+      data-wait-group={group.id}
       onClick={group.onToggle}
       aria-expanded={!group.collapsed}
       onMouseDown={(e) => e.stopPropagation()}
