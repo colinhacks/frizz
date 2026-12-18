@@ -2,7 +2,7 @@ import type { QueryClient } from "@tanstack/react-query"
 import { sharedDraftSync } from "./sharedDraftSync.ts"
 import type { BoardSnapshot, BoardState, ServerEvent, SocketClientMsg, SocketServerMsg, ThreadView } from "@frizz/shared"
 import { deltaAction } from "@frizz/shared"
-import { store, openThread, plainArray, plainThreads, setBoardPendingCheck, threadsWithDelta } from "../store.ts"
+import { store, openThread, plainArray, plainThreads, setBoardPendingCheck, threadBySlug, threadsWithDelta } from "../store.ts"
 import { CONSOLE_LABEL, isConsolePath, projectApiBase, projectHref } from "../lib/base-path.ts"
 import { boardThreadHref } from "../lib/router.ts"
 import { setProjectGithubRepo } from "../lib/githubAutolink.ts"
@@ -174,9 +174,21 @@ export function mergeDelta(union: BoardSnapshot, project: string, delta: Extract
   if (delta.upserts.length === 0 && delta.removed.length === 0) return
   union.threads = threadsWithDelta(
     union.threads,
-    delta.upserts.map((t) => keyThread(project, t)),
+    delta.upserts.map((t) => keptKeyedFields(threadBySlug(union, threadKey(project, t.id)), keyThread(project, t))),
     delta.removed.map((slug) => threadKey(project, slug)),
   )
+}
+
+// KEYING BUILDS A THREAD'S REFERENCES AFRESH (`dependsOn`, `forkedFrom`), so every delta to a thread changed
+// them though they said the same thing, and a sidebar row that compares its thread field by field (Sidebar.tsx
+// sameThreadRowProps) re-rendered on All projects for each record a running worker wrote, where on a project's
+// board it did not (2026-12-18). The merged board's own objects are kept while their slugs are unchanged.
+function keptKeyedFields(held: ThreadView | undefined, next: ThreadView): ThreadView {
+  if (!held) return next
+  const dependsOn = held.dependsOn.length === next.dependsOn.length && held.dependsOn.every((slug, i) => slug === next.dependsOn[i]) ? held.dependsOn : next.dependsOn
+  const forkedFrom = held.forkedFrom && next.forkedFrom && JSON.stringify(held.forkedFrom) === JSON.stringify(next.forkedFrom) ? held.forkedFrom : next.forkedFrom
+  if (dependsOn === next.dependsOn && forkedFrom === next.forkedFrom) return next
+  return plainThreads([{ ...next, dependsOn, ...(forkedFrom ? { forkedFrom } : {}) }])[0]!
 }
 
 /** Put threads read apart from a project's board (an older page of Done, a thread by slug: lib/doneHistory)

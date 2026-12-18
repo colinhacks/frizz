@@ -37,6 +37,23 @@ test("a delta upserts and removes under its own project's keys", () => {
   assert.deepEqual(merged.threads.map((x) => [x.id, x.title]).sort(), [["frizz~b", "b"], ["nub~a", "renamed"], ["nub~c", "c"]])
 })
 
+test("a delta keeps a thread's keyed references while their slugs hold, and replaces them when they move", () => {
+  const merged = union()
+  const forkedFrom = { slug: "spike", at: "2026-12-01T00:00:00.000Z" } as ThreadView["forkedFrom"]
+  mergeKeyframe(merged, "nub", board([thread("a", { dependsOn: ["spike"], forkedFrom })]))
+  const before = merged.threads.find((x) => x.id === "nub~a")!
+  // What a running worker's record sends: the same thread, built again, one field moved.
+  mergeDelta(merged, "nub", { type: "board-delta", seq: 2, upserts: [thread("a", { dependsOn: ["spike"], forkedFrom: { ...forkedFrom! }, lastActivityAt: "2026-12-02T00:00:00.000Z" })], removed: [] } as never)
+  const after = merged.threads.find((x) => x.id === "nub~a")!
+  assert.notEqual(after, before)
+  assert.equal(after.dependsOn, before.dependsOn)
+  assert.equal(after.forkedFrom, before.forkedFrom)
+  mergeDelta(merged, "nub", { type: "board-delta", seq: 3, upserts: [thread("a", { dependsOn: ["spike", "docs"], forkedFrom: { ...forkedFrom!, slug: "other" } })], removed: [] } as never)
+  const moved = merged.threads.find((x) => x.id === "nub~a")!
+  assert.deepEqual(moved.dependsOn, ["nub~spike", "nub~docs"])
+  assert.equal(moved.forkedFrom?.slug, "nub~other")
+})
+
 test("a project that leaves the Console takes exactly its threads with it", () => {
   const merged = union()
   mergeKeyframe(merged, "nub", board([thread("a")]))

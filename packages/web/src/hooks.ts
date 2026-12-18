@@ -9,6 +9,7 @@ import { partitionBoard } from "./lib/boardPartition.ts"
 import { childThreadsOf } from "./lib/childThreads.ts"
 import { forksFromKey, forksKey, type ForkRef } from "./lib/forkDividers.ts"
 import { carriesOwedSteps } from "./lib/awaitingPresentation.ts"
+import { openQuestionCount } from "./lib/questionsFeed.ts"
 import { rpc } from "./api/rpc.ts"
 import { retryTranscriptSocket, subscribeFile, subscribeTranscript, unsubscribeFile, unsubscribeTranscript } from "./api/socket.ts"
 import { transcriptFedBySocket } from "./api/transcript-live.ts"
@@ -200,6 +201,24 @@ export function useChildThreads(parent: string): readonly ThreadView[] {
   const read = () => childThreadsNow(parent)
   // The server reading too: the rail is rendered to a string in its tests (renderToString).
   return useSyncExternalStore(onStoreChange, read, read)
+}
+
+// Every open question on the board (lib/questionsFeed openQuestionCount), counted once per board. A number,
+// so the rail's Questions row re-renders when it moves, not on every delta to a running thread.
+let questionsFrom: readonly ThreadView[] | undefined
+let questionsNow = 0
+function openQuestionsNow(): number {
+  const threads = allThreadsNow()
+  if (threads !== questionsFrom) {
+    questionsFrom = threads
+    questionsNow = openQuestionCount(threads)
+  }
+  return questionsNow
+}
+
+/** How many questions the board's threads hold open. */
+export function useOpenQuestionCount(): number {
+  return useSyncExternalStore(onStoreChange, openQuestionsNow, openQuestionsNow)
 }
 
 /** Whether a board has arrived at all. A boolean, so only the edge re-renders. */

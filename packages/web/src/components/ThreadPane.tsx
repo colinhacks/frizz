@@ -5,7 +5,7 @@ import { useSnapshot } from "valtio"
 import type { ThreadView as ThreadRow } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { displayTitle, orderQueue, queued, shelfOnly } from "../groups.ts"
-import { useBoard, useBoardThreads, useQueueCards, useThreadSnapshot, warmTranscript } from "../hooks.ts"
+import { useBoard, useBoardLoaded, useOpenQuestionCount, useQueueCards, useThreadSnapshot, warmTranscript } from "../hooks.ts"
 import { isConsolePath } from "../lib/base-path.ts"
 import { consoleCardOrder, useConsoleGroup } from "../lib/consoleBoard.ts"
 import { useConsoleProjectList } from "../lib/consoleProjects.ts"
@@ -27,7 +27,7 @@ import { store } from "../store.ts"
 import { ErrorBoundary } from "./ErrorBoundary.tsx"
 import { MissingThread } from "./MissingThread.tsx"
 import { QuestionsFeed, SidePane, ThreadView } from "./lazySurfaces.tsx"
-import { openQuestionCount, stepQuestionsFeed } from "../lib/questionsFeed.ts"
+import { stepQuestionsFeed } from "../lib/questionsFeed.ts"
 import { ThreadPageZone } from "./ThreadPageZone.tsx"
 import { LastActive } from "./LastActive.tsx"
 import { EdgeKnob } from "./EdgeKnob.tsx"
@@ -459,7 +459,9 @@ function questionsInPane(): boolean {
 // stands where the thread's does and as wide, and the artifact rail's room beside it stays empty, so opening a
 // thread from it moves nothing but the column's content.
 function QuestionsPane({ threadPx }: { threadPx: number }) {
-  const n = openQuestionCount(useBoardThreads())
+  // The count alone (useOpenQuestionCount), so a delta to a thread that asks nothing new passes the header by.
+  // It read the whole board until 2026-12-18 and re-rendered with every delta. The feed under it reads its own.
+  const n = useOpenQuestionCount()
   return (
     <div className="flex h-full w-full">
       <div
@@ -505,7 +507,9 @@ function FeedStep({ delta }: { delta: 1 | -1 }) {
 function PaneEmpty({ queue }: { queue: readonly ThreadRow[] }) {
   // Before the first board the pane knows neither the count nor the first title, and says nothing rather than
   // "No threads awaiting human input": the sidebar's placeholder beside it is the wait (App.tsx).
-  if (useBoard() === null) return <div data-pane-empty className="h-full" />
+  // Whether a board has come, as a boolean (useBoardLoaded): `useBoard() === null` read the board and nothing
+  // off it, which subscribed this to every delta to any thread until 2026-12-18.
+  if (!useBoardLoaded()) return <div data-pane-empty className="h-full" />
   if (queue.length === 0) {
     return (
       <div data-pane-empty className="flex h-full flex-col items-center justify-center gap-2">

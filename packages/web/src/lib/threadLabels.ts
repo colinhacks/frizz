@@ -107,7 +107,9 @@ export function useLabelFilterControl(): { catalog: readonly BoardLabel[]; filte
   const enabled = useLabelsEnabled()
   const catalog = useBoardLabels()
   const filter = useLabelFilter()
-  return enabled && (catalog.length > 0 || filter.length > 0) ? { catalog, filter } : undefined
+  const shown = enabled && (catalog.length > 0 || filter.length > 0)
+  // The same object until one of the three moves, so the memoized chips it is handed skip a board delta.
+  return useMemo(() => (shown ? { catalog, filter } : undefined), [shown, catalog, filter])
 }
 
 /** Narrow the rail to `labels` (none: every thread). The router writes it into the address. */
