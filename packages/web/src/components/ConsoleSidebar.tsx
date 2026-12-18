@@ -7,7 +7,7 @@ import { dealShownOrder, useLabelFilter, useLabelFilterControl, useLabelFiltered
 import { loadMoreDone, useDoneList, useDoneTotal, type DoneList } from "../lib/doneHistory.ts"
 import { isPinned, shelfOnly } from "../groups.ts"
 import { prefs } from "../lib/prefs.ts"
-import { CONSOLE_BAND_SCOPE, setBandFolded, toggleBandFold, useBandFolds } from "../lib/sidebarBands.ts"
+import { BAND_FOLD, CONSOLE_BAND_SCOPE, setBandFolded, useBandFolds } from "../lib/sidebarBands.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
 import { useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
 import { useOptimisticallyPinned } from "../lib/optimisticPin.ts"
@@ -41,6 +41,7 @@ import { STACKED_RAIL_ANCHOR_CLASS, stackedRailAnchor } from "../lib/stackedRail
 import { SIDEBAR_WIDTH_CLASS } from "../lib/boardColumns.ts"
 import { useInPaneSidebar } from "../lib/threadPane.ts"
 import { registerSidebarRevealer } from "../lib/arrowNav.ts"
+import { sameListProps } from "../lib/sameWhileEqual.ts"
 import { DispatchForm } from "./NewThreadModal.tsx"
 import { useConsoleDispatchTarget } from "./ConsoleProjectChip.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
@@ -92,9 +93,8 @@ function RowSquare({ project }: { project: ProjectCard | undefined }) {
 
 const NO_SQUARE = <RowSquare project={undefined} />
 
-// A band header's fold, one function per band, so a memoized SectionHeader keeps the same onToggle.
-const FOLD_PINNED = () => toggleBandFold("pinned")
-const FOLD_RUNNING = () => toggleBandFold("running")
+// Snoozed's and Done's folds, one function per band, so a memoized SectionHeader keeps the same onToggle
+// (Pinned and Running fold through lib/sidebarBands.ts BAND_FOLD).
 const FOLD_CONSOLE_BAND: Record<ConsoleFoldedBand, () => void> = { snoozed: () => toggleBand("snoozed"), done: () => toggleBand("done") }
 
 export function ConsoleSidebar() {
@@ -263,7 +263,7 @@ export function ConsoleSidebar() {
                   label="Pinned"
                   count={pinned.length}
                   collapsed={folds.pinned}
-                  onToggle={FOLD_PINNED}
+                  onToggle={BAND_FOLD.pinned}
                 />
                 {!folds.pinned && (
                   <PinnedBand
@@ -294,7 +294,7 @@ export function ConsoleSidebar() {
                         label="Running"
                         count={runningCount}
                         collapsed={folds.running}
-                        onToggle={FOLD_RUNNING}
+                        onToggle={BAND_FOLD.running}
                       />
                     )}
                     {!folds.running && (
@@ -400,9 +400,10 @@ const ProjectHeader = memo(function ProjectHeader({ project, slug }: { project: 
  * as tall as a queue of three.
  */
 //
-// Memoized on its rows: the block's lists are rebuilt on every board delta, so they are compared row by row,
-// and a block re-renders only when one of its own threads moves. `render` and `renderStarting` are the
-// sidebar's stable callbacks. Every block re-rendered with every delta until 2026-12-18.
+// Memoized on its rows: the block's lists are rebuilt on every board delta, so they are compared row by row
+// (lib/sameWhileEqual.ts sameListProps), and a block re-renders only when one of its own threads moves.
+// `render` and `renderStarting` are the sidebar's stable callbacks. Every block re-rendered with every delta
+// until 2026-12-18.
 const RunningRows = memo(function RunningRows({
   project,
   rows,
@@ -434,13 +435,7 @@ const RunningRows = memo(function RunningRows({
       ) : null}
     </>
   )
-}, (a, b) =>
-  a.project === b.project && a.render === b.render && a.renderStarting === b.renderStarting && sameRows(a.rows, b.rows) && sameRows(a.starting, b.starting))
-
-/** The same items in the same order, by identity. */
-function sameRows<T>(a: readonly T[], b: readonly T[]): boolean {
-  return a === b || (a.length === b.length && a.every((item, i) => item === b[i]))
-}
+}, sameListProps)
 
 /**
  * "Show more" under a list cut short, and "Show less" once a project's running rows are all out. Its
@@ -497,9 +492,7 @@ const FoldedBand = memo(function FoldedBand({ band, label, rule, threads, total,
       ) : null}
     </section>
   )
-}, (a, b) =>
-  a.band === b.band && a.label === b.label && a.rule === b.rule && a.total === b.total && a.more === b.more &&
-  a.loading === b.loading && a.failed === b.failed && a.render === b.render && sameRows(a.threads, b.threads))
+}, sameListProps)
 
 /** The status row and the prompt box under it, pointed at the project its chip names (components/ConsoleProjectChip.tsx). */
 // Memoized with no props: it reads nothing off the board, so the deltas that re-render the list under it pass it

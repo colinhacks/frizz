@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { sameEntries, sameItems, sameWhileEqual, shareLists, shareMap } from "./sameWhileEqual.ts"
+import { sameEntries, sameItems, sameListProps, sameWhileEqual, shareLists, shareMap } from "./sameWhileEqual.ts"
 
 test("an equal value keeps the object it had, and a different one replaces it", () => {
   const before = new Map([["q1", 3]])
@@ -63,4 +63,18 @@ test("a map shares by whatever its values are compared with", () => {
   // An empty map before and after, the common case, is the one object.
   const none = new Map<number, ReadonlySet<string>>()
   assert.equal(shareMap(none, new Map<number, ReadonlySet<string>>(), sameSet), none)
+})
+
+test("a memo comparison compares every prop, and a list prop by its items", () => {
+  const row = { id: "a" }
+  const render = () => null
+  const props = { project: "alpha", rows: [row], render }
+  // The same rows in a new list: the list is rebuilt on every board delta, and nothing in it moved.
+  assert.equal(sameListProps(props, { project: "alpha", rows: [row], render }), true)
+  assert.equal(sameListProps(props, { project: "alpha", rows: [{ id: "a" }], render }), false, "a row that moved")
+  assert.equal(sameListProps(props, { project: "alpha", rows: [row], render: () => null }), false, "a new callback")
+  assert.equal(sameListProps(props, { project: "beta", rows: [row], render }), false)
+  // A prop no comparison was told about still counts.
+  assert.equal(sameListProps<{ project: string; more?: boolean }>({ project: "alpha" }, { project: "alpha", more: true }), false)
+  assert.equal(sameListProps<{ project?: string; more?: boolean }>({ project: "alpha" }, { more: true }), false)
 })

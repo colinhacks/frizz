@@ -9,7 +9,7 @@ import { rpc } from "../api/rpc.ts"
 import { useBoardThreads, useChildThreads, warmTranscript } from "../hooks.ts"
 import { dealShownOrder, useLabelFilter, useLabelFilterControl, useLabelFiltered } from "../lib/threadLabels.ts"
 import { prefs } from "../lib/prefs.ts"
-import { setBandFolded, toggleBandFold, useBandFolds } from "../lib/sidebarBands.ts"
+import { BAND_FOLD, setBandFolded, useBandFolds } from "../lib/sidebarBands.ts"
 import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
 import { useThreadRename, type ThreadRename } from "../hooks/useThreadRename.ts"
 import { sectionThreads, externalThreads, orderByInteraction, partitionActive, needsAction, titleIsProvisional, SPINNING_UP_TITLE, isPinned, shelfOnly, isSnoozed, parkedAwaitingHint, sessionIndicatorKind, offersRetry, futureSnoozedUntil, lastActiveLabelAt, waitNamesPr, awaitingMonitor, prChecksRunning, restingOnSubAgents, restIsWorking, workingWithOpenQuestion, isActivelyRunning } from "../groups.ts"
@@ -332,7 +332,7 @@ export function Sidebar() {
                   label="Running"
                   count={runningCount}
                   collapsed={collapsed.running}
-                  onToggle={FOLD_BAND.running}
+                  onToggle={BAND_FOLD.running}
                 />
               )}
               {/* Newest first, the band's own order (orderRunning): a thread that starts lands at the
@@ -362,7 +362,7 @@ export function Sidebar() {
                 label="Snoozed"
                 count={heldThreads.length}
                 collapsed={collapsed.snoozed}
-                onToggle={FOLD_BAND.snoozed}
+                onToggle={BAND_FOLD.snoozed}
               />
               {/* The rest-time column is ON here too (colinhacks/frizz#66: "It's hard for me to know
                   how long some of these snoozes have been snoozed for"). A parked row says nothing else
@@ -389,7 +389,7 @@ export function Sidebar() {
                 label="Done"
                 count={doneTotal}
                 collapsed={collapsed.inactive}
-                onToggle={FOLD_BAND.inactive}
+                onToggle={BAND_FOLD.inactive}
               />
               {!collapsed.inactive && (
                 <DoneBand list={done} total={doneTotal} railRef={railRef} activeId={activeId} revealRef={doneRevealRef} />
@@ -410,7 +410,7 @@ export function Sidebar() {
                 label="External"
                 count={externalSessions.length}
                 collapsed={collapsed.external}
-                onToggle={FOLD_BAND.external}
+                onToggle={BAND_FOLD.external}
               />
               {/* The rest-time column is ON here, as in the cue and Snoozed, and unlike Done. Every row in
                   this band is by definition at rest, so "how long ago" is the only thing that distinguishes
@@ -427,15 +427,6 @@ export function Sidebar() {
     </aside>
   )
 }
-
-// A band header's fold, one function per band, so a memoized SectionHeader keeps the same onToggle from one
-// render of the rail to the next.
-const FOLD_BAND = {
-  running: () => toggleBandFold("running"),
-  snoozed: () => toggleBandFold("snoozed"),
-  inactive: () => toggleBandFold("inactive"),
-  external: () => toggleBandFold("external"),
-} as const
 
 // THE PINNED BAND, rearranged by dragging a row (maintainer 2026-10-17). It is the project rail's drag (ProjectRail.tsx), adapted to rows that
 // are not one height — a title wraps, and a thread's live sub-agents hang under it — so each row is
@@ -689,7 +680,7 @@ export function StartingRow({ entry, leading }: { entry: PendingDispatchEntry; l
 // Pinned and every board's Queue omit onToggle and render as a static div with a caret-width spacer, so a
 // non-collapsible label still aligns with the collapsible ones.
 // Memoized: the rail re-renders on every board delta, and a header whose count did not move need not. A
-// caller that folds passes the same onToggle each render (FOLD_BAND).
+// caller that folds passes the same onToggle each render (lib/sidebarBands.ts BAND_FOLD).
 export const SectionHeader = memo(function SectionHeader({ label, count, collapsed, onToggle }: { label: string; count: number; collapsed?: boolean; onToggle?: () => void }) {
   const inner = (
     <>

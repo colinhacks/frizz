@@ -11,9 +11,9 @@ import { store } from "./store.ts"
 import "./styles.css"
 
 // THE DESKTOP SIDEBARS, under a board that keeps changing: the REAL project sidebar, or the REAL All projects
-// sidebar in either grouping, over a board of running threads with live sub-agents, queued ones and a
-// snoozed one. A running thread sends the board several deltas a second, and until 2026-12-18 each one
-// re-rendered every row's sub-agent list, every band header, the status row, the prompt box and, on All
+// sidebar in either grouping, over a board of running threads with live sub-agents, queued ones, a snoozed
+// one and a pinned one. A running thread sends the board several deltas a second, and until 2026-12-18 each
+// one re-rendered every row's sub-agent list, every band header, the status row, the prompt box and, on All
 // projects, every project's header and running block. sidebarBoardPush.e2e.test.ts drives
 // `window.__sidebarFixture` and counts renders with the dev render scan (`?scan=1`).
 //
@@ -78,14 +78,24 @@ const snoozed = (project: string, slug: string): ThreadView => ({
   waitStatus: "watching",
 }) as unknown as ThreadView
 
-// Every project gets running threads and a queued one; the project board shows alpha's alone.
+/** A pinned thread at rest, so the Pinned band and its header are drawn too. */
+const pinned = (project: string, slug: string): ThreadView => ({
+  ...queued(project, slug),
+  needsYou: false,
+  pinnedAt: at(0),
+}) as unknown as ThreadView
+
+// Every project gets running threads, a queued one, a snoozed one and a pinned one; the project board shows
+// alpha's alone.
+const PER_PROJECT = 5
 const ROWS: (() => ThreadView)[] = PROJECTS.flatMap((project) => [
   () => running(project, `${project}-upload`),
   () => running(project, `${project}-config`),
   () => queued(project, `${project}-review`),
   () => snoozed(project, `${project}-park`),
+  () => pinned(project, `${project}-shelf`),
 ])
-let threads: ThreadView[] = (consoleSurface ? ROWS : ROWS.slice(0, 4)).map((make) => make())
+let threads: ThreadView[] = (consoleSurface ? ROWS : ROWS.slice(0, PER_PROJECT)).map((make) => make())
 
 const projects = PROJECTS.map((slug, i) => ({
   id: `id-${slug}`,
