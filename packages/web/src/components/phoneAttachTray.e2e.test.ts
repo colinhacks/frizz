@@ -372,6 +372,27 @@ for (const layout of LAYOUTS) {
       await page.waitForFunction(() => !document.querySelector("[data-attach-tray]"))
       if (layout.name === "the new-thread page") assert.ok(await page.$("[data-phone-new-thread]"), "the second Escape closed the tray, not the page")
 
+      // ── Closed while the keyboard is still up (opened over it, × tapped before it went down): the tray goes at
+      // once, as it opened, and the keyboard holds the bar where it was. Falling, it lifted the bar by its
+      // whole height above the keyboard.
+      await page.tap(layout.prompt)
+      await keyboard(true)
+      await page.waitForFunction((h) => document.querySelector<HTMLElement>("[data-keyboard-spacer]")?.getBoundingClientRect().height === h, {}, KEYBOARD)
+      await wait(100)
+      {
+        const held = await toolRowTop()
+        const stopHeld = await sample()
+        await page.tap("[data-phone-attach]")
+        await page.waitForSelector("[data-attach-tray]")
+        await wait(60)
+        await page.tap("[data-phone-attach]")
+        await page.waitForFunction(() => !document.querySelector("[data-attach-tray]"), { timeout: 2_000 })
+        await wait(300)
+        assertStill(await stopHeld(), held, "the × with the keyboard still up")
+      }
+      await keyboard(false)
+      await wait(100)
+
       // ── A keyboard measured short never clips the tray: its rows are its floor. An iPhone (2026-12-01) drew
       // two of the rows and clipped the rest; here the latched keyboard is a deliberate 120px, far under them.
       const TINY = 120

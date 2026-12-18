@@ -785,6 +785,9 @@ export function Composer({
   // Hooks first and unconditionally, so a window that crosses the breakpoint keeps its hook order.
   const phoneRootRef = useRef<HTMLDivElement>(null)
   const keyboardInset = useKeyboardInset(phoneRootRef, Boolean(phone))
+  // For the listeners that close the tray (Escape, a tap outside), which hold an earlier render.
+  const keyboardInsetRef = useRef(keyboardInset)
+  keyboardInsetRef.current = keyboardInset
   // iOS pans the page to reveal the prompt as the keyboard rises, taking the header off the top; undone
   // while the prompt has the focus, so the inset lifts the bar instead (lib/keyboardInset).
   useUndoKeyboardPan(phoneRootRef, Boolean(phone))
@@ -831,7 +834,11 @@ export function Composer({
   const closeTray = () => {
     trayFollowFrom.current = readFollower(phoneRootRef.current)
     restoreAttachFocus.current = document.activeElement === attachRef.current
-    setTray((state) => state === "open" || state === "rising" ? "leaving" : state === "yielding" ? "closed" : state)
+    // A keyboard still up holds the slot (the tray opened over it and it has not gone down yet): the tray goes at
+    // once and the keyboard carries the bar, as it opened at once over it. Falling, it would lift the bar by its
+    // whole height above a keyboard that is still there.
+    const keyboardUp = keyboardInsetRef.current > 0
+    setTray((state) => state === "open" || state === "rising" ? (keyboardUp ? "closed" : "leaving") : state === "yielding" ? "closed" : state)
   }
   // Escape gives focus to the + immediately, so Enter can reverse a fall. An empty bar folds as the fall
   // starts, which replaces that button: follow the focus to its replacement once React has committed the
