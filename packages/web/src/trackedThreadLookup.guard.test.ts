@@ -30,3 +30,23 @@ test("no component looks a thread up on the tracked board, outside the listed fe
   }
   assert.deepEqual([...found].sort(), [...ALLOWED].sort())
 })
+
+// NOR DOES ONE WALK THE TRACKED BOARD'S THREADS (hooks.ts: "Never walk `board.threads`"). A walk through the
+// tracking view records a read per thread, per render, and the walker re-renders on every delta to any of
+// them; a list reads useBoardThreads() instead. The rule had no check until a status list broke it
+// (StatusListView, `board?.threads`, until 2026-12-18). Only files that hold the tracked board are read, so a
+// plain board passed to a helper is not this; `store.board`, the live store a callback reads, is not either.
+const TRACKED_THREADS_WALK = /(?<![\w.])(?:board|snap\.board|useBoard\(\)|useSnapshot\(store\)\.board)[?!]?\.threads\b/
+
+test("no component walks the tracked board's threads", () => {
+  const found: string[] = []
+  for (const file of globSync("**/*.{ts,tsx}", { cwd: src }).map((f) => f.split("\\").join("/"))) {
+    if (/\.test\.tsx?$/.test(file) || /-fixture\.tsx$/.test(file) || file === "store.ts") continue
+    const text = readFileSync(`${src}/${file}`, "utf8")
+    if (!/\buseBoard\(\)|useSnapshot\(store\)/.test(text)) continue
+    text.split("\n").forEach((line, i) => {
+      if (!/^\s*(?:\/\/|\/?\*)/.test(line) && TRACKED_THREADS_WALK.test(line)) found.push(`${file}:${i + 1}`)
+    })
+  }
+  assert.deepEqual(found, [])
+})

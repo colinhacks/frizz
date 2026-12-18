@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from "react"
+import { memo, useCallback, useEffect, useMemo, useRef } from "react"
 import { useSnapshot } from "valtio"
 import type { ProjectCard, ThreadView } from "@frizz/shared"
 import { displayTitle } from "../groups.ts"
@@ -97,14 +97,25 @@ export function QuestionsFeed({ phone = false }: { /** The phone board's view: t
     >
       <div className={`flex flex-col ${phone ? "gap-4" : "gap-5"}`}>
         {cards.map(({ t, q }) => (
-          <ProjectScope key={`${t.id}\u0000${q.id}`} project={keyProject(t.id)}>
-            <FeedCard t={t} q={q} project={onConsole ? bySlug.get(keyProject(t.id) ?? "") : undefined} />
-          </ProjectScope>
+          <FeedItem key={`${t.id}\u0000${q.id}`} t={t} q={q} project={onConsole ? bySlug.get(keyProject(t.id) ?? "") : undefined} />
         ))}
       </div>
     </div>
   )
 }
+
+/**
+ * A card in its thread's scope, memoized: the feed is cut from every thread, so it re-renders on every board
+ * delta, and until 2026-12-18 it drew every card again with it, a running thread's deltas included. A delta
+ * keeps the object of every thread it did not touch (store.ts threadsWithDelta), and the question with it.
+ */
+const FeedItem = memo(function FeedItem({ t, q, project }: { t: ThreadView; q: FeedQuestion; project: ProjectCard | undefined }) {
+  return (
+    <ProjectScope project={keyProject(t.id)}>
+      <FeedCard t={t} q={q} project={project} />
+    </ProjectScope>
+  )
+})
 
 /** One question's card. Inside its thread's ProjectScope, so its drafts and its Send are its own project's on
  *  All projects. */
