@@ -82,18 +82,24 @@ const fixtureCall = (page: Page, call: "rename" | "finish", id: string, title = 
 async function open(scope: string, view: string, ready: (ids: Fixture["ids"]) => string) {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
-  const page = await browser.newPage()
-  await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true })
-  const errors: string[] = []
-  page.on("pageerror", (e) => errors.push(String(e)))
-  // `load`, not network idle: the Done tab's read of an older page, the server's status and the counts are
-  // all reads a fixture vite answers with a 404, on their own time.
-  await page.goto(`${baseUrl}/phone-board-push-fixture.html?scan=1&scope=${scope}&view=${view}`, { waitUntil: "load" })
-  await page.waitForFunction(() => Boolean((window as unknown as { __phoneFixture?: Fixture; __frizzScan?: Scan }).__phoneFixture && (window as unknown as { __frizzScan?: Scan }).__frizzScan))
-  const ids = await fixture(page)
-  await page.waitForSelector(ready(ids))
-  await settle(300)
-  return { browser, page, ids, errors }
+  // The caller's finally closes it once this returns; a setup that throws first closes it here.
+  try {
+    const page = await browser.newPage()
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true })
+    const errors: string[] = []
+    page.on("pageerror", (e) => errors.push(String(e)))
+    // `load`, not network idle: the Done tab's read of an older page, the server's status and the counts are
+    // all reads a fixture vite answers with a 404, on their own time.
+    await page.goto(`${baseUrl}/phone-board-push-fixture.html?scan=1&scope=${scope}&view=${view}`, { waitUntil: "load" })
+    await page.waitForFunction(() => Boolean((window as unknown as { __phoneFixture?: Fixture; __frizzScan?: Scan }).__phoneFixture && (window as unknown as { __frizzScan?: Scan }).__frizzScan))
+    const ids = await fixture(page)
+    await page.waitForSelector(ready(ids))
+    await settle(300)
+    return { browser, page, ids, errors }
+  } catch (e) {
+    await browser.close()
+    throw e
+  }
 }
 
 for (const scope of ["project", "console"] as const) {
