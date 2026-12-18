@@ -109,6 +109,9 @@ export interface TranscriptComments {
   selectionReady: boolean
   /** Start a comment on the selected passage. */
   commentOnSelection(): void
+  /** How to start a comment on the passage selected NOW: held by a press, so the comment is still taken on
+   *  that passage when a tap clears the selection on its way up. */
+  holdSelection(): (() => void) | null
   /** The layer says what is selected, and how to start a comment on it. */
   bindSelection(start: (() => void) | null): void
   /** A bar offering the Comment button is on screen (PhoneCommentsLine), so the layer draws none over the
@@ -230,6 +233,7 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
     reveal,
     selectionReady,
     commentOnSelection: () => startRef.current?.(),
+    holdSelection: () => startRef.current,
     bindSelection: (start) => {
       startRef.current = start
       setSelectionReady(start !== null)
@@ -1231,6 +1235,36 @@ export function PendingCommentsCount(): ReactElement | null {
   )
 }
 
+// How far a finger may drift between press and lift and still be a tap (lib/longPress.ts holds a press to
+// the same 8px).
+const TAP_SLOP = 8
+
+/** Run `act` when the pointer pressed by `down` lifts without having moved past TAP_SLOP, and never once the
+ *  browser takes the gesture (pointercancel). Listened for on the window, not the button: the press can
+ *  clear the selection, and the bar with it, before the finger lifts. */
+function takeOnTap(down: PointerEvent, act: () => void): void {
+  const { pointerId, clientX: x, clientY: y } = down
+  const stop = () => {
+    window.removeEventListener("pointermove", move, true)
+    window.removeEventListener("pointerup", up, true)
+    window.removeEventListener("pointercancel", cancel, true)
+  }
+  const move = (event: PointerEvent) => {
+    if (event.pointerId === pointerId && Math.hypot(event.clientX - x, event.clientY - y) > TAP_SLOP) stop()
+  }
+  const up = (event: PointerEvent) => {
+    if (event.pointerId !== pointerId) return
+    stop()
+    act()
+  }
+  const cancel = (event: PointerEvent) => {
+    if (event.pointerId === pointerId) stop()
+  }
+  window.addEventListener("pointermove", move, true)
+  window.addEventListener("pointerup", up, true)
+  window.addEventListener("pointercancel", cancel, true)
+}
+
 // ── the phone's line above the prompt box ──────────────────────────────────────────────────────────────
 // What the phone bar shows for comments (ThreadComposerBox). A touch screen gets thumb-sized controls: the
 // Comment button for a selected passage, at the thumb and clear of the browser's own menu over the
@@ -1283,11 +1317,14 @@ export function PhoneCommentsLine(): ReactElement | null {
           <button
             type="button"
             data-comment-selection
-            // ON THE PRESS, as the button over the selection does: the selection must still be there when
-            // it is read, and the tap that ends on this button can clear it first.
+            // HELD ON THE PRESS, TAKEN ON THE LIFT. The passage is held when the finger lands, since the tap
+            // that ends on this button can clear the selection first; the comment opens only once the finger
+            // lifts having stayed put. It opened on the press until 2026-12-18, so a swipe that began on the
+            // bar, and on its wider target since, opened the sheet before the finger had moved.
             onPointerDown={(event) => {
               event.preventDefault()
-              controller.commentOnSelection()
+              const start = controller.holdSelection()
+              if (start) takeOnTap(event.nativeEvent, start)
             }}
             onClick={(event) => {
               if (event.detail === 0) controller.commentOnSelection()

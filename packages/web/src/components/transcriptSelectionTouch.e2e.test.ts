@@ -126,9 +126,22 @@ test("a finger's press leaves the Comment button and the selection to the browse
     await commentShows()
     // The bar fades and slides in: a finger taps it where it comes to rest.
     await page.waitForSelector('[data-comment-selection-bar][data-presence="static"]')
-    // NO DEAD GAP: every point from the pills' top (or "Jump to latest" over them) down to the prompt box,
-    // edge to edge, is Comment or Cancel. A point between them used to reach the transcript, and a tap
-    // there cleared the selection and took the bar away with it.
+    // "Jump to latest" over the bar, mounted after it: the seeded thread fits the screen, so a spacer at its
+    // end puts the reader away from the tail with the passage still in view.
+    await page.evaluate(() => {
+      const scroller = document.querySelector("[data-commentable]")!.closest("[data-scroll-view]")!
+      const spacer = document.createElement("div")
+      spacer.style.height = "3000px"
+      scroller.firstElementChild!.append(spacer)
+    })
+    // The thread follows its tail onto the spacer; a reader scrolling back up leaves it.
+    await frames()
+    await page.mouse.move(200, 300)
+    await page.mouse.wheel({ deltaY: -4000 })
+    await page.waitForFunction(() => document.querySelector("[data-jump-to-latest]")?.closest<HTMLElement>("[data-presence]")?.dataset.presence === "static")
+    // NO DEAD GAP: every point from "Jump to latest" down to the prompt box, edge to edge, is Comment or
+    // Cancel. A point between them used to reach the transcript, and a tap there cleared the selection and
+    // took the bar away with it.
     const band = await page.evaluate(() => {
       const bar = document.querySelector("[data-comment-selection-bar]")!
       const buttons = [...bar.querySelectorAll("button")]
@@ -150,7 +163,12 @@ test("a finger's press leaves the Comment button and the selection to the browse
       return { missed, corner: { x: 4, y: bottom - 4 } }
     })
     assert.deepEqual(band.missed.slice(0, 5), [], "no point around the bar's buttons reaches the transcript")
-    // And a finger's tap in what was the gap, under Comment's pill at the screen's edge, is Comment.
+    // A swipe from what was the gap, under Comment's pill at the screen's edge, is not a tap: it keeps the
+    // passage and opens nothing. A tap from the same point is Comment.
+    await touch(band.corner.x, band.corner.y, { x: band.corner.x + 10, y: band.corner.y - 120 })
+    await frames()
+    assert.equal(await page.$("[data-comment-sheet]"), null, "a swipe from the bar opens no comment")
+    assert.equal(await selected(), passage.text, "and keeps the passage")
     await touch(band.corner.x, band.corner.y)
     await page.waitForSelector("[data-comment-sheet] textarea", { visible: true })
     // The sheet slides up and takes the focus itself: a finger taps into its box once it is at rest.
