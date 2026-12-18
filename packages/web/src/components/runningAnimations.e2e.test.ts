@@ -39,22 +39,40 @@ test("the running marks turn in step, each one moving, without a style pass per 
 
       // 0. That every spinner and ring is at the same point of its lap, the late ones too: each lap's clock,
       //    read at one instant, modulo the 1.1s lap (lib/sharedLap.ts).
-      const laps = await page.evaluate(() => {
-        const out: Record<string, number> = {}
-        for (const animation of document.getAnimations()) {
-          const name = (animation as Animation & { animationName?: string }).animationName
-          if (name !== "frizz-box-spinner-lap" && name !== "frizz-tile-badge-lap") continue
-          const mark = (animation.effect as KeyframeEffect | null)?.target?.closest("[data-mark]")?.getAttribute("data-mark")
-          if (mark) out[mark] = Number(animation.currentTime ?? 0) % 1100
-        }
-        return out
-      })
-      assert.equal(Object.keys(laps).length, 13, `${device}: laps found on ${Object.keys(laps).join(", ")}`)
-      const lead = laps.spinner
-      const apart = Object.entries(laps)
-        .map(([mark, at]) => [mark, Math.round(Math.min(Math.abs(at - lead), 1100 - Math.abs(at - lead)))] as const)
-        .filter(([, ms]) => ms > 1)
-      assert.deepEqual(apart, [], `${device}: these marks are this many ms of the lap away from the first spinner`)
+      const outOfStep = async () => {
+        const laps = await page.evaluate(() => {
+          const out: Record<string, number> = {}
+          for (const animation of document.getAnimations()) {
+            const name = (animation as Animation & { animationName?: string }).animationName
+            if (name !== "frizz-box-spinner-lap" && name !== "frizz-tile-badge-lap") continue
+            const mark = (animation.effect as KeyframeEffect | null)?.target?.closest("[data-mark]")?.getAttribute("data-mark")
+            if (mark) out[mark] = Number(animation.currentTime ?? 0) % 1100
+          }
+          return out
+        })
+        assert.equal(Object.keys(laps).length, 13, `${device}: laps found on ${Object.keys(laps).join(", ")}`)
+        const lead = laps.spinner
+        return Object.entries(laps)
+          .map(([mark, at]) => [mark, Math.round(Math.min(Math.abs(at - lead), 1100 - Math.abs(at - lead)))] as const)
+          .filter(([, ms]) => ms > 1)
+      }
+      assert.deepEqual(await outOfStep(), [], `${device}: these marks are this many ms of the lap away from the first spinner`)
+      // A lap the stylesheet takes away and gives back, with no remount, rejoins the others: reduced motion
+      // stops the tile rings' turn, and turning it off again starts each a new one (sharedLap.ts).
+      await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }])
+      await new Promise((resolve) => setTimeout(resolve, 370))
+      await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "no-preference" }])
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      assert.deepEqual(await outOfStep(), [], `${device}: after reduced motion came and went, these marks are this many ms of the lap away`)
+      // So does one under something hidden and shown again (`display: none` ends every animation inside it).
+      // The spinners and rail rings also come back through the offscreen pause; the tile rings only this way.
+      for (const display of ["none", ""]) {
+        await page.evaluate((display) => {
+          for (const shot of document.querySelectorAll<HTMLElement>('[data-shot="spinners"], [data-shot="rail-rings"], [data-shot="tile-rings"]')) shot.style.display = display
+        }, display)
+        await new Promise((resolve) => setTimeout(resolve, display ? 370 : 300))
+      }
+      assert.deepEqual(await outOfStep(), [], `${device}: after being hidden and shown, these marks are this many ms of the lap away`)
 
       // 1. What they cost while they run.
       const cdp = await page.createCDPSession()
