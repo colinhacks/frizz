@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto"
-import { brotliCompressSync, gzipSync, constants } from "node:zlib"
+import { promisify } from "node:util"
+import { brotliCompress, brotliCompressSync, constants, gzip, gzipSync } from "node:zlib"
 
 /**
- * Response compression for the RPC surface.
+ * Response compression for the RPC surface, and the quick copy of a static file.
  *
  * Measured on this project's real board payload (472 threads, 780 KB of JSON), which is what every
  * page load fetches and what made a remote board feel slow — the server answered in 11 ms and then
@@ -14,6 +15,28 @@ import { brotliCompressSync, gzipSync, constants } from "node:zlib"
  *
  * Brotli at q4 beats gzip q6 on BOTH size and time, so it is preferred when the client accepts it.
  * q11 is the trap: the extra 26 KB costs almost a second of CPU on every request.
+ *
+ * STATIC FILES ARE THE OTHER CASE, and they get the opposite answer. A built asset never changes under
+ * its URL, so it is compressed once per server and the result is cached (index.ts `encodedStatic`):
+ * q11's cost is paid once per file, not per request, and every byte it saves is saved on every cold
+ * load after it. Measured on the web build of 2026-12-18 (72 compressible files, 6.0 MB):
+ *
+ *   br   q4   1,712 KB      45 ms   whole build; the entry chunk 501 KB
+ *   br   q11  1,434 KB   5,582 ms   whole build; the entry chunk 412 KB (-18%), ~2 s of it alone
+ *   gzip q6   1,720 KB
+ *   gzip q9   1,715 KB      97 ms   next to nothing, but next to free as well
+ *
+ * So a static file is served from `compressMax` once that has run, and from `compress` until it has:
+ * the quick copy answers at once, the small one is made off the event loop (libuv's pool, one file at
+ * a time) and replaces it in the cache when it is done, and no request ever waits on q11. A boot starts
+ * on the files the shell names (index.ts `warmStaticCompression`); any other file starts when it is
+ * first asked for.
+ *
+ * Precompressing at build time was the other way to get there, and it would also cover the reload
+ * that races a restart. It was not taken because every `.br` beside its file ships in the npm tarball,
+ * where it cannot be compressed again: +1.4 MB on a 4.0 MB frizz-server download, paid by every
+ * install on every update, to save bytes that only a browser on a slow link feels. That browser is
+ * rarely the one that reloads in the seconds after a restart, which is the only window this misses.
  *
  * Deliberately NOT applied to the SSE stream. Compressing a long-lived event stream buffers frames
  * until the compressor decides to flush, which turns a live board into a stuttering one — the exact
@@ -66,6 +89,26 @@ export function compress(body: Uint8Array, encoding: ContentEncoding): Uint8Arra
     : gzipSync(body, { level: 6 })
   // Copy out of Node's Buffer (whose ArrayBufferLike is not a plain ArrayBuffer) so this is a valid
   // BodyInit for the web Response the middleware builds.
+  return Uint8Array.from(out)
+}
+
+const brotliCompressAsync = promisify(brotliCompress)
+const gzipAsync = promisify(gzip)
+
+/**
+ * The smallest copy each encoding makes, for a body compressed once and served many times (a static
+ * file). Never on a per-request path: brotli q11 costs ~1 s per MB. It runs on libuv's thread pool, so
+ * the event loop is free while it does.
+ */
+export async function compressMax(body: Uint8Array, encoding: ContentEncoding): Promise<Uint8Array<ArrayBuffer>> {
+  const out = encoding === "br"
+    ? await brotliCompressAsync(body, {
+        params: {
+          [constants.BROTLI_PARAM_QUALITY]: constants.BROTLI_MAX_QUALITY,
+          [constants.BROTLI_PARAM_SIZE_HINT]: body.byteLength,
+        },
+      })
+    : await gzipAsync(body, { level: constants.Z_BEST_COMPRESSION })
   return Uint8Array.from(out)
 }
 
