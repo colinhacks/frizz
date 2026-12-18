@@ -229,7 +229,9 @@ export function Tooltip({
             id={contentId}
             role="tooltip"
             // `max-h` and its scroll for a paragraph taller than the screen itself; any shorter one stands
-            // whole, placed by its measured size (placeBubble).
+            // whole, placed by its measured size (placeBubble). It mounts with each opening, so it only
+            // ever shows one view and opens at its top.
+            data-scroll-view="one"
             className={`${OVERLAY_Z_CLASS} max-h-[calc(100dvh-1.5rem)] max-w-[min(22rem,calc(100vw-1.5rem))] overflow-y-auto rounded-md border border-border bg-elevated px-3 py-2 text-[11px] leading-relaxed text-fg shadow-md shadow-shadow-ink/40 break-words ${whitespace}`}
             style={{ position: "fixed", left: place?.left ?? 0, top: place?.top ?? 0, visibility: place ? undefined : "hidden" }}
           >
