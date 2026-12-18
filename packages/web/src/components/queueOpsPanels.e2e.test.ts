@@ -58,7 +58,7 @@ test("each op count opens a panel of its own rows, one panel at a time", { skip:
     // over the line (maintainer 2026-10-17).
     // Its triangle stands over the middle of the count that opened it, its rows are 26px and on one line
     // (lib/childOps PANEL_ROW_BOX_CLASS), and a panel of one row is that row and the panel's own 4px and border.
-    const boxRight = await page.$eval("[data-queue-ops-summary] + [data-composer-box]", (el) => el.getBoundingClientRect().right)
+    const boxRight = await page.$eval("[data-queue-ops-summary] + * [data-composer-box]", (el) => el.getBoundingClientRect().right)
     const placed: { kind: Kind; left: number; right: number; overLine: number; caretOff: number; caretTip: number; rows: number[]; height: number }[] = []
     for (const kind of KINDS) {
       await page.hover(count(kind))
@@ -346,7 +346,7 @@ test("the Goal panel and the op panels take a share of the prompt box", { skip: 
 
       await page.hover('[data-queue-ops-summary] [data-ops-count="link"]')
       await page.waitForSelector('[data-queue-ops-panel="link"]')
-      const share = await page.$eval('[data-queue-ops-panel="link"]', (el) => el.getBoundingClientRect().width / document.querySelector("[data-queue-ops-summary] + [data-composer-box]")!.getBoundingClientRect().width)
+      const share = await page.$eval('[data-queue-ops-panel="link"]', (el) => el.getBoundingClientRect().width / document.querySelector("[data-queue-ops-summary] + * [data-composer-box]")!.getBoundingClientRect().width)
       assert.ok(share <= most, `the link panel takes ${share} of the box at ${width}px`)
       // A narrow box moves the counts, not the triangle's job.
       await new Promise((resolve) => setTimeout(resolve, 200))

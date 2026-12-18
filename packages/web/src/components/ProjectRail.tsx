@@ -851,11 +851,13 @@ function useRailCounts(currentSlug: string | undefined, projects: readonly Proje
 }
 
 /** The board on screen's own counts, or undefined while no board is loaded or no project is on screen. */
-function useLiveRailCounts(currentSlug: string | undefined): ProjectRailCounts | undefined {
+function useLiveRailCounts(currentSlug: string | undefined, drawn: boolean): ProjectRailCounts | undefined {
   // Plain snapshots (hooks.ts § The board's threads, read without tracking): three filters over every
   // thread, Done ones included, are three walks nothing needs recorded.
-  const board = useBoardLoaded()
-  const all = useBoardThreads()
+  // Both board reads take `drawn`: while the rail is hidden, neither a delta nor a board arriving or being
+  // cleared renders it (see ProjectRail below).
+  const board = useBoardLoaded(drawn)
+  const all = useBoardThreads(drawn)
   // THE SAME OVERLAYS THE SIDEBAR FOLDS IN (Sidebar.tsx), so the square's counts and the rows beside
   // it change on the same click: a just-sent steer leaves Queue for Running, a just-clicked Mark as done
   // leaves both. Read off the raw board instead, the badge kept the old count for the whole round-trip
@@ -878,11 +880,29 @@ const sameCounts = (a: ProjectRailCounts | undefined, b: ProjectRailCounts | und
  * a phone too, where the rail is mounted hidden. That kept the main thread busy enough to make typing in
  * the prompt box lag (dev build at 4x CPU throttle: idle main thread 35% busy, key events up to 144ms).
  * Reading here costs the three walks above per delta, and the column skips.
+ *
+ * AND WHILE THE RAIL IS NOT DRAWN IT TAKES NO DELTA AT ALL. RootLayout keeps it mounted where it is hidden (a
+ * phone, under 800px, the grid, a phone's thread page), so coming back to it rebuilds nothing, and until
+ * 2026-12-18 this wrapper still took every delta there: 12 renders in 15s on a phone's thread page with five
+ * workers running (dev build), three walks over every thread each, for a column nobody could see. Hidden, it
+ * subscribes to no board update: not a delta, and not a board arriving or being cleared (hooks.ts
+ * useBoardThreads and useBoardLoaded `drawn`). The render that shows it again is the one
+ * `useProjectRailShowing` flips, and that render reads the board as it is, so the squares come back with the
+ * current counts in the same commit that draws them. What a hidden rail still hears is not the board: the
+ * optimistic overlays below change on the reader's own click, and the column's project list and counts poll
+ * keep answering, so the counts are the poll's latest when the rail comes back.
+ *
+ * Not React's `<Activity mode="hidden">` (React 19.2), which is built for this but costs more than it saves
+ * here: it hides by unmounting every effect inside, which drops the counts poll's observer (on a phone's thread page
+ * the only one) and the squares' icon retries, so the rail would come back drawing whatever counts the poll last
+ * had before it asked again, the stale flash this must not have; and a hidden Activity still renders its
+ * subtree for a changed context, only later. The rail's `display` is the wrapper's already. What it needed was
+ * to stop listening, which is one argument to the read.
  */
 export function ProjectRail() {
   // From the router's location, so a move to another project re-renders this and the column with it.
   const current = projectSlug(useLocation().pathname)
-  return <RailColumn current={current} live={useLiveRailCounts(current)} />
+  return <RailColumn current={current} live={useLiveRailCounts(current, useProjectRailShowing())} />
 }
 
 const RailColumn = memo(function RailColumn({ current, live }: { current: string | undefined; live: ProjectRailCounts | undefined }) {

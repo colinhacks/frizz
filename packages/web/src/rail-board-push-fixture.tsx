@@ -1,12 +1,13 @@
 import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { MemoryRouter } from "react-router"
+import { MemoryRouter, useNavigate } from "react-router"
 import type { BoardSnapshot, ProjectCard, ThreadView } from "@frizz/shared"
 import { ProjectRail } from "./components/ProjectRail.tsx"
 import { DrawerStack } from "./components/DrawerStack.tsx"
 import { Sidebar } from "./components/Sidebar.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
 import { store } from "./store.ts"
+import { useProjectRailOnPage } from "./lib/projectRail.ts"
 import "./styles.css"
 
 // THE PAGE CHROME EVERY THREAD PAGE MOUNTS, under a board that keeps changing: the REAL project rail (mounted
@@ -15,7 +16,8 @@ import "./styles.css"
 // 2026-12-18 each one re-rendered every rail square with its tooltip, the whole stack, the status row with
 // its project menu and the prompt box, which is what made typing lag with many threads running.
 // railBoardPush.e2e.test.ts drives `window.__railFixture` and counts renders with the dev render scan
-// (`?scan=1`).
+// (`?scan=1`). At a phone's width the rail is hidden here as on every phone page (ProjectRail.tsx `phone:hidden`),
+// and under 800px as on a desktop (`max-columns:hidden`); widening the window past 800px draws it again.
 //
 //   http://localhost:5907/rail-board-push-fixture.html?scan=1
 document.documentElement.dataset.font = "sans"
@@ -62,7 +64,7 @@ queryClient.setQueryData(["projectsRailCounts"], Object.fromEntries(projects.map
 
 declare global {
   interface Window {
-    __railFixture: { delta(): void; start(): void }
+    __railFixture: { delta(): void; start(): void; rest(): void; clear(): void; load(): void; go?(path: string): void }
   }
 }
 window.__railFixture = {
@@ -77,13 +79,44 @@ window.__railFixture = {
     threads = [...threads, running(`n${threads.length}`)]
     store.board = boardOf(threads)
   },
+  /** The last running thread (never the one `delta` moves) finishes its turn and waits on the human: the project's queue badge moves. */
+  rest() {
+    const at = threads.findLastIndex((t) => t.runtime === "running")
+    threads = threads.map((t, i) => (i === at ? { ...t, runtime: "turn-idle", needsYou: true } as ThreadView : t))
+    store.board = boardOf(threads)
+  },
+  /** The board goes, as it does while a project switch or a reconnect waits for the next one. */
+  clear() {
+    store.board = null
+  },
+  /** …and arrives, with the threads as they are now. */
+  load() {
+    store.board = boardOf(threads)
+  },
+}
+
+/** `go(path)` moves the router, as a click on a link does: the grid (`?at=/`) hides the rail on any width. */
+function Navigator() {
+  const navigate = useNavigate()
+  window.__railFixture.go = (path) => navigate(path)
+  return null
+}
+
+/** The rail as RootLayout (routes.tsx) mounts it: always, in a wrapper the route hides. */
+function RailHost() {
+  return (
+    <div className={useProjectRailOnPage() ? "contents" : "hidden"}>
+      <ProjectRail />
+    </div>
+  )
 }
 
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={queryClient}>
-    <MemoryRouter initialEntries={["/project/p0/thread/a"]}>
+    <MemoryRouter initialEntries={[new URLSearchParams(location.search).get("at") ?? "/project/p0/thread/a"]}>
       <TooltipProvider>
-        <ProjectRail />
+        <Navigator />
+        <RailHost />
         <div className="ml-[57px] w-[360px]">
           <Sidebar />
         </div>

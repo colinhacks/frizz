@@ -5,9 +5,10 @@ import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
-import { gunzipSync } from "node:zlib"
+import { brotliCompressSync, brotliDecompressSync, constants, gunzipSync, gzipSync } from "node:zlib"
 import { after, before, test } from "node:test"
-import { serveStatic } from "./index.ts"
+import { compress } from "./compression.ts"
+import { serveStatic, staticCompressionSettled, warmStaticCompression } from "./index.ts"
 import { documentScriptPolicy } from "./local-origin.ts"
 
 // Driven through a REAL node http server and real fetch, because every claim here is about wire
@@ -220,3 +221,147 @@ test("a backslash traversal to a prefix-sharing sibling gets the shell, never th
     rmSync(sibling, { recursive: true, force: true })
   }
 })
+
+// One file goes out as br, gzip and identity bytes, and as br q4 before q11, so its tag must be WEAK:
+// a strong one may name one set of bytes only (RFC 9110 §8.8.3). Tags were strong until 2026-12-18, so a
+// browser may still hold one, and both forms have to revalidate to a 304 in every encoding.
+test("an asset's tag is weak, and its strong form from before still revalidates, in every encoding", async () => {
+  const first = await fetch(`${origin}/assets/index-AAAA.js`)
+  await first.arrayBuffer()
+  const weak = first.headers.get("etag")!
+  assert.match(weak, /^W\/"[^"]+"$/)
+  const strong = weak.slice(2)
+  for (const encoding of ["br", "gzip", "identity"]) {
+    for (const held of [weak, strong, `"some-other-tag", ${strong}`]) {
+      const again = await rawRequest(Number(new URL(origin).port), "/assets/index-AAAA.js", { "accept-encoding": encoding, "if-none-match": held })
+      assert.equal(again.status, 304, `${encoding} holding ${held}`)
+      assert.equal(again.body.byteLength, 0)
+      assert.equal(again.headers.etag, weak)
+    }
+    // Negative control: a tag for other content is no match.
+    const other = await rawRequest(Number(new URL(origin).port), "/assets/index-AAAA.js", { "accept-encoding": encoding, "if-none-match": 'W/"0-0"' })
+    assert.equal(other.status, 200, encoding)
+    assert.equal(other.headers.etag, weak)
+  }
+})
+
+// A built asset is compressed at brotli q11 once per server, and no request waits for that: the
+// first one is answered with the quick q4 copy, made in the request, while the small one is made in
+// the background and takes over when it is done. The bodies are read off a raw socket, because
+// undici would decode them and hide which copy was sent.
+test("an asset is served its smallest copy once that is made, and the quick one until then", async () => {
+  const root = mkdtempSync(join(tmpdir(), "frizz-static-max-"))
+  mkdirSync(join(root, "assets"))
+  const raw = Buffer.from(fixtureScript(160_000))
+  writeFileSync(join(root, "assets", "chunk-CCCC.js"), raw)
+  writeFileSync(join(root, "index.html"), "<!doctype html>")
+  const own = createServer((req, res) => serveStatic(root, req, res))
+  await new Promise<void>((resolve) => own.listen(0, "127.0.0.1", resolve))
+  const port = (own.address() as { port: number }).port
+  try {
+    const quick = Buffer.from(compress(raw, "br"))
+    const max = brotliCompressSync(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: raw.byteLength } })
+    assert.ok(max.byteLength < quick.byteLength, "the fixture must compress smaller at q11, or this proves nothing")
+
+    const first = await rawRequest(port, "/assets/chunk-CCCC.js", { "accept-encoding": "gzip, deflate, br" })
+    assert.equal(first.status, 200)
+    assert.equal(first.headers["content-encoding"], "br")
+    assert.equal(first.headers.vary, "Accept-Encoding")
+    assert.equal(Number(first.headers["content-length"]), first.body.byteLength)
+    assert.ok(first.body.equals(quick), "the first request is answered at once, with the quick copy")
+
+    await staticCompressionSettled()
+    const second = await rawRequest(port, "/assets/chunk-CCCC.js", { "accept-encoding": "gzip, deflate, br" })
+    assert.equal(second.status, 200)
+    assert.equal(second.headers["content-encoding"], "br")
+    assert.equal(second.headers.vary, "Accept-Encoding")
+    assert.equal(Number(second.headers["content-length"]), max.byteLength)
+    assert.ok(second.body.equals(max), "once made, the q11 copy is what is served")
+    assert.ok(brotliDecompressSync(second.body).equals(raw))
+    // The validator names the file, not the copy: a browser holding either revalidates to a 304.
+    assert.equal(second.headers.etag, first.headers.etag)
+    assert.equal(second.headers["cache-control"], "public, max-age=31536000, immutable")
+    const revalidated = await rawRequest(port, "/assets/chunk-CCCC.js", { "accept-encoding": "br", "if-none-match": first.headers.etag! })
+    assert.equal(revalidated.status, 304)
+    assert.equal(revalidated.body.byteLength, 0)
+
+    // gzip takes the same path to its best level.
+    const gzipQuick = await rawRequest(port, "/assets/chunk-CCCC.js", { "accept-encoding": "gzip" })
+    assert.equal(gzipQuick.headers["content-encoding"], "gzip")
+    assert.ok(gzipQuick.body.equals(Buffer.from(compress(raw, "gzip"))))
+    await staticCompressionSettled()
+    const gzipMax = await rawRequest(port, "/assets/chunk-CCCC.js", { "accept-encoding": "gzip" })
+    assert.ok(gzipMax.body.equals(gzipSync(raw, { level: 9 })))
+    assert.ok(gunzipSync(gzipMax.body).equals(raw))
+
+    // Negative control: identity is never touched by any of it.
+    const plain = await rawRequest(port, "/assets/chunk-CCCC.js", { "accept-encoding": "identity" })
+    assert.equal(plain.headers["content-encoding"], undefined)
+    assert.ok(plain.body.equals(raw))
+  } finally {
+    await new Promise<void>((resolve) => own.close(() => resolve()))
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("a boot starts the small copies of the files the shell names, so the first load gets them", async () => {
+  const root = mkdtempSync(join(tmpdir(), "frizz-static-warm-"))
+  mkdirSync(join(root, "assets"))
+  const entry = Buffer.from(fixtureScript(120_000))
+  const lazy = Buffer.from(fixtureScript(90_000, 7))
+  writeFileSync(join(root, "assets", "index-DDDD.js"), entry)
+  writeFileSync(join(root, "assets", "lazy-EEEE.js"), lazy)
+  writeFileSync(join(root, "index.html"), `<!doctype html><script type="module" crossorigin src="/assets/index-DDDD.js"></script>`)
+  const own = createServer((req, res) => serveStatic(root, req, res))
+  await new Promise<void>((resolve) => own.listen(0, "127.0.0.1", resolve))
+  const port = (own.address() as { port: number }).port
+  const q11 = (body: Buffer) => brotliCompressSync(body, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: body.byteLength } })
+  try {
+    warmStaticCompression(root)
+    await staticCompressionSettled()
+    const named = await rawRequest(port, "/assets/index-DDDD.js", { "accept-encoding": "br" })
+    assert.ok(named.body.equals(q11(entry)), "the entry chunk's first request already gets the q11 copy")
+    // A chunk the shell does not name waits for its first request, which gets the quick copy.
+    const unnamed = await rawRequest(port, "/assets/lazy-EEEE.js", { "accept-encoding": "br" })
+    assert.ok(unnamed.body.equals(Buffer.from(compress(lazy, "br"))))
+  } finally {
+    await staticCompressionSettled()
+    await new Promise<void>((resolve) => own.close(() => resolve()))
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+/** JavaScript-shaped text that brotli q11 packs measurably tighter than q4. Deterministic. */
+function fixtureScript(bytes: number, seed = 1): string {
+  let state = seed
+  const next = () => (state = (state * 1_103_515_245 + 12_345) % 2_147_483_648)
+  const words = ["const", "return", "function", "props", "state", "render", "thread", "value", "=>", "useMemo", "null", "export"]
+  let out = ""
+  while (out.length < bytes) {
+    out += `${words[next() % words.length]} v${next() % 4096} = ${words[next() % words.length]}(${next() % 997}, "${(next() % 65_536).toString(36)}");\n`
+  }
+  return out
+}
+
+function rawRequest(port: number, path: string, headers: Record<string, string>) {
+  return new Promise<{ status: number; headers: Record<string, string | undefined>; body: Buffer }>((resolve, reject) => {
+    const socket = connect(port, "127.0.0.1", () => {
+      const lines = Object.entries(headers).map(([name, value]) => `${name}: ${value}\r\n`).join("")
+      socket.write(`GET ${path} HTTP/1.1\r\nHost: localhost\r\n${lines}Connection: close\r\n\r\n`)
+    })
+    const chunks: Buffer[] = []
+    socket.on("data", (chunk) => chunks.push(chunk))
+    socket.on("error", reject)
+    socket.on("end", () => {
+      const all = Buffer.concat(chunks)
+      const split = all.indexOf("\r\n\r\n")
+      const [statusLine, ...headerLines] = all.subarray(0, split).toString("latin1").split("\r\n")
+      const parsed: Record<string, string | undefined> = {}
+      for (const line of headerLines) {
+        const colon = line.indexOf(":")
+        parsed[line.slice(0, colon).trim().toLowerCase()] = line.slice(colon + 1).trim()
+      }
+      resolve({ status: Number(/^HTTP\/1\.1 (\d{3})/u.exec(statusLine ?? "")?.[1]), headers: parsed, body: all.subarray(split + 4) })
+    })
+  })
+}

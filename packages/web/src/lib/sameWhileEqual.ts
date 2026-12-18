@@ -108,3 +108,14 @@ export function sameProps<P extends object>(same: { [K in keyof P]-?: (a: P[K], 
   const keys = Object.keys(same) as (keyof P)[]
   return (a, b) => keys.every((key) => same[key](a[key], b[key]))
 }
+
+/**
+ * A comparison for one prop of `sameProps`: the same object, or one equal in each of `fields`. For a row handed
+ * a board item that carries more than the row draws (a sub-agent's live progress, beside the name and state a
+ * row shows), so a change to the rest does not draw the row again. `fields` is the list of what the row reads;
+ * a field it starts to read and this list leaves out is a row that goes stale, so type the row's prop as
+ * `Pick<Item, (typeof FIELDS)[number]>` and the typecheck refuses that read (AwaitingBackgroundCard AgentRow).
+ */
+export function sameFields<T extends object>(fields: readonly (keyof T)[]): (a: T, b: T) => boolean {
+  return (a, b) => a === b || fields.every((field) => Object.is(a[field], b[field]))
+}

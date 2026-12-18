@@ -4,6 +4,7 @@ import type { BoardDelta, BoardSnapshot, SocketServerMsg, ThreadView as ThreadVi
 import { ThreadView } from "./components/ChatView.tsx"
 import { DrawerStack } from "./components/DrawerStack.tsx"
 import { PaneLayout } from "./components/ThreadPane.tsx"
+import { StandaloneThreadPage } from "./components/StandaloneThreadPage.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
 import { writeTranscriptPush } from "./api/transcript-push.ts"
 import { TranscriptTails, cachedMessages } from "./api/wirePatch.ts"
@@ -18,9 +19,16 @@ import "./styles.css"
 // does. threadTranscriptRenders.e2e.test.ts drives `window.__tailFixture` and counts renders with the dev
 // render scan (`?scan=1`).
 //
-// `?surface=drawer` mounts the thread as a phone opens it, in its drawer (DrawerStack → ThreadSheet), and
-// `?surface=pane` as a desktop board does, in its pane (PaneLayout → PaneThread); with neither it is the
-// bare ThreadView. Both hosts re-render on every board delta to the thread, as they do on a live board.
+// `?surface=drawer` mounts the thread as a phone opens it, in its drawer (DrawerStack → ThreadSheet),
+// `?surface=pane` as a desktop board does, in its pane (PaneLayout → PaneThread), and `?surface=page` as its
+// own full-screen page (StandaloneThreadPage, with the side rail beside it from the split width up); with
+// none it is the bare ThreadView. Every host re-renders on every board delta to the thread, as on a live board.
+//
+// `?ops=1` gives the thread work running beside it, so the rows that list it are drawn: sub-agents and
+// background shells (running, and one of each settled, which carries a ×), a child thread, a watched pull
+// request, a monitor and a timer, with an answered aside and two checkouts' changes on its side rail. Each
+// delta then moves that work on as well, in what no row draws. threadSideRailRenders.e2e.test.ts counts what
+// those rows render on board deltas.
 //
 //   http://localhost:5907/transcript-tail-fixture.html?scan=1
 document.documentElement.dataset.font = "sans"
@@ -79,6 +87,43 @@ const STANDING = {
   spec: { kind: "question", question: "Should a failed chunk retry with backoff, or give up after one try?", options: [{ label: "Back off" }, { label: "Give up" }] },
 }
 
+const OPS = new URLSearchParams(location.search).has("ops")
+const ago = (s: number) => new Date(START - s * 1000).toISOString()
+const subAgents = OPS
+  ? [
+      ...Array.from({ length: 6 }, (_, i) => ({ id: `toolu_agent${i}`, label: `Audit part ${i + 1} of the upload module`, subagentType: "general-purpose", startedAt: ago(600 + i * 60), state: "running", depth: 1, activity: "Read", toolUses: 3 })),
+      { id: "toolu_agent_done", label: "Map the retry helper's callers", subagentType: "general-purpose", startedAt: ago(3600), state: "stale", depth: 1 },
+    ]
+  : []
+const bgShells = OPS
+  ? [
+      ...Array.from({ length: 4 }, (_, i) => ({ id: `toolu_shell${i}`, taskId: `bsh${i}`, label: `npm run test -- shard ${i + 1}`, startedAt: ago(300 + i * 30), state: "running" })),
+      { id: "toolu_shell_done", taskId: "bshdone", label: "vite dev --port 5173", startedAt: ago(7200), state: "stale" },
+    ]
+  : []
+const watches = OPS
+  ? [
+      { id: "github:tail:octocat/acme#12", kind: "github", target: "octocat/acme#12", state: "armed", createdAt: ago(900), github: { checks: "pending", running: 2, passed: 5, failed: 0, failing: [], merge: "blocked", state: "open", polledAt: ago(30) } },
+      { id: "command:tail:1", kind: "command", target: "cmw_tail1", state: "armed", createdAt: ago(800), command: { command: "curl -sf https://example.com/health", every: "1m", runs: 4 } },
+      { id: "timer:tail:1", kind: "timer", target: "tmr_tail1", state: "armed", createdAt: ago(700), timer: { fireAt: new Date(START + 40 * 60_000).toISOString(), prompt: "Check whether the shards finished" } },
+    ]
+  : []
+
+// `?rest=1` puts the thread at rest on those waits, its fence naming its shells, so the resting card's table
+// draws their rows (AwaitingBackgroundCard), and drops the standing question, which would hold the tail.
+const REST = OPS && new URLSearchParams(location.search).has("rest")
+const resting = REST
+  ? {
+      runtime: "turn-idle",
+      awaitingBackground: true,
+      needsYou: true,
+      wakesOnItsOwn: true,
+      lastFence: { kind: "awaiting", body: "", hints: bgShells.filter((shell) => shell.state === "running").map((shell) => ({ kind: "shell", value: shell.taskId })) },
+      // The rows the server makes of a standing fence's shells (board.fenceWatchViews).
+      watches: [...watches, ...bgShells.filter((shell) => shell.state === "running").map((shell) => ({ id: `shell:${SLUG}:${shell.taskId}`, kind: "shell", target: shell.taskId, state: "armed", createdAt: shell.startedAt }))],
+    }
+  : {}
+
 const thread = {
   id: SLUG,
   title: "Refactor the upload module",
@@ -95,15 +140,27 @@ const thread = {
   foreign: false,
   backend: "claude",
   permissionMode: "default",
-  subAgents: [],
-  bgShells: [],
-  watches: [],
-  questions: [STANDING],
+  subAgents,
+  bgShells,
+  watches,
+  questions: REST ? [] : [STANDING],
   spawnedAt: at(0),
+  ...resting,
 } as unknown as ThreadViewModel
 
 // Through the door the board stream uses, so the fixture's deltas (`touch`) apply as a live board's do.
-setBoard({ projectDir: "/Users/me/code/acme", threads: [thread] } as unknown as BoardSnapshot)
+// With `?ops=1`, a child thread it started, working: a row of the board of its own, drawn under this one.
+const CHILD = "tail-fixture-child"
+const child = OPS
+  ? ({
+      id: CHILD, parentSlug: SLUG, title: "Check the retry docs", titleAuto: false, state: "open", status: "active", runtime: "running",
+      sessionId: "sid-tail-fixture-child", unread: false, archived: false, hasPlan: false, pendingQuestion: false, kind: "session",
+      foreign: false, backend: "claude", permissionMode: "default", subAgents: [], bgShells: [], watches: [], questions: [],
+      spawnedAt: ago(1200), lastUserAt: ago(1200),
+    } as unknown as ThreadViewModel)
+  : undefined
+
+setBoard({ projectDir: "/Users/me/code/acme", threads: child ? [thread, child] : [thread] } as unknown as BoardSnapshot)
 // The transcript comes down the socket, as on a live page: no interval poll stands beside it.
 store.socketTranscripts = true
 
@@ -115,6 +172,20 @@ const first = wire(window_)
 tails.whole(SLUG, first)
 writeTranscriptPush(queryClient, SLUG, { t: "transcript", slug: SLUG, messages: first })
 tails.adopt(SLUG, cachedMessages(queryClient, SLUG))
+
+// With `?ops=1`, the file groups the side rail lists: two checkouts the thread registered, each folding on its
+// own. Carried in the transcript's cache entry (transcript pushes leave them as they are), and what a read of
+// the groups returns.
+const ROOT = "/Users/me/code/acme/.frizz/worktrees"
+const FILES = {
+  editedFiles: [],
+  worktreeChanges: OPS
+    ? ["retry-backoff", "retry-docs"].map((name) => ({ root: `${ROOT}/${name}`, base: "main", files: [{ path: `${ROOT}/${name}/src/upload.ts`, status: "modified", added: 12, removed: 3 }] }))
+    : [],
+}
+if (OPS) queryClient.setQueryData(["transcript", SLUG], (prev: object | undefined) => prev && { ...prev, ...FILES })
+// …and an aside the human asked, answered.
+const ASIDES = OPS ? [{ id: "asd_tail1", question: "Why does a failed chunk retry at all?", at: ago(60), status: "done", answer: "Because the upload service drops a chunk under load, and a second try usually lands.", steps: [] }] : []
 
 /** One frame, handled as api/socket.ts handles `transcript-tail`: the window's first `keepEnd` messages stay,
  *  less what the cap drops off the head, and `sent` follows them (a message sent again, changed, or a new one). */
@@ -162,17 +233,39 @@ window.__tailFixture = {
    *  a function of the thread as the board holds it. */
   touch(patch = {}) {
     const now = threadSnapshotBySlug(SLUG)!
-    const upsert = wire({ ...now, ...(typeof patch === "function" ? patch(now) : patch), lastActivityAt: at(clock), lastAssistantLine: `Step ${step}, line ${clock++}` })
-    if (!applyDelta({ type: "board-delta", seq: ++seq, upserts: [upsert], removed: [] } as unknown as BoardDelta)) throw new Error("the fixture's delta did not apply")
+    const patched = { ...now, ...(typeof patch === "function" ? patch(now) : patch) }
+    // The work it lists moves on too, in what no row draws: each sub-agent's activity and count of calls, each
+    // shell's last output, and the child thread's last line and activity time.
+    const moved = OPS
+      ? {
+          subAgents: patched.subAgents.map((agent) => ({ ...agent, lastActivityAt: at(clock), toolUses: (agent.toolUses ?? 0) + 1 })),
+          bgShells: patched.bgShells.map((shell) => ({ ...shell, lastActivityAt: at(clock) })),
+        }
+      : {}
+    const upsert = wire({ ...patched, ...moved, lastActivityAt: at(clock), lastAssistantLine: `Step ${step}, line ${clock}` })
+    const kid = OPS ? threadSnapshotBySlug(CHILD) : undefined
+    const upserts = kid ? [upsert, wire({ ...kid, lastActivityAt: at(clock), lastAssistantLine: `Child line ${clock}` })] : [upsert]
+    clock++
+    if (!applyDelta({ type: "board-delta", seq: ++seq, upserts, removed: [] } as unknown as BoardDelta)) throw new Error("the fixture's delta did not apply")
   },
   messages: () => window_.length,
 }
 let seq = 1
 
-window.fetch = async (input) => {
+window.fetch = async (input, init) => {
   const url = new URL(typeof input === "string" ? input : ((input as Request).url ?? input.toString()), location.origin)
   if (url.pathname.startsWith("/_frizz/rpc/")) {
-    return new Response(JSON.stringify({ result: url.pathname.endsWith("/threadSettledQuestions") ? { questions: [] } : {} }), { headers: { "content-type": "application/json" } })
+    // Every call, by its method, for a test to count (`window.__rpcCalls`).
+    ;((window as unknown as { __rpcCalls?: string[] }).__rpcCalls ??= []).push(url.pathname.slice("/_frizz/rpc/".length))
+    // A shell's line count is read once and holds (`running: false` stops its poll), so a render a panel of
+    // shells takes is a board delta's or nothing's.
+    const ids = url.pathname.endsWith("/backgroundShellActivity") ? (JSON.parse(String(init?.body ?? "{}")) as { ids?: string[] }).ids ?? [] : []
+    const result = url.pathname.endsWith("/threadSettledQuestions") ? { questions: [] }
+      : url.pathname.endsWith("/threadAsides") ? { asides: ASIDES }
+      : url.pathname.endsWith("/threadFiles") ? FILES
+      : url.pathname.endsWith("/backgroundShellActivity") ? { shells: ids.map((id) => ({ id, running: false, lines: 42 })) }
+      : {}
+    return new Response(JSON.stringify({ result }), { headers: { "content-type": "application/json" } })
   }
   return new Response("", { status: 404 })
 }
@@ -180,23 +273,27 @@ window.fetch = async (input) => {
 const surface = new URLSearchParams(location.search).get("surface")
 if (surface === "drawer") store.drawers = [{ id: 1, kind: "thread", slug: SLUG, routed: true }]
 if (surface === "pane") store.paneSlug = SLUG
-
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={queryClient}>
-    <TooltipProvider>
-      <div className="relative h-screen bg-bg text-fg text-sm">
-        {surface === "drawer" ? (
-          <DrawerStack />
-        ) : surface === "pane" ? (
-          <div className="flex h-screen">
-            <PaneLayout sidebar={<aside className="w-full" />} />
-          </div>
-        ) : (
-          <div className="mx-auto flex h-screen w-[760px] max-w-full flex-col border-x border-border">
-            <ThreadView slug={SLUG} />
-          </div>
-        )}
-      </div>
-    </TooltipProvider>
+    {surface === "page" ? (
+      // The page's own frame and providers, as routes.tsx mounts it.
+      <StandaloneThreadPage slug={SLUG} />
+    ) : (
+      <TooltipProvider>
+        <div className="relative h-screen bg-bg text-fg text-sm">
+          {surface === "drawer" ? (
+            <DrawerStack />
+          ) : surface === "pane" ? (
+            <div className="flex h-screen">
+              <PaneLayout sidebar={<aside className="w-full" />} />
+            </div>
+          ) : (
+            <div className="mx-auto flex h-screen w-[760px] max-w-full flex-col border-x border-border">
+              <ThreadView slug={SLUG} />
+            </div>
+          )}
+        </div>
+      </TooltipProvider>
+    )}
   </QueryClientProvider>,
 )
