@@ -1,4 +1,4 @@
-import { useState, type ComponentType } from "react"
+import { memo, useState, type ComponentType } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { ChevronsDownUp, ChevronsUpDown, FileText, GitFork, Loader2, RotateCcw } from "lucide-react"
 import type { ThreadView } from "@frizz/shared"
@@ -13,6 +13,7 @@ import { CollapseThreadLink } from "./CollapseThreadLink.tsx"
 import { offersFork } from "../lib/forkDividers.ts"
 import { forkFromBox } from "../lib/forkBox.ts"
 import { LabelPickerButton } from "./ThreadLabels.tsx"
+import { sameFields, sameProps } from "../lib/sameWhileEqual.ts"
 
 // The retry message + follow-up now live in lib/retrySession so the sidebar's hover-revealed Retry
 // shares this exact recovery path. Re-exported for existing importers.
@@ -33,19 +34,17 @@ export { STALLED_RETRY_MESSAGE } from "../lib/retrySession.ts"
 //     component's surfaces.
 //   • SESSION (foreign): read-only. Only the doc/open NAVIGATION affordances — no kill/archive.
 //   • LEGACY (kind !== "session"): the vestigial Mark-as split button, exactly as before.
-export function HeaderActions({
-  thread,
-  expand,
-  collapse,
-  onDoc,
-  onDone,
-  onCollapse,
-  collapsed,
-  doneBusy,
-  onStatusMutate,
-  onStatusApplied,
-  onStatusFailed,
-}: {
+//
+// THE STRIP RENDERS ONLY WHEN WHAT IT DRAWS CHANGES (2026-12-18). Its header re-renders on every board delta
+// to the thread, several a second while it runs, and the strip took each one: a tooltip per icon and the
+// label picker's popover, every time. Of the thread, the strip and the controls in it read the fields in
+// HEADER_ACTIONS_FIELDS (its labels for the label picker, its runtime and backend for Restart worker and
+// Fork) and whether it offers Retry, which is worked out from much of the rest and so is compared as the
+// answer. A control here that starts to read another field adds it to the list. The header holds the
+// callbacks it hands the strip (lib/heldCallback.ts useHeldCallback).
+const HEADER_ACTIONS_FIELDS = ["id", "kind", "foreign", "backend", "runtime", "labels"] as const
+const sameDrawnThread = sameFields<ThreadView>(HEADER_ACTIONS_FIELDS)
+type HeaderActionsProps = {
   thread: ThreadView
   expand?: boolean // queue cards and the drawer → the fullscreen door (ExpandThreadLink)
   collapse?: boolean // the /full page → the same door, closing (CollapseThreadLink). Never both.
@@ -59,7 +58,20 @@ export function HeaderActions({
   onStatusMutate?: () => void
   onStatusApplied?: () => void
   onStatusFailed?: () => void
-}) {
+}
+export const HeaderActions = memo(function HeaderActions({
+  thread,
+  expand,
+  collapse,
+  onDoc,
+  onDone,
+  onCollapse,
+  collapsed,
+  doneBusy,
+  onStatusMutate,
+  onStatusApplied,
+  onStatusFailed,
+}: HeaderActionsProps) {
   const isSession = thread.kind === "session"
 
   return (
@@ -114,7 +126,19 @@ export function HeaderActions({
       )}
     </div>
   )
-}
+}, sameProps<HeaderActionsProps>({
+  thread: (a, b) => sameDrawnThread(a, b) && offersRetry(a) === offersRetry(b),
+  expand: Object.is,
+  collapse: Object.is,
+  onDoc: Object.is,
+  onDone: Object.is,
+  onCollapse: Object.is,
+  collapsed: Object.is,
+  doneBusy: Object.is,
+  onStatusMutate: Object.is,
+  onStatusApplied: Object.is,
+  onStatusFailed: Object.is,
+}))
 
 // Retry uses the same authoritative recovery path as any other follow-up (see lib/retrySession).
 function RetryButton({ slug }: { slug: string }) {

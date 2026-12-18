@@ -126,7 +126,16 @@ for (const viewport of [{ name: "phone", width: 390, height: 844, isMobile: true
 // And the other way: a delta that changes what one of them reads still renders it, for each way it reads the
 // thread (the box's pick and its model strip's, each stack's comparison), so a field left out of a pick or a
 // comparison fails here rather than leaving a stale control on screen.
+//
+// THE HEADER'S CONTROLS TOO, where the desktop header is drawn (the pane). The snooze menu, the check that
+// marks the thread done, the action strip and the title took every delta with the header until 2026-12-18:
+// 8 renders each for 8 deltas, the menu with about eleven Radix components a time. They render only when what
+// they draw changes now (SnoozeMenu.tsx, ThreadLifecycle.tsx StateButton, HeaderActions.tsx, ThreadTitle.tsx),
+// and each is shown rendering once for a delta that changes what it draws and not for the others.
 const DELTAS = 8
+/** The header's controls, by the name the render scan knows each by. */
+const HEADER_CONTROLS = { snooze: "SnoozeMenu", done: "StateButton", actions: "HeaderActions", title: "ThreadTitle" } as const
+type HeaderCounts = Record<keyof typeof HEADER_CONTROLS, number>
 const SURFACES = [
   { name: "a phone's drawer", surface: "drawer", viewport: { width: 390, height: 844, isMobile: true, hasTouch: true } },
   { name: "a desktop board's pane", surface: "pane", viewport: { width: 1200, height: 900 } },
@@ -134,7 +143,7 @@ const SURFACES = [
 const TODO = { id: "todo-1", text: "Approve the deploy", done: false, staged: false }
 const ASKED = { id: "qst_0002bbbb", askedAt: "2026-12-01T09:00:27.000Z", spec: { kind: "question", question: "Which store keeps the retry count?", options: [{ label: "Memory" }, { label: "Disk" }] } }
 for (const { name, surface, viewport } of SURFACES) {
-  test(`in ${name}, a board delta to the open thread renders its prompt box and the stacks at its tail only when it changes what they read`, { skip: !baseUrl, timeout: 90_000 }, async () => {
+  test(`in ${name}, a board delta to the open thread renders its prompt box, the stacks at its tail and the header's controls only when it changes what they read`, { skip: !baseUrl, timeout: 90_000 }, async () => {
     const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
     const browser = await launchHeadless()
     try {
@@ -154,14 +163,19 @@ for (const { name, surface, viewport } of SURFACES) {
         await new Promise((resolve) => setTimeout(resolve, 150))
       }
       await new Promise((resolve) => setTimeout(resolve, 300))
-      const renders = await page.evaluate(() => {
+      const renders = await page.evaluate((controls) => {
         const records = (window as unknown as { __frizzScan: Scan }).__frizzScan.records
         const count = (component: string) => records.get(component)?.count ?? 0
-        return { surface: count("ChatView"), box: count("LocalThreadComposerBox"), interactions: count("InteractionStack"), questions: count("RegisteredQuestionStack") }
-      })
+        const header = Object.fromEntries(Object.entries(controls).map(([key, component]) => [key, count(component)])) as HeaderCounts
+        return { surface: count("ChatView"), threadHeader: count("ThreadHeader"), box: count("LocalThreadComposerBox"), interactions: count("InteractionStack"), questions: count("RegisteredQuestionStack"), header }
+      }, HEADER_CONTROLS)
       // The surface itself takes every delta: a scan that stopped seeing them must fail here, not pass the zeros.
       assert.ok(renders.surface >= DELTAS, `the surface re-renders for each delta (${renders.surface})`)
       assert.deepEqual({ box: renders.box, interactions: renders.interactions, questions: renders.questions }, { box: 0, interactions: 0, questions: 0 })
+      if (surface === "pane") {
+        assert.ok(renders.threadHeader >= DELTAS, `the header re-renders for each delta (${renders.threadHeader})`)
+        assert.deepEqual(renders.header, { snooze: 0, done: 0, actions: 0, title: 0 }, "the header's controls render nothing")
+      }
 
       // Each delta below changes one thing one of them reads, and stays changed for the next.
       const touch = (patch: object) => page.evaluate((p) => (window as unknown as { __tailFixture: Fixture }).__tailFixture.touch(p), patch)
@@ -172,11 +186,12 @@ for (const { name, surface, viewport } of SURFACES) {
           await new Promise((resolve) => setTimeout(resolve, 150))
         }
         await new Promise((resolve) => setTimeout(resolve, 300))
-        return page.evaluate(() => {
+        return page.evaluate((controls) => {
           const records = (window as unknown as { __frizzScan: Scan }).__frizzScan.records
           const count = (component: string) => records.get(component)?.count ?? 0
-          return { box: count("LocalThreadComposerBox"), interactions: count("InteractionStack"), questions: count("RegisteredQuestionStack") }
-        })
+          const header = Object.fromEntries(Object.entries(controls).map(([key, component]) => [key, count(component)])) as HeaderCounts
+          return { box: count("LocalThreadComposerBox"), interactions: count("InteractionStack"), questions: count("RegisteredQuestionStack"), header }
+        }, HEADER_CONTROLS)
       }
       // The box's own pick, and a list in it: a step handed to the human, then the same list again as a new
       // array on each delta, then the step ticked.
@@ -195,6 +210,20 @@ for (const { name, surface, viewport } of SURFACES) {
       // worker was worked out again as a new list each time and handed to the question stack at the tail.
       assert.ok((await after(() => touch({ forkedFrom: { slug: "tail-fixture-source", at: "s1", cutAt: "2026-12-01T09:00:01.000Z" }, answersInFlight: "Answers:\n1. Back off" }))).questions > 0, "an answer on its way renders the question stack")
       assert.equal((await after(() => touch({}), 3)).questions, 0, "the same answer on its way, worked out again, does not")
+
+      if (surface === "pane") {
+        // Each of the header's controls, for a delta that changes what it draws: once, and none of the others.
+        const only = (control: string) => ({ snooze: 0, done: 0, actions: 0, title: 0, [control]: 1 })
+        const header = async (patch: object) => (await after(() => touch(patch))).header
+        assert.deepEqual(await header({ snoozedUntil: new Date(Date.now() + 3_600_000).toISOString() }), only("snooze"), "a snooze set renders the snooze menu")
+        await page.waitForSelector("[data-snooze-menu][data-snoozed='true']", { timeout: 5000 })
+        assert.deepEqual(await header({ labels: ["deploy"] }), only("actions"), "a label put on renders the action strip")
+        assert.deepEqual(await header({ title: "Retry failed chunks with backoff" }), only("title"), "a new name renders the title")
+        // The park "Until activity" is drawn by the menu, and is what the check's dialog offers or not.
+        const parked = await header({ bgSnoozed: true })
+        assert.deepEqual(parked, { ...only("snooze"), done: 1 }, "an event-snooze renders the menu and the check")
+        assert.deepEqual((await after(() => touch({}), 3)).header, { snooze: 0, done: 0, actions: 0, title: 0 }, "and the same thread again renders none of them")
+      }
       assert.deepEqual(errors, [])
     } finally {
       await browser.close()

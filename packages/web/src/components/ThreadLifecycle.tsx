@@ -1,8 +1,8 @@
-import { useRef, useState, type ReactNode } from "react"
+import { memo, useRef, useState, type ReactNode } from "react"
 import { Check, Loader2 } from "lucide-react"
 import type { CompletionHold, ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
-import { showToast } from "../store.ts"
+import { showToast, threadSnapshotBySlug } from "../store.ts"
 import { threadLifecycleAvailability, completionArchivesImmediately, completionHoldCanSnooze } from "../lib/threadLifecycle.ts"
 import { markArchived, clearArchived } from "../lib/optimisticArchive.ts"
 import { isPinned, settleCompletion } from "../lib/completionPins.ts"
@@ -12,6 +12,7 @@ import { CompletionHoldBody } from "./CompletionHoldBody.tsx"
 import { SnoozeMenu } from "./SnoozeMenu.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { Dialog } from "./ui/Dialog.tsx"
+import { sameFields, sameProps } from "../lib/sameWhileEqual.ts"
 
 // THE WHOLE-THREAD LIFECYCLE VERBS, at the far right of a thread header's action strip: an alarm clock
 // that snoozes and a check that marks the thread done. Both headers render it — the queue card's and the
@@ -123,17 +124,15 @@ export function LifecycleReadout({
 // is about: the header's check dismisses the pane on success, so a question asked after it would land
 // over whatever thread came next. It replaced a split button on the done card (colinhacks/frizz#72)
 // whose caret ticked a per-browser choice of what every later Done did to a pin.
-export function StateButton({
-  thread,
-  onArchived,
-  onDismissCancel,
-  onSnoozed,
-  className = "rounded-md border border-border-strong bg-panel-2/60 px-2.5 py-1 text-[12px] text-fg/80 hover:bg-panel-2 hover:text-fg",
-  iconClassName = "",
-  iconSize = 12,
-  iconOnly = false,
-  recommended = false,
-}: {
+//
+// IT RENDERS ONLY WHEN WHAT IT DRAWS CHANGES (2026-12-18), as the snooze menu beside it does: a running
+// thread's board deltas re-render the header several times a second, and the check took each one with its
+// tooltip and two closed dialogs. Of the thread it DRAWS only STATE_BUTTON_FIELDS. Everything the click
+// decides (whether the thread is pinned, whether it can archive at once, its session) is read from the
+// board's newest copy of the thread at the click (`current`), never from the copy this last rendered with,
+// which may be several deltas old; a thread the board does not hold (a fixture) is read from the prop.
+const STATE_BUTTON_FIELDS = ["id", "bgSnoozed"] as const
+type StateButtonProps = {
   thread: ThreadView
   onArchived?: () => void
   // Undo an optimistic dismissal (queue only). Present ⇒ the click may dismiss the card BEFORE the RPC
@@ -160,8 +159,20 @@ export function StateButton({
   // THE DONE CARD'S COPY IS THE REST'S RECOMMENDATION: Enter in the empty prompt box presses it
   // (lib/sendScope RecommendedActionHandle). The header's check is the same verb but no recommendation.
   recommended?: boolean
-}) {
+}
+export const StateButton = memo(function StateButton({
+  thread,
+  onArchived,
+  onDismissCancel,
+  onSnoozed,
+  className = "rounded-md border border-border-strong bg-panel-2/60 px-2.5 py-1 text-[12px] text-fg/80 hover:bg-panel-2 hover:text-fg",
+  iconClassName = "",
+  iconSize = 12,
+  iconOnly = false,
+  recommended = false,
+}: StateButtonProps) {
   const label = "Mark as done"
+  const current = (): ThreadView => threadSnapshotBySlug(thread.id) ?? thread
   // Disables the instant it's clicked. On success we DON'T reset it: the card is dissolving, so the
   // button stays disabled (still reading "Mark as done", no spinner) for the whole fade-out rather
   // than flickering back to enabled under the animation. Only a live-session confirmation prompt
@@ -180,6 +191,7 @@ export function StateButton({
   // reinstate path exists AND the completion is predicted to archive immediately — so the common resting
   // "done" card feels instantaneous, while an executing turn still waits and shows the confirm dialog.
   const complete = (terminateLive: boolean, optimistic: boolean) => {
+    const thread = current()
     const unpin = unpinRef.current
     setPending(true)
     if (optimistic) onArchived?.() // start the exit animation immediately
@@ -219,24 +231,25 @@ export function StateButton({
         setPending(false)
       })
   }
-  const canOptimistic = !!onArchived && !!onDismissCancel && completionArchivesImmediately(thread)
+  const canOptimistic = () => !!onArchived && !!onDismissCancel && completionArchivesImmediately(current())
   // The click: a pinned thread asks about its pin first, and its answer runs the same completion.
   const start = () => {
     unpinRef.current = undefined
-    if (isPinned(thread) && !thread.leavePinned) setUnpinAskOpen(true)
-    else complete(false, canOptimistic)
+    const now = current()
+    if (isPinned(now) && !now.leavePinned) setUnpinAskOpen(true)
+    else complete(false, canOptimistic())
   }
   const answer = (unpin: boolean) => {
     unpinRef.current = unpin
     setUnpinAskOpen(false)
-    complete(false, canOptimistic)
+    complete(false, canOptimistic())
   }
   useRecommendedAction(start, recommended && !pending && !confirmOpen && !unpinAskOpen)
   const canSnooze = completionHoldCanSnooze(hold, thread)
   const snoozeUntilActivity = () => {
     setPending(true)
     rpc
-      .snoozeAwaitingBackground({ slug: thread.id, sessionId: thread.sessionId ?? "" })
+      .snoozeAwaitingBackground({ slug: thread.id, sessionId: current().sessionId ?? "" })
       .then(() => {
         setConfirmOpen(false)
         setPending(false)
@@ -323,7 +336,17 @@ export function StateButton({
       <UnpinAsk open={unpinAskOpen} onOpenChange={setUnpinAskOpen} onAnswer={answer} />
     </>
   )
-}
+}, sameProps<StateButtonProps>({
+  thread: sameFields(STATE_BUTTON_FIELDS),
+  onArchived: Object.is,
+  onDismissCancel: Object.is,
+  onSnoozed: Object.is,
+  className: Object.is,
+  iconClassName: Object.is,
+  iconSize: Object.is,
+  iconOnly: Object.is,
+  recommended: Object.is,
+}))
 
 // THE PIN QUESTION a pinned thread's Done asks first (StateButton). The title is the whole question, so
 // it draws no body. Either answer marks the thread done; Escape and the × mark nothing done, so closing
