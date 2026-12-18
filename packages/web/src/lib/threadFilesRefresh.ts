@@ -1,5 +1,6 @@
-import { focusManager, onlineManager, replaceEqualDeep, type QueryClient } from "@tanstack/react-query"
+import { focusManager, onlineManager, type QueryClient } from "@tanstack/react-query"
 import type { ThreadFiles } from "@frizz/shared"
+import { shareTranscriptData } from "./transcript-sync.ts"
 
 // THE RAIL'S FILE GROUPS ON A RETURN TO THE APP. The Focus Rail lists a thread's edited files, its
 // registered checkouts' changes and its scratch folder, and all three ride only the HTTP page read, never
@@ -68,18 +69,19 @@ type FileGroups = Partial<Pick<ThreadFiles, "editedFiles" | "worktreeChanges" | 
 /**
  * The transcript query's `structuralSharing`: React Query calls it when it writes data into the entry,
  * for a fetch that won and for every `setQueryData`. Only a ticketed page read claims anything; it keeps
- * the cache's groups when a groups-only read sent after it has written newer ones. Then React Query's own
- * sharing, so unchanged parts keep their identity as before.
+ * the cache's groups when a groups-only read sent after it has written newer ones. Then the transcript's
+ * sharing (lib/transcript-sync shareTranscriptData), so unchanged parts keep their identity: each message
+ * by its sourceId, everything else as React Query shares it.
  */
 export function commitTranscriptPage(prev: unknown, next: unknown): unknown {
   const tag = next && typeof next === "object" ? pageTickets.get(next) : undefined
-  if (!tag) return replaceEqualDeep(prev, next)
+  if (!tag) return shareTranscriptData(prev, next)
   pageTickets.delete(next as object)
   const before = prev as FileGroups | undefined
   let page = next as FileGroups
   if (claimThreadFilesWrite(tag.key, tag.ticket)) noteThreadFilesRead(tag.key)
   else if (before) page = { ...page, editedFiles: before.editedFiles, worktreeChanges: before.worktreeChanges, scratch: before.scratch }
-  return replaceEqualDeep(prev, page)
+  return shareTranscriptData(prev, page)
 }
 
 export interface ThreadFilesRefreshDeps {

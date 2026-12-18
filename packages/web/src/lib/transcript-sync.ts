@@ -1,3 +1,4 @@
+import { replaceEqualDeep } from "@tanstack/react-query"
 import { stripHumanGapNote, stripWakeDeliveryToken, type TranscriptMessage } from "@frizz/shared"
 
 // A transcript message that may carry the client-only/queued flag (server pending OR local optimistic).
@@ -148,6 +149,12 @@ function retainOptimistic(message: QueuedMessage, serverNow: number, atSend: num
 // twelve threads, the signatures were 22 MB of a 50 MB string heap, more than the transcripts they described
 // (heap snapshot, copy of the real boards, 2026-11-09). The walk costs no more than stringifying the incoming
 // side did, and stops at the first difference.
+//
+// A SET OR A MAP IS COMPARED BY WHAT IT HOLDS, and any other object that is not a plain one only as itself
+// (2026-12-18). A row the transcript draws carries a Set and Maps the surface hangs on it (hooks.ts
+// ChatMessage: the refused fences, their reasons, the question owners), and neither has an enumerable key,
+// so a key walk called any two of them the same: a message whose refusals went from one to two kept the row
+// it drew before, and its second card stayed pending (ChatView sharedRows).
 export function sameContent(a: unknown, b: unknown): boolean {
   if (a === b) return true
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false
@@ -157,6 +164,17 @@ export function sameContent(a: unknown, b: unknown): boolean {
     return true
   }
   if (Array.isArray(b)) return false
+  if (a instanceof Set || b instanceof Set) {
+    if (!(a instanceof Set && b instanceof Set) || a.size !== b.size) return false
+    for (const value of a) if (!b.has(value)) return false
+    return true
+  }
+  if (a instanceof Map || b instanceof Map) {
+    if (!(a instanceof Map && b instanceof Map) || a.size !== b.size) return false
+    for (const [key, value] of a) if (!b.has(key) || !sameContent(value, b.get(key))) return false
+    return true
+  }
+  if (!plainObject(a) || !plainObject(b)) return false
   // What JSON would have kept: a key whose value is undefined is the same as no key at all.
   const ra = a as Record<string, unknown>
   const rb = b as Record<string, unknown>
@@ -168,6 +186,11 @@ export function sameContent(a: unknown, b: unknown): boolean {
   }
   for (const key in rb) if (Object.hasOwn(rb, key) && rb[key] !== undefined) count--
   return count === 0
+}
+
+function plainObject(value: object): boolean {
+  const proto = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
 }
 
 export function preserveMessageIdentity(
@@ -191,6 +214,43 @@ export function preserveMessageIdentity(
     return message
   })
   return reused ? out : incoming
+}
+
+/**
+ * The transcript cache's structural sharing: `next` with every part of `prev` it did not change. The
+ * envelope (cursor, flags, file groups) is shared by position, as React Query shares everything; the
+ * messages by `preserveMessageIdentity`, which matches each by its sourceId.
+ *
+ * BY POSITION, A SLIDING WINDOW KEPT NO MESSAGE (2026-12-18). The cache holds the latest 300 messages, so
+ * once a running thread passes that, each change drops one message from the head and adds one at the tail,
+ * and every message sits one place up from where it was. React Query's own sharing (`replaceEqualDeep`)
+ * compares position by position, so it compared every message with its old neighbor and built each one
+ * again out of the parts the two happened to share: a new object for every message in the window, on every
+ * change, after the socket's write had just kept them all (api/transcript-push.ts). Every message on screen
+ * re-rendered for each change. The list is the previous one itself when it holds the same objects.
+ *
+ * A message that changed still keeps the parts it did not, through `replaceEqualDeep` against its own
+ * previous copy: the calls already drawn while the words beside them grow, which the sharing by position
+ * kept on a window that had not filled, and which the slot at the tail compares by identity
+ * (ChatView shareRuntimeTail).
+ */
+export function shareTranscriptData(prev: unknown, next: unknown): unknown {
+  const before = prev as { messages?: unknown } | undefined
+  const after = next as { messages?: unknown } | undefined
+  if (!before || !after || typeof after !== "object" || !Array.isArray(after.messages) || !Array.isArray(before.messages)) {
+    return replaceEqualDeep(prev, next)
+  }
+  const { messages: oldList, ...oldEnvelope } = before as { messages: QueuedMessage[] }
+  const { messages: newList, ...newEnvelope } = after as { messages: QueuedMessage[] }
+  const envelope = replaceEqualDeep(oldEnvelope, newEnvelope)
+  const byId = new Map<string, QueuedMessage>()
+  for (const message of oldList) if (message.sourceId) byId.set(message.sourceId, message)
+  const kept = preserveMessageIdentity(oldList, newList).map((message) => {
+    const previous = message.sourceId ? byId.get(message.sourceId) : undefined
+    return previous && previous !== message ? replaceEqualDeep(previous, message) : message
+  })
+  const messages = kept.length === oldList.length && kept.every((message, i) => message === oldList[i]) ? oldList : kept
+  return envelope === oldEnvelope && messages === oldList ? prev : { ...envelope, messages }
 }
 
 // ── Level-triggered freshness watchdog (pure decision) ─────────────────────────────────────────────────

@@ -19,7 +19,7 @@
 // that surface reads it through context. Picks and text are shared through the tab's draft store
 // across providers and remounts; secrets, errors and send state remain per hook instance. A stack
 // mounted with no provider above it (a surface that never places) owns its own hook instance.
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Check, X } from "lucide-react"
 import { nameQuestionAnswer, runAt } from "@frizz/shared"
@@ -101,9 +101,10 @@ const PREFILL_EDITED = "2"
 
 /** The state behind every registered card on a surface. `thread` undefined (a stack that found a
  *  provider above it) yields an inert state nobody reads — hooks cannot be conditional. */
+const NO_QUESTIONS: readonly RegisteredQuestionView[] = []
 export function useRegisteredAnswering(thread: ThreadView | undefined): RegisteredAnswering {
   const slug = thread?.id
-  const questions = thread?.questions ?? []
+  const questions = thread?.questions ?? NO_QUESTIONS
   const projectDir = useProjectDir()
   const readAndAnswerHost = useReadAndAnswerHost()
   // A SECRET's typed value, keyed by question id. In React state and nowhere else: the draft store
@@ -282,7 +283,7 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
     sendAlone()
   }
 
-  return {
+  const fresh: RegisteredAnswering = {
     slug,
     answerFor,
     answersOf,
@@ -332,6 +333,34 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
     error,
     readAndAnswerHost,
   }
+  // ONE OBJECT WHILE WHAT IT SAYS HOLDS (2026-12-18). Every surface provides this to its whole transcript,
+  // and a running thread's surface renders on every change to it: a new object each time re-rendered the
+  // question stack at the tail, and every card that reads it, several times a second with no question
+  // anywhere. Its functions call this render's (`latest`, written while rendering so a reader in the same
+  // render gets the newest), and the object is new exactly when something it reads to draw has moved.
+  const latest = useRef(fresh)
+  latest.current = fresh
+  const dismissing = dismiss.isPending
+  const sending = send.isPending
+  const stagedCount = staged.length
+  return useMemo<RegisteredAnswering>(() => ({
+    slug,
+    answerFor: (q, path) => latest.current.answerFor(q, path),
+    answersOf: (q) => latest.current.answersOf(q),
+    onChip: (q, path, isMulti, optIdx) => latest.current.onChip(q, path, isMulti, optIdx),
+    onText: (q, path, isMulti, text) => latest.current.onText(q, path, isMulti, text),
+    untouch: (q, path) => latest.current.untouch(q, path),
+    dismiss: (id) => latest.current.dismiss(id),
+    dismissing,
+    submit: () => latest.current.submit(),
+    take: () => latest.current.take(),
+    staged: stagedCount,
+    sending,
+    error,
+    readAndAnswerHost,
+    // What the functions above read to answer: a change to any of it is a new object.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [slug, questions, projectDir, persistedText, secrets, dismissing, stagedCount, sending, error, readAndAnswerHost])
 }
 
 // ---- ANSWERED questions: the card stays where it stood, greyed, showing only the answer ----
@@ -816,7 +845,9 @@ function FollowUpRow({ rowKey, phase, settle, children }: { rowKey: string; phas
   )
 }
 
-export function RegisteredQuestionStack({
+// Memoized: the transcript draws one at its tail and re-renders on every change to a running thread's
+// transcript, and most leave its questions as they were (ChatView keeps the tail's list while they are).
+export const RegisteredQuestionStack = memo(function RegisteredQuestionStack({
   thread,
   questions: only,
   inFlight = null,
@@ -920,7 +951,7 @@ export function RegisteredQuestionStack({
       )}
     </section>
   )
-}
+})
 
 /** EVERY node path in a question's tree — live or not. The draft subscription and the clear-on-send both
  *  need the whole tree, not just what is currently on screen: text typed into a branch, abandoned, and

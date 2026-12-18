@@ -277,6 +277,19 @@ test("sameContent: equal content in fresh objects is the same; any differing lea
   assert.equal(sameContent(null, {}), false)
 })
 
+// A drawn row carries the surface's refused fences (a Set) and their reasons (a Map): neither has an
+// enumerable key, and a key walk called any two of them the same, so a second refusal kept the old row.
+test("sameContent: a Set or a Map is the same only while it holds the same entries; another object only as itself", () => {
+  const row = (refused: string[], reasons: Array<[string, string[]]>) => ({ sourceId: "m1", text: "x", refusedFences: new Set(refused), refusedReasons: new Map(reasons) })
+  assert.equal(sameContent(row(["q1"], [["q1", ["no id"]]]), row(["q1"], [["q1", ["no id"]]])), true)
+  assert.equal(sameContent(row(["q1"], [["q1", ["no id"]]]), row(["q1", "q2"], [["q1", ["no id"]]])), false, "a second refused fence")
+  assert.equal(sameContent(row(["q1"], [["q1", ["no id"]]]), row(["q1"], [["q1", ["no id", "no kind"]]])), false, "a second reason")
+  assert.equal(sameContent(row(["q1"], []), row(["q2"], [])), false)
+  assert.equal(sameContent(new Set(), {}), false)
+  assert.equal(sameContent(new Map(), new Set()), false)
+  assert.equal(sameContent(new Date(0), new Date(0)), false)
+})
+
 test("sameContent: a key holding undefined reads as absent, as the JSON compare it replaced did", () => {
   assert.equal(sameContent({ a: 1, queued: undefined }, { a: 1 }), true)
   assert.equal(sameContent({ a: 1 }, { a: 1, deliveryId: undefined }), true)

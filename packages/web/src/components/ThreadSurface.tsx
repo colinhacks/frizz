@@ -1,9 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ComponentPropsWithRef, type ReactElement } from "react"
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentPropsWithRef, type ReactElement } from "react"
 import { isDirectSubAgent, questionFencesLive } from "@frizz/shared"
 import type { BgShellView, RegisteredQuestionView, ThreadView } from "@frizz/shared"
 import { useChildThreads, useForksOf, type ChatMessage } from "../hooks.ts"
 import { withForkDividers } from "../lib/forkDividers.ts"
 import { useLiveAnswering, type LiveAnswering } from "../lib/answering.ts"
+import type { MessageAnswering } from "../lib/questionBlocks.ts"
 import { pairAllAnswers, unrenderedAnswers, type PairedAnswer } from "../lib/answersMessage.ts"
 import type { TranscriptShellRecord } from "../lib/childOps.ts"
 import { heldHandoffIndex, liveRestIndex, type HidesAwaiting } from "../lib/fenceBlocks.ts"
@@ -14,6 +15,7 @@ import { lastHumanTurnIndex } from "../lib/messagePresentation.ts"
 import { useOpsHeldForTranscript } from "../lib/opsAhead.ts"
 import { namesOnlyClosedQuestions, placeQuestions, registeredStandingAt, suppressedQuestionIdsByMessage, type QuestionPlacement } from "../lib/questionShadow.ts"
 import { sameItems, shareLists, shareMap, useSameWhileEqual, useShared } from "../lib/sameWhileEqual.ts"
+import { sameContent } from "../lib/transcript-sync.ts"
 import { useTranscriptHeldForBoard } from "../lib/restAhead.ts"
 import { queuedRunOf, type QueuedRun } from "../lib/restReply.ts"
 import { restOf, restingStatement } from "../lib/restatedFences.ts"
@@ -46,7 +48,7 @@ import { learnImageSizes } from "../lib/imageSizes.ts"
 //     shared answering state (RegisteredAnsweringProvider),
 //   · WHAT EACH MESSAGE MEANS (ThreadTranscript, below): which fences are settled, which registered
 //     question a message carries or restates, which answers it pairs with. A surface draws a message as
-//     `<ThreadMessage m index>` (ChatView.tsx), which reads all of it from here,
+//     `<ThreadMessage meaning={transcript.meaningOf(m, index)}>` (ChatView.tsx), which takes all of it from here,
 //   · the thread's slug, for everything in the transcript that acts on its thread (ThreadSlugContext),
 //   · how the surface leaves the page when its thread is handed back, where it does (QueueDismissContext),
 //   · ⌘⏎ with nothing typed pressing Send now under the queued messages, from anywhere in the surface
@@ -198,6 +200,10 @@ export interface ThreadTranscript {
    *  do the emptiness predicates — a settled fence that handed the human steps keeps its card, a stated
    *  one does not. */
   hidesAwaiting: HidesAwaiting
+  /** Everything above, read for the message `m` at `index`: what ThreadMessage hands Message. The same
+   *  object while every part of it is, so a push that did not touch a message leaves it alone (see
+   *  MessageMeaning). */
+  meaningOf: (m: ChatMessage, index: number) => MessageMeaning
   /** The message whose ```done card draws Mark as done, or -1: on a thread at rest that ended on a done
    *  fence, that one, or the sign-off it only repeated (lib/signOffs restingDoneIndex). Every other done
    *  card is a record the thread has moved past, and draws its card without the verb. The fold never hides
@@ -237,6 +243,49 @@ export interface ThreadTranscript {
    *  finish held until the transcript draws it (lib/opsAhead), so the counts and the Agent rows move in
    *  one frame. Read through useSurfaceOpsThread. */
   opsThread: ThreadView | undefined
+}
+
+declare const meant: unique symbol
+/** WHAT THE THREAD SAYS ABOUT ONE MESSAGE, as `Message` takes it: everything but what a layout decides.
+ *  Only the shell makes one (ThreadTranscript.meaningOf), which is what keeps a surface from handing a
+ *  message half of it, and ThreadMessage is what draws one.
+ *
+ *  IT KEEPS ITS IDENTITY WHILE ITS PARTS DO (2026-12-18). A running thread's transcript changes several times
+ *  a second, and each change is a new transcript model, so a message that read the model itself re-rendered
+ *  on every one: on a phone watching a running thread, ThreadMessage rendered 639 times in 15s for 41 changes,
+ *  every message on screen for each. Held per message object, the meaning is the one from the last change
+ *  until one of its parts moves, and the memoized ThreadMessage skips the rest. */
+export type MessageMeaning = {
+  readonly m: ChatMessage
+  readonly answering: MessageAnswering | undefined
+  readonly paired: PairedAnswer[] | null | undefined
+  readonly staleAwaiting: boolean
+  readonly restingCardShown: boolean
+  readonly doneLive: boolean
+  readonly stepsDone: StepsReply | undefined
+  readonly shadowedBy: readonly RegisteredQuestionView[] | undefined
+  readonly placed: readonly RegisteredQuestionView[] | undefined
+  readonly settledPlaced: readonly SettledQuestion[] | undefined
+  readonly suppressedQuestionIds: ReadonlySet<string> | undefined
+  readonly fenceQuestions: readonly FenceQuestionRow[] | undefined
+  readonly [meant]: true
+}
+
+/** The meaning `held` while every part of `next` is the identical value, a list of the same items or a set of
+ *  the same members, else `next`. The lists and sets are shared by the message's INDEX (shareLists, shareMap,
+ *  replaceEqualDeep), so once a full window slides, each message is handed the list its neighbor had: the
+ *  same questions in another array, or its answers rebuilt (pairAllAnswers), which an identity check took for
+ *  a change on every message they stand over or pair with. */
+function sameMeaning(held: MessageMeaning, next: Omit<MessageMeaning, typeof meant>): boolean {
+  for (const key in next) if (!samePart(held[key as keyof typeof next], next[key as keyof typeof next])) return false
+  return true
+}
+
+function samePart(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (Array.isArray(a) && Array.isArray(b)) return sameItems(a, b) || sameContent(a, b)
+  if (a instanceof Set && b instanceof Set) return a.size === b.size && [...a].every((x) => b.has(x))
+  return false
 }
 
 export interface ThreadSurfaceState {
@@ -393,14 +442,40 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
   ], [awaitingCut, heldIdx, liveRestIdx, lastAgentIdx, restingShown, restated])
   const comments = useTranscriptCommentsController(slug, messages, hidesAwaiting)
   const questionNav = useQuestionNavController(messages, openQuestions, placement, source.windowStart)
-  const transcript = useMemo<ThreadTranscript>(
-    () => ({
+  // The meaning each message was last handed, by the message object (MessageMeaning). Read and written
+  // while the rows render, as useShared does: what it hands back always equals what the model says now.
+  const meanings = useRef(new WeakMap<ChatMessage, MessageMeaning>())
+  const transcript = useMemo<ThreadTranscript>(() => {
+    const meaningOf = (m: ChatMessage, index: number): MessageMeaning => {
+      const [staleAwaiting, restingCardShown] = hidesAwaiting(index)
+      const next = {
+        m,
+        answering: fencesLive ? answeringForMessage(m) : undefined,
+        paired: paired[index],
+        staleAwaiting,
+        restingCardShown,
+        doneLive: index === doneIdx,
+        stepsDone: stepsDone.get(index),
+        shadowedBy: shadowedByMessage.get(index),
+        placed: placement.placed.get(index),
+        settledPlaced: settledPlacement.placed.get(index),
+        suppressedQuestionIds: suppressedQuestionIds.get(index),
+        fenceQuestions,
+      }
+      const held = meanings.current.get(m)
+      if (held && sameMeaning(held, next)) return held
+      const made = next as MessageMeaning
+      meanings.current.set(m, made)
+      return made
+    }
+    return {
       thread,
       messages,
       running,
       lastAgentIdx,
       restingHandoff,
       hidesAwaiting,
+      meaningOf,
       doneIdx,
       stepsDone,
       openQuestions,
@@ -414,9 +489,8 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
       inFlightAnswers,
       answeringForMessage,
       opsThread,
-    }),
-    [thread, messages, running, lastAgentIdx, hidesAwaiting, restingHandoff, doneIdx, stepsDone, openQuestions, fencesLive, fenceQuestions, shadowedByMessage, placement, settledPlacement, suppressedQuestionIds, paired, inFlightAnswers, answeringForMessage, opsThread],
-  )
+    }
+  }, [thread, messages, running, lastAgentIdx, hidesAwaiting, restingHandoff, doneIdx, stepsDone, openQuestions, fencesLive, fenceQuestions, shadowedByMessage, placement, settledPlacement, suppressedQuestionIds, paired, inFlightAnswers, answeringForMessage, opsThread])
 
   // The surface is the zone and its prompt box the intake (lib/fileDrop). Files given while no box is
   // mounted wait on the handle.

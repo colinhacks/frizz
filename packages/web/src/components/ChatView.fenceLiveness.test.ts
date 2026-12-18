@@ -25,13 +25,15 @@ test("a fence the resting card states never reaches the card either", () => {
   // The flag is set for the LAST agent message — the one whose fence the resting card is about — and for an
   // earlier one since the human came in whose fence the resting card restates (lib/restatedFences,
   // 2026-11-12: a pasted-back fence drew its to-do card twice). ONE place answers it for every surface: the thread
-  // surface's `hidesAwaiting` (ThreadSurface.tsx), which ThreadMessage hands to Message. Each surface used
+  // surface's `hidesAwaiting` (ThreadSurface.tsx), read into each message's meaning (meaningOf), which
+  // ThreadMessage hands to Message. Each surface used
   // to pass it at each of its own Message sites, four in two files.
   const chat = source
   const shell = readFileSync(new URL("./ThreadSurface.tsx", import.meta.url), "utf8")
   // One message before the cut keeps its fence: the handoff the board holds the thread in the queue for.
   assert.match(shell, /\(index === lastAgentIdx && restingShown\) \|\| restated\.has\(index\)/)
-  assert.match(chat, /const \[staleAwaiting, restingCardShown\] = t\.hidesAwaiting\(index\)/, "ThreadMessage takes both reasons from the surface")
+  assert.match(shell, /const \[staleAwaiting, restingCardShown\] = hidesAwaiting\(index\)/, "each message's meaning takes both reasons from the surface")
+  assert.match(chat, /restingCardShown=\{meaning\.restingCardShown\}/, "and ThreadMessage hands them over")
   assert.equal(chat.match(/restingCardShown=\{/g)?.length, 1, "ThreadMessage is the only site that passes it")
   // The empty-part walk now runs before coalescing. Both the row builder and sent-comment lookup
   // must get the surface's answer, or the two can assign an edit to different messages.
@@ -272,7 +274,8 @@ test("a done card draws Mark as done only while the thread rests on it", () => {
   // the verb rides on the sign-off's card, not on the last message's (lib/signOffs restingDoneIndex)…
   const shell = readFileSync(new URL("./ThreadSurface.tsx", import.meta.url), "utf8")
   assert.match(shell, /const doneIdx = useMemo\(\(\) => \(running \? -1 : restingDoneIndex\(messages, lastAgentIdx, lastHumanTurnIndex\(messages\)\)\)/)
-  assert.match(source, /doneLive=\{index === t\.doneIdx\}/, "ThreadMessage hands each row its answer")
+  assert.match(shell, /doneLive: index === doneIdx,/, "each message's meaning carries its answer")
+  assert.match(source, /doneLive=\{meaning\.doneLive\}/, "ThreadMessage hands each row its answer")
   // …and no fold hides that card.
   assert.match(source, /const keeps = \(i: number\) => [^\n]*\|\| messageRows\[i\]\.messageIndex === doneIdx\b/)
   const card = source.match(/export function FenceCard[\s\S]*?\n}\n/)?.[0]

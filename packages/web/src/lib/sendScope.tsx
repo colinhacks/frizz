@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { createListeners } from "./listeners.ts"
 
 // ONE SEND PER SURFACE (maintainer 2026-10-11).
@@ -137,7 +137,14 @@ export function useSendScope(composer: ComposerSendHandle, fenced: { stagedCount
   const { stagedCount, takeAnswers } = fenced
   const reply = useComposerSendHandle()
   const recommended = useState(() => new RecommendedActionHandle())[0]
-  return useMemo(() => ({ composer, reply, recommended, fencedCount: stagedCount, takeFenced: takeAnswers }), [composer, reply, recommended, stagedCount, takeAnswers])
+  // The newest `takeAnswers`, behind one function for the surface's life: it is rebuilt on every change to
+  // the transcript, and the scope is a context the whole transcript reads, so handing it over as it is
+  // re-rendered every reader several times a second on a running thread (2026-12-18). It is only ever
+  // called by a send, after the render that drew the answers it takes.
+  const take = useRef(takeAnswers)
+  useLayoutEffect(() => { take.current = takeAnswers }, [takeAnswers])
+  const takeFenced = useCallback(() => take.current(), [])
+  return useMemo(() => ({ composer, reply, recommended, fencedCount: stagedCount, takeFenced }), [composer, reply, recommended, stagedCount, takeFenced])
 }
 
 /** Is a prompt box registered on this handle? For the component that OWNS the scope, which sits above
