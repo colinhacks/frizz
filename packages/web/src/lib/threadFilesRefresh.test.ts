@@ -231,6 +231,7 @@ test("a change that slides a full window keeps every message the change did not 
   assert.equal(after[2], before[3])
   assert.notEqual(after[3], before[4], "the message that changed is a new object")
   assert.equal((after[3] as { text: string }).text, "Step 4, done.")
+  assert.equal((after[3] as { tools: unknown }).tools, (before[4] as { tools: unknown }).tools, "…that keeps the calls it did not change")
 
   // A change that moves nothing keeps the list itself.
   writeTranscriptPush(qc, "t", { t: "transcript", slug: "t", messages: wire([message(1), message(2), message(3), message(4, "Step 4, done."), message(5)]) } as never)

@@ -206,6 +206,11 @@ export function preserveMessageIdentity(
  * again out of the parts the two happened to share: a new object for every message in the window, on every
  * change, after the socket's write had just kept them all (api/transcript-push.ts). Every message on screen
  * re-rendered for each change. The list is the previous one itself when it holds the same objects.
+ *
+ * A message that changed still keeps the parts it did not, through `replaceEqualDeep` against its own
+ * previous copy: the calls already drawn while the words beside them grow, which the sharing by position
+ * kept on a window that had not filled, and which the slot at the tail compares by identity
+ * (ChatView shareRuntimeTail).
  */
 export function shareTranscriptData(prev: unknown, next: unknown): unknown {
   const before = prev as { messages?: unknown } | undefined
@@ -216,7 +221,12 @@ export function shareTranscriptData(prev: unknown, next: unknown): unknown {
   const { messages: oldList, ...oldEnvelope } = before as { messages: QueuedMessage[] }
   const { messages: newList, ...newEnvelope } = after as { messages: QueuedMessage[] }
   const envelope = replaceEqualDeep(oldEnvelope, newEnvelope)
-  const kept = preserveMessageIdentity(oldList, newList)
+  const byId = new Map<string, QueuedMessage>()
+  for (const message of oldList) if (message.sourceId) byId.set(message.sourceId, message)
+  const kept = preserveMessageIdentity(oldList, newList).map((message) => {
+    const previous = message.sourceId ? byId.get(message.sourceId) : undefined
+    return previous && previous !== message ? replaceEqualDeep(previous, message) : message
+  })
   const messages = kept.length === oldList.length && kept.every((message, i) => message === oldList[i]) ? oldList : kept
   return envelope === oldEnvelope && messages === oldList ? prev : { ...envelope, messages }
 }

@@ -1046,18 +1046,27 @@ export function useRuntimeTail(
 
 /** `previous` while `next` says the same: each field and each of its state's the identical value, and the
  *  live run the same calls. A running thread's transcript changes several times a second, and most changes
- *  leave the slot as it was (a narrating line, a result for a call the slot no longer names). */
+ *  leave the slot as it was (a narrating line, a result for a call the slot no longer names). It walks
+ *  every field rather than a list of them, so a field added to RuntimeTail is compared too, by identity,
+ *  instead of riding the previous tail unseen. */
 function shareRuntimeTail(previous: RuntimeTail, next: RuntimeTail): RuntimeTail {
   if (previous === next) return previous
-  const run = (a: RuntimeTail["liveToolRun"], b: RuntimeTail["liveToolRun"]) => a === b || (!!a && !!b && a.at === b.at && sameItems(a.tools, b.tools))
-  const state = (a: RuntimeStatusState, b: RuntimeStatusState) => {
-    for (const key in b) if (!Object.is(a[key as keyof RuntimeStatusState], b[key as keyof RuntimeStatusState])) return false
-    return Object.keys(a).length === Object.keys(b).length
-  }
-  const same = previous.rung === next.rung && previous.owedSteps === next.owedSteps && previous.shown === next.shown && previous.gap === next.gap
-    && previous.liveRuntimeStart === next.liveRuntimeStart && previous.liveActivityLabel === next.liveActivityLabel
-    && run(previous.liveToolRun, next.liveToolRun) && state(previous.state, next.state)
+  const same = sameFields(previous, next, {
+    state: (a, b) => sameFields(a, b),
+    liveToolRun: (a, b) => a === b || (!!a && !!b && a.at === b.at && sameItems(a.tools, b.tools)),
+  })
   return same ? previous : next
+}
+
+/** Two objects with the same keys, each holding the identical value, or one its key's `compare` calls the same. */
+function sameFields<T extends object>(a: T, b: T, compare: { [K in keyof T]?: (x: T[K], y: T[K]) => boolean } = {}): boolean {
+  const keys = Object.keys(b) as (keyof T)[]
+  if (keys.length !== Object.keys(a).length) return false
+  for (const key of keys) {
+    const same = compare[key]
+    if (!(same ? same(a[key], b[key]) : Object.is(a[key], b[key]))) return false
+  }
+  return true
 }
 
 /** THE SLOT, as every surface draws it: the space above it, the one rung that won, and the policy-denial
