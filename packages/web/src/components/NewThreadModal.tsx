@@ -1,5 +1,5 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react"
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react"
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { type AccountBackend, type DispatchInput, type PermissionMode, type ProjectCard, type Settings } from "@frizz/shared"
 import { rpc, rpcFor } from "../api/rpc.ts"
@@ -369,11 +369,14 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
 
 type DispatchFormProps = Parameters<typeof LocalDispatchForm>[0]
 
-export function DispatchForm(props: DispatchFormProps) {
+// MEMOIZED: the form reads its own state, and the sidebar that mounts it re-renders on every delta to any
+// thread. Until 2026-12-18 each of those re-rendered the whole prompt box, several times a second while
+// threads ran.
+export const DispatchForm = memo(function DispatchForm(props: DispatchFormProps) {
   const readAndAnswerHost = useReadAndAnswerHost()
   if (readAndAnswerHost) return <ReadAndAnswerNote host={readAndAnswerHost} />
   return <LocalDispatchForm {...props} />
-}
+})
 
 function LocalDispatchForm({
   autoFocus,

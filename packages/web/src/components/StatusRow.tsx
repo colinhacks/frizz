@@ -1,4 +1,5 @@
 import { House, Settings as SettingsIcon } from "lucide-react"
+import { memo } from "react"
 import { Link } from "react-router"
 import { store } from "../store.ts"
 import { useBoard } from "../hooks.ts"
@@ -100,8 +101,12 @@ import { useShortcutContext } from "../lib/shortcutContext.ts"
  *
  * `railShown` overrides the live answer, for a static render (StatusRow.test.ts) and the fixture, which
  * have no window to measure. The app never passes it.
+ *
+ * MEMOIZED, because reading its own values is what lets it skip its parent's renders: the sidebar re-renders
+ * on every delta to any thread (it draws them all), and until 2026-12-18 it took this row with it, the
+ * project menu and its dropdown included, several times a second while threads ran.
  */
-export function StatusRow({ onConsole = false, railShown }: { onConsole?: boolean; railShown?: boolean } = {}) {
+export const StatusRow = memo(function StatusRow({ onConsole = false, railShown }: { onConsole?: boolean; railShown?: boolean } = {}) {
   const live = useProjectRailShowing()
   const rail = railShown ?? live
   const settingsKey = shortcutHint("settings", useShortcutContext())
@@ -144,7 +149,7 @@ export function StatusRow({ onConsole = false, railShown }: { onConsole?: boolea
       </div>
     </div>
   )
-}
+})
 
 /** The project's name, read off the board (lib/projectName.ts). Null until one arrives. */
 function useProjectName(): { name: string | null; identity: ReturnType<typeof projectIdentity> } {
