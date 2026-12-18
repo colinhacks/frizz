@@ -107,6 +107,18 @@ export function toggleBandFold(band: FoldingBand, scope: string = bandScope()): 
   setBandFolded(band, !(live[scope] ?? storedFolds(scope))[band], scope)
 }
 
+// One fold per band, the same function from one render to the next, so a band header (Sidebar.tsx
+// SectionHeader, memoized) whose count did not move skips a board delta: an inline `() => toggleBandFold(…)`
+// is a new prop on every render of the rail. Both desktop sidebars fold through it; a Record, so a new band
+// cannot be left without one. The scope is read at the click, as an inline call reads it.
+export const BAND_FOLD: Readonly<Record<FoldingBand, () => void>> = Object.freeze({
+  pinned: () => toggleBandFold("pinned"),
+  running: () => toggleBandFold("running"),
+  snoozed: () => toggleBandFold("snoozed"),
+  inactive: () => toggleBandFold("inactive"),
+  external: () => toggleBandFold("external"),
+})
+
 /** Forget a project's folds, in this page and in storage, so it reads as the defaults again. */
 export function resetBandFolds(scope: string = bandScope()): void {
   delete live[scope]

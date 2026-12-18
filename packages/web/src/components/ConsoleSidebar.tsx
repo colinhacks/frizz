@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ButtonHTMLAttributes, type ReactNode } from "react"
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ButtonHTMLAttributes, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
 import { ChevronDown, ChevronUp } from "lucide-react"
 import type { ProjectCard, ThreadView } from "@frizz/shared"
@@ -7,7 +7,7 @@ import { dealShownOrder, useLabelFilter, useLabelFilterControl, useLabelFiltered
 import { loadMoreDone, useDoneList, useDoneTotal, type DoneList } from "../lib/doneHistory.ts"
 import { isPinned, shelfOnly } from "../groups.ts"
 import { prefs } from "../lib/prefs.ts"
-import { CONSOLE_BAND_SCOPE, setBandFolded, toggleBandFold, useBandFolds } from "../lib/sidebarBands.ts"
+import { BAND_FOLD, CONSOLE_BAND_SCOPE, setBandFolded, useBandFolds } from "../lib/sidebarBands.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
 import { useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
 import { useOptimisticallyPinned } from "../lib/optimisticPin.ts"
@@ -41,6 +41,7 @@ import { STACKED_RAIL_ANCHOR_CLASS, stackedRailAnchor } from "../lib/stackedRail
 import { SIDEBAR_WIDTH_CLASS } from "../lib/boardColumns.ts"
 import { useInPaneSidebar } from "../lib/threadPane.ts"
 import { registerSidebarRevealer } from "../lib/arrowNav.ts"
+import { sameListProps } from "../lib/sameWhileEqual.ts"
 import { DispatchForm } from "./NewThreadModal.tsx"
 import { useConsoleDispatchTarget } from "./ConsoleProjectChip.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
@@ -89,6 +90,10 @@ function RowSquare({ project }: { project: ProjectCard | undefined }) {
     </span>
   )
 }
+
+// Snoozed's and Done's folds, one function per band, so a memoized SectionHeader keeps the same onToggle
+// (Pinned and Running fold through lib/sidebarBands.ts BAND_FOLD).
+const FOLD_CONSOLE_BAND: Record<ConsoleFoldedBand, () => void> = { snoozed: () => toggleBand("snoozed"), done: () => toggleBand("done") }
 
 export function ConsoleSidebar() {
   // Untracked, like the project rail's (hooks.ts useBoardThreads): this board is EVERY project's.
@@ -200,7 +205,7 @@ export function ConsoleSidebar() {
   // `dot`: the yellow queue dot, for a waiting row with no Queue label over it — By project's blocks, which
   // draw each project's waiting rows straight above its running ones. The Pinned band draws its own.
   // Either way the open row never draws it (ThreadRow).
-  const row = (t: ThreadView, opts: { square: boolean; waiting: boolean; dated?: boolean; dot?: boolean }) => (
+  const row = useCallback((t: ThreadView, opts: { square: boolean; waiting: boolean; dated?: boolean; dot?: boolean }) => (
     <div key={t.id}>
       <ThreadRow
         t={t}
@@ -213,12 +218,19 @@ export function ConsoleSidebar() {
         leading={opts.square ? square(t) : undefined}
         queueDot={opts.dot}
       />
-      <SubAgentRows t={t} />
+      <SubAgentRows parent={t.id} subAgents={t.subAgents} />
     </div>
-  )
-  const startingRow = (entry: PendingDispatchEntry, opts: { square: boolean }) => (
+  ), [activeId, square])
+  const startingRow = useCallback((entry: PendingDispatchEntry, opts: { square: boolean }) => (
     <StartingRow key={`starting-${entry.key}`} entry={entry} leading={opts.square ? <RowSquare project={bySlug.get(entry.project ?? "")} /> : undefined} />
-  )
+  ), [bySlug])
+  // By project's running rows and their starting ones, the same functions while `row` is, so a block whose
+  // rows did not move skips (RunningRows).
+  const runningRow = useCallback((t: ThreadView) => row(t, { square: false, waiting: false }), [row])
+  const startingBlockRow = useCallback((entry: PendingDispatchEntry) => startingRow(entry, { square: false }), [startingRow])
+  // By status's Snoozed and Done rows, stable for FoldedBand's reason.
+  const snoozedRow = useCallback((t: ThreadView) => row(t, { square: true, waiting: false, dated: true }), [row])
+  const doneRow = useCallback((t: ThreadView) => row(t, { square: true, waiting: false }), [row])
 
   return (
     <aside
@@ -257,7 +269,7 @@ export function ConsoleSidebar() {
                   label="Pinned"
                   count={pinned.length}
                   collapsed={folds.pinned}
-                  onToggle={() => toggleBandFold("pinned")}
+                  onToggle={BAND_FOLD.pinned}
                 />
                 {!folds.pinned && (
                   <PinnedBand
@@ -288,7 +300,7 @@ export function ConsoleSidebar() {
                         label="Running"
                         count={runningCount}
                         collapsed={folds.running}
-                        onToggle={() => toggleBandFold("running")}
+                        onToggle={BAND_FOLD.running}
                       />
                     )}
                     {!folds.running && (
@@ -303,8 +315,8 @@ export function ConsoleSidebar() {
                 {/* SNOOZED and DONE — collapsed until opened, then a page at a time (lib/consoleBoard.ts). Each
                     draws its own rule when a band stands above it, as on a project's board; neither has
                     queue cards, so neither row is ever the scroll marker. */}
-                <FoldedBand band="snoozed" label="Snoozed" rule={!nothingOpen} threads={snoozed} render={(t) => row(t, { square: true, waiting: false, dated: true })} />
-                <FoldedBand band="done" label="Done" rule={!nothingOpen || snoozed.length > 0} threads={done.rows} total={group === "status" ? doneTotal : 0} more={done.more} paging={done} render={(t) => row(t, { square: true, waiting: false })} />
+                <FoldedBand band="snoozed" label="Snoozed" rule={!nothingOpen} threads={snoozed} render={snoozedRow} />
+                <FoldedBand band="done" label="Done" rule={!nothingOpen || snoozed.length > 0} threads={done.rows} total={group === "status" ? doneTotal : 0} more={done.more} loading={done.loading} failed={done.failed} render={doneRow} />
               </>
             ) : (
               blocks.map((block, i) => (
@@ -316,8 +328,8 @@ export function ConsoleSidebar() {
                     project={block.project}
                     rows={block.running}
                     starting={block.starting}
-                    render={(t) => row(t, { square: false, waiting: false })}
-                    renderStarting={(entry) => startingRow(entry, { square: false })}
+                    render={runningRow}
+                    renderStarting={startingBlockRow}
                   />
                 </section>
               ))
@@ -371,7 +383,10 @@ function useConsolePinReorder(pinned: readonly ThreadView[]): (ids: readonly str
  * A project's block header: its square where the rows' indicators sit, then its name. No count — the
  * rows under it are the count (maintainer 2026-10-11).
  */
-function ProjectHeader({ project, slug }: { project: ProjectCard | undefined; slug: string }) {
+//
+// Memoized: its project is the list's own object, the same until the list changes, so a board delta passes
+// it by. It re-rendered with every delta until 2026-12-18, its square and tooltip with it.
+const ProjectHeader = memo(function ProjectHeader({ project, slug }: { project: ProjectCard | undefined; slug: string }) {
   return (
     <div className="flex min-w-0 items-start gap-2 pb-[3px] pl-5 pr-1.5 pt-1" data-console-project-header>
       {project ? (
@@ -382,7 +397,7 @@ function ProjectHeader({ project, slug }: { project: ProjectCard | undefined; sl
       <span className="min-w-0 truncate text-[12.5px] font-semibold leading-[19px] text-fg/85">{project?.name ?? slug}</span>
     </div>
   )
-}
+})
 
 /**
  * A project's running rows, the first RUNNING_CAP of them until the operator asks for the rest. A long
@@ -390,7 +405,12 @@ function ProjectHeader({ project, slug }: { project: ProjectCard | undefined; sl
  * it must not push the next project's queue off the screen (maintainer 2026-10-11). Three keeps a busy project's block about
  * as tall as a queue of three.
  */
-function RunningRows({
+//
+// Memoized on its rows: the block's lists are rebuilt on every board delta, so they are compared row by row
+// (lib/sameWhileEqual.ts sameListProps), and a block re-renders only when one of its own threads moves.
+// `render` and `renderStarting` are the sidebar's stable callbacks. Every block re-rendered with every delta
+// until 2026-12-18.
+const RunningRows = memo(function RunningRows({
   project,
   rows,
   starting,
@@ -421,7 +441,7 @@ function RunningRows({
       ) : null}
     </>
   )
-}
+}, sameListProps)
 
 /**
  * "Show more" under a list cut short, and "Show less" once a project's running rows are all out. Its
@@ -453,11 +473,12 @@ function ShowMoreButton({ less = false, leading, ...rest }: { less?: boolean; le
 // DONE IS NOT ALL ON THE BOARD: each project's board holds its newest Done threads (lib/doneHistory.ts).
 // `total` is the band's true size and `more` says older rows are still on the servers, so "Show more"
 // stays while they are, and reads the next page when the rows drawn reach the rows read.
-function FoldedBand({ band, label, rule, threads, total, more = false, paging, render }: { band: ConsoleFoldedBand; label: string; rule: boolean; threads: readonly ThreadView[]; total?: number; more?: boolean; paging?: Pick<DoneList, "loading" | "failed">; render: (t: ThreadView) => ReactNode }) {
+//
+// Memoized on its rows, compared one by one, as RunningRows is: a folded band, the usual case, otherwise
+// re-rendered with every board delta for a header that had not moved.
+const FoldedBand = memo(function FoldedBand({ band, label, rule, threads, total, more = false, loading = false, failed = false, render }: { band: ConsoleFoldedBand; label: string; rule: boolean; threads: readonly ThreadView[]; total?: number; more?: boolean; loading?: DoneList["loading"]; failed?: DoneList["failed"]; render: (t: ThreadView) => ReactNode }) {
   const shown = useBandShown(band)
   const count = total ?? threads.length
-  const loading = paging?.loading ?? false
-  const failed = paging?.failed ?? false
   // Rows drawn past the rows read: read more, and keep reading until the page is full or nothing is left.
   // Re-asked as each page lands, not only when the rows grow: a page can hold nothing but children of a
   // thread on an older page, which draws no row here (Pullfrog on #224, 4d552cf: one archived parent
@@ -470,17 +491,19 @@ function FoldedBand({ band, label, rule, threads, total, more = false, paging, r
   return (
     <section aria-label={label} data-console-band={band}>
       {rule && <hr className="my-3 border-border/50" />}
-      <SectionHeader label={label} count={count} collapsed={shown === 0} onToggle={() => toggleBand(band)} />
+      <SectionHeader label={label} count={count} collapsed={shown === 0} onToggle={FOLD_CONSOLE_BAND[band]} />
       {shown > 0 ? threads.slice(0, shown).map(render) : null}
       {shown > 0 && (threads.length > shown || more) ? (
         <ShowMoreButton leading={<RowSquare project={undefined} />} data-console-band-more={band} onClick={() => { showMoreOfBand(band); if (failed) loadMoreDone() }} />
       ) : null}
     </section>
   )
-}
+}, sameListProps)
 
 /** The status row and the prompt box under it, pointed at the project its chip names (components/ConsoleProjectChip.tsx). */
-function ConsoleDispatch() {
+// Memoized with no props: it reads nothing off the board, so the deltas that re-render the list under it pass it
+// by. It re-rendered with each of them until 2026-12-18, the status row's and the prompt box's menus with it.
+const ConsoleDispatch = memo(function ConsoleDispatch() {
   const { project, chip } = useConsoleDispatchTarget()
   return (
     <>
@@ -491,4 +514,4 @@ function ConsoleDispatch() {
       </ProjectScope>
     </>
   )
-}
+})

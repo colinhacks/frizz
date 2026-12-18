@@ -223,11 +223,12 @@ test("desktop All projects: a delta re-renders its own thread's row and no other
     // By status, then: a Queue row wears its project's square (RowSquare's title), as no row does by project.
     assert.ok(await page.$(`[data-sidebar-item="${ids.queued[0]}"] [title^="Project "]`), "the list is grouped by status")
 
-    // A running thread's deltas: the list reads each, and only that thread's own row draws again, its square
-    // the same element, so not even that.
+    // A running thread's deltas: the list reads each, and no row draws again. The fixture's delta moves only the
+    // thread's rest instant, which a running row does not show, so even its own row skips (Sidebar.tsx
+    // sameThreadRowProps), and its square is the same element.
     const own = await measure(page, () => deltas(page, ids.running[0]!), "ConsoleSidebar")
     assert.equal(own.ConsoleSidebar, DELTAS, "the list reads every delta")
-    assert.deepEqual({ rows: own.ThreadRow, squares: own.RowSquare }, { rows: DELTAS, squares: 0 })
+    assert.deepEqual({ rows: own.ThreadRow, squares: own.RowSquare }, { rows: 0, squares: 0 })
 
     // And what a row shows still reaches it.
     await page.evaluate((id) => (window as unknown as { __phoneFixture: Fixture }).__phoneFixture.rename(id, "Renamed on the board"), ids.queued[1]!)

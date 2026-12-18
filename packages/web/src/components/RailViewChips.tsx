@@ -1,5 +1,5 @@
 import * as RadixDropdown from "@radix-ui/react-dropdown-menu"
-import type { ReactNode } from "react"
+import { memo, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
 import { ArrowDownNarrowWide, ArrowDownWideNarrow, Check, ChevronDown, Folders, Rows3, Tag } from "lucide-react"
 import type { BoardLabel } from "@frizz/shared"
@@ -62,7 +62,9 @@ const GROUP_CHOICES: Choice<ConsoleGroup>[] = [
  * Pinned, Snoozed and Done each keep their own order, groups.ts), so with no queue it is a control with
  * nothing under it, and it goes. The Console's grouping chip stays: it also picks which bands are drawn.
  */
-export function RailViewChips({ group, queued, labels }: { group?: ConsoleGroup; queued: boolean; labels?: { catalog: readonly BoardLabel[]; filter: readonly string[] } }) {
+// Memoized: the rail that draws it re-renders on every board delta, and the chips move only when the queue
+// fills or empties, the grouping changes or the labels do (useLabelFilterControl keeps its object until then).
+export const RailViewChips = memo(function RailViewChips({ group, queued, labels }: { group?: ConsoleGroup; queued: boolean; labels?: { catalog: readonly BoardLabel[]; filter: readonly string[] } }) {
   const order = useSnapshot(prefs).queueOrder
   if (!group && !queued && !labels) return null
   return (
@@ -74,7 +76,7 @@ export function RailViewChips({ group, queued, labels }: { group?: ConsoleGroup;
       {queued ? <ViewChip kind="order" name="Queue order" value={order} choices={ORDER_CHOICES} onPick={(v) => (prefs.queueOrder = v)} /> : null}
     </div>
   )
-}
+})
 
 /**
  * THE SIDEBAR'S LABEL FILTER: a chip that names the labels the rail is narrowed to, and opens a menu that

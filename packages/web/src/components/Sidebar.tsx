@@ -9,7 +9,7 @@ import { rpc } from "../api/rpc.ts"
 import { useBoardThreads, useChildThreads, warmTranscript } from "../hooks.ts"
 import { dealShownOrder, useLabelFilter, useLabelFilterControl, useLabelFiltered } from "../lib/threadLabels.ts"
 import { prefs } from "../lib/prefs.ts"
-import { setBandFolded, toggleBandFold, useBandFolds } from "../lib/sidebarBands.ts"
+import { BAND_FOLD, setBandFolded, useBandFolds } from "../lib/sidebarBands.ts"
 import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
 import { useThreadRename, type ThreadRename } from "../hooks/useThreadRename.ts"
 import { sectionThreads, externalThreads, orderByInteraction, partitionActive, needsAction, titleIsProvisional, SPINNING_UP_TITLE, isPinned, shelfOnly, isSnoozed, parkedAwaitingHint, sessionIndicatorKind, offersRetry, futureSnoozedUntil, lastActiveLabelAt, waitNamesPr, awaitingMonitor, prChecksRunning, restingOnSubAgents, restIsWorking, workingWithOpenQuestion, isActivelyRunning } from "../groups.ts"
@@ -117,7 +117,6 @@ export function usePaneMarker(): { railRef: RefObject<HTMLDivElement | null>; ac
 
 export function Sidebar() {
   const inPane = useInPaneSidebar()
-  const snap = useSnapshot(store)
   // A just-sent steer is folded into the board BEFORE anything is derived from it, so the row's
   // spinner and its POSITION land together. Consulting the hint further down (in the indicator alone,
   // as this once did) left the two disagreeing for the whole injection + tailer round-trip: the row
@@ -324,7 +323,7 @@ export function Sidebar() {
               {rested.map((t) => (
                 <div key={t.id}>
                   <ThreadRow t={t} active={activeId === t.id} restedAge />
-                  <SubAgentRows t={t} />
+                  <SubAgentRows parent={t.id} subAgents={t.subAgents} />
                 </div>
               ))}
               {runningCount > 0 && rested.length > 0 && <hr className="my-3 border-border/50" />}
@@ -333,7 +332,7 @@ export function Sidebar() {
                   label="Running"
                   count={runningCount}
                   collapsed={collapsed.running}
-                  onToggle={() => toggleBandFold("running")}
+                  onToggle={BAND_FOLD.running}
                 />
               )}
               {/* Newest first, the band's own order (orderRunning): a thread that starts lands at the
@@ -346,7 +345,7 @@ export function Sidebar() {
                 running.map((t) => (
                   <div key={t.id}>
                     <ThreadRow t={t} active={activeId === t.id} />
-                    <SubAgentRows t={t} />
+                    <SubAgentRows parent={t.id} subAgents={t.subAgents} />
                   </div>
                 ))}
             </>
@@ -363,7 +362,7 @@ export function Sidebar() {
                 label="Snoozed"
                 count={heldThreads.length}
                 collapsed={collapsed.snoozed}
-                onToggle={() => toggleBandFold("snoozed")}
+                onToggle={BAND_FOLD.snoozed}
               />
               {/* The rest-time column is ON here too (colinhacks/frizz#66: "It's hard for me to know
                   how long some of these snoozes have been snoozed for"). A parked row says nothing else
@@ -374,7 +373,7 @@ export function Sidebar() {
                 heldThreads.map((t) => (
                   <div key={t.id}>
                     <ThreadRow t={t} active={activeId === t.id} restedAge />
-                    <SubAgentRows t={t} />
+                    <SubAgentRows parent={t.id} subAgents={t.subAgents} />
                   </div>
                 ))}
             </section>
@@ -390,7 +389,7 @@ export function Sidebar() {
                 label="Done"
                 count={doneTotal}
                 collapsed={collapsed.inactive}
-                onToggle={() => toggleBandFold("inactive")}
+                onToggle={BAND_FOLD.inactive}
               />
               {!collapsed.inactive && (
                 <DoneBand list={done} total={doneTotal} railRef={railRef} activeId={activeId} revealRef={doneRevealRef} />
@@ -411,7 +410,7 @@ export function Sidebar() {
                 label="External"
                 count={externalSessions.length}
                 collapsed={collapsed.external}
-                onToggle={() => toggleBandFold("external")}
+                onToggle={BAND_FOLD.external}
               />
               {/* The rest-time column is ON here, as in the cue and Snoozed, and unlike Done. Every row in
                   this band is by definition at rest, so "how long ago" is the only thing that distinguishes
@@ -637,7 +636,7 @@ export function PinnedBand({ threads, railRef, activeId, leading, onReorder = re
                 live work out (an open question beside a running sub-agent) wears the queue's glyph, not a
                 spinner, and the cue would date it — so it is dated here too. */}
             <ThreadRow t={t} active={activeId === t.id && shelfOnly(t)} leading={leading?.(t)} restedAge={t.needsYou === true || !isActivelyRunning(t)} queueDot={boardQueuedThread(t) && activeId !== t.id} />
-            <SubAgentRows t={t} />
+            <SubAgentRows parent={t.id} subAgents={t.subAgents} />
           </div>
         )
       })}
@@ -680,7 +679,9 @@ export function StartingRow({ entry, leading }: { entry: PendingDispatchEntry; l
 // Done, External, and All projects' Pinned band (since 2026-12-01) are collapsible; a project board's
 // Pinned and every board's Queue omit onToggle and render as a static div with a caret-width spacer, so a
 // non-collapsible label still aligns with the collapsible ones.
-export function SectionHeader({ label, count, collapsed, onToggle }: { label: string; count: number; collapsed?: boolean; onToggle?: () => void }) {
+// Memoized: the rail re-renders on every board delta, and a header whose count did not move need not. A
+// caller that folds passes the same onToggle each render (lib/sidebarBands.ts BAND_FOLD).
+export const SectionHeader = memo(function SectionHeader({ label, count, collapsed, onToggle }: { label: string; count: number; collapsed?: boolean; onToggle?: () => void }) {
   const inner = (
     <>
       {onToggle ? (
@@ -719,7 +720,7 @@ export function SectionHeader({ label, count, collapsed, onToggle }: { label: st
   ) : (
     <div data-band-header={band} className={cls}>{inner}</div>
   )
-}
+})
 
 // THE DONE BAND, VIRTUALIZED — the only band that is, because it is the only one that grows without
 // bound. Done holds every thread the human has ever finished, and it mounted all of them: 553 rows on a
@@ -869,7 +870,7 @@ function DoneBand({
             style={{ transform: `translateY(${item.start - scrollMargin}px)` }}
           >
             <ThreadRow t={t} active={activeId === t.id} />
-            <SubAgentRows t={t} />
+            <SubAgentRows parent={t.id} subAgents={t.subAgents} />
           </div>
         )
       })}
@@ -1189,7 +1190,32 @@ export const ThreadRow = memo(function ThreadRow({
           live in this row's subtitle. */}
     </div>
   )
-})
+}, sameThreadRowProps)
+
+// WHAT A RUNNING THREAD'S DELTAS MOVE, AND A ROW NEVER DRAWS. Each record a worker writes patches its thread's
+// last activity, its last words and its live tool (measured 2026-12-18: those five paths were every op of
+// 102 patches in 15s across twelve busy threads), and a patch keeps every other field the same object
+// (shared wire-patch.ts applyJsonPatch). So the row compares the thread field by field and passes these by:
+// a running row re-rendered with each of them, its two Radix tooltips with it, for a row that looked the
+// same. The rest instants are drawn by RestedAge, so a row that carries that column still compares them.
+// Nothing the row draws may read UNDRAWN_ROW_FIELDS (Sidebar.rowFields.test.ts reads the row's sources).
+export const UNDRAWN_ROW_FIELDS: ReadonlySet<string> = new Set(["liveTool", "lastAssistant", "lastAssistantLine"])
+const REST_TIME_FIELDS: ReadonlySet<string> = new Set(["lastActivityAt", "lastAssistantAt"])
+
+/** Every prop but the thread by identity, as memo would; the thread by its fields, past the ones it does not draw. */
+function sameThreadRowProps(a: { t: ThreadView; restedAge?: boolean }, b: { t: ThreadView; restedAge?: boolean }): boolean {
+  const propKeys = Object.keys(b) as (keyof typeof b)[]
+  if (Object.keys(a).length !== propKeys.length) return false
+  for (const key of propKeys) if (key !== "t" && a[key] !== b[key]) return false
+  if (a.t === b.t) return true
+  const prev = a.t as unknown as Record<string, unknown>
+  const next = b.t as unknown as Record<string, unknown>
+  const passed = (key: string) => UNDRAWN_ROW_FIELDS.has(key) || (!b.restedAge && REST_TIME_FIELDS.has(key))
+  for (const key in next) if (prev[key] !== next[key] && !passed(key)) return false
+  // A field the thread no longer carries counts as a change too.
+  for (const key in prev) if (!(key in next) && !passed(key)) return false
+  return true
+}
 
 // THE CUE'S RIGHT-HAND COLUMN — how long ago this thread came to REST (maintainer 2026-08-08).
 //
@@ -1316,9 +1342,15 @@ function childOpTitle(s: { label: string; subagentType?: string }): string {
 // (hooks.ts useChildThreads), so a row re-renders only when one of ITS children changes. Like a sub-agent,
 // a child rows here only while it has something going on of its own (lib/childThreads railChildThread):
 // one resting on a handoff to its parent drops off the rail and stays on the parent's own surfaces.
-export function SubAgentRows({ t }: { t: ThreadView }) {
-  const subs = visibleChildOps(t.subAgents ?? [], "rail")
-  const childThreads = useChildThreads(t.id).filter(railChildThread)
+//
+// HANDED THE TWO THINGS IT DRAWS FROM, NOT THE THREAD: the parent's id and its sub-agents. A patched delta keeps
+// an unchanged `subAgents` the same array (shared wire-patch.ts applyJsonPatch), so a running thread's records,
+// which move its last activity and words, pass the list by with plain `memo`, and a field it starts to read has
+// to be passed in, where `memo` compares it too. Until 2026-12-18 every row's sub-agent list re-rendered with
+// the rail on each delta to any thread, a few thousand renders every 15s with a dozen threads running.
+export const SubAgentRows = memo(function SubAgentRows({ parent, subAgents }: { parent: string; subAgents: ThreadView["subAgents"] }) {
+  const subs = visibleChildOps(subAgents ?? [], "rail")
+  const childThreads = useChildThreads(parent).filter(railChildThread)
   if (subs.length === 0 && childThreads.length === 0) return null
   return (
     <div className="flex flex-col">
@@ -1332,19 +1364,19 @@ export function SubAgentRows({ t }: { t: ThreadView }) {
           // A sub-agent's own sub-agents indent one step further under it, so a branch reads as a tree.
           depth={s.depth}
           startedAt={s.startedAt}
-          parentSlug={t.id}
-          onOpen={() => pushSubAgentDrawer(t.id, s.id, { label: s.label, subagentType: s.subagentType, startedAt: s.startedAt })}
+          parentSlug={parent}
+          onOpen={() => pushSubAgentDrawer(parent, s.id, { label: s.label, subagentType: s.subagentType, startedAt: s.startedAt })}
           // The same dismiss × the queue card and the ops strip carry (maintainer 2026-07-30): the rail
           // is where a phantom child is most often SEEN, so it is where retiring one has to be possible.
-          onDismiss={childOpDismisser(t.id, s)}
+          onDismiss={childOpDismisser(parent, s)}
           // The rail has no room for the worker-profile tag the ops strip can show, so it rides the tooltip.
           title={childOpTitle(s)}
         />
       ))}
-      <ChildThreadRows parent={t.id} childThreads={childThreads} density="rail" />
+      <ChildThreadRows parent={parent} childThreads={childThreads} density="rail" />
     </div>
   )
-}
+})
 
 // Small-caps bordered status label on legacy rows. Inline so it flows after a wrapped title's last
 // word. Colors come from the shared status palette so chips + picker dots speak one language.

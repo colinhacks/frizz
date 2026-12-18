@@ -80,3 +80,21 @@ export function sameItems<T>(a: readonly T[] | undefined, b: readonly T[] | unde
   if (!a || !b) return a === b
   return a.length === b.length && a.every((item, index) => Object.is(item, b[index]))
 }
+
+/**
+ * `memo`'s comparison for a component handed lists that are rebuilt on every board delta: each list prop is
+ * compared item by item (sameItems), and every other prop by identity, as `memo` would. It reads every prop,
+ * so one added later cannot be left out the way it can from a comparison that names its props.
+ */
+export function sameListProps<P extends object>(a: Readonly<P>, b: Readonly<P>): boolean {
+  const before = a as Record<string, unknown>
+  const after = b as Record<string, unknown>
+  const keys = Object.keys(before)
+  if (keys.length !== Object.keys(after).length) return false
+  return keys.every((key) => {
+    if (!Object.hasOwn(after, key)) return false
+    const x = before[key]
+    const y = after[key]
+    return Array.isArray(x) && Array.isArray(y) ? sameItems(x, y) : Object.is(x, y)
+  })
+}

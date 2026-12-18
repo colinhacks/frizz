@@ -1,11 +1,10 @@
-import { useMemo } from "react"
+import { memo } from "react"
 import { useSnapshot } from "valtio"
 import { MessagesSquare } from "lucide-react"
-import { useBoardThreads } from "../hooks.ts"
+import { useOpenQuestionCount } from "../hooks.ts"
 import { store } from "../store.ts"
 import { prefs } from "../lib/prefs.ts"
 import { questionsHref, spaNavigate } from "../lib/router.ts"
-import { openQuestionCount } from "../lib/questionsFeed.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { AppLink } from "./AppLink.tsx"
 import { ACTIVE_ROW_MARKER, FOCUSED_ROW } from "../lib/railControls.ts"
@@ -25,14 +24,18 @@ import { onCapBand } from "./ui/CheckRow.tsx"
 // Its count is every open question the feed draws, faded ones included, so it can exceed the Queue's: a
 // thread asking three questions is one Queue row and three here, and a question the human typed past stays
 // owed without queuing its thread.
-export function QuestionsRow({ followed }: { /** Something is drawn below, so a rule separates it. */ followed: boolean }) {
-  const snap = useSnapshot(store)
-  const threads = useBoardThreads()
-  const count = useMemo(() => openQuestionCount(threads), [threads])
+//
+// IT READS ITS COUNT, NOT THE BOARD: a number, so a delta that asks nothing new re-renders nothing here, and the
+// rail above it passes it by (memo). It read the whole board until 2026-12-18, a render with every delta.
+export const QuestionsRow = memo(function QuestionsRow({ followed }: { /** Something is drawn below, so a rule separates it. */ followed: boolean }) {
+  // The three fields, read before anything returns: a snapshot the render reads nothing off re-renders on every
+  // change to the store, which with the row switched off (the default) was every board delta.
+  const { paneQuestions, paneSlug, routeThreadSlug } = useSnapshot(store)
+  const count = useOpenQuestionCount()
   const phone = useIsMobile()
   const enabled = useSnapshot(prefs).questionsRow
   if (phone || !enabled) return null
-  const active = snap.paneQuestions && snap.paneSlug === null && snap.routeThreadSlug === null
+  const active = paneQuestions && paneSlug === null && routeThreadSlug === null
   const none = count === 0
   return (
     <>
@@ -74,4 +77,4 @@ export function QuestionsRow({ followed }: { /** Something is drawn below, so a 
       {followed && <hr className="my-3 border-border/50" />}
     </>
   )
-}
+})
