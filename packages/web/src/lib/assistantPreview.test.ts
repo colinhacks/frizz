@@ -42,6 +42,8 @@ const MESSAGES: Record<string, string> = {
   "code-led with a title": "```ts title=\"src/upload.ts\"\nexport async function upload() {}\n```",
   "a diagram alone": "```mermaid\nflowchart LR\n  A[Upload] --> C[Done]\n```",
   "code on one line": "```ts const x = 1 ```",
+  "a titled fence opener alone": "```ts title=\"src/upload.ts\"",
+  "a line of bullet marks past the caps": "- ".repeat(130),
   "a done fence alone": "```done\ntitle: Fixed the cache\n---\n- The resolver reads it once.\n```",
   "a quiet park": "```awaiting\nshells: [bopxuo7e1]\nstatus: working\nfor: 30m\n```",
   "prose, then a park": "Started the bench.\n\n```awaiting\nshells: [bopxuo7e1]\nstatus: working\nfor: 30m\n```",
@@ -97,11 +99,13 @@ test("the preview stays home for the shapes a running thread writes", () => {
     const r = CASES.find(([n]) => n === name)![1]
     return boardAssistantText(r.lastAssistant, r.lastAssistantLine).lastAssistant === undefined
   }
-  for (const name of ["one short line", "one line with a dash inside", "one paragraph between the caps", "one paragraph past both caps", "a markdown verdict line", "leading blank lines", "a fence opener alone", "a provider error on one line"]) {
+  for (const name of ["one short line", "one line with a dash inside", "one paragraph between the caps", "one paragraph past both caps", "a markdown verdict line", "leading blank lines", "a line of bullet marks past the caps", "a provider error on one line"]) {
     assert.ok(left(name), `${name}: the line gives the preview back, so it is not sent`)
   }
-  for (const name of ["one paragraph wrapped over lines", "several lines", "a markdown verdict, then bullets", "code-led, then prose", "a provider error with padding", "a view from before the line existed"]) {
-    assert.ok(!left(name), `${name}: the line cannot give the preview back, so it is sent`)
+  for (const name of ["one paragraph wrapped over lines", "several lines", "a markdown verdict, then bullets", "code-led, then prose", "a provider error with padding", "a view from before the line existed",
+    // A line that opens a fence: a page loaded before this change looks past the opener in the preview.
+    "code on one line", "a titled fence opener alone", "a fence opener alone"]) {
+    assert.ok(!left(name), `${name}: the preview is sent`)
   }
 })
 
@@ -112,6 +116,22 @@ test("the phone row reads the same line from a view the board sent as from the t
     const after = thread(overTheWire({ ...boardAssistantText(readings.lastAssistant, readings.lastAssistantLine), ...fence }))
     for (const [kind, inMotion] of ROWS) {
       assert.deepEqual(rowSecondLine(after, kind, inMotion, now), rowSecondLine(before, kind, inMotion, now), `${name} as a ${kind} row${inMotion ? " in motion" : ""}`)
+    }
+  }
+})
+
+test("a page loaded before the preview could go missing draws every row the same", () => {
+  // Such a page reads `t.lastAssistant` directly, so it sees nothing where the board left the preview out.
+  // The row reads an empty preview exactly as that page read a missing one (the empty string is not
+  // derived from the line), so this is that page's reading of what the board now sends.
+  for (const [name, readings] of CASES) {
+    const fence = FENCES[name] ? { lastFence: FENCES[name] } : {}
+    const sent = overTheWire(boardAssistantText(readings.lastAssistant, readings.lastAssistantLine))
+    if (sent.lastAssistant !== undefined) continue
+    const before = thread({ ...readings, ...fence })
+    const oldPage = thread({ ...sent, lastAssistant: "", ...fence })
+    for (const [kind, inMotion] of ROWS) {
+      assert.deepEqual(rowSecondLine(oldPage, kind, inMotion, now), rowSecondLine(before, kind, inMotion, now), `${name} as a ${kind} row${inMotion ? " in motion" : ""}`)
     }
   }
 })

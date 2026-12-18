@@ -8,7 +8,7 @@
 // For the message a running thread mostly writes, one paragraph of narration before a tool call, the two
 // are the same text cut at different lengths: the line goes on 40 characters past where the preview stops.
 // Every board update that brought a running thread's new text carried both, and the two were most of
-// its bytes (measured on a stack of scripted workers, 2026-12-18: ~660 bytes, ~480 of them these two).
+// its JSON (measured on a stack of scripted workers, 2026-12-18: ~660 bytes, ~480 of them these two).
 // So the board leaves the preview out whenever the line gives it back exactly (`boardAssistantText`),
 // and everything that reads a view reads the preview through `assistantPreviewOf`, which puts it back.
 // The rule and the derivation are one function, `previewFromLine`, so the server deciding to leave the
@@ -17,10 +17,11 @@
 //
 // WHY THE PREVIEW, NOT THE LINE. The line holds more: past the preview's cap, or for a one-paragraph
 // message, the preview is a prefix of it. And a page loaded before this change, which reads both fields
-// directly, falls back from the line to the preview, never the other way (web lib/mobileBoardRow.ts),
-// so with the preview missing it draws the same row from the line it still gets. The one exception is a
-// message that is a single line of fenced code (```ts const x = 1 ```), which such a page now draws
-// instead of leaving blank, until it reloads.
+// directly, reads the line first and the preview only to look past a code fence's opener (web
+// lib/mobileBoardRow.ts: `codeLedLine`, and the quiet park and the lone done fence it recognizes by the
+// preview's opener). So the preview always goes beside a line that opens a fence, and such a page draws
+// every other row the same from the line alone (web lib/assistantPreview.test.ts runs its reading over
+// every message shape both ways).
 //
 // WHY A READER DERIVES, AND NO PAGE FILLS THE FIELD IN WHEN A VIEW ARRIVES. A patched board update edits
 // the view the page holds (wire-patch.ts), and it is computed against the view the server sent. A page
@@ -64,11 +65,18 @@ export function previewFromLine(line: string | undefined): string | undefined {
 
 type AssistantText = { lastAssistant?: string; lastAssistantLine?: string }
 
+/** A line that opens a code fence: a page loaded before the preview could go missing reads past it only
+ *  in the preview, so the preview always goes beside one. */
+const OPENS_FENCE = /^`{3,}/
+
 /** The two readings as a board view carries them: the preview left out when `previewFromLine` gives it
- *  back from the line. A view whose preview is absent has no line either (both come from one message, and a
- *  text with a line is never empty), so a missing preview beside a line always means "derive it". */
+ *  back from the line and the line opens no fence. A view whose preview is absent has no line either
+ *  (both come from one message, and a text with a line is never empty), so a missing preview beside a
+ *  line always means "derive it". */
 export function boardAssistantText(lastAssistant: string | undefined, lastAssistantLine: string | undefined): AssistantText {
-  if (lastAssistant !== undefined && lastAssistant === previewFromLine(lastAssistantLine)) return { lastAssistantLine }
+  if (lastAssistant !== undefined && lastAssistant === previewFromLine(lastAssistantLine) && !OPENS_FENCE.test(lastAssistant)) {
+    return { lastAssistantLine }
+  }
   return { lastAssistant, lastAssistantLine }
 }
 
