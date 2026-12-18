@@ -42,9 +42,10 @@ export interface ThreadRename<E extends Editor> {
   }
 }
 
-export function useThreadRename<E extends Editor>(thread: ThreadView): ThreadRename<E> {
+export function useThreadRename<E extends Editor>(thread: ThreadView, resolved?: string): ThreadRename<E> {
   const slug = thread.id
-  const shown = useShownTitle(thread)
+  // `resolved`: the board's name for it as a memoized caller's parent worked it out (lib/pendingRename.ts).
+  const shown = useShownTitle(thread, resolved)
   // Manual rename is registry metadata for every backend; the AI rename is Claude-only (AiRenameButton).
   const canRename = thread.kind === "session" && thread.foreign !== true
   const [editing, setEditing] = useState(false)

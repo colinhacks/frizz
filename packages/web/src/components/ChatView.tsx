@@ -5,7 +5,7 @@ import { subscribe, useSnapshot } from "valtio"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
 import { AlarmClock, AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, ChevronsUpDown, FileText, Globe, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, WifiOff, type LucideIcon, type LucideProps } from "lucide-react"
-import { awaitingFenceTitle, githubReadingStale, RETRY_FOLLOW_UP, runAt, stepsReportOf } from "@frizz/shared"
+import { awaitingFenceTitle, displayTitle, githubReadingStale, RETRY_FOLLOW_UP, runAt, stepsReportOf } from "@frizz/shared"
 import type { AskQuestion, AwaitingHint, BgShellView, PendingAsk, ProviderError, RegisteredQuestionView, SubAgentView, ThreadView as ThreadViewData, TranscriptEdit, TranscriptMessage, TranscriptTodo, TranscriptToolCall } from "@frizz/shared"
 import { store, threadBySlug, pushDrawer, pushSubAgentDrawer, pushBackgroundShellDrawer, showToast } from "../store.ts"
 import { useBackgroundShellLines, usePendingInteractions, useProjectDir, useThreadSnapshot, useTranscript, type ChatMessage, type TranscriptData } from "../hooks.ts"
@@ -119,7 +119,7 @@ import { runCounterDanger, runCounterLabel, runRefUrl, runStatusLine, runWatchNa
 import { useNowMs } from "../lib/liveClock.ts"
 import { CHILD_OPEN_TITLE, CHILD_RESTED_DOT_CLASS, CHILD_RESTED_TITLE, CHILD_STALE_DOT_CLASS, CHILD_STALE_SHELL_TITLE, CHILD_STALE_TITLE, checksCounterLabel, childOpSubtree, issueCounterLabel, monitorEventsLabel, shellLinesLabel, visibleChildOps, type TranscriptShellRecord } from "../lib/childOps.ts"
 import { childOpDismisser } from "../lib/dismissChildOp.ts"
-import { heldCallback, heldKey } from "../lib/heldCallback.ts"
+import { heldCallback, heldKey, useHeldCallback } from "../lib/heldCallback.ts"
 import { agentCompletionCall, subAgentCompletionOutcome } from "../lib/subAgentCompletion.ts"
 import { agentReading } from "../lib/agentReading.ts"
 import { awaitingProseBlock, carriesOwedSteps } from "../lib/awaitingPresentation.ts"
@@ -3247,6 +3247,17 @@ export function ThreadHeader({ slug, onStatusApplied, onClose, showReturnToQueue
   // (identical key), so opening the drawer adds no extra round-trip.
   const docQ = useQuery({ queryKey: ["threadBody", slug], queryFn: () => rpc.threadBody({ slug }) })
   const hasDoc = stripFrontmatter(docQ.data?.markdown ?? "").trim().length > 0
+  // THE CONTROLS BELOW ARE HANDED FUNCTIONS THAT HOLD STILL. This header re-renders on every board delta to
+  // the thread, several a second while it runs, and the title, the action strip and the lifecycle verbs are
+  // memoized to render only when what they draw changes (ThreadTitle, HeaderActions, SnoozeMenu,
+  // StateButton). A function written inline here is a new prop on every delta, and each of them took every
+  // delta again with it (2026-12-18).
+  const leave = onStatusApplied ?? pane?.exit.dismiss
+  const onDoc = useHeldCallback(hasDoc && thread ? () => pushDrawer("doc", thread.id) : undefined)
+  const onDone = useHeldCallback(() => markComplete.mutate(undefined, { onSuccess: leave }))!
+  const onApplied = useHeldCallback(onStatusApplied)
+  const onLeave = useHeldCallback(leave)
+  const onDismissCancel = useHeldCallback(pane?.exit.cancel)
   if (!thread) return null
   return (
     <header
@@ -3269,7 +3280,9 @@ export function ThreadHeader({ slug, onStatusApplied, onClose, showReturnToQueue
         <div className="min-w-0 flex-1 leading-tight">
           {/* The name and both rename verbs — click to type, hover for the Claude refresh — are the
               shared ThreadTitle. */}
-          <ThreadTitle thread={thread} />
+          {/* The name reads the clock as well as the thread, so it is worked out here at every render, not in
+              the title's memo (ThreadTitle.tsx). */}
+          <ThreadTitle thread={thread} title={displayTitle(thread)} />
           <ThreadHeaderFacts thread={thread} />
         </div>
       </div>
@@ -3293,15 +3306,15 @@ export function ThreadHeader({ slug, onStatusApplied, onClose, showReturnToQueue
             // page is already there. The drawer mounted its own after the whole strip until 2026-10-09, so
             // the icon sat on the other side of Retry here.
             expand={Boolean(onClose)}
-            onDoc={hasDoc ? () => pushDrawer("doc", thread.id) : undefined}
-            onDone={() => markComplete.mutate(undefined, { onSuccess: onStatusApplied ?? pane?.exit.dismiss })}
+            onDoc={onDoc}
+            onDone={onDone}
             doneBusy={markComplete.isPending}
-            onStatusApplied={onStatusApplied}
+            onStatusApplied={onApplied}
           />
           {/* Snooze leaves the drawer the way Mark as done does — both take the thread off the reader's
               plate, and the pane moves on at both (maintainer 2026-10-09). The snooze left the drawer
               open until then. */}
-          <ThreadLifecycleActions thread={thread} onArchived={onStatusApplied ?? pane?.exit.dismiss} onDismissCancel={pane?.exit.cancel} onSnoozed={onStatusApplied ?? pane?.exit.dismiss} />
+          <ThreadLifecycleActions thread={thread} onArchived={onLeave} onDismissCancel={onDismissCancel} onSnoozed={onLeave} />
         </div>
       </div>
     </header>

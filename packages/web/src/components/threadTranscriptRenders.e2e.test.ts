@@ -126,7 +126,16 @@ for (const viewport of [{ name: "phone", width: 390, height: 844, isMobile: true
 // And the other way: a delta that changes what one of them reads still renders it, for each way it reads the
 // thread (the box's pick and its model strip's, each stack's comparison), so a field left out of a pick or a
 // comparison fails here rather than leaving a stale control on screen.
+//
+// THE HEADER'S CONTROLS TOO, where the desktop header is drawn (the pane). The snooze menu, the check that
+// marks the thread done, the action strip and the title took every delta with the header until 2026-12-18:
+// 8 renders each for 8 deltas, the menu with about eleven Radix components a time. They render only when what
+// they draw changes now (SnoozeMenu.tsx, ThreadLifecycle.tsx StateButton, HeaderActions.tsx, ThreadTitle.tsx),
+// and each is shown rendering once for a delta that changes what it draws and not for the others.
 const DELTAS = 8
+/** The header's controls, by the name the render scan knows each by. */
+const HEADER_CONTROLS = { snooze: "SnoozeMenu", done: "StateButton", actions: "HeaderActionStrip", title: "ThreadTitle" } as const
+type HeaderCounts = Record<keyof typeof HEADER_CONTROLS, number>
 const SURFACES = [
   { name: "a phone's drawer", surface: "drawer", viewport: { width: 390, height: 844, isMobile: true, hasTouch: true } },
   { name: "a desktop board's pane", surface: "pane", viewport: { width: 1200, height: 900 } },
@@ -134,7 +143,7 @@ const SURFACES = [
 const TODO = { id: "todo-1", text: "Approve the deploy", done: false, staged: false }
 const ASKED = { id: "qst_0002bbbb", askedAt: "2026-12-01T09:00:27.000Z", spec: { kind: "question", question: "Which store keeps the retry count?", options: [{ label: "Memory" }, { label: "Disk" }] } }
 for (const { name, surface, viewport } of SURFACES) {
-  test(`in ${name}, a board delta to the open thread renders its prompt box and the stacks at its tail only when it changes what they read`, { skip: !baseUrl, timeout: 90_000 }, async () => {
+  test(`in ${name}, a board delta to the open thread renders its prompt box, the stacks at its tail and the header's controls only when it changes what they read`, { skip: !baseUrl, timeout: 90_000 }, async () => {
     const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
     const browser = await launchHeadless()
     try {
@@ -154,14 +163,19 @@ for (const { name, surface, viewport } of SURFACES) {
         await new Promise((resolve) => setTimeout(resolve, 150))
       }
       await new Promise((resolve) => setTimeout(resolve, 300))
-      const renders = await page.evaluate(() => {
+      const renders = await page.evaluate((controls) => {
         const records = (window as unknown as { __frizzScan: Scan }).__frizzScan.records
         const count = (component: string) => records.get(component)?.count ?? 0
-        return { surface: count("ChatView"), box: count("LocalThreadComposerBox"), interactions: count("InteractionStack"), questions: count("RegisteredQuestionStack") }
-      })
+        const header = Object.fromEntries(Object.entries(controls).map(([key, component]) => [key, count(component)])) as HeaderCounts
+        return { surface: count("ChatView"), threadHeader: count("ThreadHeader"), box: count("LocalThreadComposerBox"), interactions: count("InteractionStack"), questions: count("RegisteredQuestionStack"), header }
+      }, HEADER_CONTROLS)
       // The surface itself takes every delta: a scan that stopped seeing them must fail here, not pass the zeros.
       assert.ok(renders.surface >= DELTAS, `the surface re-renders for each delta (${renders.surface})`)
       assert.deepEqual({ box: renders.box, interactions: renders.interactions, questions: renders.questions }, { box: 0, interactions: 0, questions: 0 })
+      if (surface === "pane") {
+        assert.ok(renders.threadHeader >= DELTAS, `the header re-renders for each delta (${renders.threadHeader})`)
+        assert.deepEqual(renders.header, { snooze: 0, done: 0, actions: 0, title: 0 }, "the header's controls render nothing")
+      }
 
       // Each delta below changes one thing one of them reads, and stays changed for the next.
       const touch = (patch: object) => page.evaluate((p) => (window as unknown as { __tailFixture: Fixture }).__tailFixture.touch(p), patch)
@@ -172,11 +186,12 @@ for (const { name, surface, viewport } of SURFACES) {
           await new Promise((resolve) => setTimeout(resolve, 150))
         }
         await new Promise((resolve) => setTimeout(resolve, 300))
-        return page.evaluate(() => {
+        return page.evaluate((controls) => {
           const records = (window as unknown as { __frizzScan: Scan }).__frizzScan.records
           const count = (component: string) => records.get(component)?.count ?? 0
-          return { box: count("LocalThreadComposerBox"), interactions: count("InteractionStack"), questions: count("RegisteredQuestionStack") }
-        })
+          const header = Object.fromEntries(Object.entries(controls).map(([key, component]) => [key, count(component)])) as HeaderCounts
+          return { box: count("LocalThreadComposerBox"), interactions: count("InteractionStack"), questions: count("RegisteredQuestionStack"), header }
+        }, HEADER_CONTROLS)
       }
       // The box's own pick, and a list in it: a step handed to the human, then the same list again as a new
       // array on each delta, then the step ticked.
@@ -195,6 +210,112 @@ for (const { name, surface, viewport } of SURFACES) {
       // worker was worked out again as a new list each time and handed to the question stack at the tail.
       assert.ok((await after(() => touch({ forkedFrom: { slug: "tail-fixture-source", at: "s1", cutAt: "2026-12-01T09:00:01.000Z" }, answersInFlight: "Answers:\n1. Back off" }))).questions > 0, "an answer on its way renders the question stack")
       assert.equal((await after(() => touch({}), 3)).questions, 0, "the same answer on its way, worked out again, does not")
+
+      if (surface === "pane") {
+        // Each of the header's controls, for a delta that changes what it draws: once, and none of the others.
+        const only = (control: string) => ({ snooze: 0, done: 0, actions: 0, title: 0, [control]: 1 })
+        const header = async (patch: object) => (await after(() => touch(patch))).header
+        assert.deepEqual(await header({ snoozedUntil: new Date(Date.now() + 3_600_000).toISOString() }), only("snooze"), "a snooze set renders the snooze menu")
+        await page.waitForSelector("[data-snooze-menu][data-snoozed='true']", { timeout: 5000 })
+        assert.deepEqual(await header({ labels: ["deploy"] }), only("actions"), "a label put on renders the action strip")
+        assert.deepEqual(await header({ title: "Retry failed chunks with backoff" }), only("title"), "a new name renders the title")
+        // The park "Until activity" is drawn by the menu, and is what the check's dialog offers or not.
+        const parked = await header({ bgSnoozed: true })
+        assert.deepEqual(parked, { ...only("snooze"), done: 1 }, "an event-snooze renders the menu and the check")
+        assert.deepEqual((await after(() => touch({}), 3)).header, { snooze: 0, done: 0, actions: 0, title: 0 }, "and the same thread again renders none of them")
+
+        // WHAT A CONTROL WORKS OUT FROM THE CLOCK changes with no field changing: a snooze's deadline passes,
+        // a new thread's startup grace runs out. Worked out inside a memo's comparison, both snapshots read the
+        // same clock and agree, so the control kept what it drew before the deadline. The header works these
+        // out as it renders and hands them down as props, and each is shown here following a delta that
+        // changes nothing but the time it arrives at. The page's clock is moved on rather than waited out.
+        const advanceClock = (ms: number) => page.evaluate((by) => {
+          const w = window as unknown as { __clockOffset?: number }
+          if (w.__clockOffset === undefined) {
+            const real = Date.now.bind(Date)
+            w.__clockOffset = 0
+            Date.now = () => real() + (w.__clockOffset ?? 0)
+          }
+          w.__clockOffset += by
+        }, ms)
+        const pageNow = () => page.evaluate(() => Date.now())
+        const settle = () => new Promise((resolve) => setTimeout(resolve, 300))
+        // Each is collected rather than thrown, so one miss does not hide the next.
+        const missed: string[] = []
+        const expect = (ok: boolean, what: string) => {
+          if (!ok) missed.push(what)
+        }
+        const armed = () => page.evaluate(() => document.querySelector("[data-snooze-menu]")?.getAttribute("data-snoozed"))
+        // A bump whose time has come: the server keeps its deadline until the bump's wake has run, so the board
+        // still carries it, and the clock goes back to plain on the next delta.
+        await touch({ bgSnoozed: false, snoozedUntil: new Date((await pageNow()) + 10_000).toISOString(), snoozePrompt: "Check whether CI went green" })
+        await settle()
+        assert.equal(await armed(), "true", "a bump armed for later draws the clock armed")
+        await advanceClock(20_000)
+        await touch({})
+        await settle()
+        expect(await armed() === "false", "once its time has passed, the next delta draws the clock plain")
+        // A session killed by a usage limit and snoozed offers no Retry until the snooze is over; when it
+        // wakes, the server clears the deadline, and Retry is offered again.
+        const retry = () => page.evaluate(() => document.querySelector("[data-thread-header] [aria-label='Retry exited session']") !== null)
+        await touch({ runtime: "exited", questions: [], snoozePrompt: "", snoozedUntil: new Date((await pageNow()) + 10_000).toISOString(), limitPause: { backend: "claude", window: "session", at: new Date(await pageNow()).toISOString(), autoResume: false } })
+        await settle()
+        assert.equal(await retry(), false, "a snoozed session offers no Retry")
+        await advanceClock(20_000)
+        await page.evaluate(() => (window as unknown as { __tailFixture: Fixture }).__tailFixture.touch(() => ({ snoozedUntil: undefined, snoozePrompt: undefined })))
+        await settle()
+        expect(await retry(), "the session it wakes to offers Retry")
+        // A Codex thread just started, named by a guess: its startup placeholder stands for a short grace and
+        // gives way to a fallback name after it, on whatever delta comes next.
+        const shownTitle = () => page.evaluate(() => document.querySelector("[data-thread-header] .group\\/thread-title")?.firstElementChild?.textContent ?? "")
+        await page.evaluate(() => (window as unknown as { __tailFixture: Fixture }).__tailFixture.touch(() => ({ runtime: "running", limitPause: undefined, backend: "codex", titleAuto: true, aiTitle: undefined, spawnedAt: new Date(Date.now() - 1000).toISOString() })))
+        await settle()
+        const placeholder = await shownTitle()
+        await advanceClock(20_000)
+        await touch({})
+        await settle()
+        const named = await shownTitle()
+        expect(Boolean(named) && named !== placeholder, `the startup placeholder gives way after its grace (${placeholder} → ${named})`)
+        // THE MENU OPENED BETWEEN DELTAS: the clock moves on with no delta at all, and the menu, opened then,
+        // reads it again from the deadline it was handed. A deadline passed while nothing arrived offers no
+        // Wake now, and one that was tomorrow before midnight is today after it.
+        const openMenu = async () => {
+          await page.click("[data-snooze-menu]")
+          await page.waitForSelector("[role=menu]", { timeout: 3000 })
+          return page.evaluate(() => ({
+            state: document.querySelector("[role=menu]")?.firstElementChild?.textContent ?? "",
+            wakeNow: document.querySelector("[role=menu] .lucide-alarm-clock-off") !== null,
+          }))
+        }
+        const closeMenu = async () => {
+          await page.keyboard.press("Escape")
+          await page.waitForFunction(() => document.querySelector("[role=menu]") === null, { timeout: 3000 })
+        }
+        await touch({ snoozePrompt: "", snoozedUntil: new Date((await pageNow()) + 10_000).toISOString() })
+        await settle()
+        const beforeDeadline = await openMenu()
+        await closeMenu()
+        await advanceClock(20_000)
+        const afterDeadline = await openMenu()
+        await closeMenu()
+        expect(beforeDeadline.wakeNow && !afterDeadline.wakeNow, `a menu opened after its deadline, with no delta since, offers no Wake now (${afterDeadline.state})`)
+        // A minute before midnight, a wake an hour later is tomorrow's; twenty seconds later, it is today's.
+        const toMidnight = await page.evaluate(() => {
+          const now = new Date(Date.now())
+          const before = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 50).getTime()
+          return (before > now.getTime() ? before : before + 86_400_000) - now.getTime()
+        })
+        await advanceClock(toMidnight)
+        await touch({ snoozedUntil: new Date((await pageNow()) + 59 * 60_000 + 10_000).toISOString() })
+        await settle()
+        const beforeMidnight = await openMenu()
+        await closeMenu()
+        await advanceClock(20_000)
+        const afterMidnight = await openMenu()
+        await closeMenu()
+        expect(afterMidnight.state !== beforeMidnight.state, `a menu opened past midnight, with no delta since, names the wake's new day (${beforeMidnight.state} → ${afterMidnight.state})`)
+        assert.deepEqual(missed, [], "what the header works out from the clock follows it")
+      }
       assert.deepEqual(errors, [])
     } finally {
       await browser.close()
