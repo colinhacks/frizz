@@ -14,7 +14,7 @@ import test from "node:test"
 const baseUrl = process.env.FRIZZ_TRANSCRIPT_TAIL_E2E_URL
 
 type Scan = { reset(): void; records: Map<string, { count: number }> }
-type Fixture = { narrate(): void; stream(): void; call(): void; finish(): void; touch(): void; messages(): number }
+type Fixture = { narrate(): void; stream(): void; call(): void; finish(): void; touch(patch?: object | ((thread: { questions?: unknown[] }) => object)): void; messages(): number }
 const STEPS = 6
 
 for (const viewport of [{ name: "phone", width: 390, height: 844, isMobile: true, hasTouch: true }, { name: "desktop", width: 1200, height: 900 }]) {
@@ -122,13 +122,19 @@ for (const viewport of [{ name: "phone", width: 390, height: 844, isMobile: true
 // hands the box props it holds still (ChatView opsLine, phoneBarOverride). Each delta here is the thread
 // again as a new object, every list in it new, with its last line and activity time moved on: nothing the
 // box or the stacks draw. The fixture's standing question keeps the question stack drawn throughout.
+//
+// And the other way: a delta that changes what one of them reads still renders it, for each way it reads the
+// thread (the box's pick and its model strip's, each stack's comparison), so a field left out of a pick or a
+// comparison fails here rather than leaving a stale control on screen.
 const DELTAS = 8
 const SURFACES = [
   { name: "a phone's drawer", surface: "drawer", viewport: { width: 390, height: 844, isMobile: true, hasTouch: true } },
   { name: "a desktop board's pane", surface: "pane", viewport: { width: 1200, height: 900 } },
 ]
+const TODO = { id: "todo-1", text: "Approve the deploy", done: false, staged: false }
+const ASKED = { id: "qst_0002bbbb", askedAt: "2026-12-01T09:00:27.000Z", spec: { kind: "question", question: "Which store keeps the retry count?", options: [{ label: "Memory" }, { label: "Disk" }] } }
 for (const { name, surface, viewport } of SURFACES) {
-  test(`in ${name}, a board delta to the open thread renders neither its prompt box nor the stacks at its tail`, { skip: !baseUrl, timeout: 90_000 }, async () => {
+  test(`in ${name}, a board delta to the open thread renders its prompt box and the stacks at its tail only when it changes what they read`, { skip: !baseUrl, timeout: 90_000 }, async () => {
     const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
     const browser = await launchHeadless()
     try {
@@ -156,6 +162,39 @@ for (const { name, surface, viewport } of SURFACES) {
       // The surface itself takes every delta: a scan that stopped seeing them must fail here, not pass the zeros.
       assert.ok(renders.surface >= DELTAS, `the surface re-renders for each delta (${renders.surface})`)
       assert.deepEqual({ box: renders.box, interactions: renders.interactions, questions: renders.questions }, { box: 0, interactions: 0, questions: 0 })
+
+      // Each delta below changes one thing one of them reads, and stays changed for the next.
+      const touch = (patch: object) => page.evaluate((p) => (window as unknown as { __tailFixture: Fixture }).__tailFixture.touch(p), patch)
+      const after = async (delta: () => Promise<unknown>, times = 1) => {
+        await page.evaluate(() => (window as unknown as { __frizzScan: Scan }).__frizzScan.reset())
+        for (let i = 0; i < times; i++) {
+          await delta()
+          await new Promise((resolve) => setTimeout(resolve, 150))
+        }
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        return page.evaluate(() => {
+          const records = (window as unknown as { __frizzScan: Scan }).__frizzScan.records
+          const count = (component: string) => records.get(component)?.count ?? 0
+          return { box: count("LocalThreadComposerBox"), interactions: count("InteractionStack"), questions: count("RegisteredQuestionStack") }
+        })
+      }
+      // The box's own pick, and a list in it: a step handed to the human, then the same list again as a new
+      // array on each delta, then the step ticked.
+      assert.ok((await after(() => touch({ humanTodos: [TODO] }))).box > 0, "a step handed to the human renders the box")
+      assert.equal((await after(() => touch({}), 3)).box, 0, "the same steps again, as a new list, do not")
+      assert.ok((await after(() => touch({ humanTodos: [{ ...TODO, done: true }] }))).box > 0, "a ticked step renders the box")
+      // The model strip's pick.
+      assert.ok((await after(() => touch({ model: "claude-tail-fixture-2" }))).box > 0, "a new model renders the box")
+      // The request stack's session: the board says no request is pending.
+      assert.ok((await after(() => touch({ pendingInteraction: false }))).interactions > 0, "a change to the pending requests renders the request stack")
+      // The question stack's questions: a second one is asked, and its card is drawn.
+      const ask = () => page.evaluate((asked) => (window as unknown as { __tailFixture: Fixture }).__tailFixture.touch((thread) => ({ questions: [...(thread.questions ?? []), asked] })), ASKED)
+      assert.ok((await after(ask)).questions > 0, "a new question renders the question stack")
+      await page.waitForSelector(`[data-question-id='${ASKED.id}']`, { timeout: 5000 })
+      // A fork's messages are rebuilt on every delta to it (withForkDividers), so an answer on its way to the
+      // worker was worked out again as a new list each time and handed to the question stack at the tail.
+      assert.ok((await after(() => touch({ forkedFrom: { slug: "tail-fixture-source", at: "s1", cutAt: "2026-12-01T09:00:01.000Z" }, answersInFlight: "Answers:\n1. Back off" }))).questions > 0, "an answer on its way renders the question stack")
+      assert.equal((await after(() => touch({}), 3)).questions, 0, "the same answer on its way, worked out again, does not")
       assert.deepEqual(errors, [])
     } finally {
       await browser.close()

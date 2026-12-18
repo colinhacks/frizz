@@ -128,9 +128,10 @@ function frame(keepEnd: number, sent: TranscriptMessage[]): void {
   tails.adopt(SLUG, cachedMessages(queryClient, SLUG))
 }
 
+type ThreadPatch = Partial<ThreadViewModel> | ((thread: ThreadViewModel) => Partial<ThreadViewModel>)
 declare global {
   interface Window {
-    __tailFixture: { narrate(): void; stream(): void; call(): void; finish(): void; touch(): void; messages(): number }
+    __tailFixture: { narrate(): void; stream(): void; call(): void; finish(): void; touch(patch?: ThreadPatch): void; messages(): number }
   }
 }
 window.__tailFixture = {
@@ -157,10 +158,11 @@ window.__tailFixture = {
   },
   /** A board delta to this thread that changes nothing its surface draws, as a running turn sends several a
    *  second: the thread arrives again as a new object, every list in it new, with its last line and its
-   *  activity time moved on. */
-  touch() {
+   *  activity time moved on. `patch` changes the thread's fields besides, and they stay changed: an object, or
+   *  a function of the thread as the board holds it. */
+  touch(patch = {}) {
     const now = threadSnapshotBySlug(SLUG)!
-    const upsert = wire({ ...now, lastActivityAt: at(clock), lastAssistantLine: `Step ${step}, line ${clock++}` })
+    const upsert = wire({ ...now, ...(typeof patch === "function" ? patch(now) : patch), lastActivityAt: at(clock), lastAssistantLine: `Step ${step}, line ${clock++}` })
     if (!applyDelta({ type: "board-delta", seq: ++seq, upserts: [upsert], removed: [] } as unknown as BoardDelta)) throw new Error("the fixture's delta did not apply")
   },
   messages: () => window_.length,

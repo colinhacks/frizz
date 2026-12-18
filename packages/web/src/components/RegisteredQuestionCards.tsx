@@ -20,7 +20,7 @@
 // across providers and remounts; secrets, errors and send state remain per hook instance. A stack
 // mounted with no provider above it (a surface that never places) owns its own hook instance.
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { useSameWhileEqual } from "../lib/sameWhileEqual.ts"
+import { sameProps, useSameWhileEqual } from "../lib/sameWhileEqual.ts"
 import { sameContent } from "../lib/transcript-sync.ts"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Check, X } from "lucide-react"
@@ -849,15 +849,7 @@ function FollowUpRow({ rowKey, phase, settle, children }: { rowKey: string; phas
   )
 }
 
-// Memoized: the transcript draws one at its tail and re-renders on every change to a running thread's
-// transcript, and most leave its questions as they were (ChatView keeps the tail's list while they are).
-export const RegisteredQuestionStack = memo(function RegisteredQuestionStack({
-  thread,
-  questions: only,
-  inFlight = null,
-  showSend = false,
-  className = "",
-}: {
+type RegisteredQuestionStackProps = {
   thread: ThreadView | undefined
   // WHICH of the thread's open questions this mount draws. Every surface places a question at the REST
   // IT WAS ASKED AT rather than at the transcript's tail (lib/questionAnchor), so one thread can have
@@ -875,7 +867,17 @@ export const RegisteredQuestionStack = memo(function RegisteredQuestionStack({
   // for all of them lives.
   showSend?: boolean
   className?: string
-}) {
+}
+
+// Memoized: the transcript draws one at its tail and re-renders on every change to a running thread's
+// transcript, and most leave its questions as they were (ChatView keeps the tail's list while they are).
+export const RegisteredQuestionStack = memo(function RegisteredQuestionStack({
+  thread,
+  questions: only,
+  inFlight = null,
+  showSend = false,
+  className = "",
+}: RegisteredQuestionStackProps) {
   const slug = thread?.id
   const questions = only ?? thread?.questions ?? []
   // A provider above this stack owns the state; without one, this stack does (a surface that never
@@ -955,12 +957,16 @@ export const RegisteredQuestionStack = memo(function RegisteredQuestionStack({
       )}
     </section>
   )
-}, (a, b) =>
+}, sameProps<RegisteredQuestionStackProps>({
   // WHAT IT READS OF THE THREAD, compared (2026-12-18): its id and its open questions. The surface hands it the
   // thread, which is a new object on every board delta to it, several a second while it runs, and almost none
   // touch the questions.
-  a.questions === b.questions && a.inFlight === b.inFlight && a.showSend === b.showSend && a.className === b.className
-  && a.thread?.id === b.thread?.id && sameContent(a.thread?.questions, b.thread?.questions))
+  thread: (a, b) => a?.id === b?.id && sameContent(a?.questions, b?.questions),
+  questions: Object.is,
+  inFlight: Object.is,
+  showSend: Object.is,
+  className: Object.is,
+}))
 
 /** EVERY node path in a question's tree — live or not. The draft subscription and the clear-on-send both
  *  need the whole tree, not just what is currently on screen: text typed into a branch, abandoned, and

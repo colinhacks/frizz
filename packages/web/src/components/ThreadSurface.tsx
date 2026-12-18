@@ -453,7 +453,9 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
   )
   const paired = useShared(useMemo(() => pairAllAnswers(messages), [messages]), replaceEqualDeep)
   const stepsDone = useShared(useMemo(() => stepsDoneReplies(messages), [messages]), shareStepsDone)
-  const inFlightAnswers = useMemo(() => unrenderedAnswers(messages, thread?.answersInFlight), [messages, thread?.answersInFlight])
+  // Held while equal: a fork's messages are rebuilt on every board delta to it (withForkDividers), and the
+  // question stack at the tail compares this by identity (RegisteredQuestionStack).
+  const inFlightAnswers = useShared(useMemo(() => unrenderedAnswers(messages, thread?.answersInFlight), [messages, thread?.answersInFlight]), replaceEqualDeep)
   const opsThread = useOpsHeldForTranscript(thread, messages)
   const run = useMemo(() => queuedRunOf(messages), [messages])
   const queuedRun = useMemo<QueuedRun>(() => ({ held: run.held, steered: run.steered }), [run.held, run.steered])
