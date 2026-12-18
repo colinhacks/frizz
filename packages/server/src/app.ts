@@ -22,6 +22,7 @@ import { CALLER_HEADER, requestOriginFrom, withRequestOrigin } from "./audit.ts"
 import { callerAccess, refuseRemoteRoute, remoteGate, remoteRouteAllowed } from "./remote-gate.ts"
 import { remoteProjectDirs, remoteReadablePath } from "./remote-reads.ts"
 import { LAUNCH_ROUTE_PATH, LAUNCH_ROUTE_PROTOCOL, LAUNCH_TOKEN_HEADER, parseLaunchRouteRequest, routeLaunch, type LaunchRouteRequest } from "./launch-routing.ts"
+import { parseRestartRunner, RESTART_RUNNER_HEADER, type RestartRunner } from "./stop-request.ts"
 import { awayLaunchNotices, launchNotices } from "./launch-notices.ts"
 import { AWAY_PROTOCOL, AWAY_ROUTE_PATH, parseAwayRouteRequest } from "./away-protocol.ts"
 import { renderAway, type AwayCheck } from "./away-check.ts"
@@ -51,7 +52,7 @@ export interface AppOptions {
    * `controlToken` is known only to a launcher that can find the hosting project's own record.
    */
   machineToken?: string
-  requestOwnerStop?: () => void
+  requestOwnerStop?: (restart?: RestartRunner) => void
   /** Test seam for the launch route: the project resolver, and the home whose registry it reads. */
   launchRouting?: { open?: (dir: string) => { id: string; dir: string; name: string }; home?: string; notices?: (request: LaunchRouteRequest) => string[] }
   /** Test seam for `frizz status`'s machine checks: what the probes would have judged. */
@@ -209,10 +210,10 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
   // Cross-platform owner stop channel. The raw capability is never returned by /health; the CLI
   // reads it from the 0600 owner record and health proves only its project-bound SHA-256 digest.
   app.post(frizzRoute("/control/stop"), (c) => {
-    const supplied = c.req.header("x-frizz-launch-token")
+    const supplied = c.req.header(LAUNCH_TOKEN_HEADER)
     if (!options.controlToken || !supplied || !secretsMatch(supplied, options.controlToken)) return c.text("Forbidden", 403)
     if (!options.requestOwnerStop) return c.text("Owner control unavailable", 503)
-    const stop = setTimeout(options.requestOwnerStop, 25)
+    const stop = setTimeout(options.requestOwnerStop, 25, parseRestartRunner(c.req.header(RESTART_RUNNER_HEADER)))
     stop.unref()
     return c.json({ accepted: true as const }, 202)
   })

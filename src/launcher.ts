@@ -50,6 +50,7 @@ import {
   parseLaunchRoute,
   type LaunchRoute,
 } from "@frizz/server/launch-routing";
+import { RESTART_RUNNER_HEADER, type RestartRunner } from "@frizz/server/stop-request";
 import { AWAY_PROTOCOL, AWAY_ROUTE_PATH, parseAwayRouteAnswer } from "@frizz/server/away-protocol";
 import { seedProjectId } from "@frizz/server/project-registry";
 import { defaultLogRoot, latestLogPath } from "@frizz/server/logging";
@@ -1113,7 +1114,8 @@ export async function requestFrizzStop(
   port: number,
   expected: ExpectedFrizzHealth,
   ownerToken: string,
-  fetcher: typeof fetch = fetch
+  fetcher: typeof fetch = fetch,
+  restart?: RestartRunner
 ): Promise<boolean> {
   if (!(await probeFrizz(port, expected, fetcher))) return false;
   const controller = new AbortController();
@@ -1122,7 +1124,7 @@ export async function requestFrizzStop(
   try {
     const response = await fetcher(`http://127.0.0.1:${port}${FRIZZ_ROUTE_PREFIX}/control/stop`, {
       method: "POST",
-      headers: { "x-frizz-launch-token": ownerToken },
+      headers: { [LAUNCH_TOKEN_HEADER]: ownerToken, ...(restart ? { [RESTART_RUNNER_HEADER]: restart } : {}) },
       signal: controller.signal,
     });
     return response.status === 202;
@@ -1418,6 +1420,8 @@ export function logTail(stateDir: string, maxChars = 4000): string {
 export interface StopProjectLaunchOptions {
   stateDir: string;
   target: ProjectLaunchTarget;
+  /** Who runs the board next, when `restart` is what stops it. */
+  restart?: RestartRunner;
   /** A port to try when no live status file names one — the dev launcher probes its preferred port. */
   fallbackPort?: () => Promise<number | undefined>;
   fetcher?: typeof fetch;
@@ -1452,7 +1456,7 @@ export async function stopProjectLaunch(options: StopProjectLaunchOptions): Prom
   const status = liveWorkspaceOwner(stateDir, target, adapter);
   const controlPort = status?.port ?? (status ? undefined : await options.fallbackPort?.());
   const controlled = controlPort
-    ? await requestFrizzStop(controlPort, expectedOwnerHealth(target, owner), owner.token, fetcher)
+    ? await requestFrizzStop(controlPort, expectedOwnerHealth(target, owner), owner.token, fetcher, options.restart)
     : false;
   if (!controlled && !processGenerationIsStale(owner, adapter)) {
     throw new Error(

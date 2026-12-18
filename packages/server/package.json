@@ -14,6 +14,7 @@
     "./project-launch": "./src/project-launch.ts",
     "./stop-budget": "./src/stop-budget.ts",
     "./launch-routing": "./src/launch-routing.ts",
+    "./stop-request": "./src/stop-request.ts",
     "./remote-setup-protocol": "./src/remote-setup-protocol.ts",
     "./project-serving": "./src/project-serving.ts",
     "./local-origin": "./src/local-origin.ts",

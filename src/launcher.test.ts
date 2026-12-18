@@ -2973,6 +2973,7 @@ function ownedProjectFixture() {
   writeFileSync(join(target.stateDir, "dev-supervisor.lock"), JSON.stringify(status));
   const proof = projectLaunchTokenProof(target, owner.token);
   const requests: string[] = [];
+  const runners: (string | null)[] = [];
   /** A control plane that answers health and status, and honours (or refuses) a token-bound stop. */
   const controlPlane = (options: { stopStatus: number; version?: string }) =>
     (async (input: string | URL | Request, init?: RequestInit) => {
@@ -2988,6 +2989,7 @@ function ownedProjectFixture() {
       assert.ok(url.endsWith("/_frizz/control/stop"), url);
       assert.equal(init?.method, "POST");
       assert.equal(new Headers(init?.headers).get("x-frizz-launch-token"), owner.token);
+      runners.push(new Headers(init?.headers).get("x-frizz-restart-runner"));
       // An accepted stop is what makes the supervisor's finally block release the owner record.
       if (options.stopStatus === 202) owner.release();
       return new Response(JSON.stringify({ accepted: options.stopStatus === 202 }), { status: options.stopStatus });
@@ -2996,7 +2998,7 @@ function ownedProjectFixture() {
     try { owner.release(); } catch { /* already released by the stop */ }
     rmSync(projectDir, { recursive: true, force: true });
   };
-  return { target, owner, adapter, processTable, supervisor, status, requests, controlPlane, dispose };
+  return { target, owner, adapter, processTable, supervisor, status, requests, runners, controlPlane, dispose };
 }
 
 test("stopProjectLaunch asks a live owner to stop with its token and reports stopped once the record is gone", async () => {
@@ -3012,6 +3014,24 @@ test("stopProjectLaunch asks a live owner to stop with its token and reports sto
     assert.deepEqual(result, { kind: "stopped", stale: false });
     assert.deepEqual(fixture.requests.map((url) => url.slice(url.indexOf("/_frizz"))), ["/_frizz/health", "/_frizz/control/stop"]);
     assert.equal(readProjectLaunchOwner(fixture.target.stateDir), null);
+    assert.deepEqual(fixture.runners, [null]);
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test("stopProjectLaunch tells the board who runs the next one, when a restart stops it", async () => {
+  const fixture = ownedProjectFixture();
+  try {
+    await stopProjectLaunch({
+      stateDir: fixture.target.stateDir,
+      target: fixture.target,
+      restart: "service",
+      adapter: fixture.adapter,
+      fetcher: fixture.controlPlane({ stopStatus: 202 }),
+      sleep: async () => {},
+    });
+    assert.deepEqual(fixture.runners, ["service"]);
   } finally {
     fixture.dispose();
   }
