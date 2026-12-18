@@ -303,10 +303,16 @@ function SubAgentSteerFooter({
   // exists to show it.
   ops?: (className: string) => ReactNode
 }) {
+  const phone = useIsMobile()
+  // THE STEER'S WORDS LIVE HERE, above every branch below, so they outlast the box itself. The box goes
+  // while the parent runs a turn of its own (the server answers `steerable: false` with a note) and comes
+  // back when it rests, and the phone and desktop shapes draw it in different places: words typed before
+  // either are still there after, and a failed send has somewhere to put them back. They are not a draft
+  // (a steer is for the child as it runs now), so the box cannot read them itself as a thread's does
+  // (Composer `draftKey`).
   const [message, setMessage] = useState("")
   const [busy, setBusy] = useState(false)
   const qc = useQueryClient()
-  const phone = useIsMobile()
 
   function send() {
     const text = message.trim()
@@ -330,6 +336,15 @@ function SubAgentSteerFooter({
       })
       .finally(() => setBusy(false))
   }
+
+  // What stands beside the box, made once per change in what it shows rather than per keystroke, so a
+  // keystroke renders this footer and the box and skips the rows of work and the profile (React skips an
+  // element it is handed again). `ops` is the drawer's, which does not render on a keystroke.
+  const steerOps = useMemo(() => ops?.(phone ? "px-4 pt-2.5" : "px-1 pt-1.5 ops-column-optical-inset"), [ops, phone])
+  const profile = useMemo(
+    () => phone ? <SubAgentPhoneProfile subagentType={subagentType} observedModel={observedModel} /> : <SubAgentProfileReadout subagentType={subagentType} observedModel={observedModel} />,
+    [phone, subagentType, observedModel],
+  )
 
   if (!steerable) {
     const unavailableNote = note
@@ -375,7 +390,7 @@ function SubAgentSteerFooter({
   if (phone) {
     return (
       <div data-subagent-steer className="w-full shrink-0 border-t border-border/60 bg-bg">
-        {ops?.("px-4 pt-2.5")}
+        {steerOps}
         <Composer
           value={message}
           onChange={setMessage}
@@ -383,7 +398,7 @@ function SubAgentSteerFooter({
           surface="subAgentComposer"
           placeholder="Steer this sub-agent…"
           busy={busy}
-          phone={{ layout: "bar", tools: <SubAgentPhoneProfile subagentType={subagentType} observedModel={observedModel} /> }}
+          phone={{ layout: "bar", tools: profile }}
         />
       </div>
     )
@@ -398,12 +413,12 @@ function SubAgentSteerFooter({
         surface="subAgentComposer"
         placeholder="Steer this sub-agent…"
         busy={busy}
-        footer={<SubAgentProfileReadout subagentType={subagentType} observedModel={observedModel} />}
+        footer={profile}
       />
       {/* Same optical bottom inset ThreadComposerBox gives the thread-level prompt box (styles.css).
           No `empty:hidden` wrapper needed — the strip itself renders nothing when it has no rows, so
           the class comes and goes with them. */}
-      {ops?.("px-1 pt-1.5 ops-column-optical-inset")}
+      {steerOps}
     </div>
   )
 }

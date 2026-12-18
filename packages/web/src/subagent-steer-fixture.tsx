@@ -95,6 +95,14 @@ const FINISHED_AT = new Date(Date.now() - 125_000).toISOString()
 const OUTCOMES: Record<string, "completed" | "killed" | "failed"> = { settled: "completed", stopped: "killed", failed: "failed" }
 // A stop the drawer sent settles the child the way the provider's terminal event would.
 let stoppedHere = false
+// THE PARENT'S OWN TURN. `window.__steerFixture.steerable(false)` answers as the router does while the
+// thread runs a turn of its own (router.ts subAgentSteerable), and `steerable(true)` as it does once the
+// thread rests; each refreshes the drawer's read.
+let parentTurn = false
+const PARENT_TURN = {
+  steerable: false,
+  steerNote: "The thread is working on its own turn right now, and a steer sent mid-turn is delivered to the thread instead of this sub-agent. The box comes back when the thread rests.",
+}
 function headerFacts(state: string) {
   const outcome = stoppedHere ? "killed" : OUTCOMES[state]
   return {
@@ -110,7 +118,7 @@ window.fetch = async (input, init) => {
   if (url.pathname === "/_frizz/rpc/subAgentTranscript") {
     if (STATE === "loading") return new Promise<Response>(() => {})
     const settledByStop = stoppedHere ? { state: "done", steerable: false, steerNote: null, stoppable: false, stopNote: null } : {}
-    return rpcResult({ messages: SHELLS ? [...childMessages, shellMessage] : childMessages, ...(RESPONSES[STATE] ?? RESPONSES.rich), ...settledByStop, ...headerFacts(STATE) })
+    return rpcResult({ messages: SHELLS ? [...childMessages, shellMessage] : childMessages, ...(RESPONSES[STATE] ?? RESPONSES.rich), ...(parentTurn ? PARENT_TURN : {}), ...settledByStop, ...headerFacts(STATE) })
   }
   if (url.pathname === "/_frizz/rpc/subAgentSteer") return rpcResult({ delivered: true })
   if (url.pathname === "/_frizz/rpc/subAgentStop") {
@@ -181,6 +189,12 @@ function Drawers() {
 }
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+;(window as unknown as { __steerFixture: { steerable(on: boolean): void } }).__steerFixture = {
+  steerable(on) {
+    parentTurn = !on
+    void qc.invalidateQueries({ queryKey: ["subAgentTranscript"] })
+  },
+}
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={qc}>
     <TooltipProvider>
