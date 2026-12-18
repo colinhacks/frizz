@@ -1,6 +1,7 @@
 import { isDirectSubAgent } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast } from "../store.ts"
+import { heldCallback, heldKey } from "./heldCallback.ts"
 
 // THE × ON A CHILD-OPERATION ROW — one action, for all three surfaces that list children.
 //
@@ -60,5 +61,7 @@ export function childOpDismisser(
   if (!op.id || !isDirectSubAgent(op)) return undefined
   if (op.state === "running") return undefined
   const id = op.id
-  return () => dismissChildOp(slug, id, kind)
+  // The same function for the same op, so the memoized row it is handed skips a board delta that did not
+  // change it (lib/heldCallback.ts).
+  return heldCallback(heldKey("dismiss", slug, id, kind), () => () => dismissChildOp(slug, id, kind))
 }

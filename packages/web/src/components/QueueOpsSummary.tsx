@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react"
+import { memo, useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject } from "react"
 import { ExternalLink, FileText, ListTodo } from "lucide-react"
+import { replaceEqualDeep } from "@tanstack/react-query"
 import type { BgShellView, ThreadView } from "@frizz/shared"
 import { CHILD_RESTED_DOT_CLASS, CHILD_STALE_DOT_CLASS, type TranscriptShellRecord } from "../lib/childOps.ts"
 import { useNowMs } from "../lib/liveClock.ts"
@@ -16,7 +17,9 @@ import { BackgroundOpsStrip } from "./ChatView.tsx"
 import { ChildOpRow } from "./ChildOpRow.tsx"
 import { LiveDot } from "./LiveDot.tsx"
 import { ChildThreadRows } from "./ChildThreadRows.tsx"
-import { useChildThreads } from "../hooks.ts"
+import { useChildThreads, useThreadSnapshot } from "../hooks.ts"
+import { useShared } from "../lib/sameWhileEqual.ts"
+import { heldCallback, heldKey } from "../lib/heldCallback.ts"
 import { QueueSubAgentLines } from "./QueueSubAgentLines.tsx"
 import { useSurfaceOpsThread } from "./ThreadSurface.tsx"
 import { PendingCommentsCount, useTranscriptComments } from "./TranscriptComments.tsx"
@@ -107,7 +110,9 @@ const PANEL_LABEL: Record<QueueOpsKind, string> = {
   link: "Links saved for this thread",
 }
 
-export function QueueOpsSummary({ thread: given, transcriptShells = [], only }: {
+const NO_SHELLS: readonly (BgShellView & TranscriptShellRecord)[] = []
+
+export function QueueOpsSummary({ thread: given, transcriptShells = NO_SHELLS, only }: {
   thread: ThreadView
   transcriptShells?: readonly (BgShellView & TranscriptShellRecord)[]
   /** The kinds of count to draw, every kind by default: beside the rail, only what the rail does not list. */
@@ -125,7 +130,9 @@ export function QueueOpsSummary({ thread: given, transcriptShells = [], only }: 
     clearTimeout(closeTimer.current)
     clearTimeout(swapTimer.current)
   }, [])
-  const groups = queueOpsCounts(thread, transcriptShells, childThreads).filter((group) => !only || only.includes(group.key))
+  // Each count keeps its identity while it says the same, so the memoized OpsCount skips a board delta that
+  // moved none of them (see OpsCount).
+  const groups = useShared(queueOpsCounts(thread, transcriptShells, childThreads).filter((group) => !only || only.includes(group.key)), replaceEqualDeep)
   // The watched PRs' and issues' cards, asked for while the line is on screen, so the first hover on a row
   // opens a card rather than a "Loading…" box. One batch per change in the set; the store drops a ref it
   // already holds.
@@ -185,7 +192,6 @@ export function QueueOpsSummary({ thread: given, transcriptShells = [], only }: 
   // next send, on the left, with the agent's live work on the right (the mockup's reading, 2026-10-01).
   const openQuestions = useQuestionNav()?.questions.length ?? 0
   const pendingComments = useTranscriptComments()?.comments.length ?? 0
-  if (groups.length === 0 && pendingComments === 0 && openQuestions === 0) return null
   const openNow = (kind: QueueOpsKind) => {
     clearTimeout(closeTimer.current)
     clearTimeout(swapTimer.current)
@@ -216,6 +222,28 @@ export function QueueOpsSummary({ thread: given, transcriptShells = [], only }: 
     }
     closeTimer.current = setTimeout(closeUnlessHeadingBack, HOVER_CLOSE_DELAY_MS)
   }
+  // A count's handlers, held: each reads this render's state through `latest`, so they are the same
+  // functions on every render and a count is handed nothing new by a board delta (see OpsCount).
+  const latest = useRef({ openNow, hoverCount, holdPanel, closeSoon, setOpenKind })
+  latest.current = { openNow, hoverCount, holdPanel, closeSoon, setOpenKind }
+  const [handlers] = useState<OpsCountHandlers>(() => ({
+    open: (kind) => latest.current.openNow(kind),
+    // Where it came in is the first thing the trail knows: the document's listener only starts once
+    // a panel is open, so a flick off a count that had just opened one had no direction to read.
+    hover: (kind, event) => {
+      trail.current = extendTrail(trail.current, { x: event.clientX, y: event.clientY, at: performance.now() })
+      latest.current.hoverCount(kind)
+    },
+    holdPanel: () => latest.current.holdPanel(),
+    closeSoon: () => latest.current.closeSoon(),
+    // A change Radix sends for one panel (a press outside it, Escape, focus moving on) closes only
+    // that panel: by then the pointer or the focus may already have opened the next count's.
+    openChange: (kind, next) => (next ? latest.current.openNow(kind) : latest.current.setOpenKind((current) => (current === kind ? null : current))),
+  }))
+  if (groups.length === 0 && pendingComments === 0 && openQuestions === 0) return null
+  // What every count on the line says, which is where each one stands on it: an open panel's caret follows
+  // its count when another count's number moves it (PanelCaret).
+  const lineKey = groups.map((group) => `${group.key} ${group.n}`).join(" ")
   return (
     // THE LINE FILLS THE DOCK'S TOP INSET AND SITS IN THE MIDDLE OF IT. `-mt-3 h-8`: the dock pads 12px
     // over its content (the drawer's footer pads the same), so the line starts on the rule and the prompt
@@ -243,50 +271,46 @@ export function QueueOpsSummary({ thread: given, transcriptShells = [], only }: 
           group={group}
           line={line}
           open={openKind === group.key}
-          onOpen={() => openNow(group.key)}
-          onHover={(event) => {
-            // Where it came in is the first thing the trail knows: the document's listener only starts once
-            // a panel is open, so a flick off a count that had just opened one had no direction to read.
-            trail.current = extendTrail(trail.current, { x: event.clientX, y: event.clientY, at: performance.now() })
-            hoverCount(group.key)
-          }}
-          onHoverPanel={holdPanel}
-          onCloseSoon={closeSoon}
+          handlers={handlers}
           registerPanel={registerPanel}
           caretAt={caretAt}
-          // A change Radix sends for one panel (a press outside it, Escape, focus moving on) closes only
-          // that panel: by then the pointer or the focus may already have opened the next count's.
-          onOpenChange={(next) => (next ? openNow(group.key) : setOpenKind((current) => (current === group.key ? null : current)))}
-        >
-          {group.key === "todo"
-            ? <div className="px-2 py-1.5"><HumanTodoList thread={thread} /></div>
-            : group.key === "agent"
-            ? <QueueSubAgentLines slug={thread.id} subAgents={thread.subAgents ?? []} className="" density="panel" />
-            : group.key === "child"
-            ? <div data-queue-child-threads className="flex min-w-0 flex-col"><ChildThreadRows parent={thread.id} childThreads={childThreads} density="panel" /></div>
-            : group.key === "command" || group.key === "timer"
-            ? <WaitPanelRows thread={thread} kind={group.key} />
-            : <BackgroundOpsStrip slug={thread.id} includeAgents={false} only={group.key} transcriptShells={transcriptShells} className="" density="panel" />}
-        </OpsCount>
+          slug={thread.id}
+          transcriptShells={transcriptShells}
+          lineKey={lineKey}
+        />
       ))}
     </div>
   )
 }
 
-// One count and the panel it opens.
-function OpsCount({ group, line, open, onOpen, onHover, onHoverPanel, onCloseSoon, registerPanel, caretAt, onOpenChange, children }: {
+type OpsCountHandlers = {
+  open: (kind: QueueOpsKind) => void
+  hover: (kind: QueueOpsKind, event: ReactMouseEvent) => void
+  holdPanel: () => void
+  closeSoon: () => void
+  openChange: (kind: QueueOpsKind, open: boolean) => void
+}
+
+// One count and the panel it opens. MEMOIZED, and handed only what keeps its identity across a board delta
+// that changes no count (2026-12-18): its count (shared by content), the line's held handlers, and the
+// thread's slug, from which the panel reads its rows itself (OpsPanelRows) while it is open. The line renders
+// on every delta to a running thread, several a second, and every count and its mark rendered with it.
+const OpsCount = memo(function OpsCount({ group, line, open, handlers, registerPanel, caretAt, slug, transcriptShells }: {
   group: QueueOpsCount
   line: RefObject<HTMLDivElement | null>
   open: boolean
-  onOpen: () => void
-  onHover: (event: ReactMouseEvent) => void
-  onHoverPanel: () => void
-  onCloseSoon: () => void
+  handlers: OpsCountHandlers
   registerPanel: (element: HTMLDivElement | null) => void
   caretAt: RefObject<number | null>
-  onOpenChange: (open: boolean) => void
-  children: ReactNode
+  slug: string
+  transcriptShells: readonly (BgShellView & TranscriptShellRecord)[]
+  /** The counts on the line, read by nothing here but the memo: a change to any of them can move this count
+   *  along the line, and its open panel's caret is placed on each render (PanelCaret). */
+  lineKey: string
 }) {
+  const kind = group.key
+  const onOpen = () => handlers.open(kind)
+  const onCloseSoon = handlers.closeSoon
   const button = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   // THE PANEL'S ANCHOR IS THE LINE, whose top is the rule the panel's bottom edge sits on. So every count's
@@ -310,7 +334,7 @@ function OpsCount({ group, line, open, onOpen, onHover, onHoverPanel, onCloseSoo
     requestAnimationFrame(() => panel.current?.querySelector<HTMLElement>("button, a[href], [tabindex]:not([tabindex='-1'])")?.focus())
   }
   return (
-    <Popover open={open} onOpenChange={onOpenChange}>
+    <Popover open={open} onOpenChange={(next) => handlers.openChange(kind, next)}>
       <PopoverAnchor virtualRef={anchor} />
       <button
         type="button"
@@ -318,7 +342,7 @@ function OpsCount({ group, line, open, onOpen, onHover, onHoverPanel, onCloseSoo
         aria-label={`${group.n} ${word} — show ${group.n === 1 ? "it" : "them"}`}
         aria-haspopup="dialog"
         aria-expanded={open}
-        onMouseEnter={onHover}
+        onMouseEnter={(event) => handlers.hover(kind, event)}
         onMouseLeave={onCloseSoon}
         onFocus={onOpen}
         ref={button}
@@ -359,7 +383,7 @@ function OpsCount({ group, line, open, onOpen, onHover, onHoverPanel, onCloseSoo
         sideOffset={0}
         data-queue-ops-panel={group.key}
         aria-label={PANEL_LABEL[group.key]}
-        onMouseEnter={onHoverPanel}
+        onMouseEnter={handlers.holdPanel}
         onMouseLeave={onCloseSoon}
         // Hover opened it, so focus stays where the operator left it — the caret in the prompt box.
         onOpenAutoFocus={(event) => event.preventDefault()}
@@ -391,11 +415,32 @@ function OpsCount({ group, line, open, onOpen, onHover, onHoverPanel, onCloseSoo
             scrollbar: every other vertical scroller reserves one's 7px for good (styles.css), which set a
             row's fill 12px from the panel's right edge against 5px from its left. A row cut off by the edge
             is what says there is more, as it does in the prompt box. */}
-        <div data-scroll-view="one" className="max-h-[min(20rem,50vh)] overflow-y-auto scrollbar-none">{children}</div>
+        <div data-scroll-view="one" className="max-h-[min(20rem,50vh)] overflow-y-auto scrollbar-none"><OpsPanelRows kind={kind} slug={slug} transcriptShells={transcriptShells} /></div>
         <PanelCaret count={button} line={line} caretAt={caretAt} />
       </PopoverContent>
     </Popover>
   )
+})
+
+// A panel's rows, mounted while it is open (and through its close), reading the thread themselves: the thread
+// the line itself draws, held with the transcript inside a surface (useSurfaceOpsThread).
+function OpsPanelRows({ kind, slug, transcriptShells }: { kind: QueueOpsKind; slug: string; transcriptShells: readonly (BgShellView & TranscriptShellRecord)[] }) {
+  const board = useThreadSnapshot(slug)
+  return board ? <OpsPanelRowsOf kind={kind} given={board} transcriptShells={transcriptShells} /> : null
+}
+
+function OpsPanelRowsOf({ kind, given, transcriptShells }: { kind: QueueOpsKind; given: ThreadView; transcriptShells: readonly (BgShellView & TranscriptShellRecord)[] }) {
+  const thread = useSurfaceOpsThread(given)
+  const childThreads = useChildThreads(thread.id)
+  return kind === "todo"
+    ? <div className="px-2 py-1.5"><HumanTodoList thread={thread} /></div>
+    : kind === "agent"
+    ? <QueueSubAgentLines slug={thread.id} subAgents={thread.subAgents ?? []} className="" density="panel" />
+    : kind === "child"
+    ? <div data-queue-child-threads className="flex min-w-0 flex-col"><ChildThreadRows parent={thread.id} childThreads={childThreads} density="panel" /></div>
+    : kind === "command" || kind === "timer"
+    ? <WaitPanelRows thread={thread} kind={kind} />
+    : <BackgroundOpsStrip slug={thread.id} includeAgents={false} only={kind} transcriptShells={transcriptShells} className="" density="panel" />
 }
 
 // THE TRIANGLE ON A PANEL'S EDGE, over the middle of the count that opened it. The fill covers the panel's
@@ -479,7 +524,7 @@ function WaitPanelRows({ thread, kind }: { thread: ThreadView; kind: "command" |
               startedAt={watch.createdAt}
               counter={commandWatchStatus(watch)}
               title={commandWatchTitle(watch, now)}
-              onOpen={() => pushMonitorDrawer(thread.id, watch.target, { label: commandWatchLabel(watch) })}
+              onOpen={heldCallback(heldKey("open-monitor", thread.id, watch.target, commandWatchLabel(watch)), () => () => pushMonitorDrawer(thread.id, watch.target, { label: commandWatchLabel(watch) }))}
             />
           ))
         : timers.map((watch) => (
@@ -491,7 +536,7 @@ function WaitPanelRows({ thread, kind }: { thread: ThreadView; kind: "command" |
               density="panel"
               counter={timerWatchStatus(watch, now)}
               title={timerWatchTitle(watch)}
-              onOpen={() => pushTimerDrawer(thread.id, watch.target, { label: timerWatchLabel(watch) })}
+              onOpen={heldCallback(heldKey("open-timer", thread.id, watch.target, timerWatchLabel(watch)), () => () => pushTimerDrawer(thread.id, watch.target, { label: timerWatchLabel(watch) }))}
             />
           ))}
     </div>

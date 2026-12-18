@@ -2,6 +2,7 @@ import type { SubAgentView } from "@frizz/shared"
 import { pushSubAgentDrawer } from "../store.ts"
 import { visibleChildOps } from "../lib/childOps.ts"
 import { childOpDismisser } from "../lib/dismissChildOp.ts"
+import { heldCallback, heldKey } from "../lib/heldCallback.ts"
 import { ChildOpRow } from "./ChildOpRow.tsx"
 
 // A queue handoff should name the work still running beneath the parent without turning it into a
@@ -52,7 +53,7 @@ export function QueueSubAgentLines({
           startedAt={agent.startedAt}
           // What the child is DOING right now. The counters stay off a handoff card (see ChildOpRow).
           parentSlug={slug}
-          onOpen={agent.id ? () => pushSubAgentDrawer(slug, agent.id!, { label: agent.label, subagentType: agent.subagentType, startedAt: agent.startedAt }) : undefined}
+          onOpen={agent.id ? heldCallback(heldKey("open-agent", slug, agent.id, agent.label, agent.subagentType, agent.startedAt), () => () => pushSubAgentDrawer(slug, agent.id!, { label: agent.label, subagentType: agent.subagentType, startedAt: agent.startedAt })) : undefined}
           onDismiss={childOpDismisser(slug, agent)}
         />
       ))}

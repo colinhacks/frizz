@@ -3,6 +3,7 @@ import { displayTitle } from "@frizz/shared"
 import { CHILD_THREAD_NEEDS_YOU, CHILD_THREAD_WAITING, CHILD_THREAD_WAITING_TITLE } from "../lib/childOps.ts"
 import { childThreadStartedAt, childThreadState, childThreadWaiting } from "../lib/childThreads.ts"
 import { openThread } from "../store.ts"
+import { heldCallback, heldKey } from "../lib/heldCallback.ts"
 import { ChildOpRow, type ChildOpDensity } from "./ChildOpRow.tsx"
 import { threadLinkHref } from "./AppLink.tsx"
 
@@ -41,7 +42,7 @@ export function ChildThreadRows({ parent, childThreads, density }: { parent: str
             counterTitle={waiting ? CHILD_THREAD_WAITING_TITLE : undefined}
             parentSlug={parent}
             href={threadLinkHref(child.id)}
-            onOpen={() => openThread(child.id, { drillIn: true })}
+            onOpen={heldCallback(heldKey("open-thread", child.id), () => () => openThread(child.id, { drillIn: true }))}
             title={`Open child thread: ${title}`}
           />
         )

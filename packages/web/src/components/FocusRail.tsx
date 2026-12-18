@@ -1,9 +1,9 @@
 import { ExternalLink, File, FileDiff, FileMinus, FilePlus, FileText, Folder } from "lucide-react"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { memo, useEffect, useMemo, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useSnapshot } from "valtio"
 import { isDirectSubAgent, type EditedFile, type ScratchFiles, type ThreadLinkView, type ThreadView, type WorktreeChangedFile, type WorktreeChanges } from "@frizz/shared"
-import { useChildThreads, useHomeDir, useProjectDir, useTranscript } from "../hooks.ts"
+import { useChildThreads, useHomeDir, useProjectDir, useTranscript, type TranscriptData } from "../hooks.ts"
 import { shellWatched, threadOps } from "../lib/threadOps.ts"
 import { childOpDismisser } from "../lib/dismissChildOp.ts"
 import { editedFileTree, flattenEditedFileTree } from "../lib/editedFileTree.ts"
@@ -79,7 +79,10 @@ function DirRow({ name, depth }: { name: string; depth: number }) {
   )
 }
 
-function EditedFileTree({ files }: { files: readonly EditedFile[] }) {
+// The trees and the saved rows are memoized like the card's rows (AwaitingBackgroundCard.tsx): the rail draws
+// its groups on every board delta to the thread, and a tree's input is the transcript page's own list, or a
+// row of the board's, which keeps its identity while it says the same.
+const EditedFileTree = memo(function EditedFileTree({ files }: { files: readonly EditedFile[] }) {
   const projectDir = useProjectDir()
   const homeDir = useHomeDir()
   const rows = flattenEditedFileTree(editedFileTree(files, projectDir, homeDir))
@@ -94,12 +97,12 @@ function EditedFileTree({ files }: { files: readonly EditedFile[] }) {
       )}
     </div>
   )
-}
+})
 
 // A registered checkout's changes (worktree-changes.ts on the server): the same tree, rooted at the
 // checkout instead of the project, over git's rows instead of the transcript's. A deleted file is a row —
 // a Changes list that hid deletions would misstate the diff — but one with nothing to open.
-function ChangesTree({ changes }: { changes: WorktreeChanges }) {
+const ChangesTree = memo(function ChangesTree({ changes }: { changes: WorktreeChanges }) {
   const homeDir = useHomeDir()
   const rows = flattenEditedFileTree(editedFileTree(changes.files, changes.root, homeDir))
   const note = changes.error ?? (changes.files.length === 0 ? `No changes${changes.base ? ` from ${changes.base}` : ""} yet` : undefined)
@@ -114,12 +117,12 @@ function ChangesTree({ changes }: { changes: WorktreeChanges }) {
       {changes.truncated && <div className="pr-2 text-[12px] leading-5 text-muted-50" style={{ paddingLeft: ROW_INSET }}>Only the first {changes.files.length} are listed</div>}
     </div>
   )
-}
+})
 
 // The thread's scratch directory (scratch-files.ts on the server), a root every thread has without asking:
 // the same tree again, rooted at the folder, over a listing rather than a diff. So each row is a plain page
 // with no diffstat, where a Changes row says added, modified or deleted.
-function ScratchTree({ scratch }: { scratch: ScratchFiles }) {
+const ScratchTree = memo(function ScratchTree({ scratch }: { scratch: ScratchFiles }) {
   const homeDir = useHomeDir()
   const rows = flattenEditedFileTree(editedFileTree(scratch.files, scratch.root, homeDir))
   return (
@@ -132,7 +135,7 @@ function ScratchTree({ scratch }: { scratch: ScratchFiles }) {
       {scratch.truncated && <div className="pr-2 text-[12px] leading-5 text-muted-50" style={{ paddingLeft: ROW_INSET }}>Only the first {scratch.files.length} are listed</div>}
     </div>
   )
-}
+})
 
 // The group's heading names the checkout by its folder, the way a worktree is spoken of; two that share a
 // folder name keep the parent too, so the headings (which key the grid) stay distinct.
@@ -208,7 +211,7 @@ function FileRow({ file, name, depth, homeDir, status }: {
 // or path: the status track is shared by every row in the grid, so one long target there would squeeze
 // every name above it (see WaitGrid's `fit-content(50%)`). A file opens in the page's viewer, a link in
 // a new tab.
-function SavedLinkRow({ link }: { link: ThreadLinkView }) {
+const SavedLinkRow = memo(function SavedLinkRow({ link }: { link: ThreadLinkView }) {
   const client = useQueryClient()
   const homeDir = useHomeDir()
   if (link.kind === "link") {
@@ -240,7 +243,7 @@ function SavedLinkRow({ link }: { link: ThreadLinkView }) {
       status={null}
     />
   )
-}
+})
 
 // None for a link with no host (`mailto:`, a System Settings pane): the row's title has the whole of it.
 function urlHost(target: string): string | undefined {
@@ -344,20 +347,67 @@ export function toggleChangesFold(
   return { overrides: nextOverrides, nextDefault: allMatch ? next : undefined }
 }
 
-export function FocusRail({ thread, centred = false }: { thread: ThreadView; centred?: boolean }) {
-  const now = useNowMs()
-  // Shared with ChatView's own subscription (same key), so this adds no request and no poll.
-  const transcript = useTranscript(thread.id, { poll: false })
-  const files = transcript.data?.editedFiles ?? []
-  const changes = transcript.data?.worktreeChanges ?? []
-  const scratch = transcript.data?.scratch
-  const changeHeads = changesHeads(changes)
-  const homeDir = useHomeDir()
-  const changeKey = useMemo(() => newestFileChangeKey(transcript.data?.messages ?? []), [transcript.data?.messages])
+type FocusRailProps = {
+  thread: ThreadView
+  centred?: boolean
+  /** Whether the rail is on screen. Under a hidden side pane (below the split width) it is its box alone, and
+   *  owes the read of its files until it is drawn; see SidePane. */
+  drawn?: boolean
+}
+
+// WHILE IT IS NOT DRAWN, IT READS NOTHING AND RENDERS FOR NOTHING (2026-12-18). Below the split width the side
+// pane is `hidden`, and a phone's thread page mounts it all the same: the rail drew every row on every board
+// delta to a running thread, and its box rendered again for each change to the transcript, with nothing of it
+// on screen. Hidden, it is its box alone: no rows, no transcript, and a memo that lets every change to the
+// thread pass but its id. The read of its file groups it would have made is owed instead
+// (useDrawnRefreshGate), and paid once when it is drawn again, by the render of the side pane that draws it,
+// which hands it the thread as it is then.
+export const FocusRail = memo(FocusRailBox, (a: FocusRailProps, b: FocusRailProps) =>
+  a.thread.id === b.thread.id && a.centred === b.centred && a.drawn === b.drawn && (b.drawn === false || a.thread === b.thread))
+
+function FocusRailBox({ thread, centred = false, drawn = true }: FocusRailProps) {
   const rail = useRef<HTMLElement | null>(null)
   const filesGate = useDrawnRefreshGate(thread.id, rail)
+  // A hidden rail cannot see the edges that call for a read of the groups (a file written, a turn ending), so
+  // it owes one for as long as it is hidden: a phone that never draws it reads nothing, and a window widened
+  // past the split reads the groups once (FocusRail's comment above).
+  const client = useQueryClient()
+  useEffect(() => {
+    if (!drawn) filesGate.run(() => void refreshThreadFiles(client, thread.id, readThreadFiles))
+  }, [drawn, filesGate, client, thread.id])
+  return (
+    // `thread-rail` exists only on this page, so on the fullscreen door's view transition it has no
+    // old counterpart and plays the enter animation in styles.css (slides in from the right).
+    //
+    // Keyed on the thread, so another thread's rail opens at its top: the full-screen page moves from one
+    // thread to the next without remounting this (scrollViews.guard.test.ts).
+    <aside key={thread.id} ref={rail} data-focus-rail aria-label="Thread activity" className="flex h-full shrink-0 flex-col overflow-y-auto px-4 [view-transition-name:thread-rail]" style={{ width: RAIL_WIDTH }}>
+      {drawn && <FocusRailDrawn thread={thread} centred={centred} filesGate={filesGate} />}
+    </aside>
+  )
+}
+
+/** The drawn rail: its reads of the transcript and the file groups, and its rows. */
+function FocusRailDrawn({ thread, centred, filesGate }: { thread: ThreadView; centred: boolean; filesGate: DrawnRefreshGate }) {
+  // Shared with ChatView's own subscription (same key), so this adds no request and no poll.
+  const transcript = useTranscript(thread.id, { poll: false })
+  const changeKey = useMemo(() => newestFileChangeKey(transcript.data?.messages ?? []), [transcript.data?.messages])
   useEditedFilesRefresh(thread.id, transcript.data !== undefined, changeKey, thread.runtime === "running" || thread.runtime === "spawning", filesGate)
   useFilesRefreshOnReturn(thread.id, filesGate)
+  return <FocusRailRows thread={thread} transcript={transcript.data} centred={centred} />
+}
+
+const NO_FILES: readonly EditedFile[] = []
+const NO_CHANGES: readonly WorktreeChanges[] = []
+
+/** The rail's groups and rows: what is on screen, mounted only while the rail is (FocusRail `drawn`). */
+function FocusRailRows({ thread, transcript, centred }: { thread: ThreadView; transcript: TranscriptData | undefined; centred: boolean }) {
+  const now = useNowMs()
+  const files = transcript?.editedFiles ?? NO_FILES
+  const changes = transcript?.worktreeChanges ?? NO_CHANGES
+  const scratch = transcript?.scratch
+  const changeHeads = changesHeads(changes)
+  const homeDir = useHomeDir()
   // THE ROWS ARE lib/threadOps' — what the line of counts over the prompt box and its panels list, by the
   // same rules, because on /full this rail is that line's replacement (ff185621) and a row it drops is
   // shown nowhere. All but the human's to-dos, which beside this rail the line keeps drawing (ChatView
@@ -366,7 +416,7 @@ export function FocusRail({ thread, centred = false }: { thread: ThreadView; cen
   // window — and a STALE shell — a process the OS confirmed gone — stay listed, and their rows say so
   // (AgentRow, BgShellRow). Each agent and shell row carries the strip's stop/clear ×, under its gate,
   // and a shell a watch names says so in its tooltip, as the strip's row does (shellWatched).
-  const transcriptShells = useMemo(() => transcriptBackgroundShells(transcript.data?.messages ?? []), [transcript.data?.messages])
+  const transcriptShells = useMemo(() => transcriptBackgroundShells(transcript?.messages ?? []), [transcript?.messages])
   // The thread's CHILD THREADS, the same list its rail rows and the counts over its prompt box draw.
   const childThreads = useChildThreads(thread.id)
   const { agents: unresolved, children, shells, prs, issues, runs, commands, timers } = threadOps(thread, transcriptShells, childThreads)
@@ -438,9 +488,6 @@ export function FocusRail({ thread, centred = false }: { thread: ThreadView; cen
     },
   ].filter((g) => g.rows.length > 0)
   return (
-    // `thread-rail` exists only on this page, so on the fullscreen door's view transition it has no
-    // old counterpart and plays the enter animation in styles.css (slides in from the right).
-    //
     // ANCHORED TO THE TOP whenever it lists anything, the rule the sidebar follows (maintainer
     // 2026-10-13, of it and the queue column; Sidebar.tsx). It was centred in the
     // window, and a centred column turns every height change into a move of everything in it: a
@@ -457,22 +504,17 @@ export function FocusRail({ thread, centred = false }: { thread: ThreadView; cen
     //
     // The EMPTY state keeps its centring, as the queue's do: one line of quiet text in the middle of an
     // empty pane, with nothing beside it to shove. That centring is the child's `my-auto`, never
-    // `justify-center` on this scroll container: centering the flex line clips whatever overflows it
+    // `justify-center` on the scroll container: centering the flex line clips whatever overflows it
     // ABOVE the scroll origin (maintainer 2026-09-02, a 22-file list opening flush at the window edge),
     // where auto margins collapse to zero when there is no room.
     //
     // `centred` is the one-thread pane's: there the maintainer wants the column centred in the
     // window again, lists included (2026-11-09), by the same auto
     // margins, so a list taller than the window still opens at its top.
-    //
-    // Keyed on the thread, so another thread's rail opens at its top: the full-screen page moves from one
-    // thread to the next without remounting this (scrollViews.guard.test.ts).
-    <aside key={thread.id} ref={rail} data-focus-rail aria-label="Thread activity" className="flex h-full shrink-0 flex-col overflow-y-auto px-4 [view-transition-name:thread-rail]" style={{ width: RAIL_WIDTH }}>
-      <div className={groups.length === 0 || centred ? "my-auto py-6" : "pb-6 pt-14"}>
-        {groups.length === 0
-          ? <div className="text-[11.5px] text-muted-50">Nothing running, watched or edited yet.</div>
-          : <WaitGrid groups={groups} divider={false} />}
-      </div>
-    </aside>
+    <div className={groups.length === 0 || centred ? "my-auto py-6" : "pb-6 pt-14"}>
+      {groups.length === 0
+        ? <div className="text-[11.5px] text-muted-50">Nothing running, watched or edited yet.</div>
+        : <WaitGrid groups={groups} divider={false} />}
+    </div>
   )
 }

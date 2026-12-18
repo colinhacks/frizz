@@ -2,7 +2,7 @@
 // when the rail is in sight (maintainer). One row per aside, newest first, the one just asked open with its
 // answer filling in; a row opens and closes on a click. With no rail in sight the answer comes up over the
 // prompt box instead (AsideAnswer), and SidePane tells the box which it is (store.asideRails).
-import { useEffect, useState, type ReactNode } from "react"
+import { memo, useCallback, useEffect, useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useSnapshot } from "valtio"
 import { Loader2, MessageCircleQuestion } from "lucide-react"
@@ -41,34 +41,42 @@ export function useAsideRailRows(thread: ThreadView, now: number): ReactNode[] {
     setOpen((was) => new Set(was).add(id))
     void refetch()
   }, [asked?.id, refetch])
-  const toggle = (id: string) => setOpen((was) => {
+  // Held, as each row is (AsideRailItem): the rail draws these rows on every board delta to its thread.
+  const toggle = useCallback((id: string) => setOpen((was) => {
     const next = new Set(was)
     if (!next.delete(id)) next.add(id)
     return next
-  })
-  const addToPrompt = (text: string) => {
-    mergeIntoDraft(draftKey.followUp(projectDir, thread.id, thread.sessionId), text)
-    if (store.aside?.slug === thread.id) store.aside = null
+  }), [])
+  const slug = thread.id
+  const sessionId = thread.sessionId
+  const addToPrompt = useCallback((text: string) => {
+    mergeIntoDraft(draftKey.followUp(projectDir, slug, sessionId), text)
+    if (store.aside?.slug === slug) store.aside = null
     document.querySelector<HTMLTextAreaElement>('textarea[data-surface="chatComposer"]')?.focus({ preventScroll: true })
-  }
+  }, [projectDir, slug, sessionId])
   const asides = list.data?.asides ?? []
   const rows: ReactNode[] = []
   // Asked, and not yet in the list: the server has not named it, or the list has not caught up.
   if (asked && !asides.some((a) => a.id === asked.id)) {
-    rows.push(<AsideRailItem key="asking" question={asked.question} open onToggle={() => {}} now={now} onAdd={addToPrompt} />)
+    rows.push(<AsideRailItem key="asking" question={asked.question} open onToggle={NO_TOGGLE} now={now} onAdd={addToPrompt} />)
   }
   for (const aside of asides) {
-    rows.push(<AsideRailItem key={aside.id} question={aside.question} run={aside} open={open.has(aside.id)} onToggle={() => toggle(aside.id)} now={now} onAdd={addToPrompt} />)
+    rows.push(<AsideRailItem key={aside.id} question={aside.question} run={aside} open={open.has(aside.id)} onToggle={toggle} now={now} onAdd={addToPrompt} />)
   }
   return rows
 }
 
-function AsideRailItem({ question, run, open, onToggle, now, onAdd }: {
+const NO_TOGGLE = () => {}
+
+// Memoized, with the list's callbacks held, so a board delta to the thread draws no row and reads no answer's
+// Markdown again (FocusRail draws these on every one).
+const AsideRailItem = memo(function AsideRailItem({ question, run, open, onToggle, now, onAdd }: {
   question: string
   /** Absent while the server has yet to take it. */
   run?: AsideRunView
   open: boolean
-  onToggle: () => void
+  /** Opens or closes the row, by its run's id. */
+  onToggle: (id: string) => void
   now: number
   onAdd: (text: string) => void
 }) {
@@ -84,14 +92,14 @@ function AsideRailItem({ question, run, open, onToggle, now, onAdd }: {
           : <MessageCircleQuestion size={12} aria-hidden className={`${ON_CAP} text-muted-60`} />}
         name={asideHeading(question)}
         title={question}
-        onOpen={onToggle}
+        onOpen={() => onToggle(run?.id ?? "")}
         expanded={open}
         status={status}
       />
       {open && <AsideRailAnswer question={question} run={run} onAdd={onAdd} />}
     </div>
   )
-}
+})
 
 // Under its row, on the name's column: 8px of the row's inset, the 12px mark and the 6px after it.
 function AsideRailAnswer({ question, run, onAdd }: { question: string; run?: AsideRunView; onAdd: (text: string) => void }) {

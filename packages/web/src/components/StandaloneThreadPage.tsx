@@ -207,7 +207,7 @@ export function StandaloneThreadPage({ slug }: { slug: string }) {
 // the viewer FADES AND SLIDES IN OVER the rail instead of opening beside it (maintainer 2026-08-28). The region is
 // ALWAYS its open width — the rail takes the leftmost 340 of it and the rest hangs off the page while
 // nothing is open — so the viewer's own width is a constant and it never re-wraps a line of code to
-// arrive. The rail stays MOUNTED under the pane — its live rows keep polling — but goes inert, so
+// arrive. The rail stays MOUNTED under the viewer — its live rows keep polling — but goes inert, so
 // nothing hidden can take focus or a click. Readers stay mounted under each new layer, including
 // during its slide-out, so dismissing a file reveals exactly the reading position beneath it. Without
 // `rail` (the one-thread pane with its rail put away) the region holds files alone, over nothing, and
@@ -232,7 +232,14 @@ export function SidePane({ slug, thread, rail = true, centredRail = false }: { s
     >
       {rail && (
         <div inert={snap.filePanels.length > 0 ? true : undefined} className="h-full min-h-0">
-          <FocusRail thread={thread} centred={centredRail} />
+          {/* ITS ROWS ARE DRAWN ONLY WHERE THE PANE IS: from the split width up (2026-12-18). Below it this
+              pane is `hidden`, and a phone's thread page mounts it all the same, so the rail drew every row
+              on every board delta to a running thread with nobody able to see one: four background shell
+              rows 120 times in 15s. Under a file the pane is still drawn, and the rail keeps its rows there,
+              live, for the reading position a dismissed file reveals. What stays mounted below the split is
+              the rail's own box and its file reads, which a hidden rail owes and pays when it is next drawn
+              (FocusRail useDrawnRefreshGate); the rows mount on the same edge, from the board as it is then. */}
+          <FocusRail thread={thread} centred={centredRail} drawn={split} />
         </div>
       )}
       {snap.filePanels.map((panel, i) => (
