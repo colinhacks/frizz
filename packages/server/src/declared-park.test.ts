@@ -15,7 +15,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { declaredWaitIds, hasDeclaredBackgroundPark, hasDeclaredWait } from "./board.ts"
 import { parkExpiresAt, parkForMaxMs, parkIsHonoured, parkOnHuman, readAwaitingPark, unaccountedItems } from "./awaiting.ts"
-import { AWAITING_FOR_MAX_MS, isParkCorrection, NEEDS_INPUT_REQUIRED_AT, PARK_CORRECTION_NEEDS_INPUT_LEAD, PR_WATCH_FOR_MAX_MS } from "@frizz/shared"
+import { AWAITING_FOR_MAX_MS, COMMAND_WATCH_FOR_MAX_MS, isParkCorrection, NEEDS_INPUT_REQUIRED_AT, PARK_CORRECTION_NEEDS_INPUT_LEAD, PR_WATCH_FOR_MAX_MS, TIMER_MAX_DELAY_SECONDS } from "@frizz/shared"
 import { createScheduler } from "./scheduler.ts"
 import type { FenceView, SessionTelemetry } from "./tailer.ts"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -134,7 +134,7 @@ test("a park expires, so nothing parks forever", () => {
 // can only be as long as its shortest-lived kind — but a park naming NOTHING BUT PULL REQUESTS names no
 // short-lived kind at all. Capping that one at a day is what bumped a thread daily for four days against
 // an external PR nobody had touched: the watcher could be armed for months and the fence expired first.
-test("a park naming only PRs may stand for months; anything else is still capped at a day", () => {
+test("a park naming only PRs may stand for months; a shell alongside keeps the day", () => {
   const prs = { items: [{ kind: "pr" as const, value: "acme/app#391" }], forMs: 180 * 24 * 60 * 60_000, steps: [], questions: [] }
   const at = Date.parse(AT)
   assert.equal(parkForMaxMs(prs), PR_WATCH_FOR_MAX_MS)
@@ -168,6 +168,39 @@ test("a months-long PR park is not bumped a month in, where the same fence on a 
     await h.s.tick()
     assert.deepEqual(h.queued().map((r) => r.fence_id), [], "an armed watcher inside its own `for:` is a healthy park")
   } finally { h.close() }
+})
+
+test("a timer park respects a shorter deadline or the shortest-lived wait alongside it", () => {
+  const timer = { kind: "timer" as const, value: "tmr_calendar" }
+  const park = readAwaitingPark([timer, { kind: "for", value: "366d" }])
+  assert.equal(parkExpiresAt(park, NOW), NOW + TIMER_MAX_DELAY_SECONDS * 1000)
+  assert.equal(parkExpiresAt({ ...park, forMs: 60_000 }, NOW), NOW + 60_000)
+  const board = { kind: "board" as const, value: "bdw_team" }
+  const monitor = { kind: "command" as const, value: "cmw_build" }
+  const shell = { kind: "shell" as const, value: "shell_build" }
+  assert.equal(parkForMaxMs({ ...park, items: [timer, board] }), PR_WATCH_FOR_MAX_MS)
+  assert.equal(parkForMaxMs({ ...park, items: [timer, board, monitor] }), COMMAND_WATCH_FOR_MAX_MS)
+  assert.equal(parkForMaxMs({ ...park, items: [shell, monitor, board, timer] }), AWAITING_FOR_MAX_MS)
+})
+
+test("a long timer wakes once at its deadline, not every day or alongside a redundant park expiry", async () => {
+  const day = 86_400_000
+  const timer = { kind: "timer" as const, value: "tmr_calendar" }
+  const now = Date.now()
+  for (const [elapsedDays, timerDays, expected] of [
+    [32, 200, []], // Still waiting.
+    [200, 200, [`timer:${timer.value}`]], // Timer and park both due this tick.
+    [200, 201, [`park:expired:${new Date(now - 200 * day).toISOString()}`]], // An earlier checkpoint.
+  ] as const) {
+    const createdAtMs = now - elapsedDays * day
+    const restedAt = new Date(createdAtMs).toISOString()
+    const h = parkHarness([timer, { kind: "status", value: "watching" }, { kind: "for", value: "200d" }], { restedAt })
+    try {
+      h.storage.armThreadTimer({ id: timer.value, slug: "parked", prompt: "Review dates", createdAtMs, fireAtMs: createdAtMs + timerDays * day })
+      await h.s.tick()
+      assert.deepEqual(h.queued().map((r) => r.fence_id), expected)
+    } finally { h.close() }
+  }
 })
 
 test("the day ceiling still bites a month-old park on a background shell", async () => {

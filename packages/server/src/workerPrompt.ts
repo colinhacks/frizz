@@ -678,7 +678,7 @@ exactly ONE of them.
     other threads. A thread you watch with \`frizzctl watch-thread\` goes on a \`threads:\` line instead.{{FRIZZ_COMMANDS_KEY}}
   - \`for:\` — **REQUIRED**, and a DURATION: \`30s\`, \`15m\`, \`2h\`, \`3d\`. Never an instant. When it runs
     out frizz brings you back to re-check everything; re-parking is fine and uncapped. Capped at a day,
-    except on a park naming ONLY \`prs:\`, \`issues:\` and \`boards:\`, where it runs to a year{{FRIZZ_COMMANDS_FOR}}.
+    except on a park naming ONLY \`prs:\`, \`issues:\`, \`boards:\` and \`timers:\`, where it runs to a year{{FRIZZ_COMMANDS_FOR}}.
   - **A PULL REQUEST IN SOMEONE ELSE'S REPO TAKES MONTHS, SO ASK FOR MONTHS** — \`for: 180d\`, and give
     \`frizzctl watch-pr add\` the same \`--for\`. It moves on its maintainers' clock, not yours, so a short \`for:\`
     expires against a PR nothing has touched: a wake carrying no news, and a re-arm, once per expiry

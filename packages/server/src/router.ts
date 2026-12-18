@@ -142,6 +142,7 @@ import {
   OwnWorktreesResult,
   OwnThreadTimersResult,
   TIMER_MAX_ARMED,
+  TIMER_MAX_DELAY_SECONDS,
   type ThreadTimerView,
   SetThreadPinnedInput,
   EditThreadLabelsInput,
@@ -5830,6 +5831,13 @@ export function createRouter(ctx: AppContext) {
         if (row.state === "archived" || row.archived === 1) {
           throw new RpcRefusal("Reopen this thread before setting a timer on it")
         }
+        // The tool checks the minimum at submission. Checking it again after transport would
+        // refuse a valid 10s timer. The remaining delay can only shrink in transit.
+        const createdAtMs = Date.now()
+        const fireAtMs = Date.parse(input.fireAt)
+        if (fireAtMs - createdAtMs > TIMER_MAX_DELAY_SECONDS * 1000) {
+          throw new RpcRefusal(`A timer must be within ${TIMER_MAX_DELAY_SECONDS / 86_400} days`)
+        }
         const armed = ctx.storage.listThreadTimers(input.slug, { armedOnly: true })
         // The cap is what makes "arbitrarily many" safe to offer: a tool call in a loop cannot fill the
         // table, and the refusal names the ceiling so the worker cancels rather than retrying.
@@ -5848,8 +5856,8 @@ export function createRouter(ctx: AppContext) {
           prompt: input.prompt,
           // One line: it is a row's name and a drawer's title (addOwnMonitor squeezes its own the same way).
           description: input.description?.replace(/\s+/g, " ") || null,
-          fireAtMs: Date.parse(input.fireAt),
-          createdAtMs: Date.now(),
+          fireAtMs,
+          createdAtMs,
         })
         // So the rail shows the new timer at once, as addOwnPrWatch does for a PR, rather than at the
         // next tailer change or the board's 15s reconcile.

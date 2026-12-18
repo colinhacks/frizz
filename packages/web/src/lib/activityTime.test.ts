@@ -63,6 +63,8 @@ test("wallClock is the time today, a weekday inside the week, and a date past it
   // Seven days on is the same weekday as today, so it takes the date.
   const nextFriday = new Date(2026, 11, 4, 8, 0).getTime()
   assert.equal(wallClock(nextFriday, friday), `${new Date(nextFriday).toLocaleDateString([], { month: "short", day: "numeric" })} ${time(nextFriday)}`)
+  const nextYear = new Date(2027, 10, 27, 13, 0)
+  assert.equal(wallClock(nextYear.getTime(), friday), `${nextYear.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })} ${time(nextYear.getTime())}`)
 })
 
 // colinhacks/frizz#91: inside a day a wake is a span on the house grammar; past one it is the day and the

@@ -403,7 +403,7 @@ exactly ONE of them.
     prints. Only in `bypassPermissions` mode with Claude Code's sandbox off; Frizz refuses it otherwise.
   - `for:` — **REQUIRED**, and a DURATION: `30s`, `15m`, `2h`, `3d`. Never an instant. When it runs
     out frizz brings you back to re-check everything; re-parking is fine and uncapped. Capped at a day,
-    except on a park naming ONLY `prs:`, `issues:` and `boards:`, where it runs to a year, and one naming
+    except on a park naming ONLY `prs:`, `issues:`, `boards:` and `timers:`, where it runs to a year, and one naming
     `monitors:` with nothing but those, where it runs to a week.
   - **A PULL REQUEST IN SOMEONE ELSE'S REPO TAKES MONTHS, SO ASK FOR MONTHS** — `for: 180d`, and give
     `frizzctl watch-pr add` the same `--for`. It moves on its maintainers' clock, not yours, so a short `for:`

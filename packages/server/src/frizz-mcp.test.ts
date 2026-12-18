@@ -7,6 +7,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { resolveFrizzMcp } from "./dispatch.ts"
 import { FRIZZ_MCP } from "./backend/types.ts"
+import { TIMER_MAX_DELAY_SECONDS, TIMER_MIN_DELAY_SECONDS } from "@frizz/shared"
 
 // Drives the REAL cc-worker/bin/frizz-mcp.mjs over its real stdio JSON-RPC transport (no mocks, no
 // re-implementation of the protocol) and — for the tool call — against a REAL http server standing in
@@ -848,6 +849,18 @@ test("`timer` resolves in_seconds/at into one exact instant and POSTs the callin
     await rpc.next(3)
     assert.equal(seen.at(-1)!.body.fireAt, new Date(Date.parse(at)).toISOString())
 
+    // A date months out is a real "come back to this later", by either spelling.
+    const monthsOut = new Date(Date.now() + 200 * 86_400_000).toISOString()
+    rpc.send({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "timer", arguments: { action: "set", prompt: "x", description: "x", at: monthsOut } } })
+    assert.equal((await rpc.next(7)).result.isError, undefined)
+    assert.equal(seen.at(-1)!.body.fireAt, monthsOut)
+    rpc.send({ jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "timer", arguments: { action: "set", prompt: "x", description: "x", in: "365d" } } })
+    assert.equal((await rpc.next(8)).result.isError, undefined)
+    // The worker's tool keeps its own copy of the shared limit (it ships as a loose .mjs and imports
+    // nothing), so the shared number itself must be accepted: the refusal tests pin the other side.
+    rpc.send({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "timer", arguments: { action: "set", prompt: "x", description: "x", in_seconds: TIMER_MAX_DELAY_SECONDS } } })
+    assert.equal((await rpc.next(9)).result.isError, undefined)
+
     rpc.send({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "timer", arguments: { action: "list" } } })
     await rpc.next(4)
     assert.deepEqual(seen.at(-1), { url: "/_frizz/rpc/listOwnThreadTimers", body: { slug: "owning-thread" } })
@@ -923,18 +936,20 @@ test("`timer` refuses a bad delay, a missing/doubled instant and a missing id wi
       assert.match(reply.result.content[0].text, pattern)
     }
 
-    await refused(2, { action: "set", prompt: "x", description: "x", in_seconds: 3 }, /must be between 10 and 2592000/)
-    await refused(3, { action: "set", prompt: "x", description: "x", in_seconds: 99_999_999 }, /must be between 10 and 2592000/)
+    const secondsRange = new RegExp(`must be between ${TIMER_MIN_DELAY_SECONDS} and ${TIMER_MAX_DELAY_SECONDS}\\b`)
+    await refused(2, { action: "set", prompt: "x", description: "x", in_seconds: TIMER_MIN_DELAY_SECONDS - 1 }, secondsRange)
+    await refused(3, { action: "set", prompt: "x", description: "x", in_seconds: TIMER_MAX_DELAY_SECONDS + 1 }, secondsRange)
     await refused(4, { action: "set", prompt: "x", description: "x" }, /give `--in` \(a duration from now, like `10m`\), `--in-seconds`/)
     await refused(5, { action: "set", prompt: "x", description: "x", in_seconds: 60, at: "2026-08-04T15:00:00Z" }, /not several/)
     await refused(11, { action: "set", prompt: "x", description: "x", in: "10m", in_seconds: 600 }, /not several/)
-    await refused(12, { action: "set", prompt: "x", description: "x", in: "5s" }, /`--in` must be between 10s and 30d/)
-    await refused(13, { action: "set", prompt: "x", description: "x", in: "31d" }, /`--in` must be between 10s and 30d/)
+    await refused(12, { action: "set", prompt: "x", description: "x", in: "5s" }, /`--in` must be between 10s and 365d/)
+    await refused(13, { action: "set", prompt: "x", description: "x", in: "366d" }, /`--in` must be between 10s and 365d/)
     // A bare number is `--in-seconds`' to take: `--in 600` could as well be minutes.
     await refused(14, { action: "set", prompt: "x", description: "x", in: "600" }, /`--in 600` is not a duration — give a number with its unit/)
     await refused(15, { action: "set", prompt: "x", description: "x", in: "ten minutes" }, /is not a duration/)
     await refused(6, { action: "set", description: "x", in_seconds: 60 }, /`prompt` is required/)
     await refused(7, { action: "set", prompt: "x", description: "x", at: "2020-01-01T00:00:00Z" }, /at least 10s in the future/)
+    await refused(19, { action: "set", prompt: "x", description: "x", at: new Date(Date.now() + 366 * 86_400_000).toISOString() }, /`at`.*\b365\b/)
     await refused(8, { action: "set", prompt: "x", description: "x", at: "next tuesday" }, /must be an ISO-8601 instant/)
     // The human's name for it is required, and one line of a few words.
     await refused(16, { action: "set", prompt: "x", in_seconds: 60 }, /`description` is required to set a timer/)
