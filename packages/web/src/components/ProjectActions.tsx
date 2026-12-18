@@ -35,7 +35,7 @@ import { useLocation, useNavigate } from "react-router"
 import { slugify, type ProjectCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
-import { useBoard } from "../hooks.ts"
+import { useBoardGithubRepo, useBoardProjectSlug } from "../hooks.ts"
 import { PROJECT_PREFIX, isConsolePath, projectSlug } from "../lib/base-path.ts"
 import { useProjectsList } from "../lib/projectsQueries.ts"
 import { isGridAddress } from "../lib/router.ts"
@@ -167,8 +167,9 @@ export function useMayChangeProjects(): boolean {
  * screen reads it there when its card has none. Host-strict either way: only a github.com origin.
  */
 export function useProjectGithubRepo(project: ProjectCard): string | null {
-  const board = useBoard()
-  return project.githubRepo ?? (board?.projectSlug === project.slug ? board.githubRepo : undefined) ?? null
+  const boardSlug = useBoardProjectSlug()
+  const boardRepo = useBoardGithubRepo()
+  return project.githubRepo ?? (boardSlug === project.slug ? boardRepo : undefined) ?? null
 }
 
 /** The project's actions, or null where this session may not change projects (useMayChangeProjects). */
@@ -246,10 +247,10 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
  */
 export function useSlugInView(): string | undefined {
   const { pathname, search } = useLocation()
-  const board = useBoard()
+  const boardSlug = useBoardProjectSlug()
   if (isConsolePath(pathname)) return undefined
   // The grid shows no board, though it keeps the last one's feed (routes.tsx GridPage).
-  return projectSlug(pathname) ?? (isGridAddress(pathname, search) ? undefined : board?.projectSlug)
+  return projectSlug(pathname) ?? (isGridAddress(pathname, search) ? undefined : boardSlug)
 }
 
 /**

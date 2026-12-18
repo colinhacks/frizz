@@ -12,9 +12,6 @@ import test from "node:test"
 
 const src = fileURLToPath(new URL("./", import.meta.url))
 const ALLOWED = new Map([
-  // The doc drawer's title, computed in a loop over the stack where a hook cannot go; only a doc drawer
-  // (a session-less thread) reaches it.
-  ["components/DrawerStack.tsx", 1],
   // The phone's ⋯ sheet, open only while the operator holds it.
   ["components/MobileThreadActionsSheet.tsx", 1],
   // The session-less thread's doc drawer.

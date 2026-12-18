@@ -65,6 +65,18 @@ export function useHomeDir(): string | undefined {
   return useSnapshot(store).board?.homeDir
 }
 
+// The board's project slug and its github.com repo, each read ALONE, and always. A useBoard() read that
+// can stop before it descends — `projectSlug(pathname) ?? board?.projectSlug`, which stops on every
+// project page — records the whole board as read, so every delta to any thread re-renders its reader.
+// That re-rendered the status row's breadcrumb and project menu several times a second while threads ran
+// (2026-12-18).
+export function useBoardProjectSlug(): string | undefined {
+  return useSnapshot(store).board?.projectSlug
+}
+export function useBoardGithubRepo(): string | undefined {
+  return useSnapshot(store).board?.githubRepo
+}
+
 // Every label a thread of this board carries, with its count (BoardSnapshot.labels): the sidebar's label
 // filter and the thread header's label picker list these. Narrow for useProjectDir's reason. All projects'
 // board is every project's threads merged in the browser (api/consoleFeed.ts) and carries no catalog of its

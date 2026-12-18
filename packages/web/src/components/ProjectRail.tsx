@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type DragEvent as DragEvent_, type KeyboardEvent as KeyboardEvent_, type MouseEvent as MouseEvent_, type PointerEvent as PointerEvent_, type ReactNode } from "react"
+import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type DragEvent as DragEvent_, type KeyboardEvent as KeyboardEvent_, type MouseEvent as MouseEvent_, type PointerEvent as PointerEvent_, type ReactNode } from "react"
 import { Copy, ExternalLink, House, PanelLeftClose, PanelLeftOpen, Plus, Settings as SettingsIcon } from "lucide-react"
 import { Link, useLocation } from "react-router"
 import { CountBadge, countBadgeWidth } from "./CountBadge.tsx"
@@ -844,8 +844,14 @@ function justDragged(): boolean {
  * (server/tenant-prime.ts), which is what ended having to click into each square before its badge
  * would appear.
  */
-function useRailCounts(currentSlug: string | undefined, projects: readonly ProjectCard[]): (project: ProjectCard) => ProjectRailCounts | undefined {
+function useRailCounts(currentSlug: string | undefined, projects: readonly ProjectCard[], live: ProjectRailCounts | undefined): (project: ProjectCard) => ProjectRailCounts | undefined {
   const polled = useProjectCounts()
+  const currentId = currentSlug === undefined ? undefined : projects.find((project) => project.slug === currentSlug)?.id
+  return (project) => (project.id === currentId && live ? live : polled.data?.[project.id])
+}
+
+/** The board on screen's own counts, or undefined while no board is loaded or no project is on screen. */
+function useLiveRailCounts(currentSlug: string | undefined): ProjectRailCounts | undefined {
   // Plain snapshots (hooks.ts § The board's threads, read without tracking): three filters over every
   // thread, Done ones included, are three walks nothing needs recorded.
   const board = useBoardLoaded()
@@ -858,13 +864,29 @@ function useRailCounts(currentSlug: string | undefined, projects: readonly Proje
   const threads = currentSlug !== undefined && board ? overlaid : undefined
   const live = threads && { queued: threads.filter(boardQueuedThread).length, running: threads.filter(activeBandThread).length, asks: threads.filter(boardAskThread).length }
   useRefreshCountsOn(live)
-  const currentId = currentSlug === undefined ? undefined : projects.find((project) => project.slug === currentSlug)?.id
-  return (project) => (project.id === currentId && live ? live : polled.data?.[project.id])
+  return live
 }
 
+const sameCounts = (a: ProjectRailCounts | undefined, b: ProjectRailCounts | undefined): boolean =>
+  a === b || (a !== undefined && b !== undefined && a.queued === b.queued && a.running === b.running && a.asks === b.asks)
+
+/**
+ * THE BOARD IS READ HERE, AND THE COLUMN BELOW RE-RENDERS ONLY WHEN ITS THREE NUMBERS MOVE. Every delta to
+ * any thread on the board is a new threads array, and a running thread sends several a second. The column
+ * read the board itself until 2026-12-18, so each of those re-rendered every square with its Radix tooltip,
+ * about fifteen components a project: with 22 projects and 12 running threads, 23,000 renders every 10s, on
+ * a phone too, where the rail is mounted hidden. That kept the main thread busy enough to make typing in
+ * the prompt box lag (dev build at 4x CPU throttle: idle main thread 35% busy, key events up to 144ms).
+ * Reading here costs the three walks above per delta, and the column skips.
+ */
 export function ProjectRail() {
+  // From the router's location, so a move to another project re-renders this and the column with it.
+  const current = projectSlug(useLocation().pathname)
+  return <RailColumn current={current} live={useLiveRailCounts(current)} />
+}
+
+const RailColumn = memo(function RailColumn({ current, live }: { current: string | undefined; live: ProjectRailCounts | undefined }) {
   const { data } = useProjectsList()
-  const current = projectSlug()
   /** The dotted square's press, its panel and its folder browser: the grid's and the phone's too. */
   const addProject = useAddProject()
   const [drag, setDrag] = useState<DragState | null>(null)
@@ -887,7 +909,7 @@ export function ProjectRail() {
   // A held square outranks both: its indices are positions in the list it was picked up from.
   const movable = drag?.list ?? optimistic ?? movableData
   const projects = [...pinned, ...movable]
-  const countsFor = useRailCounts(current, projects)
+  const countsFor = useRailCounts(current, projects, live)
   // Each square's own counts, the board's live one included, so the All projects square's badge is the
   // sum of the badges drawn under it.
   const allCounts = hasAllProjects(data)
@@ -1125,7 +1147,7 @@ export function ProjectRail() {
       {menu ? <RailProjectMenu key={menu.key} project={menu.project} x={menu.x} y={menu.y} home={homeDirOf(data)} /> : null}
     </nav>
   )
-}
+}, (a, b) => a.current === b.current && sameCounts(a.live, b.live))
 
 /**
  * A rail square's own menu, opened by a right-click where the pointer is, as a native context menu opens:
