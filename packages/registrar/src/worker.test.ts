@@ -515,7 +515,9 @@ test("the lock lets one holder in at a time, frees itself after its lease, and f
 test("the registry KV held is copied into D1 once, and the relay's rows stay where it reads them", async () => {
   const owner = await generateClaimIdentity()
   const pubkey = await exportClaimPublicKey(owner.publicKey)
-  const row = JSON.stringify({ pubkey, tunnelId: "", port: 9393, claimedAt: 1, renewedAt: Date.now(), githubId: 7 })
+  // Bound to the owner's ML-DSA key, as every name renewed since ED25519_ONLY_CUTOFF_MS is: past the cutoff a
+  // hybrid claim no longer binds one to a row without it, and the renewal would read as a stranger's claim.
+  const row = JSON.stringify({ pubkey, pq: owner.pq!.publicKey, tunnelId: "", port: 9393, claimedAt: 1, renewedAt: Date.now(), githubId: 7 })
   const kv = fakeKv({ "claim:maple": row, [`owner:${pubkey}`]: "maple", "gh:7": "maple", "retired:abcdefghijklmnopqrst": "someone" })
   const db = fakeD1()
   // A renewal by the name's key through the worker: the import runs first, and the renewal finds the row.
