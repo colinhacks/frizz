@@ -542,6 +542,9 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
       <div
         data-scroll-view="one"
         ref={transcriptRef}
+        // Slides with the phone's prompt while its attach tray rises or falls (PhoneAttachTray), when the
+        // tray's change in layout would scroll it; the column's overflow-clip hides its top edge meanwhile.
+        data-composer-follower
         data-drawer-transcript-scroll
         data-virtualized-transcript-scroll
         tabIndex={0}
@@ -658,7 +661,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
           reaches the physical bottom edge of a tablet or a notched screen. The lifecycle footer used to
           sit under this and carried it, until the footer went on 2026-10-05. Not on a phone: its bar
           (Composer's phone layout) pads itself for the inset and the keyboard together. */}
-      <div data-thread-chat-footer className={`z-10 shrink-0 border-t border-border/60 bg-panel ${phone ? "" : "pb-[env(safe-area-inset-bottom)]"}`}>
+      <div data-thread-chat-footer data-composer-dock className={`z-10 shrink-0 border-t border-border/60 bg-panel ${phone ? "" : "pb-[env(safe-area-inset-bottom)]"}`}>
         <TranscriptOverlayContext.Provider value={jumpOverlay}>
         <ThreadActionBar
           slug={slug}

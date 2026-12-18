@@ -52,6 +52,8 @@ test("the slot under the tool row: the keyboard, the tray, and the larger of the
   assert.equal(keyboardSlot("yielding", 336, 0), 336, "the keyboard has not arrived yet")
   assert.equal(keyboardSlot("yielding", 336, 120), 336, "a keyboard halfway up does not pull the row down")
   assert.equal(keyboardSlot("yielding", 300, 336), 336, "a taller keyboard than the guess pushes the row up once")
+  assert.equal(keyboardSlot("rising", 336, 0), 0, "a rising tray is out of the layout until it is up")
+  assert.equal(keyboardSlot("leaving", 336, 0), 0, "and so is a falling one")
 })
 
 test("a yielding tray waits for a keyboard, and for it to settle", () => {

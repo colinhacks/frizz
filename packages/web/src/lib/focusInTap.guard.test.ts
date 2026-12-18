@@ -71,7 +71,7 @@ function awaitsBefore(fn: ts.Node, position: number): boolean {
 // Deferred focuses that bring up no field for typing on a phone, counted per file so that a new one fails.
 const NOT_A_FIELD: Record<string, { focuses: number; why: string }> = {
   "hooks/useThreadRename.ts": { focuses: 1, why: "a refused name reopens the editor after the server's answer, with no tap left" },
-  "components/Composer.tsx": { focuses: 2, why: "the caret comes back once an upload settles, with no tap left" },
+  "components/Composer.tsx": { focuses: 1, why: "the caret comes back once an upload settles, with no tap left" },
   "components/ContextMeter.tsx": { focuses: 1, why: "Enter on the dial moves focus to a button in its panel" },
   "components/FileViewerPanel.tsx": { focuses: 1, why: "⌘I, a desktop key, puts the caret after the new reference" },
   "components/InteractionCards.tsx": { focuses: 2, why: "a question card takes focus as a card, not as a field" },

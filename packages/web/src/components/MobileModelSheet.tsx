@@ -686,8 +686,8 @@ export function PhoneProfileSelector({
           setOpen(true)
           onOpen?.()
         }}
-        // 32px of chip, 44px of target.
-        className="relative inline-flex h-[32px] min-w-0 max-w-full shrink items-center gap-[5px] rounded-full border border-border-strong bg-bg px-[11px] text-[13.5px] font-medium text-fg after:absolute after:inset-x-0 after:-inset-y-[6px] after:content-[''] active:bg-hover disabled:opacity-45"
+        // 32px of chip, 44px of target. An even icon centers on the same pixel as the + and send arrow.
+        className="relative inline-flex h-[32px] min-w-0 max-w-full shrink items-center gap-1 rounded-full border border-border-strong bg-bg px-[11px] text-[13.5px] font-medium text-fg after:absolute after:inset-x-0 after:-inset-y-[6px] after:content-[''] active:bg-hover disabled:opacity-45"
       >
         <span className="min-w-0 truncate">
           {name}
@@ -695,8 +695,8 @@ export function PhoneProfileSelector({
           {effort && ` · ${effort}`}
         </span>
         {isPending
-          ? <Loader2 aria-hidden size={13} className="shrink-0 animate-spin text-muted" />
-          : <ChevronDown aria-hidden size={13} strokeWidth={2.4} className="shrink-0 text-muted" />}
+          ? <Loader2 aria-hidden size={14} className="shrink-0 animate-spin text-muted" />
+          : <ChevronDown aria-hidden size={14} strokeWidth={2.4} className="shrink-0 text-muted" />}
       </button>
       <SheetPresence>
         {open && (
