@@ -21,12 +21,13 @@ type Fixture = {
   delta(id: string): void
   rename(id: string, title: string): void
   start(): void
+  poll(): Promise<void>
 }
 type Page = Awaited<ReturnType<Awaited<ReturnType<typeof import("../../../../scripts/lib/headless-browser.mjs").launchHeadless>>["newPage"]>>
 const DELTAS = 12
 const settle = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms))
 
-const COUNTED = ["MobileBoard", "PhoneBoardHeader", "ShelfHead", "ThreadRows", "MobileThreadRow", "SwipeRow", "MobileThreadMark", "BarTab", "PhoneTabBadge"] as const
+const COUNTED = ["MobileBoard", "PhoneBoardHeader", "ShelfHead", "ThreadRows", "MobileThreadRow", "SwipeRow", "MobileThreadMark", "BarTab", "PhoneTabBadge", "ConsoleSidebar", "ThreadRow", "RowSquare"] as const
 function renders(page: Page) {
   return page.evaluate((names) => {
     const records = (window as unknown as { __frizzScan: Scan }).__frizzScan.records
@@ -35,21 +36,21 @@ function renders(page: Page) {
 }
 /** Until the board has drawn nothing for half a second: the page's own reads (the projects, the counts, the
  *  server's status, which a fixture vite answers with a 404) land on their own time, and one landing inside a
- *  window is a render no delta caused. */
-async function quiet(page: Page) {
+ *  window is a render no delta caused. `board` is the list that reads every delta. */
+async function quiet(page: Page, board: (typeof COUNTED)[number]) {
   for (let i = 0; i < 20; i++) {
     await page.evaluate(() => (window as unknown as { __frizzScan: Scan }).__frizzScan.reset())
     await settle(500)
-    if ((await renders(page)).MobileBoard === 0) return
+    if ((await renders(page))[board] === 0) return
   }
   throw new Error("the board never stopped rendering")
 }
-async function measure(page: Page, act: () => Promise<void>) {
+async function measure(page: Page, act: () => Promise<void>, board: (typeof COUNTED)[number] = "MobileBoard") {
   // Clear of the shared clock's tick (lib/liveClock.ts, every 30s on the wall clock's edge), which re-renders
   // every row and the board on purpose, as it should.
   const toTick = await page.evaluate(() => 30_000 - (Date.now() % 30_000))
   if (toTick < 6_000) await settle(toTick + 300)
-  await quiet(page)
+  await quiet(page, board)
   await act()
   // The scan reports a commit's renders after it, not inside it.
   await settle(500)
@@ -92,6 +93,10 @@ for (const scope of ["project", "console"] as const) {
         { header: 0, heads: 0, list: 0, rows: 0, swipes: 0, marks: 0, tabs: 0, badges: 0 },
       )
 
+      // Nor does the counts poll draw the header (every 5s here), whose answer changes nothing it shows.
+      const polled = await measure(page, () => page.evaluate(() => (window as unknown as { __phoneFixture: Fixture }).__phoneFixture.poll()))
+      assert.equal(polled.PhoneBoardHeader, 0, "a counts poll draws no header")
+
       // A queued thread's own deltas re-render its list and its row, once each, and no other row.
       const onList = await measure(page, () => deltas(page, ids.queued[2]!))
       assert.deepEqual({ list: onList.ThreadRows, rows: onList.MobileThreadRow, tabs: onList.BarTab }, { list: DELTAS, rows: DELTAS, tabs: 0 })
@@ -120,3 +125,38 @@ for (const scope of ["project", "console"] as const) {
     }
   })
 }
+
+// THE DESKTOP'S ALL PROJECTS, the same class: its rows are memoized too (Sidebar.tsx ThreadRow), and each wears
+// its project's square, which a new element per row per render defeated, so every delta re-rendered every
+// row (ConsoleSidebar's `square`). By status, where every row wears one.
+test("desktop All projects: a delta re-renders its own thread's row and no other", { skip: !baseUrl, timeout: 90_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  try {
+    const page = await browser.newPage()
+    await page.setViewport({ width: 1100, height: 900, deviceScaleFactor: 1 })
+    const errors: string[] = []
+    page.on("pageerror", (e) => errors.push(String(e)))
+    await page.goto(`${baseUrl}/phone-board-push-fixture.html?scan=1&scope=console&surface=desktop&group=status`, { waitUntil: "networkidle0" })
+    const ids = await fixture(page)
+    await page.waitForSelector(`[data-sidebar-item="${ids.queued[0]}"]`)
+    await page.waitForSelector(`[data-sidebar-item="${ids.running[0]}"]`)
+    await page.waitForFunction(() => Boolean((window as unknown as { __frizzScan?: Scan }).__frizzScan))
+    await settle(300)
+    // By status, then: a Queue row wears its project's square (RowSquare's title), as no row does by project.
+    assert.ok(await page.$(`[data-sidebar-item="${ids.queued[0]}"] [title^="Project "]`), "the list is grouped by status")
+
+    // A running thread's deltas: the list reads each, and only that thread's own row draws again, its square
+    // the same element, so not even that.
+    const own = await measure(page, () => deltas(page, ids.running[0]!), "ConsoleSidebar")
+    assert.equal(own.ConsoleSidebar, DELTAS, "the list reads every delta")
+    assert.deepEqual({ rows: own.ThreadRow, squares: own.RowSquare }, { rows: DELTAS, squares: 0 })
+
+    // And what a row shows still reaches it.
+    await page.evaluate((id) => (window as unknown as { __phoneFixture: Fixture }).__phoneFixture.rename(id, "Renamed on the board"), ids.queued[1]!)
+    await page.waitForFunction((id) => document.querySelector(`[data-sidebar-item="${id}"]`)?.textContent?.includes("Renamed on the board"), {}, ids.queued[1]!)
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})

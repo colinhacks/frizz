@@ -917,14 +917,17 @@ const PhoneBoardHeader = memo(function PhoneBoardHeader({ scope, onConsole, scop
   /** Opens the project's sheet, where this board has one. */
   openSheet: (() => void) | null
 }) {
-  const registry = useProjectsList()
-  const projectCounts = useProjectCounts()
+  // `.data` read here, on every render: react-query re-renders a reader for the fields it read, and for every
+  // change at all when it read none, so a project's header, which reads neither below once its card is known,
+  // drew again at each counts poll (twice: the fetch, then its answer).
+  const projects = useProjectsList().data
+  const counts = useProjectCounts().data
   // The scope's own mark beside its name (MobileBoard's scopeProject has why it is there from the first frame).
   const scopeMark = onConsole
-    ? <AllProjectsFolder projects={registry.data ?? []} counts={projectCounts.data} size={PHONE_TITLE_MARK} />
+    ? <AllProjectsFolder projects={projects ?? []} counts={counts} size={PHONE_TITLE_MARK} />
     : scopeProject
       ? <span className={scopeProject.stale ? "grayscale" : undefined}><ProjectSquare project={scopeProject} size={PHONE_TITLE_MARK} /></span>
-      : registry.data
+      : projects
         ? null
         : <span aria-hidden data-mobile-title-placeholder className="identity-placeholder shrink-0" style={{ width: PHONE_TITLE_MARK, height: PHONE_TITLE_MARK, borderRadius: "30%" }} />
   // Sized inline: `.identity-placeholder` is unlayered CSS, so its `width: 100%` beats a `w-24` utility, and

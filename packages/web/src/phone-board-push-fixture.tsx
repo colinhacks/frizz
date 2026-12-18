@@ -3,21 +3,29 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { MemoryRouter, Route, Routes } from "react-router"
 import type { BoardSnapshot, ProjectCard, ThreadView } from "@frizz/shared"
 import { MobileBoard } from "./components/MobileBoard.tsx"
+import { ConsoleSidebar } from "./components/ConsoleSidebar.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
 import { plainArray, plainThreads, store, threadsWithDelta } from "./store.ts"
 import { threadKey } from "./lib/threadKey.ts"
+import { setConsoleGroup } from "./lib/consoleBoard.ts"
 import "./styles.css"
 
 // THE PHONE'S TWO LISTS, under a board that keeps changing: the REAL phone board, on a project's address
 // (`?scope=project`, the default) or on All projects' (`?scope=console`), whose rows name their project. A
 // running thread sends the board several deltas a second, and until 2026-12-18 each one re-rendered every
 // row of the open list. phoneBoardPush.e2e.test.ts drives `window.__phoneFixture` and counts renders with
-// the dev render scan (`?scan=1`).
+// the dev render scan (`?scan=1`). `&surface=desktop` draws the desktop's All projects list (ConsoleSidebar)
+// over the same board instead, with `&group=status` for the view whose every row wears its project's square.
 //
 //   http://localhost:5907/phone-board-push-fixture.html?scan=1&scope=console
+//   http://localhost:5907/phone-board-push-fixture.html?scan=1&scope=console&surface=desktop&group=status
 document.documentElement.dataset.font = "sans"
 
 const console_ = new URLSearchParams(location.search).get("scope") === "console"
+const desktop = console_ && new URLSearchParams(location.search).get("surface") === "desktop"
+// Picked here, not read off the address: the grouping reads it once as its module loads, before the
+// address below names the Console.
+if (desktop && new URLSearchParams(location.search).get("group") === "status") setConsoleGroup("status")
 const PROJECTS = 3
 const projects: ProjectCard[] = Array.from({ length: PROJECTS }, (_, i) => ({
   id: `project-${i}`,
@@ -112,6 +120,8 @@ declare global {
       rename(id: string, title: string): void
       /** A thread starts: the Running count moves. */
       start(): void
+      /** The rail counts' poll, as its interval runs it: a read that a fixture vite answers with an error. */
+      poll(): Promise<void>
     }
   }
 }
@@ -129,6 +139,9 @@ window.__phoneFixture = {
   start() {
     push([running(key(`n${started++}`, started))])
   },
+  async poll() {
+    await queryClient.refetchQueries({ queryKey: ["projectsRailCounts"] })
+  },
 }
 
 createRoot(document.getElementById("root")!).render(
@@ -137,7 +150,7 @@ createRoot(document.getElementById("root")!).render(
       <TooltipProvider>
         <Routes>
           <Route path="/project/:slug" element={<MobileBoard />} />
-          <Route path="/console" element={<MobileBoard />} />
+          <Route path="/console" element={desktop ? <div className="w-[360px] text-sm"><ConsoleSidebar /></div> : <MobileBoard />} />
         </Routes>
       </TooltipProvider>
     </MemoryRouter>
