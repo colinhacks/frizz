@@ -91,8 +91,6 @@ function RowSquare({ project }: { project: ProjectCard | undefined }) {
   )
 }
 
-const NO_SQUARE = <RowSquare project={undefined} />
-
 // Snoozed's and Done's folds, one function per band, so a memoized SectionHeader keeps the same onToggle
 // (Pinned and Running fold through lib/sidebarBands.ts BAND_FOLD).
 const FOLD_CONSOLE_BAND: Record<ConsoleFoldedBand, () => void> = { snoozed: () => toggleBand("snoozed"), done: () => toggleBand("done") }
@@ -189,11 +187,19 @@ export function ConsoleSidebar() {
   }, [group, railRef])
 
   const inPane = useInPaneSidebar()
-  // ONE ELEMENT PER PROJECT, kept while the list is: a row's `leading` square is the same element from one
-  // render to the next, so a memoized ThreadRow whose thread did not move skips a board delta. Built inline
-  // until 2026-12-18, a new element every render, so every row with a square re-rendered with each delta.
-  const squares = useMemo(() => new Map<string, ReactElement>([...bySlug].map(([slug, project]) => [slug, <RowSquare project={project} />])), [bySlug])
-  const square = useCallback((t: ThreadView) => squares.get(keyProject(t.id) ?? "") ?? NO_SQUARE, [squares])
+  // ONE SQUARE PER PROJECT, the same element for as long as the list is the same list, so a memoized ThreadRow
+  // skips a delta to another thread. A square made per row on each render was a new `leading` on every row,
+  // and every board delta re-rendered every row of All projects with it, the Pinned band's included, until
+  // 2026-12-18 (phoneBoardPush.e2e.test.ts pins it beside the phone's lists).
+  const square = useMemo(() => {
+    const squares = new Map<string, ReactNode>()
+    return (t: ThreadView) => {
+      const slug = keyProject(t.id) ?? ""
+      let el = squares.get(slug)
+      if (el === undefined) squares.set(slug, (el = <RowSquare project={bySlug.get(slug)} />))
+      return el
+    }
+  }, [bySlug])
   // `dated`: the row carries the rest-time column. Waiting rows do, and Snoozed rows too, as on a project's
   // board (Sidebar.tsx): a parked row says nothing else on the rail. Running and Done rows do not.
   // `dot`: the yellow queue dot, for a waiting row with no Queue label over it — By project's blocks, which

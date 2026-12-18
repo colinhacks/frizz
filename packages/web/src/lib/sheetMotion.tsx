@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent, type TransitionEvent } from "react"
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent, type TransitionEvent } from "react"
 import { prefersReducedMotion } from "./sheet.ts"
 import { noteLayerLeft } from "./steadyPress.ts"
 
@@ -63,8 +63,11 @@ const isShown = (node: ReactNode) => node !== null && node !== undefined && node
  *
  * `onPresenceChange` follows what is drawn, including the exit. Replacing a leaving sheet with a fresh
  * opening never reports a gap to the owner.
+ *
+ * Memoized: closed, its children are `null` from one render to the next, so a host that re-renders often (the
+ * phone board, on every board delta) does not draw it again for nothing.
  */
-export function SheetPresence({ children, onPresenceChange }: { children: ReactNode; onPresenceChange?: (drawn: boolean) => void }) {
+export const SheetPresence = memo(function SheetPresence({ children, onPresenceChange }: { children: ReactNode; onPresenceChange?: (drawn: boolean) => void }) {
   const shown = isShown(children)
   const [opening, setOpening] = useState(0)
   const [wasShown, setWasShown] = useState(shown)
@@ -86,7 +89,7 @@ export function SheetPresence({ children, onPresenceChange }: { children: ReactN
   useLayoutEffect(() => { onPresenceChange?.(drawn) }, [drawn, onPresenceChange])
   if (!drawn) return null
   return <SheetExitContext.Provider key={opening} value={exit}>{shown ? children : lastRef.current}</SheetExitContext.Provider>
-}
+})
 
 /**
  * The phase a sheet draws as `data-sheet-phase`, and the handler its panel calls when a transition ends.

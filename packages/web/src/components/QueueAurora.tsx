@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
+import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { getThemeSnapshot, subscribeTheme } from "../lib/theme.ts"
 import { useMediaQuery } from "../lib/mediaQuery.ts"
 import { EmptyPicture, EmptyWords } from "./EmptyCard.tsx"
@@ -50,8 +50,10 @@ function ribbonColors(el: Element, g: CanvasRenderingContext2D): Rgb[] {
  *
  * ASLEEP WHILE `covered`: a thread drawer hides the whole board on a phone, and answering the last ask in
  * one empties the queue under it. The loop stops without stepping, so the sky rises when the drawer goes.
+ *
+ * Memoized: its props are a few flags and numbers, and the phone board re-renders on every board delta.
  */
-export function QueueAurora({ empty, covered, boardLoaded = true, headerPx, copyInsetPx = 0, barPx }: {
+export const QueueAurora = memo(function QueueAurora({ empty, covered, boardLoaded = true, headerPx, copyInsetPx = 0, barPx }: {
   empty: boolean
   covered: boolean
   /** Whether the board had landed when this mounted (read once). MobileBoard draws the Queue empty before
@@ -196,4 +198,4 @@ export function QueueAurora({ empty, covered, boardLoaded = true, headerPx, copy
       </div>
     </div>
   )
-}
+})

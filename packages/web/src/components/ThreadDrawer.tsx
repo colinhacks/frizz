@@ -14,7 +14,7 @@ import { Composer } from "./Composer.tsx"
 import { Sheet } from "./ui/Sheet.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
 import { DocumentSkeleton } from "./SheetSkeleton.tsx"
-import { draftKey, draftStore, useDraft, useProjectDir } from "../lib/drafts.ts"
+import { draftKey, draftStore, useProjectDir } from "../lib/drafts.ts"
 import { fetchDispatchSkills } from "../lib/skillSources.ts"
 
 // The session-less thread's `/` menu. Adopting one always starts a Claude worker (dispatch.ts `adopt`),
@@ -56,7 +56,8 @@ export function ThreadDrawer({ id, slug, title, depth, widthDepth }: { id: numbe
   const phone = useIsMobile()
   const projectDir = useProjectDir()
   const messageKey = draftKey.adopt(projectDir, slug)
-  const [message, setMessage, clearMessage] = useDraft(messageKey)
+  // The box reads and writes the words itself (Composer, `draftKey` without a `value`), so a keystroke
+  // renders the box and not this drawer with its document; the send reads them from the draft.
   // Once the drawer is animating out, a late adopt success must NOT re-kind the entry mid-close —
   // the swap would remount it as a fresh chat sheet for its last 200ms. The session still started;
   // the user just closed the drawer first. (The stack entry's `closing` flag — set by the shared
@@ -74,7 +75,7 @@ export function ThreadDrawer({ id, slug, title, depth, widthDepth }: { id: numbe
       store.drawers = store.drawers.map((d) => (d.id === id ? { ...d, kind: "thread" as const } : d))
     },
     onError: (e, submitted) => {
-      if (!draftStore.get(messageKey)) setMessage(submitted)
+      if (!draftStore.get(messageKey)) draftStore.set(messageKey, submitted)
       showToast(`Start failed: ${(e as Error).message.slice(0, 80)}`)
     },
   })
@@ -121,13 +122,11 @@ export function ThreadDrawer({ id, slug, title, depth, widthDepth }: { id: numbe
               <Composer
                 phone={phone ? { layout: "bar" } : undefined}
                 surface="adoptComposer"
-                value={message}
-                onChange={setMessage}
                 draftKey={messageKey}
                 onSubmit={() => {
-                  if (!message.trim() || adopt.isPending) return
-                  const submitted = message
-                  clearMessage()
+                  const submitted = draftStore.get(messageKey)
+                  if (!submitted.trim() || adopt.isPending) return
+                  draftStore.clear(messageKey)
                   showToast("Starting thread…", { spinner: true, sticky: true })
                   adopt.mutate(submitted)
                 }}
