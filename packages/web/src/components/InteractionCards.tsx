@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -68,7 +69,9 @@ function newResponseId(): string {
   return `frizz-response-${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
-export function InteractionStack({
+// Memoized: the transcript draws it at its tail and re-renders on every change to a running thread's
+// transcript, which leaves the thread, and so this stack, as it was.
+export const InteractionStack = memo(function InteractionStack({
   thread,
   className = "",
   autoFocusFirst = false,
@@ -120,7 +123,7 @@ export function InteractionStack({
       ))}
     </section>
   )
-}
+})
 
 type MutationAction = {
   decision: CanonicalInteractionDecision

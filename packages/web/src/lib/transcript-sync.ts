@@ -1,3 +1,4 @@
+import { replaceEqualDeep } from "@tanstack/react-query"
 import { stripHumanGapNote, stripWakeDeliveryToken, type TranscriptMessage } from "@frizz/shared"
 
 // A transcript message that may carry the client-only/queued flag (server pending OR local optimistic).
@@ -191,6 +192,33 @@ export function preserveMessageIdentity(
     return message
   })
   return reused ? out : incoming
+}
+
+/**
+ * The transcript cache's structural sharing: `next` with every part of `prev` it did not change. The
+ * envelope (cursor, flags, file groups) is shared by position, as React Query shares everything; the
+ * messages by `preserveMessageIdentity`, which matches each by its sourceId.
+ *
+ * BY POSITION, A SLIDING WINDOW KEPT NO MESSAGE (2026-12-18). The cache holds the latest 300 messages, so
+ * once a running thread passes that, each change drops one message from the head and adds one at the tail,
+ * and every message sits one place up from where it was. React Query's own sharing (`replaceEqualDeep`)
+ * compares position by position, so it compared every message with its old neighbor and built each one
+ * again out of the parts the two happened to share: a new object for every message in the window, on every
+ * change, after the socket's write had just kept them all (api/transcript-push.ts). Every message on screen
+ * re-rendered for each change. The list is the previous one itself when it holds the same objects.
+ */
+export function shareTranscriptData(prev: unknown, next: unknown): unknown {
+  const before = prev as { messages?: unknown } | undefined
+  const after = next as { messages?: unknown } | undefined
+  if (!before || !after || typeof after !== "object" || !Array.isArray(after.messages) || !Array.isArray(before.messages)) {
+    return replaceEqualDeep(prev, next)
+  }
+  const { messages: oldList, ...oldEnvelope } = before as { messages: QueuedMessage[] }
+  const { messages: newList, ...newEnvelope } = after as { messages: QueuedMessage[] }
+  const envelope = replaceEqualDeep(oldEnvelope, newEnvelope)
+  const kept = preserveMessageIdentity(oldList, newList)
+  const messages = kept.length === oldList.length && kept.every((message, i) => message === oldList[i]) ? oldList : kept
+  return envelope === oldEnvelope && messages === oldList ? prev : { ...envelope, messages }
 }
 
 // ── Level-triggered freshness watchdog (pure decision) ─────────────────────────────────────────────────

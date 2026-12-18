@@ -206,3 +206,33 @@ test("a return to the app is the window regaining focus or the network coming ba
   assert.equal(returns, 2, "nothing after the unsubscribe")
   focusManager.setFocused(undefined)
 })
+
+// A FULL WINDOW SLIDES ON EVERY CHANGE, AND EVERY MESSAGE KEEPS ITS OBJECT (2026-12-18). Past the server's 300
+// messages each new one pushes one off the head, so every message moves one place up. The cache's sharing
+// went by position, compared each message with its old neighbor and built every one again, after the
+// socket's write had kept them all: every message on screen re-rendered on every change to a long running
+// thread. The write here goes through the transcript query's own sharing, as every write does.
+test("a change that slides a full window keeps every message the change did not touch", async () => {
+  const { writeTranscriptPush } = await import("../api/transcript-push.ts")
+  const qc = new QueryClient()
+  qc.setQueryDefaults(["transcript"], { structuralSharing: commitTranscriptPage })
+  const message = (i: number, text = `Step ${i}.`) => ({ sourceId: `m${i}`, role: "assistant", text, tools: [{ name: "Bash", detail: "sleep 1", status: "completed" }], parts: [{ kind: "text", text }], at: `2026-12-01T09:00:0${i}.000Z` })
+  const wire = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T
+  const read = () => (qc.getQueryData(["transcript", "t"]) as { messages: unknown[] }).messages
+  writeTranscriptPush(qc, "t", { t: "transcript", slug: "t", messages: wire([0, 1, 2, 3, 4].map((i) => message(i))) } as never)
+  const before = read()
+
+  // m0 leaves the head, m5 arrives, and m4 is sent again with new words.
+  writeTranscriptPush(qc, "t", { t: "transcript", slug: "t", messages: wire([message(1), message(2), message(3), message(4, "Step 4, done."), message(5)]) } as never)
+  const after = read()
+  assert.deepEqual(after.map((m) => (m as { sourceId: string }).sourceId), ["m1", "m2", "m3", "m4", "m5"])
+  assert.equal(after[0], before[1])
+  assert.equal(after[1], before[2])
+  assert.equal(after[2], before[3])
+  assert.notEqual(after[3], before[4], "the message that changed is a new object")
+  assert.equal((after[3] as { text: string }).text, "Step 4, done.")
+
+  // A change that moves nothing keeps the list itself.
+  writeTranscriptPush(qc, "t", { t: "transcript", slug: "t", messages: wire([message(1), message(2), message(3), message(4, "Step 4, done."), message(5)]) } as never)
+  assert.equal(read(), after)
+})
