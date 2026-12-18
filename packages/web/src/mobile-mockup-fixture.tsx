@@ -68,6 +68,7 @@ import {
   INK, Keyboard, LargeTitle, LiveDot, NavAction, NavBar, ON_CAP, Phone, PlayBox, Row, RowRule,
   Segmented, SheetHeader, SheetOver, StatusBox, TabBar, Toggle, capAlign,
 } from "./mobile-mockup-kit.tsx"
+import { ShimmerText } from "./components/ShimmerText.tsx"
 import "./styles.css"
 
 const params = new URLSearchParams(location.search)
@@ -426,7 +427,7 @@ function BoardQueueScreen() {
           glyph={<PlayBox />}
           title="Migrate the board store to valtio 2"
           provider="claude"
-          activity={<span className="shimmer-text">Running the focused tests</span>}
+          activity={<ShimmerText text="Running the focused tests" />}
         >
           <div className="flex flex-col">
             <ChildOp kind="agent" label="Audit the parser for edge cases" elapsed="2m" />
@@ -437,7 +438,7 @@ function BoardQueueScreen() {
           glyph={<PlayBox />}
           title="Draft the changelog for 0.4"
           provider="codex"
-          activity={<span className="shimmer-text">Reading packages/server/src/router.ts</span>}
+          activity={<ShimmerText text="Reading packages/server/src/router.ts" />}
         >
           <div className="flex flex-col">
             <ChildOp kind="shell" label="vite dev --host" elapsed="18m" />
@@ -447,7 +448,7 @@ function BoardQueueScreen() {
           glyph={<PlayBox />}
           title="Chase the socket reconnect flake"
           provider="claude"
-          activity={<span className="shimmer-text">Inspecting the broker handshake</span>}
+          activity={<ShimmerText text="Inspecting the broker handshake" />}
         />
         <SwipedRow />
         <ThreadRow

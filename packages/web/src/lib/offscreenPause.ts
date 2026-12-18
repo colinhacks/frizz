@@ -15,11 +15,19 @@
 // The rail's BoxSpinner wears the same ref (styles.css `[data-offscreen] .frizz-box-spinner-lap`). One
 // observer serves every dot and spinner on the page. The attribute is written straight onto the element, so
 // crossing the fold re-renders nothing.
+//
+// A spinner's lap is held to the page's clock (lib/sharedLap.ts), and a pause holds it where it stopped, so a
+// spinner coming back into view is put back on the clock, in step with the ones that stayed in view.
+import { joinSharedLap } from "./sharedLap.ts"
+
 let observer: IntersectionObserver | null = null
 
 function sharedObserver(): IntersectionObserver {
   observer ??= new IntersectionObserver((entries) => {
-    for (const entry of entries) entry.target.toggleAttribute("data-offscreen", !entry.isIntersecting)
+    for (const entry of entries) {
+      entry.target.toggleAttribute("data-offscreen", !entry.isIntersecting)
+      if (entry.isIntersecting) joinSharedLap(entry.target)
+    }
   })
   return observer
 }

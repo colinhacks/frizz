@@ -54,14 +54,21 @@ test("every live dot and box spinner in the product goes through the component t
     assert.doesNotMatch(source, /<animate\s+attributeName/, `${file} uses SMIL, which Chrome ticks every frame on the main thread, on screen or not`)
   }
   assert.match(readFileSync(new URL("LiveDot.tsx", components), "utf8"), /ref=\{pauseWhileOffscreen\}/)
-  assert.match(readFileSync(new URL("BoxSpinner.tsx", components), "utf8"), /<svg ref=\{pauseWhileOffscreen\}/)
+  assert.match(readFileSync(new URL("BoxSpinner.tsx", components), "utf8"), /ref=\{pauseWhileOffscreen\}/)
+  // The lap's strip is drawn by LapStrip alone, and every box it laps in wears the ref.
+  for (const file of sources.filter((f) => f !== "LapStrip.tsx")) {
+    const source = readFileSync(new URL(file, components), "utf8")
+    assert.doesNotMatch(source, /(?<![.\w-])frizz-box-spinner-lap(?=[\s"`])/, `${file} spells the lap's class; draw it with <LapStrip> inside a paused box`)
+    if (/<LapStrip\b/.test(source)) assert.equal((source.match(/<LapStrip\b/g) ?? []).length, (source.match(/ref=\{pauseWhileOffscreen\}/g) ?? []).length, `${file}: every box a strip laps in pauses off screen`)
+  }
 })
 
 test("an element marked off screen pauses every layer of the dot and the spinner's segment", () => {
   const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8")
   assert.match(css, /\.frizz-live-dot\[data-offscreen\],\s*\.frizz-live-dot\[data-offscreen\]::before,\s*\.frizz-live-dot\[data-offscreen\]::after \{\s*animation-play-state: paused;\s*\}/)
   assert.match(css, /\[data-offscreen\] \.frizz-box-spinner-lap \{\s*animation-play-state: paused;\s*\}/)
-  // The spinner's lap is the SMIL animation it replaced, unchanged: 50 → 0, linear, 1.1s, forever.
-  assert.match(css, /\.frizz-box-spinner-lap \{\s*animation: frizz-box-spinner-lap 1\.1s linear infinite;\s*\}/)
-  assert.match(css, /@keyframes frizz-box-spinner-lap \{\s*from \{ stroke-dashoffset: 50; \}\s*to \{ stroke-dashoffset: 0; \}\s*\}/)
+  // The spinner's lap is the SMIL animation it replaced, unchanged in time: one lap per 1.1s, forever, now a
+  // strip of LAP_FRAMES frames stepped across its box (lapStrip.test.ts holds the count).
+  assert.match(css, /\.frizz-box-spinner-lap \{\s*animation: frizz-box-spinner-lap 1\.1s steps\(\d+\) infinite;\s*\}/)
+  assert.match(css, /@keyframes frizz-box-spinner-lap \{\s*from \{ transform: translateX\(0\); \}\s*to \{ transform: translateX\(-100%\); \}\s*\}/)
 })
