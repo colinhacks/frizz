@@ -333,9 +333,13 @@ const OpsCount = memo(function OpsCount({ group, line, open, handlers, registerP
     onOpen()
     requestAnimationFrame(() => panel.current?.querySelector<HTMLElement>("button, a[href], [tabindex]:not([tabindex='-1'])")?.focus())
   }
+  // THE PANEL'S POPOVER IS MOUNTED WHILE IT IS OPEN, beside the count rather than around it (2026-12-18).
+  // Closed, a Radix popover is still its root, popper, anchor, portal and presence, and the line re-renders
+  // with its thread, several times a second while it runs (the same reason as Tooltip.tsx). The count is a
+  // plain button and the anchor is the line, so neither needs the popover around it, and the button keeps
+  // its element, and its focus, as the panel opens under it.
   return (
-    <Popover open={open} onOpenChange={(next) => handlers.openChange(kind, next)}>
-      <PopoverAnchor virtualRef={anchor} />
+    <>
       <button
         type="button"
         data-ops-count={group.key}
@@ -377,48 +381,53 @@ const OpsCount = memo(function OpsCount({ group, line, open, handlers, registerP
         </span>
         <span><span className="tabular-nums text-fg/85">{group.n}</span> {word}</span>
       </button>
-      <PopoverContent
-        side="top"
-        align="end"
-        sideOffset={0}
-        data-queue-ops-panel={group.key}
-        aria-label={PANEL_LABEL[group.key]}
-        onMouseEnter={handlers.holdPanel}
-        onMouseLeave={onCloseSoon}
-        // Hover opened it, so focus stays where the operator left it — the caret in the prompt box.
-        onOpenAutoFocus={(event) => event.preventDefault()}
-        // A press on a count, or focus arriving on one, is the line's own gesture, and the line decides
-        // what it opens. Without this Radix reads either as an interaction OUTSIDE the panel and shuts
-        // it: a press closed the panel under the click that then had to reopen it, and Tab onto a count
-        // opened its panel and closed it inside the same focus event — the panel mounts while that event
-        // is still on its way to the document, where Radix has just started listening for it.
-        onInteractOutside={(event) => {
-          if (line.current?.contains(event.target as Node)) event.preventDefault()
-        }}
-        onEscapeKeyDown={(event) => {
-          // Replaces the wrapper's handler, so it keeps that handler's one job: this Escape is the
-          // panel's, not the window's (App, or /full's exit).
-          event.stopPropagation()
-          if (panel.current?.contains(document.activeElement)) button.current?.focus()
-        }}
-        ref={(element) => {
-          panel.current = element
-          registerPanel(element)
-        }}
-        onClick={(event) => event.stopPropagation()}
-        // THE GAP IS PART OF THE PANEL, to the pointer: `before:` hangs an invisible strip from its edge
-        // down to the counts, so nothing it crosses on the way up counts as having left.
-        className="group/panel relative flex max-w-[calc(100vw-1.5rem)] flex-col p-1 before:absolute before:inset-x-0 before:top-full before:h-1.5 before:content-[''] data-[side=bottom]:before:top-auto data-[side=bottom]:before:bottom-full"
-        style={open ? { width: panelWidthOn(line.current?.getBoundingClientRect().width ?? PANEL_WIDEST_PX, PANEL_WIDEST_PX) } : undefined}
-      >
-        {/* The scroll is in here so it cannot clip the triangle, which hangs off the panel's edge. No
-            scrollbar: every other vertical scroller reserves one's 7px for good (styles.css), which set a
-            row's fill 12px from the panel's right edge against 5px from its left. A row cut off by the edge
-            is what says there is more, as it does in the prompt box. */}
-        <div data-scroll-view="one" className="max-h-[min(20rem,50vh)] overflow-y-auto scrollbar-none"><OpsPanelRows kind={kind} slug={slug} transcriptShells={transcriptShells} /></div>
-        <PanelCaret count={button} line={line} caretAt={caretAt} />
-      </PopoverContent>
-    </Popover>
+      {open && (
+        <Popover open onOpenChange={(next) => handlers.openChange(kind, next)}>
+          <PopoverAnchor virtualRef={anchor} />
+          <PopoverContent
+            side="top"
+            align="end"
+            sideOffset={0}
+            data-queue-ops-panel={group.key}
+            aria-label={PANEL_LABEL[group.key]}
+            onMouseEnter={handlers.holdPanel}
+            onMouseLeave={onCloseSoon}
+            // Hover opened it, so focus stays where the operator left it — the caret in the prompt box.
+            onOpenAutoFocus={(event) => event.preventDefault()}
+            // A press on a count, or focus arriving on one, is the line's own gesture, and the line decides
+            // what it opens. Without this Radix reads either as an interaction OUTSIDE the panel and shuts
+            // it: a press closed the panel under the click that then had to reopen it, and Tab onto a count
+            // opened its panel and closed it inside the same focus event — the panel mounts while that event
+            // is still on its way to the document, where Radix has just started listening for it.
+            onInteractOutside={(event) => {
+              if (line.current?.contains(event.target as Node)) event.preventDefault()
+            }}
+            onEscapeKeyDown={(event) => {
+              // Replaces the wrapper's handler, so it keeps that handler's one job: this Escape is the
+              // panel's, not the window's (App, or /full's exit).
+              event.stopPropagation()
+              if (panel.current?.contains(document.activeElement)) button.current?.focus()
+            }}
+            ref={(element) => {
+              panel.current = element
+              registerPanel(element)
+            }}
+            onClick={(event) => event.stopPropagation()}
+            // THE GAP IS PART OF THE PANEL, to the pointer: `before:` hangs an invisible strip from its edge
+            // down to the counts, so nothing it crosses on the way up counts as having left.
+            className="group/panel relative flex max-w-[calc(100vw-1.5rem)] flex-col p-1 before:absolute before:inset-x-0 before:top-full before:h-1.5 before:content-[''] data-[side=bottom]:before:top-auto data-[side=bottom]:before:bottom-full"
+            style={{ width: panelWidthOn(line.current?.getBoundingClientRect().width ?? PANEL_WIDEST_PX, PANEL_WIDEST_PX) }}
+          >
+            {/* The scroll is in here so it cannot clip the triangle, which hangs off the panel's edge. No
+                scrollbar: every other vertical scroller reserves one's 7px for good (styles.css), which set a
+                row's fill 12px from the panel's right edge against 5px from its left. A row cut off by the edge
+                is what says there is more, as it does in the prompt box. */}
+            <div data-scroll-view="one" className="max-h-[min(20rem,50vh)] overflow-y-auto scrollbar-none"><OpsPanelRows kind={kind} slug={slug} transcriptShells={transcriptShells} /></div>
+            <PanelCaret count={button} line={line} caretAt={caretAt} />
+          </PopoverContent>
+        </Popover>
+      )}
+    </>
   )
 })
 

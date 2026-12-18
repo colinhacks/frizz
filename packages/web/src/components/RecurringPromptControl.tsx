@@ -227,131 +227,139 @@ export function RecurringPromptControl({ thread }: { thread: ThreadView }) {
     // exactly wrong here: with the preview already open, a click would read as "it is open, so close it"
     // and the click that is supposed to reach the panel would shut it instead. Owning the state means
     // the click always means the same thing whatever the pointer did on the way in.
-    <Popover
-      open={mode !== "closed"}
-      // Radix's own dismissals — Escape, a click outside — travel through here whether or not there is
-      // a Trigger; they only ever mean "shut", never "step back to the preview".
-      onOpenChange={(next) => { if (!next) { clearTimeout(hoverTimer.current); setMode("closed") } }}
-    >
-      <PopoverAnchor asChild>
-        <button
-          ref={trigger}
-          type="button"
-          data-recurring-prompt
-          data-recurring-prompt-on={live ? "true" : "false"}
-          aria-label={live ? "Goal (on)" : "Goal"}
-          aria-haspopup="dialog"
-          aria-expanded={mode === "full"}
-          onClick={() => { clearTimeout(hoverTimer.current); setMode((m) => (m === "full" ? "closed" : "full")) }}
-          // POINTER-typed, so a touch tap does not paint a preview the finger is already covering and
-          // then have to unpaint it — a touch device goes straight from the tap to the panel.
-          onPointerEnter={(e) => { if (e.pointerType === "mouse") openPreview() }}
-          onPointerLeave={(e) => { if (e.pointerType === "mouse") closePreview() }}
-          // Keyboard reaches the same reading the pointer does: tab to the glyph and the preview says
-          // what is armed, exactly as hovering it would.
-          onFocus={() => setMode((m) => (m === "closed" ? "preview" : m))}
-          onBlur={closePreview}
-          // The paperclip's own square, hover fill and tone beside it (Composer), so the rail reads as
-          // one family; ThreadComposerBox places it through the composer's `railLead` slot.
-          className={`group/goal icon-focus-outline flex ${RAIL_MARK_SQUARE} items-center justify-center outline-none transition-[color,background-color] hover:bg-hover-strong`}
+    //
+    // THE POPOVER IS MOUNTED WHILE IT IS OPEN, beside the glyph rather than around it (2026-12-18). Closed, a
+    // Radix popover is still its root, popper, anchor, portal and presence, and the prompt box re-renders
+    // with its thread (the same reason as Tooltip.tsx). The glyph is its anchor by ref, so the button keeps
+    // its element, and its focus and hover, as the preview opens over it.
+    <>
+      <button
+        ref={trigger}
+        type="button"
+        data-recurring-prompt
+        data-recurring-prompt-on={live ? "true" : "false"}
+        aria-label={live ? "Goal (on)" : "Goal"}
+        aria-haspopup="dialog"
+        aria-expanded={mode === "full"}
+        onClick={() => { clearTimeout(hoverTimer.current); setMode((m) => (m === "full" ? "closed" : "full")) }}
+        // POINTER-typed, so a touch tap does not paint a preview the finger is already covering and
+        // then have to unpaint it — a touch device goes straight from the tap to the panel.
+        onPointerEnter={(e) => { if (e.pointerType === "mouse") openPreview() }}
+        onPointerLeave={(e) => { if (e.pointerType === "mouse") closePreview() }}
+        // Keyboard reaches the same reading the pointer does: tab to the glyph and the preview says
+        // what is armed, exactly as hovering it would.
+        onFocus={() => setMode((m) => (m === "closed" ? "preview" : m))}
+        onBlur={closePreview}
+        // The paperclip's own square, hover fill and tone beside it (Composer), so the rail reads as
+        // one family; ThreadComposerBox places it through the composer's `railLead` slot.
+        className={`group/goal icon-focus-outline flex ${RAIL_MARK_SQUARE} items-center justify-center outline-none transition-[color,background-color] hover:bg-hover-strong`}
+      >
+        {/* A TARGET WITH AN ARROW IN IT (see GoalMark for the geometry and why it is drawn rather
+            than imported), and the ONLY surface that says this exists (the rail deliberately carries
+            no mark — see groups.ts).
+
+            The mark has now been five things, and each replacement fixed a real misreading. It was a
+            square-in-a-circle (`CircleStop`), which in a strip whose other children are live verbs
+            read as a stop button — "it seems like clicking it would cause the entire session to stop"
+            (maintainer 2026-08-03). It became a `HeartPulse`, which said the true opposite thing:
+            something is keeping this thread beating.
+
+            The heartbeat stopped being true on 2026-08-11, when the panel was renamed GOAL. A
+            heartbeat names ONE of the three triggers — and not the important one. What the panel
+            holds is the thing the thread is trying to achieve, re-sent on whichever triggers the
+            operator picked, so the mark is the goal rather than the delivery mechanism. That put
+            lucide's `Target` here — and it did not read as one, because its centre is a HOLE where a
+            bullseye should be (maintainer 2026-08-13).
+
+            GREY by default and coloured only while something is actually armed, so a control with
+            nothing to report reads as quiet as the paperclip beside it. Amber, not the app's accent
+            yellow, so it reads as a state rather than the focus motif.
+
+            QUIET, NOT DIMMER THAN ITS NEIGHBOURS. Its resting tone is the paperclip's `text-muted`:
+            when it sat in the footer at `text-muted-45` beside two readouts at `text-muted-60`, the
+            cluster read as three marks from three families (2026-08-04). The armed/idle distinction is the
+            amber, never a dimmer resting glyph.
+
+            THE GLYPH BRIGHTENS ON THE BUTTON'S HOVER, NOT ITS OWN. It carried a bare `hover:`, so the
+            outline lit the moment the pointer crossed the button's padding while the glyph waited for
+            the pointer to reach its 12px of ink — two reactions to one target (2026-09-26). The group is NAMED because Tailwind's `group-hover` matches ANY `.group`
+            ancestor, not the nearest one. */}
+        {/* The paperclip's scale and pen (lib/iconRhythm.ts), so the two read as one family. */}
+        <GoalMark
+          {...GOAL_GLYPH}
+          className={live ? "text-attention-90" : "text-muted group-hover/goal:text-fg group-focus-visible/goal:text-fg"}
+        />
+      </button>
+      {open && (
+        <Popover
+          open
+          // Radix's own dismissals — Escape, a click outside — travel through here whether or not there is
+          // a Trigger; they only ever mean "shut", never "step back to the preview".
+          onOpenChange={(next) => { if (!next) { clearTimeout(hoverTimer.current); setMode("closed") } }}
         >
-          {/* A TARGET WITH AN ARROW IN IT (see GoalMark for the geometry and why it is drawn rather
-              than imported), and the ONLY surface that says this exists (the rail deliberately carries
-              no mark — see groups.ts).
-
-              The mark has now been five things, and each replacement fixed a real misreading. It was a
-              square-in-a-circle (`CircleStop`), which in a strip whose other children are live verbs
-              read as a stop button — "it seems like clicking it would cause the entire session to stop"
-              (maintainer 2026-08-03). It became a `HeartPulse`, which said the true opposite thing:
-              something is keeping this thread beating.
-
-              The heartbeat stopped being true on 2026-08-11, when the panel was renamed GOAL. A
-              heartbeat names ONE of the three triggers — and not the important one. What the panel
-              holds is the thing the thread is trying to achieve, re-sent on whichever triggers the
-              operator picked, so the mark is the goal rather than the delivery mechanism. That put
-              lucide's `Target` here — and it did not read as one, because its centre is a HOLE where a
-              bullseye should be (maintainer 2026-08-13).
-
-              GREY by default and coloured only while something is actually armed, so a control with
-              nothing to report reads as quiet as the paperclip beside it. Amber, not the app's accent
-              yellow, so it reads as a state rather than the focus motif.
-
-              QUIET, NOT DIMMER THAN ITS NEIGHBOURS. Its resting tone is the paperclip's `text-muted`:
-              when it sat in the footer at `text-muted-45` beside two readouts at `text-muted-60`, the
-              cluster read as three marks from three families (2026-08-04). The armed/idle distinction is the
-              amber, never a dimmer resting glyph.
-
-              THE GLYPH BRIGHTENS ON THE BUTTON'S HOVER, NOT ITS OWN. It carried a bare `hover:`, so the
-              outline lit the moment the pointer crossed the button's padding while the glyph waited for
-              the pointer to reach its 12px of ink — two reactions to one target (2026-09-26). The group is NAMED because Tailwind's `group-hover` matches ANY `.group`
-              ancestor, not the nearest one. */}
-          {/* The paperclip's scale and pen (lib/iconRhythm.ts), so the two read as one family. */}
-          <GoalMark
-            {...GOAL_GLYPH}
-            className={live ? "text-attention-90" : "text-muted group-hover/goal:text-fg group-focus-visible/goal:text-fg"}
-          />
-        </button>
-      </PopoverAnchor>
-      {mode === "preview" ? (
-        <PopoverContent
-          side="top"
-          align="end"
-          {...boundaryProps}
-          data-recurring-preview
-          onPointerDownOutside={keepAnchorClicks}
-          // INERT. The preview is a reading, not a surface: it must never take the pointer, because the
-          // pointer's next move is either back out (which dismisses it) or a click on the glyph under
-          // it (which opens the panel). A preview that swallowed either would be a trap.
-          // `max-w`, NOT `w` — the panel below is a writing surface and takes a fixed column, but this
-          // one is a READING and has to be the size of what it says. A goal of three words in a
-          // 22rem-wide box reads as a panel that failed to load the rest of itself.
-          className="pointer-events-none max-w-[min(22rem,calc(100vw-1.5rem))] p-2.5 text-[11px] leading-snug text-fg"
-          onOpenAutoFocus={(e) => e.preventDefault()}
-        >
-          <GoalPreview armed={armed} />
-        </PopoverContent>
-      ) : (
-        <PopoverContent
-          side="top"
-          align="end"
-          {...boundaryProps}
-          // A WRITING SURFACE, so a real column of it: a 21rem cap made this a narrow strip for prose that
-          // can run to 4000 characters. Its width is a share of the prompt box (see `bounds` above), and
-          // the class is the fallback for the render before that first reading.
-          ref={setGrown}
-          className="w-[min(46rem,calc(100vw-1.5rem))] p-3 text-[11px] leading-relaxed text-fg"
-          style={bounds ? { width: bounds.width } : undefined}
-          alignOffset={bounds ? -bounds.toBoxEnd : 0}
-          onPointerDownOutside={keepAnchorClicks}
-          // Escape closes the goal's `/` menu before it closes the panel. Radix reads Escape on the
-          // document in the CAPTURE phase, before the textarea sees it, so while a menu is up the panel
-          // only declines to close (preventDefault) and lets the key travel on to the textarea, whose
-          // menu closes and stops it there (SlashTypeahead.tsx). Stopping it here, as the shared
-          // wrapper does, would keep it from ever reaching the textarea. Only a focused box draws a
-          // menu, so a menu on the page is this panel's. With none up, the wrapper's rule: close this
-          // panel, and stop the key before App's window-level Escape unwinds what is under it.
-          onEscapeKeyDown={(e) => {
-            if (document.querySelector("[data-slash-menu]")) e.preventDefault()
-            else e.stopPropagation()
-          }}
-          // Radix otherwise autofocuses the first focusable child, which is a toggle segment — and a focus
-          // ring sitting on "Off" reads as the toggle being SET to off by the act of opening the panel.
-          onOpenAutoFocus={(e) => e.preventDefault()}
-          // ITS DRAGS ARE ITS OWN. The panel is portaled, but React bubbles its events up the component
-          // tree, and this control rides inside the Composer's rail — whose drop zone took a file dropped
-          // here as an attachment to the reply, and swallowed text dragged into the goal's own field.
-          // A file is still refused here rather than left to the browser, which would open it in place.
-          onDragOver={(e) => e.stopPropagation()}
-          onDragLeave={(e) => e.stopPropagation()}
-          onDrop={(e) => {
-            e.stopPropagation()
-            if (e.dataTransfer.files.length > 0) e.preventDefault()
-          }}
-        >
-          <PromptPanel thread={thread} armed={armed} close={() => setMode("closed")} />
-        </PopoverContent>
+          <PopoverAnchor virtualRef={trigger} />
+          {mode === "preview" ? (
+            <PopoverContent
+              side="top"
+              align="end"
+              {...boundaryProps}
+              data-recurring-preview
+              onPointerDownOutside={keepAnchorClicks}
+              // INERT. The preview is a reading, not a surface: it must never take the pointer, because the
+              // pointer's next move is either back out (which dismisses it) or a click on the glyph under
+              // it (which opens the panel). A preview that swallowed either would be a trap.
+              // `max-w`, NOT `w` — the panel below is a writing surface and takes a fixed column, but this
+              // one is a READING and has to be the size of what it says. A goal of three words in a
+              // 22rem-wide box reads as a panel that failed to load the rest of itself.
+              className="pointer-events-none max-w-[min(22rem,calc(100vw-1.5rem))] p-2.5 text-[11px] leading-snug text-fg"
+              onOpenAutoFocus={(e) => e.preventDefault()}
+            >
+              <GoalPreview armed={armed} />
+            </PopoverContent>
+          ) : (
+            <PopoverContent
+              side="top"
+              align="end"
+              {...boundaryProps}
+              // A WRITING SURFACE, so a real column of it: a 21rem cap made this a narrow strip for prose that
+              // can run to 4000 characters. Its width is a share of the prompt box (see `bounds` above), and
+              // the class is the fallback for the render before that first reading.
+              ref={setGrown}
+              className="w-[min(46rem,calc(100vw-1.5rem))] p-3 text-[11px] leading-relaxed text-fg"
+              style={bounds ? { width: bounds.width } : undefined}
+              alignOffset={bounds ? -bounds.toBoxEnd : 0}
+              onPointerDownOutside={keepAnchorClicks}
+              // Escape closes the goal's `/` menu before it closes the panel. Radix reads Escape on the
+              // document in the CAPTURE phase, before the textarea sees it, so while a menu is up the panel
+              // only declines to close (preventDefault) and lets the key travel on to the textarea, whose
+              // menu closes and stops it there (SlashTypeahead.tsx). Stopping it here, as the shared
+              // wrapper does, would keep it from ever reaching the textarea. Only a focused box draws a
+              // menu, so a menu on the page is this panel's. With none up, the wrapper's rule: close this
+              // panel, and stop the key before App's window-level Escape unwinds what is under it.
+              onEscapeKeyDown={(e) => {
+                if (document.querySelector("[data-slash-menu]")) e.preventDefault()
+                else e.stopPropagation()
+              }}
+              // Radix otherwise autofocuses the first focusable child, which is a toggle segment — and a focus
+              // ring sitting on "Off" reads as the toggle being SET to off by the act of opening the panel.
+              onOpenAutoFocus={(e) => e.preventDefault()}
+              // ITS DRAGS ARE ITS OWN. The panel is portaled, but React bubbles its events up the component
+              // tree, and this control rides inside the Composer's rail — whose drop zone took a file dropped
+              // here as an attachment to the reply, and swallowed text dragged into the goal's own field.
+              // A file is still refused here rather than left to the browser, which would open it in place.
+              onDragOver={(e) => e.stopPropagation()}
+              onDragLeave={(e) => e.stopPropagation()}
+              onDrop={(e) => {
+                e.stopPropagation()
+                if (e.dataTransfer.files.length > 0) e.preventDefault()
+              }}
+            >
+              <PromptPanel thread={thread} armed={armed} close={() => setMode("closed")} />
+            </PopoverContent>
+          )}
+        </Popover>
       )}
-    </Popover>
+    </>
   )
 }
 
