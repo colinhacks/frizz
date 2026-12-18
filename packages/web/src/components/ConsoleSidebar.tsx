@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ButtonHTMLAttributes, type ReactElement, type ReactNode } from "react"
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ButtonHTMLAttributes, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
 import { ChevronDown, ChevronUp } from "lucide-react"
 import type { ProjectCard, ThreadView } from "@frizz/shared"
@@ -218,7 +218,7 @@ export function ConsoleSidebar() {
         leading={opts.square ? square(t) : undefined}
         queueDot={opts.dot}
       />
-      <SubAgentRows t={t} />
+      <SubAgentRows parent={t.id} subAgents={t.subAgents} />
     </div>
   ), [activeId, square])
   const startingRow = useCallback((entry: PendingDispatchEntry, opts: { square: boolean }) => (

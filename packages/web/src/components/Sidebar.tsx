@@ -323,7 +323,7 @@ export function Sidebar() {
               {rested.map((t) => (
                 <div key={t.id}>
                   <ThreadRow t={t} active={activeId === t.id} restedAge />
-                  <SubAgentRows t={t} />
+                  <SubAgentRows parent={t.id} subAgents={t.subAgents} />
                 </div>
               ))}
               {runningCount > 0 && rested.length > 0 && <hr className="my-3 border-border/50" />}
@@ -345,7 +345,7 @@ export function Sidebar() {
                 running.map((t) => (
                   <div key={t.id}>
                     <ThreadRow t={t} active={activeId === t.id} />
-                    <SubAgentRows t={t} />
+                    <SubAgentRows parent={t.id} subAgents={t.subAgents} />
                   </div>
                 ))}
             </>
@@ -373,7 +373,7 @@ export function Sidebar() {
                 heldThreads.map((t) => (
                   <div key={t.id}>
                     <ThreadRow t={t} active={activeId === t.id} restedAge />
-                    <SubAgentRows t={t} />
+                    <SubAgentRows parent={t.id} subAgents={t.subAgents} />
                   </div>
                 ))}
             </section>
@@ -636,7 +636,7 @@ export function PinnedBand({ threads, railRef, activeId, leading, onReorder = re
                 live work out (an open question beside a running sub-agent) wears the queue's glyph, not a
                 spinner, and the cue would date it — so it is dated here too. */}
             <ThreadRow t={t} active={activeId === t.id && shelfOnly(t)} leading={leading?.(t)} restedAge={t.needsYou === true || !isActivelyRunning(t)} queueDot={boardQueuedThread(t) && activeId !== t.id} />
-            <SubAgentRows t={t} />
+            <SubAgentRows parent={t.id} subAgents={t.subAgents} />
           </div>
         )
       })}
@@ -870,7 +870,7 @@ function DoneBand({
             style={{ transform: `translateY(${item.start - scrollMargin}px)` }}
           >
             <ThreadRow t={t} active={activeId === t.id} />
-            <SubAgentRows t={t} />
+            <SubAgentRows parent={t.id} subAgents={t.subAgents} />
           </div>
         )
       })}
@@ -1343,13 +1343,14 @@ function childOpTitle(s: { label: string; subagentType?: string }): string {
 // a child rows here only while it has something going on of its own (lib/childThreads railChildThread):
 // one resting on a handoff to its parent drops off the rail and stays on the parent's own surfaces.
 //
-// MEMOIZED ON THE THREAD'S IDENTITY: a board delta keeps every unchanged thread the same object (store.ts
-// threadsWithDelta), so only the row whose thread moved re-renders. Until 2026-12-18 every row's sub-agent
-// list re-rendered with the rail on each delta to any thread, a few thousand renders every 15s with a dozen
-// threads running.
-export const SubAgentRows = memo(function SubAgentRows({ t }: { t: ThreadView }) {
-  const subs = visibleChildOps(t.subAgents ?? [], "rail")
-  const childThreads = useChildThreads(t.id).filter(railChildThread)
+// HANDED THE TWO THINGS IT DRAWS FROM, NOT THE THREAD: the parent's id and its sub-agents. A patched delta keeps
+// an unchanged `subAgents` the same array (shared wire-patch.ts applyJsonPatch), so a running thread's records,
+// which move its last activity and words, pass the list by with plain `memo`, and a field it starts to read has
+// to be passed in, where `memo` compares it too. Until 2026-12-18 every row's sub-agent list re-rendered with
+// the rail on each delta to any thread, a few thousand renders every 15s with a dozen threads running.
+export const SubAgentRows = memo(function SubAgentRows({ parent, subAgents }: { parent: string; subAgents: ThreadView["subAgents"] }) {
+  const subs = visibleChildOps(subAgents ?? [], "rail")
+  const childThreads = useChildThreads(parent).filter(railChildThread)
   if (subs.length === 0 && childThreads.length === 0) return null
   return (
     <div className="flex flex-col">
@@ -1363,19 +1364,19 @@ export const SubAgentRows = memo(function SubAgentRows({ t }: { t: ThreadView })
           // A sub-agent's own sub-agents indent one step further under it, so a branch reads as a tree.
           depth={s.depth}
           startedAt={s.startedAt}
-          parentSlug={t.id}
-          onOpen={() => pushSubAgentDrawer(t.id, s.id, { label: s.label, subagentType: s.subagentType, startedAt: s.startedAt })}
+          parentSlug={parent}
+          onOpen={() => pushSubAgentDrawer(parent, s.id, { label: s.label, subagentType: s.subagentType, startedAt: s.startedAt })}
           // The same dismiss × the queue card and the ops strip carry (maintainer 2026-07-30): the rail
           // is where a phantom child is most often SEEN, so it is where retiring one has to be possible.
-          onDismiss={childOpDismisser(t.id, s)}
+          onDismiss={childOpDismisser(parent, s)}
           // The rail has no room for the worker-profile tag the ops strip can show, so it rides the tooltip.
           title={childOpTitle(s)}
         />
       ))}
-      <ChildThreadRows parent={t.id} childThreads={childThreads} density="rail" />
+      <ChildThreadRows parent={parent} childThreads={childThreads} density="rail" />
     </div>
   )
-}, (a, b) => a.t === b.t || (a.t.id === b.t.id && a.t.subAgents === b.t.subAgents))
+})
 
 // Small-caps bordered status label on legacy rows. Inline so it flows after a wrapped title's last
 // word. Colors come from the shared status palette so chips + picker dots speak one language.
