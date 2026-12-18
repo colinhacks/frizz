@@ -1,11 +1,11 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react"
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
 import type { AccountBackend, ThreadView } from "@frizz/shared"
 import { hasOpenAsk, hasStandingQuestion, questionAnswerMessage, withAnswersNote } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { fetchThreadSkills } from "../lib/skillSources.ts"
-import { replaceContextItems, restoreContextItems, showToast, store, takeContextItems } from "../store.ts"
-import { useThreadSnapshot } from "../hooks.ts"
+import { replaceContextItems, restoreContextItems, showToast, store, takeContextItems, threadSnapshotBySlug } from "../store.ts"
+import { useThreadPick, useThreadSnapshot } from "../hooks.ts"
 import { buildMessageWithContext, contextItemsDraft, contextItemsFromDraft, hasToken } from "../lib/composerContext.ts"
 import { splitComposerValue } from "../lib/imagePaths.ts"
 import { useThreadComposerControls } from "../hooks/useThreadComposerControls.tsx"
@@ -105,13 +105,41 @@ const SURFACE = "chatComposer"
 
 type ThreadComposerBoxProps = Parameters<typeof LocalThreadComposerBox>[0]
 
+/** WHAT THE BOX READS OF ITS THREAD (hooks.ts useThreadPick), and only that. A running thread gets several
+ *  board deltas a second, and the box re-rendered on each one, with its model picker, Goal and sheets:
+ *  58 times in 13s on a phone with nobody typing (2026-12-18). What it decides from the thread is decided
+ *  here, from the whole thread, and the box keeps the answers. A control that acts on the whole thread (Done,
+ *  Snooze, the Goal) reads it itself (WithThread), and a send reads what it needs at the moment it sends. */
+function boxView(thread: ThreadView) {
+  return {
+    id: thread.id,
+    runtime: thread.runtime,
+    backend: thread.backend,
+    foreign: thread.foreign,
+    kind: thread.kind,
+    sessionId: thread.sessionId,
+    humanTodos: thread.humanTodos,
+    openQuestions: Boolean(thread.pendingQuestion) || hasStandingQuestion(thread),
+    asking: hasOpenAsk(thread),
+    forkable: offersFork(thread),
+    canInterrupt: canInterruptAndSend(thread),
+    restVerb: phoneRestVerb(thread),
+  }
+}
+
+/** One of the box's controls that takes the whole thread, reading it on its own so the box does not. */
+function WithThread({ slug, children }: { slug: string; children: (thread: ThreadView) => ReactNode }): ReactNode {
+  const thread = useThreadSnapshot(slug)
+  return thread ? children(thread) : null
+}
+
 export function ThreadComposerBox(props: ThreadComposerBoxProps): ReactElement {
   const readAndAnswerHost = useReadAndAnswerHost()
   if (readAndAnswerHost) return <ReadAndAnswerComposerBox {...props} readAndAnswerHost={readAndAnswerHost} />
   return <LocalThreadComposerBox {...props} />
 }
 
-function LocalThreadComposerBox({
+const LocalThreadComposerBox = memo(function LocalThreadComposerBox({
   slug,
   className,
   id,
@@ -148,7 +176,7 @@ function LocalThreadComposerBox({
   // to this box, which draws the drop hint and owns the intake (see Composer's `fileDrop`).
   const { fileDrop } = useThreadSurfaceBox()
   const snap = useSnapshot(store)
-  const thread = useThreadSnapshot(slug)
+  const thread = useThreadPick(slug, boxView)
   // THE ONE SEND (lib/sendScope). Everything staged on the surface's question cards leaves through
   // this box: the registered questions' answers (shared through their own context) and the fenced
   // ones (through the surface's scope). Either context may be absent — a box mounted with no question
@@ -184,7 +212,7 @@ function LocalThreadComposerBox({
   // and with the menu shut this line is also what says how the button will send (sendPlaceholder).
   const placeholder = thread?.foreign
     ? "Send a message to take over this session…"
-    : sendPlaceholder({ staged: answersStaged, comments: pendingComments, openQuestions: Boolean(thread?.pendingQuestion) || (thread ? hasStandingQuestion(thread) : false), running: behind, mode, steerable })
+    : sendPlaceholder({ staged: answersStaged, comments: pendingComments, openQuestions: thread?.openQuestions ?? false, running: behind, mode, steerable })
   const projectDir = useProjectDir()
   const key = draftKey.followUp(projectDir, slug, thread?.sessionId)
   // THE WORDS ARE THE BOX'S, NOT THIS COMPONENT'S. The Composer reads and writes the draft under `key`
@@ -197,7 +225,7 @@ function LocalThreadComposerBox({
   const followUp = useEagerFollowUp(slug)
   const [signInFor, setSignInFor] = useState<AccountBackend | null>(null)
   // `/fork` and `/btw` (lib/threadCommands) head the list on a Claude thread, which is the one that has them.
-  const forkable = thread ? offersFork(thread as ThreadView) : false
+  const forkable = thread?.forkable ?? false
   const slashSuggest = useMemo(() => (forkable ? () => fetchThreadSkills(slug).then(withThreadCommands) : () => fetchThreadSkills(slug)), [slug, forkable])
   const [logoutFor, setLogoutFor] = useState<AccountBackend | null>(null)
 
@@ -247,7 +275,7 @@ function LocalThreadComposerBox({
   // INTERRUPT AND SEND is offered only when there is something to interrupt AND a runtime that can be
   // preempted — `runtime === "running"` is exactly "process alive, turn in flight". The backend policy
   // (Claude only; Codex steers, ACP queues) lives in canInterruptAndSend, pinned by its test.
-  const canInterrupt = canInterruptAndSend(thread)
+  const canInterrupt = thread?.canInterrupt ?? false
   // THE PHONE BAR — the drawer's composer below the phone breakpoint. Its right-hand verb follows the thread: while it rests, Done or
   // Snooze (phoneRestVerb), Send once there is text, a dimmed ↑ while a turn runs.
   const isMobile = useIsMobile()
@@ -257,7 +285,7 @@ function LocalThreadComposerBox({
   const turnRunning = thread?.runtime === "running" || thread?.runtime === "spawning"
   // The resting row's ONE verb (phoneRestVerb): Done, or the resting card's Snooze where the rest wakes by
   // itself, never both. The Snooze rides the resting row only: once the field opens, the bar is a prompt.
-  const restVerb = thread ? phoneRestVerb(thread as ThreadView) : null
+  const restVerb = thread?.restVerb ?? null
   const canSnooze = restVerb === "snooze"
   // …and the card drops its own button while it does (RestSnoozeInBarContext). Not while a `phoneBarOverride`
   // ("Answer N questions", an approval) takes the resting row: the bar draws no Snooze then, so the card's
@@ -272,7 +300,7 @@ function LocalThreadComposerBox({
   }, [setSnoozeInBar, barSnooze])
   // THE GOAL rides the rail on every desktop surface that steers a Frizz-owned session — the same
   // threads the lifecycle verbs in the header serve. The phone reaches it from the header's ⋯ sheet.
-  const goal = thread && thread.kind === "session" && thread.foreign !== true ? <RecurringPromptControl thread={thread as ThreadView} /> : undefined
+  const goal = thread && thread.kind === "session" && thread.foreign !== true ? <WithThread slug={slug}>{(whole) => <RecurringPromptControl thread={whole} />}</WithThread> : undefined
 
   function send(interrupt = false, literal = false) {
     const message = draftStore.get(key)
@@ -357,7 +385,7 @@ function LocalThreadComposerBox({
       // queues: ⌘/Ctrl-Enter means now. A message already handed over whose turn has not started (the
       // board's delivery in flight) counts too, since the queue gives each message a turn of its own;
       // the server is the judge of that one, and sends at once if nothing is ahead after all.
-      ...(mode === "queue" && !interrupt && (behind || thread?.deliveryInFlight === true) ? { hold: true } : {}),
+      ...(mode === "queue" && !interrupt && (behind || threadSnapshotBySlug(slug)?.deliveryInFlight === true) ? { hold: true } : {}),
       ...(steerable ? {} : { failureToast: (error: string) => `Send failed — ${error.slice(0, 160)}` }),
       // Re-sending words an earlier failure handed back replaces that failure's bubble — see
       // lib/failedDelivery.ts.
@@ -503,7 +531,7 @@ function LocalThreadComposerBox({
   // A Mark as done there would end them unread. Staged answers arm the box, so Enter still sends those.
   const recommended = scope?.recommended
   const recommendation = useRecommendedPresent(recommended)
-  const asking = thread ? hasOpenAsk(thread) : false
+  const asking = thread?.asking ?? false
   const onEmptyEnter = !phoneBar && recommendation && recommended && !asking ? () => void recommended.run() : undefined
 
   if (phoneBar) {
@@ -533,9 +561,9 @@ function LocalThreadComposerBox({
               // `null` in the open box's toolbar on a snoozing rest: the Snooze is the resting row's alone, and
               // the toolbar falls back to its dimmed send.
               idlePrimary: restVerb === "done" && thread
-                ? (compact) => <PhoneDoneButton thread={thread as ThreadView} compact={compact} />
+                ? (compact) => <WithThread slug={slug}>{(whole) => <PhoneDoneButton thread={whole} compact={compact} />}</WithThread>
                 : barSnooze && thread
-                  ? (compact) => (compact ? null : <PhoneSnoozeButton thread={thread as ThreadView} />)
+                  ? (compact) => (compact ? null : <WithThread slug={slug}>{(whole) => <PhoneSnoozeButton thread={whole} />}</WithThread>)
                   : undefined,
               override: phoneBarOverride,
               draftHeld: phoneBarDraftHeld,
@@ -597,4 +625,4 @@ function LocalThreadComposerBox({
       </div>
     </Popover>
   )
-}
+})

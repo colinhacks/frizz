@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { sameEntries, sameItems, sameListProps, sameWhileEqual, shareLists, shareMap } from "./sameWhileEqual.ts"
+import { sameEntries, sameItems, sameListProps, sameProps, sameWhileEqual, shareLists, shareMap } from "./sameWhileEqual.ts"
 
 test("an equal value keeps the object it had, and a different one replaces it", () => {
   const before = new Map([["q1", 3]])
@@ -77,4 +77,15 @@ test("a memo comparison compares every prop, and a list prop by its items", () =
   // A prop no comparison was told about still counts.
   assert.equal(sameListProps<{ project: string; more?: boolean }>({ project: "alpha" }, { project: "alpha", more: true }), false)
   assert.equal(sameListProps<{ project?: string; more?: boolean }>({ project: "alpha" }, { more: true }), false)
+})
+
+test("a memo comparison by prop compares each prop its own way, and must name every prop", () => {
+  type Props = { thread: { id: string; line: string } | undefined; className?: string }
+  const same = sameProps<Props>({ thread: (a, b) => a?.id === b?.id, className: Object.is })
+  // A board delta to the thread: a new object whose last line moved, and nothing this component reads.
+  assert.equal(same({ thread: { id: "a", line: "1" } }, { thread: { id: "a", line: "2" } }), true)
+  assert.equal(same({ thread: { id: "a", line: "1" } }, { thread: { id: "b", line: "1" } }), false)
+  assert.equal(same({ thread: undefined, className: "x" }, { thread: undefined }), false)
+  // @ts-expect-error A prop with no comparison is refused, so one added later cannot be missed.
+  sameProps<Props>({ thread: (a, b) => a?.id === b?.id })
 })
