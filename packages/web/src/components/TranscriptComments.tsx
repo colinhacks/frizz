@@ -837,9 +837,13 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
     <>
       <SelectionCommentButton open={Boolean(selected && !selecting && !draft)} anchor={selectedAnchor} onClose={() => setSelected(null)} onStart={() => selected && startDraft(selected)} />
 
-      <Popover open={Boolean(draft)} onOpenChange={(next) => { if (!next) controller.cancelDraft() }}>
-        <PopoverAnchor virtualRef={draftAnchor} />
-        {draft && (
+      {/* Each card's popover is mounted while it is open, and only then: closed, a Radix popover is still
+          its root, popper, anchor, portal and presence, and this layer re-renders on every change to a
+          running thread's transcript (the same reason as Tooltip.tsx). Nothing anchors to the popover
+          itself, so mounting it open is the opening. */}
+      {draft && (
+        <Popover open onOpenChange={(next) => { if (!next) controller.cancelDraft() }}>
+          <PopoverAnchor virtualRef={draftAnchor} />
           <PopoverContent {...card} data-comment-editor="">
             <CommentCard
               key={`${draft.sourceId}:${draft.diff?.editKey ?? ""}:${draft.start}:${draft.end}`}
@@ -857,12 +861,12 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
               }))}
             />
           </PopoverContent>
-        )}
-      </Popover>
+        </Popover>
+      )}
 
-      <Popover open={Boolean(open)} onOpenChange={(next) => { if (!next) controller.setFocus(NO_FOCUS) }}>
-        <PopoverAnchor virtualRef={focusAnchor} />
-        {open && (
+      {open && (
+        <Popover open onOpenChange={(next) => { if (!next) controller.setFocus(NO_FOCUS) }}>
+          <PopoverAnchor virtualRef={focusAnchor} />
           <PopoverContent
             {...card}
             ref={cardRef}
@@ -885,8 +889,8 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
               onDelete={() => controller.remove(open.id)}
             />
           </PopoverContent>
-        )}
-      </Popover>
+        </Popover>
+      )}
     </>
   )
 }
@@ -898,10 +902,12 @@ function SelectionCommentButton({ open, anchor, onClose, onStart }: {
   anchor: ReturnType<typeof useRangeAnchor>
   onClose: () => void
   onStart: () => void
-}): ReactElement {
+}): ReactElement | null {
   const coarse = useTouchPrimary()
+  // Mounted while it shows, as the cards' popovers are (TranscriptCommentLayer).
+  if (!open) return null
   return (
-    <Popover open={open} onOpenChange={(next) => { if (!next) onClose() }}>
+    <Popover open onOpenChange={(next) => { if (!next) onClose() }}>
       <PopoverAnchor virtualRef={anchor} />
       <PopoverContent
         side={coarse ? "bottom" : "top"}

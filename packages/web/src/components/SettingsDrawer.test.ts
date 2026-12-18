@@ -223,9 +223,10 @@ test("help tooltip uses custom accessible, touch-capable paragraph layout", () =
   // square it is dragging, so a delayDuration-0 tooltip would open on grab and chase it down the
   // rail. It forces the tooltip SHUT without unmounting the trigger, which mid-drag would destroy
   // the element holding pointer capture. Hover behaviour is unchanged whenever nothing is dragging.
-  assert.match(tooltipSource, /<RT\.Root open=\{open && !disabled\} onOpenChange=\{setOpen\}>/)
+  // (tooltipRenders.e2e.test.ts drives it, and the rest of the tooltip, in a browser.)
+  assert.match(tooltipSource, /const shown = open && !disabled/)
   assert.match(tooltipSource, /clickable = false/)
-  assert.match(tooltipSource, /cloneElement\(clickableChild, \{ "aria-describedby": contentId \}\)/)
+  assert.match(tooltipSource, /cloneElement\(child, \{ "aria-describedby": contentId \}\)/)
   assert.match(tooltipSource, /onClick=\{\(\) => setOpen\(\(wasOpen\) => !wasOpen\)\}/)
   assert.match(tooltipSource, /onKeyDown=\{onKeyDown\}/)
   assert.match(tooltipSource, /createPortal\(/)
