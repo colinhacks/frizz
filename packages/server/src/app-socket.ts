@@ -353,6 +353,18 @@ export const APP_SOCKET_MAX_TRANSCRIPT_CACHE_BYTES = 32 * 1_024 * 1_024
 // real boards with three busy scripted workers (Console, one thread open, two minutes): 2.75 MB of
 // patch frames at 8 KiB, 1.18 MB at 512 B (1.17 MB at 64 B), for ~50-100 us of deflate per frame.
 //
+// 128 B since 2026-12-18. A busy board's patch frames had shrunk past 512 B: a running thread's tool
+// call alone is a ~370-byte patch, and its text update went from ~800 to ~480-580 bytes of JSON once it
+// stopped carrying the newest text twice (shared assistant-text.ts). At 512 B one patch frame in twelve
+// went out raw at 1.5x the bytes it would have deflated to, and a text update cut under the line would
+// have cost more on the wire than the longer one it replaced. Measured with a raw permessage-deflate
+// client on a stack of six busy scripted workers (bytes on its TCP socket for one minute, and the same
+// frames replayed through this deflate offline): 73.3 KB at 512 B, 71.3 KB at 128 B, and the same
+// 71.3 KB anywhere from 32 to 256 B, because a board's frames are a 10-byte heartbeat and patches of
+// 250 bytes and up. Below ~50 bytes deflate saves nothing (a heartbeat grows from 10 to 12, a pong from
+// 12 to 14), while a 126-byte notify shrinks to 109 and a 195-byte one-op patch to 155, so the cutoff
+// sits above the control frames and below every patch. One of these frames takes 10-25 us to deflate.
+//
 // The window is 8 KiB (`serverMaxWindowBits: 13`) and memLevel 7, which is what zlib keeps per
 // connection for as long as it lives — 96 KB rather than the 256 KB of the defaults, and the Console
 // holds one connection per project, ~20. Over the same recorded frames that cost nothing measurable:
@@ -361,7 +373,7 @@ export const APP_SOCKET_MAX_TRANSCRIPT_CACHE_BYTES = 32 * 1_024 * 1_024
 // documentation's own guardrails against per-connection zlib memory, which is the reason the default
 // is off at all.
 export const APP_SOCKET_DEFLATE = {
-  threshold: 512,
+  threshold: 128,
   concurrencyLimit: 10,
   serverMaxWindowBits: 13,
   zlibDeflateOptions: { level: 6, memLevel: 7 },
