@@ -811,11 +811,12 @@ export function Composer({
   // Every close of an open tray — the ×, Escape, a tap outside — lets it fall first (PhoneAttachTray).
   const closeTray = () => {
     trayFollowFrom.current = readFollower(phoneRootRef.current)
+    restoreAttachFocus.current = document.activeElement === attachRef.current
     setTray((state) => state === "open" || state === "rising" ? "leaving" : state === "yielding" ? "closed" : state)
   }
-  // Escape gives focus to the + immediately, so Enter can reverse a fall. When an empty bar folds it
-  // replaces that button: follow the focus to its replacement after React commits, not on a frame that
-  // can run before the fold or after another opening. A tap that moved focus elsewhere keeps it there.
+  // Escape gives focus to the + immediately, so Enter can reverse a fall. An empty bar folds as the fall
+  // starts, which replaces that button: follow the focus to its replacement once React has committed the
+  // fold. A focus that has already moved on stays where it went.
   const restoreAttachFocus = useRef(false)
   const trayOpen = tray === "open" || tray === "rising"
   // The end of the rise must not take focus back from a row the reader has already tabbed to.
@@ -823,9 +824,9 @@ export function Composer({
     if (trayOpen) trayRef.current?.focus({ preventScroll: true })
   }, [trayOpen])
   useLayoutEffect(() => {
-    if (tray === "closed" && restoreAttachFocus.current) attachRef.current?.focus({ preventScroll: true })
-    // A reduced-motion exit calls onFallen from the child's layout effect, before this one.
-    if (tray !== "leaving") restoreAttachFocus.current = false
+    const lost = !document.activeElement || document.activeElement === document.body
+    if (restoreAttachFocus.current && lost) attachRef.current?.focus({ preventScroll: true })
+    restoreAttachFocus.current = false
   }, [tray])
   // YIELDING: the prompt has the focus back and the keyboard is on its way. The tray holds the slot until the
   // keyboard's inset has held still for a moment, then goes with the keyboard covering it; with no keyboard at
@@ -900,8 +901,11 @@ export function Composer({
     // row otherwise. The textarea is the SAME element in both — every child before it keeps its slot (a
     // `false` holds one) — so opening the box never remounts it and never costs the caret.
     // The tray holds the bar open as the model sheet does (`held`): the prompt has let go of the focus, and
-    // the toolbar the tray hangs under must not fold away with it.
-    const expanded = !page && (focused || held || tray !== "closed" || hasContent || attachments.length > 0 || pending.length > 0)
+    // the toolbar the tray hangs under must not fold away with it. Until it starts to fall: an empty bar folds
+    // in the same change of layout that the fall starts with (PhoneAttachTray), and its single row rides the
+    // tray down. Until 2026-12-18 it folded once the fall had landed, a second change of layout that dropped
+    // the bar and the transcript above it by the toolbar's height in one frame.
+    const expanded = !page && (focused || held || (tray !== "closed" && tray !== "leaving") || hasContent || attachments.length > 0 || pending.length > 0)
     // Resting, the field is a 42px pill: 40px of textarea inside its 1px border, one 20px line.
     const typeClass = page
       ? "px-[18px] py-[14px] text-[17px] leading-[25px]"
@@ -936,7 +940,7 @@ export function Composer({
       >
         {uploading && !trayOpen
           ? <Loader2 size={phoneIconSize(size === 36)} strokeWidth={2.2} className="animate-spin" />
-          : <Plus size={phoneIconSize(size === 36)} strokeWidth={2.2} className={`transition-transform duration-[280ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${trayOpen ? "rotate-45 starting:rotate-0" : ""}`} />}
+          : <Plus size={phoneIconSize(size === 36)} strokeWidth={2.2} className={`transition-transform duration-[280ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${trayOpen ? "rotate-45 starting:rotate-0" : tray === "leaving" ? "starting:rotate-45" : ""}`} />}
       </button>
     )
     const textarea = (
@@ -1048,10 +1052,7 @@ export function Composer({
         closedGap={page ? PAGE_CLOSED_GAP : BAR_CLOSED_GAP}
         followFrom={trayFollowFrom}
         onRisen={() => setTray((state) => state === "rising" ? "open" : state)}
-        onFallen={() => {
-          restoreAttachFocus.current = document.activeElement === attachRef.current
-          setTray((state) => state === "leaving" ? "closed" : state)
-        }}
+        onFallen={() => setTray((state) => state === "leaving" ? "closed" : state)}
       />
       </>
     ) : spacer

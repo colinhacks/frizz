@@ -427,9 +427,13 @@ for (const layout of LAYOUTS) {
       if (layout.name === "a thread's reply bar") {
         // ── NOTHING IS LAID OUT WHILE THE TRAY MOVES: the transcript is resized when the bar opens, once more when
         // the tray has risen, and not between (a height animated per frame re-rendered a real thread's whole
-        // transcript every frame). Read at its tail, its last line rides up and down with the bar.
-        await page.keyboard.press("Escape")
-        await page.waitForFunction(() => !document.querySelector("[data-attach-tray]"))
+        // transcript every frame). Closing, it is resized ONCE: the empty bar folds to its row as the fall starts,
+        // not after it lands, which dropped the bar and the transcript by the toolbar's height in one frame.
+        // Read at its tail, its last line rides up with the bar; on the way down it stays put as the bar folds
+        // under it and then settles onto the folded bar, never moving away from it and never jumping.
+        // A fresh page: a file was picked above, and a bar holding one never folds.
+        await page.goto(`${baseUrl}/${layout.url}`, { waitUntil: "networkidle0" })
+        await page.waitForSelector("[data-phone-attach]")
         await page.$eval("[data-fixture-transcript]", (el) => { el.scrollTop = el.scrollHeight })
         await wait(150)
         const ride = async (what: string) => {
@@ -456,12 +460,18 @@ for (const layout of LAYOUTS) {
           })
           const heights = frames.map(([height]) => height!)
           const changes = heights.filter((height, i) => i > 0 && height !== heights[i - 1]).length
-          assert.ok(changes <= 2, `${what}: the transcript was resized ${changes} times (${[...new Set(heights)].join(",")})`)
+          const opening = what === "opening"
+          assert.ok(changes <= (opening ? 2 : 1), `${what}: the transcript was resized ${changes} times (${[...new Set(heights)].join(",")})`)
           // The frames of the motion itself, while the tray is marked moving. The first is read before the
           // transcript's tail-follow has answered the bar opening, so it is left out.
           const motion = frames.filter(([, , moving]) => moving).slice(1).map(([, gap]) => gap!)
+          const gaps = motion.map((g) => g.toFixed(0)).join(",")
           assert.ok(motion.length > 8, `${what}: sampled ${motion.length} frames of motion`)
-          assert.ok(Math.max(...motion) - Math.min(...motion) <= 2, `${what}: the transcript's last line rode with the bar (gaps ${motion.map((g) => g.toFixed(0)).join(",")})`)
+          if (opening) assert.ok(Math.max(...motion) - Math.min(...motion) <= 2, `${what}: the transcript's last line rode with the bar (gaps ${gaps})`)
+          else {
+            assert.ok(motion.every((gap, i) => i === 0 || gap <= motion[i - 1]! + 1), `${what}: the last line only ever closed on the bar (gaps ${gaps})`)
+            assert.ok(Math.abs(motion[motion.length - 1]! - frames[frames.length - 1]![1]!) <= 1, `${what}: no jump once the tray is gone (gaps ${gaps}, settled ${frames[frames.length - 1]![1]})`)
+          }
         }
         await ride("opening")
         assert.ok(await page.$("[data-attach-tray]"))

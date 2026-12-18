@@ -41,8 +41,9 @@ import { SHEET_EASE, SHEET_FADE_MS, SHEET_IN_MS, SHEET_OUT_MS } from "../lib/she
 //             than "settled"). What carries the prompt (the dock it sits in, `data-composer-dock`, else `rider`)
 //             slides up by the tray's height, the tray with it. Once risen the tray takes its place in the
 //             layout and every transform goes in the same frame.
-//   falling — the layout goes back to closed first, and the carrier starts where it was, raised by the tray's
-//             height, and slides down to it.
+//   falling — the layout goes back to closed first, an empty reply bar folding to its single row in the same
+//             change (Composer.tsx), and the carrier starts raised by the tray's height, its bottom edge where
+//             it was, and slides down to it.
 //
 // The transcript above (`data-composer-follower`, beside the dock) slides with the carrier when the change in
 // layout would scroll it: a transcript at its tail follows the prompt up as the tray rises, and keeps its rows
