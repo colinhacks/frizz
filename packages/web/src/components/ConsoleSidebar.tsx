@@ -182,7 +182,19 @@ export function ConsoleSidebar() {
   }, [group, railRef])
 
   const inPane = useInPaneSidebar()
-  const square = (t: ThreadView) => <RowSquare project={bySlug.get(keyProject(t.id) ?? "")} />
+  // ONE SQUARE PER PROJECT, the same element for as long as the list is the same list, so a memoized ThreadRow
+  // skips a delta to another thread. A square made per row on each render was a new `leading` on every row,
+  // and every board delta re-rendered every row of All projects with it, the Pinned band's included, until
+  // 2026-12-18 (phoneBoardPush.e2e.test.ts pins it beside the phone's lists).
+  const square = useMemo(() => {
+    const squares = new Map<string, ReactNode>()
+    return (t: ThreadView) => {
+      const slug = keyProject(t.id) ?? ""
+      let el = squares.get(slug)
+      if (el === undefined) squares.set(slug, (el = <RowSquare project={bySlug.get(slug)} />))
+      return el
+    }
+  }, [bySlug])
   // `dated`: the row carries the rest-time column. Waiting rows do, and Snoozed rows too, as on a project's
   // board (Sidebar.tsx): a parked row says nothing else on the rail. Running and Done rows do not.
   // `dot`: the yellow queue dot, for a waiting row with no Queue label over it — By project's blocks, which

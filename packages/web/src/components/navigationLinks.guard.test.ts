@@ -42,14 +42,20 @@ function navigatesTo(call: ts.CallExpression): boolean {
   return true
 }
 
+/** A function, or one held stable by `useCallback(fn, deps)`, which a memoized child is handed in its place. */
+function functionOf(node: ts.Expression): ts.Node | undefined {
+  if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) return node
+  if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "useCallback" && node.arguments[0]) return functionOf(node.arguments[0])
+  return undefined
+}
+
 /** The functions a file defines by name, so a handler that calls one is read through it. */
 function localFunctions(tree: ts.SourceFile): Map<string, ts.Node> {
   const found = new Map<string, ts.Node>()
   const visit = (node: ts.Node) => {
     if (ts.isFunctionDeclaration(node) && node.name && node.body) found.set(node.name.text, node.body)
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))) {
-      found.set(node.name.text, node.initializer)
-    }
+    const fn = ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer ? functionOf(node.initializer) : undefined
+    if (fn && ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) found.set(node.name.text, fn)
     ts.forEachChild(node, visit)
   }
   visit(tree)
@@ -134,6 +140,8 @@ test("the scan finds a button that opens a thread, and passes a link", () => {
   assert.equal(scan(`const A = () => <button onClick={() => openThread(t.id)} />`).length, 1)
   assert.equal(scan(`function go() { openThreadFocused(id) }\nconst A = () => <button onClick={() => run(() => go())} />`).length, 1)
   assert.equal(scan(`const A = () => <Row onOpen={() => pushDrawer("thread", id)} />`).length, 1)
+  // Held stable for a memoized child, as the phone board's tabs are.
+  assert.equal(scan(`const A = () => { const go = useCallback((t) => spaNavigate(t), []); return <Tab onSelect={go} /> }`).length, 1)
   assert.equal(scan(`const A = () => <AppLink href={h} onClick={() => openThread(t.id)} />`).length, 0)
   assert.equal(scan(`const A = () => <Row href={h} onOpen={() => openThread(t.id)} />`).length, 0)
   assert.equal(scan(`const A = () => <button onClick={() => navigate(null, { reason: "" })} />`).length, 0)
