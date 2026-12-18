@@ -46,7 +46,7 @@ const VIEWPORTS = [
 ]
 
 /** Types TEXT after its first character and returns every component's renders, the forced measurements and the layouts. */
-async function typeAndCount(page: Page, box: string) {
+async function typeAndCount(page: Page, box: string, afterFirst?: () => Promise<void>) {
   const cdp = await page.createCDPSession()
   await cdp.send("Performance.enable")
   const layouts = async () => (await cdp.send("Performance.getMetrics")).metrics.find((m) => m.name === "LayoutCount")!.value
@@ -56,6 +56,7 @@ async function typeAndCount(page: Page, box: string) {
   // The first character turns an empty box into a draft (the send button arms), renders of its own.
   await page.keyboard.type(TEXT[0])
   await new Promise((resolve) => setTimeout(resolve, 300))
+  await afterFirst?.()
 
   const before = await layouts()
   await page.evaluate(() => {
@@ -105,10 +106,20 @@ for (const viewport of VIEWPORTS) {
     timeout: 60_000,
   }, async () => {
     const { browser, page, errors } = await openPage(viewport)
+    // A phone starts a thread on its own full-screen page (PhoneNewThreadPage), whose Start sits in the
+    // header, outside the box, and arms on the box's words (`?phone` opens it); a desktop on the form.
+    const phone = viewport.isMobile === true
     try {
-      await page.goto(`${baseUrl}/dispatch-composer-profile-fixture.html?scan=1`, { waitUntil: "networkidle0" })
-      const box = "textarea[data-surface='newComposer']"
-      const counts = await typeAndCount(page, box)
+      await page.goto(`${baseUrl}/dispatch-composer-profile-fixture.html?${phone ? "phone&" : ""}scan=1`, { waitUntil: "networkidle0" })
+      const box = phone ? "[data-phone-new-thread] textarea[data-surface='newComposer']" : "textarea[data-surface='newComposer']"
+      const start = "[data-phone-new-thread] [data-phone-start]"
+      if (phone) {
+        await page.waitForSelector(start)
+        assert.equal(await page.$eval(start, (el) => (el as HTMLButtonElement).disabled), true, "an empty page's Start is dim")
+      }
+      const counts = await typeAndCount(page, box, phone
+        ? async () => assert.equal(await page.$eval(start, (el) => (el as HTMLButtonElement).disabled), false, "the first character arms Start")
+        : undefined)
       assert.equal(await page.$eval(box, (el) => (el as HTMLTextAreaElement).value), TEXT, "every character reached the box")
       assertBudget(counts)
       assert.deepEqual(errors, [])
