@@ -15,7 +15,7 @@ import test from "node:test"
 const baseUrl = process.env.FRIZZ_RAIL_BOARD_PUSH_E2E_URL
 
 type Scan = { reset(): void; records: Map<string, { count: number }> }
-type Fixture = { delta(): void; start(): void }
+type Fixture = { delta(): void; start(): void; rest(): void; go(path: string): void }
 const DELTAS = 20
 
 test("a board delta that moves no count re-renders no rail square, no drawer stack, and nothing atop the sidebar", { skip: !baseUrl, timeout: 60_000 }, async () => {
@@ -67,3 +67,81 @@ test("a board delta that moves no count re-renders no rail square, no drawer sta
     await browser.close()
   }
 })
+
+// AND WHERE THE RAIL IS MOUNTED BUT NOT DRAWN, IT TAKES NO DELTA AT ALL. RootLayout keeps it mounted, hidden, on
+// a phone and on the grid, so coming back to it rebuilds nothing, and its thin wrapper still took every delta
+// there: about four renders a second on a phone's thread page with workers running, for a column nobody could
+// see. Hidden, it subscribes to no board update (hooks.ts useBoardThreads `drawn`), even one that moves its
+// counts. Drawn again, it shows the counts of that moment from its first visible frame: every frame is sampled
+// from before the change, so a frame of the counts it was hidden with fails here.
+const HIDDEN = [
+  { name: "a phone's thread page, widened to a desktop's", at: "/project/p0/thread/a", viewport: { width: 390, height: 844 }, show: { viewport: { width: 1100, height: 900 } } },
+  { name: "the grid, left for a board", at: "/", viewport: { width: 1100, height: 900 }, show: { path: "/project/p0/thread/a" } },
+] as const
+for (const { name, at, viewport, show } of HIDDEN) {
+  test(`on ${name}, the hidden rail renders for no board delta, and comes back with the latest counts`, { skip: !baseUrl, timeout: 60_000 }, async () => {
+    const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+    const browser = await launchHeadless()
+    try {
+      const page = await browser.newPage()
+      await page.setViewport({ ...viewport, deviceScaleFactor: 1 })
+      const errors: string[] = []
+      page.on("pageerror", (e) => errors.push(String(e)))
+      await page.goto(`${baseUrl}/rail-board-push-fixture.html?scan=1&at=${encodeURIComponent(at)}`, { waitUntil: "networkidle0" })
+      await page.waitForSelector("[data-project-rail] a[data-rail-reorderable]")
+      await page.waitForFunction(() => Boolean((window as unknown as { __frizzScan?: Scan }).__frizzScan))
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      const railDrawn = () => page.evaluate(() => document.querySelector("[data-project-rail]")!.checkVisibility())
+      assert.equal(await railDrawn(), false, "the rail is mounted and hidden")
+
+      const renders = () => page.evaluate(() => {
+        const records = (window as unknown as { __frizzScan: Scan }).__frizzScan.records
+        const count = (component: string) => records.get(component)?.count ?? 0
+        return { wrapper: count("ProjectRail"), column: count("RailColumn"), squares: count("RailLink"), sidebar: count("Sidebar") }
+      })
+      await page.evaluate(() => (window as unknown as { __frizzScan: Scan }).__frizzScan.reset())
+      for (let i = 0; i < DELTAS; i++) {
+        await page.evaluate(() => (window as unknown as { __railFixture: Fixture }).__railFixture.delta())
+        await new Promise((resolve) => setTimeout(resolve, 30))
+      }
+      // Two that move the project's counts: one more running, and one waiting on the human (a queue badge).
+      await page.evaluate(() => (window as unknown as { __railFixture: Fixture }).__railFixture.start())
+      await page.evaluate(() => (window as unknown as { __railFixture: Fixture }).__railFixture.rest())
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      const hidden = await renders()
+      // The sidebar beside it draws every delta: a scan that stopped seeing renders fails here, not on the zeros.
+      assert.ok(hidden.sidebar >= DELTAS, `the sidebar draws every delta (${hidden.sidebar})`)
+      assert.deepEqual({ wrapper: hidden.wrapper, column: hidden.column, squares: hidden.squares }, { wrapper: 0, column: 0, squares: 0 })
+
+      // Every frame from here on, with the rail's state in it: drawn or not, and the queue badge (only the project on screen has one: the polled counts are all zero).
+      await page.evaluate(() => {
+        const w = window as unknown as { __frames: { drawn: boolean; queued: string | null }[]; __sampling: boolean }
+        w.__frames = []
+        w.__sampling = true
+        const sample = () => {
+          const rail = document.querySelector("[data-project-rail]")!
+          w.__frames.push({ drawn: rail.checkVisibility(), queued: rail.querySelector("[data-rail-queue-count]")?.getAttribute("data-rail-queue-count") ?? null })
+          if (w.__sampling) requestAnimationFrame(sample)
+        }
+        requestAnimationFrame(sample)
+        // Two hidden frames on record before the change.
+        return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      })
+      if ("viewport" in show) await page.setViewport({ ...show.viewport, deviceScaleFactor: 1 })
+      else await page.evaluate((path) => (window as unknown as { __railFixture: Fixture }).__railFixture.go(path), show.path)
+      await page.waitForFunction(() => document.querySelector("[data-project-rail]")!.checkVisibility())
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      const frames = await page.evaluate(() => {
+        const w = window as unknown as { __frames: { drawn: boolean; queued: string | null }[]; __sampling: boolean }
+        w.__sampling = false
+        return w.__frames
+      })
+      const drawn = frames.filter((frame) => frame.drawn)
+      assert.ok(drawn.length > 0 && frames.some((frame) => !frame.drawn), "the samples span the rail coming back")
+      assert.deepEqual([...new Set(drawn.map((frame) => frame.queued))], ["1"], "every frame that draws the rail draws the project's queue as it is now")
+      assert.deepEqual(errors, [])
+    } finally {
+      await browser.close()
+    }
+  })
+}

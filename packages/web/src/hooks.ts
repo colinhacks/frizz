@@ -151,10 +151,18 @@ const NO_THREADS: readonly ThreadView[] = Object.freeze([]) as readonly ThreadVi
 const onStoreChange = (notify: () => void) => subscribe(store, notify)
 const allThreadsNow = (): readonly ThreadView[] => boardThreadsNow() ?? NO_THREADS
 
-/** Every thread on the board, as plain snapshots. Re-renders when any thread changes, and only then. */
-export function useBoardThreads(): readonly ThreadView[] {
-  return useSyncExternalStore(onStoreChange, allThreadsNow, allThreadsNow)
+/**
+ * Every thread on the board, as plain snapshots. Re-renders when any thread changes, and only then.
+ *
+ * `drawn: false` is for a surface MOUNTED WHERE NOBODY SEES IT (the project rail on a phone, under 800px and on
+ * the grid, ProjectRail.tsx): it subscribes to nothing, so a delta renders nothing, and whatever renders it next
+ * reads the board as it is then. The render that draws it again is one of those, since `drawn` changes, so it
+ * comes back with the board of that moment in the same commit that shows it, never the one it was hidden with.
+ */
+export function useBoardThreads(drawn = true): readonly ThreadView[] {
+  return useSyncExternalStore(drawn ? onStoreChange : subscribeToNothing, allThreadsNow, allThreadsNow)
 }
+const subscribeToNothing = () => () => {}
 
 // The queue's threads, unordered. The SAME array until a queued thread changes or the set does, so the
 // queue page does not re-render while the threads that are merely running tick.
