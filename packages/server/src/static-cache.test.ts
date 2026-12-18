@@ -222,6 +222,29 @@ test("a backslash traversal to a prefix-sharing sibling gets the shell, never th
   }
 })
 
+// One file goes out as br, gzip and identity bytes, and as br q4 before q11, so its tag must be WEAK:
+// a strong one may name one set of bytes only (RFC 9110 §8.8.3). Tags were strong until 2026-12-18, so a
+// browser may still hold one, and both forms have to revalidate to a 304 in every encoding.
+test("an asset's tag is weak, and its strong form from before still revalidates, in every encoding", async () => {
+  const first = await fetch(`${origin}/assets/index-AAAA.js`)
+  await first.arrayBuffer()
+  const weak = first.headers.get("etag")!
+  assert.match(weak, /^W\/"[^"]+"$/)
+  const strong = weak.slice(2)
+  for (const encoding of ["br", "gzip", "identity"]) {
+    for (const held of [weak, strong, `"some-other-tag", ${strong}`]) {
+      const again = await rawRequest(Number(new URL(origin).port), "/assets/index-AAAA.js", { "accept-encoding": encoding, "if-none-match": held })
+      assert.equal(again.status, 304, `${encoding} holding ${held}`)
+      assert.equal(again.body.byteLength, 0)
+      assert.equal(again.headers.etag, weak)
+    }
+    // Negative control: a tag for other content is no match.
+    const other = await rawRequest(Number(new URL(origin).port), "/assets/index-AAAA.js", { "accept-encoding": encoding, "if-none-match": 'W/"0-0"' })
+    assert.equal(other.status, 200, encoding)
+    assert.equal(other.headers.etag, weak)
+  }
+})
+
 // A built asset is compressed at brotli q11 once per server, and no request waits for that: the
 // first one is answered with the quick q4 copy, made in the request, while the small one is made in
 // the background and takes over when it is done. The bodies are read off a raw socket, because

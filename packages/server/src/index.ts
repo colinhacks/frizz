@@ -15,7 +15,7 @@ ContextStartupError,
   type ContextStartupPhase,
 } from "./context.ts"
 import { createApp, type AppOptions } from "./app.ts"
-import { compress, compressMax, negotiateEncoding, shouldCompress, type ContentEncoding } from "./compression.ts"
+import { compress, compressMax, etagMatches, negotiateEncoding, shouldCompress, type ContentEncoding } from "./compression.ts"
 import { accountLogins } from "./backend/account-login.ts"
 import { createAppSocketServer, makeTranscriptReader } from "./app-socket.ts"
 import { catchUpTranscriptFold } from "./transcript.ts"
@@ -566,8 +566,7 @@ const STATIC_CACHE_REVALIDATE = "no-cache"
  * the request that first asks (compression.ts `compress`), then the smallest copy (`compressMax`,
  * brotli q11: the entry chunk 501 KB -> 412 KB), made in the background and swapped in when it is done.
  * No request waits for the second: one that arrives first is answered with the first. Both carry the
- * file's validator, as every encoding of it always has: they decode to the same bytes, and no range of
- * one is ever served against the other (this handler answers no Range). The key space is bounded by
+ * file's weak validator (`staticFileEtag`), as every encoding of it does. The key space is bounded by
  * the files in one dist directory, and the byte budget bounds a long-lived server that has served
  * several promoted artifacts.
  */
@@ -629,8 +628,15 @@ export function staticCompressionSettled(): Promise<void> {
   return staticMaxQueue
 }
 
+/**
+ * A built file's validator: WEAK, over the file's size and mtime. One file goes out in several sets of
+ * bytes, br and gzip and identity, and br at q4 before q11, and a strong tag may name one set of bytes
+ * only (RFC 9110 §8.8.3). A weak tag says "the same content", which is what a 304 needs; this handler
+ * answers no Range, the one thing that needs a strong tag. Strong until 2026-12-18, so a browser can
+ * still hold `"…"` for a file; `staticIsFresh` compares weakly and answers that with a 304 too.
+ */
 function staticFileEtag(stats: { size: number; mtimeMs: number }): string {
-  return `"${stats.size.toString(16)}-${Math.trunc(stats.mtimeMs).toString(16)}"`
+  return `W/"${stats.size.toString(16)}-${Math.trunc(stats.mtimeMs).toString(16)}"`
 }
 
 /**
@@ -663,15 +669,10 @@ export function warmStaticCompression(distDir: string): void {
   }
 }
 
-/** Does the client already hold this exact representation? */
+/** Does the client already hold this file's content? Weak comparison, as If-None-Match takes. */
 function staticIsFresh(req: IncomingMessage, etag: string, mtimeMs: number): boolean {
   const ifNoneMatch = req.headers["if-none-match"]
-  if (ifNoneMatch) {
-    return ifNoneMatch.split(",").some((candidate) => {
-      const tag = candidate.trim()
-      return tag === "*" || tag.replace(/^W\//, "") === etag
-    })
-  }
+  if (ifNoneMatch) return etagMatches(Array.isArray(ifNoneMatch) ? ifNoneMatch.join(",") : ifNoneMatch, etag)
   const ifModifiedSince = req.headers["if-modified-since"]
   if (!ifModifiedSince) return false
   const since = Date.parse(ifModifiedSince)
