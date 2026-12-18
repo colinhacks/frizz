@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { PhoneNewThreadSheet } from "./PhoneNewThreadSheet.tsx"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
@@ -10,7 +10,7 @@ import { holdKeyboard } from "../lib/focusInTap.ts"
 import { Activity, AlarmClock, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Inbox, Plus, Search, type LucideIcon } from "lucide-react"
 import { activeBandThread, boardAskThread, boardQueuedThread, type ProjectCard, type ThreadView } from "@frizz/shared"
 import { openNewThread, openThread, store } from "../store.ts"
-import { useBoard, useBoardThreads, useChildThreads } from "../hooks.ts"
+import { useBoard, useBoardThreads, useChildThreads, useProjectDir } from "../hooks.ts"
 import { childThreadState } from "../lib/childThreads.ts"
 import { prefs } from "../lib/prefs.ts"
 import { BAR_PX, BAR_SLOTS_PX, HEADER_PX, HEADER_ROW_PX, UNDER_HEADER } from "../lib/phoneHeader.ts"
@@ -315,7 +315,11 @@ export function SwipeRow({
   )
 }
 
-/** What a row needs from the list it sits in, so every list draws its rows alike. */
+/**
+ * What a row needs from the list it sits in, so every list draws its rows alike. MobileBoard memoizes it, and
+ * both callbacks are state setters, so a list whose rows did not move skips (ThreadRows) and a row whose thread
+ * did not change skips (MobileThreadRow).
+ */
 interface RowListProps {
   project: (t: ThreadView) => ProjectCard | undefined
   openSwipe: string | null
@@ -336,15 +340,24 @@ interface RowListProps {
  * names, "Waiting on a timer · wakes in 3h"), so its title has the row's width, and nothing for a park with
  * no clock behind it. Read through one definition per list, the instant the list is sorted by, so a
  * reading cannot come out of the list's order.
+ *
+ * A ROW RE-RENDERS WHEN ITS OWN THREAD DOES, and not on every delta to the board (2026-12-18). A delta keeps
+ * the object of every thread it did not touch (store.ts threadsWithDelta), so the memo holds while every
+ * other prop is a primitive, a project card from the registry, or one of the list's state setters. The row's
+ * own reads are each narrow: its title's pending rename, the snooze preset, the project root, its children
+ * (by identity), and the shared 30s clock. Until then the list handed every row new callbacks on every
+ * render, so each delta re-rendered every row of the open list with its swipe frame, mark and link: ~1,500
+ * row renders every 15s on a project's Queue with 12 threads running, and ~4,300 on All projects.
+ * phoneBoardPush.e2e.test.ts pins it on both.
  */
-function MobileThreadRow({
+const MobileThreadRow = memo(function MobileThreadRow({
   t,
   list,
   last,
   project,
   openSwipe,
-  onOpenSwipe,
-  onLongPress,
+  setOpenSwipe,
+  openActions,
   leaving = false,
 }: {
   t: ThreadView
@@ -355,17 +368,23 @@ function MobileThreadRow({
   /** Gone from the board, and folding away (ThreadRows): no longer a row the reader can be in. */
   leaving?: boolean
   openSwipe: boolean
-  onOpenSwipe: (open: boolean) => void
-  onLongPress: () => void
+  setOpenSwipe: RowListProps["setOpenSwipe"]
+  openActions: RowListProps["openActions"]
 }) {
-  const press = useLongPress(onLongPress)
+  const onOpenSwipe = (open: boolean) => {
+    if (!leaving) setOpenSwipe(open ? t.id : null)
+  }
+  const press = useLongPress(() => {
+    setOpenSwipe(null)
+    openActions(t.id)
+  })
   const title = useShownTitle(t)
   const snoozePreset = useSnapshot(prefs).snoozePreset
   const now = useNowMs()
   const kind = sessionIndicatorKind(t)
   const inMotion = rowInMotion(t)
   const right = phoneColumnReading(list, t, now, inMotion)
-  const projectDir = useSnapshot(store).board?.projectDir
+  const projectDir = useProjectDir()
   const line = rowSecondLine(t, kind, inMotion, now, projectDir, phoneLineReading(list, t, now, inMotion))
   const childThreads = useChildThreads(t.id)
   // What follows the line, kept whole while the line ellipsizes: the list's wake, then the agent count.
@@ -446,7 +465,7 @@ function MobileThreadRow({
       {last ? null : <div className="ml-[46px] h-px bg-border/70" />}
     </div>
   )
-}
+})
 
 // HOW A LIST'S ROWS COME AND GO (lib/rowMotion.ts has why). An arriving row opens from nothing while its
 // content fades in behind the opening; a leaving row folds shut, fading first; a row that moved slides
@@ -472,7 +491,7 @@ const MAX_ANIMATED_CHANGES = 8
  * goes at once (and the board's pin makes up the difference), and a row that arrives above it is drawn
  * at its full height straight away, for the same reason. Moves slide only when that row stayed put.
  */
-function ThreadRows({ rows, list, rowProps, onShownEmptyChange }: {
+const ThreadRows = memo(function ThreadRows({ rows, list, rowProps, onShownEmptyChange }: {
   rows: readonly ThreadView[]
   list: PhoneList
   rowProps: RowListProps
@@ -628,17 +647,14 @@ function ThreadRows({ rows, list, rowProps, onShownEmptyChange }: {
             leaving={leaving}
             project={rowProps.project(t)}
             openSwipe={!leaving && rowProps.openSwipe === t.id}
-            onOpenSwipe={(open) => { if (!leaving) rowProps.setOpenSwipe(open ? t.id : null) }}
-            onLongPress={() => {
-              rowProps.setOpenSwipe(null)
-              rowProps.openActions(t.id)
-            }}
+            setOpenSwipe={rowProps.setOpenSwipe}
+            openActions={rowProps.openActions}
           />
         </div>
       ))}
     </>
   )
-}
+})
 
 /**
  * WHERE AN EMPTY LIST STANDS: fixed to the screen between the header and the bar, lifted 96px off its
@@ -786,8 +802,9 @@ function EmptyBand({ label, inset }: { label: string; inset?: number }) {
  * those asks in the accent, the one thing that has to show through a fold.
  *
  * Not sticky: the shelf is a few rows, and a head stuck under the header would cover the row the reader is on.
+ * Memoized, as the rows are: the board re-renders on every delta.
  */
-function ShelfHead({ label, folded, asks = 0, onToggle }: { label: string; folded?: boolean; asks?: number; onToggle?: () => void }) {
+const ShelfHead = memo(function ShelfHead({ label, folded, asks = 0, onToggle }: { label: string; folded?: boolean; asks?: number; onToggle?: () => void }) {
   const inner = (
     <>
       <span>{label}</span>
@@ -808,7 +825,10 @@ function ShelfHead({ label, folded, asks = 0, onToggle }: { label: string; folde
   ) : (
     <div data-mobile-section-header={label.toLowerCase()} className={cls}>{inner}</div>
   )
-}
+})
+
+/** The Pinned head's fold, one function, so the memoized head skips a board delta. */
+const togglePinnedFold = () => toggleBandFold("pinned")
 
 // THE HEADER'S MEASURE (lib/phoneHeader.ts): the header's row is drawn at HEADER_ROW_PX and the list pads its
 // top by UNDER_HEADER, so the two cannot drift apart (mobileStickySections.e2e.test.ts checks the painted
@@ -821,13 +841,14 @@ function ShelfHead({ label, folded, asks = 0, onToggle }: { label: string; folde
  * `elevated` in the mockup, which is white in light mode, so the badge was a digit on a white disc on a
  * near-white bar (2026-11-29).
  */
-function BarTab({ tab, label, icon: Icon, active, badge, onClick }: {
+const BarTab = memo(function BarTab({ tab, label, icon: Icon, active, badge, onSelect }: {
   tab: Tab
   label: string
   icon: LucideIcon
   active: boolean
   badge?: number
-  onClick: () => void
+  /** MobileBoard's selectTab, the same function across board deltas, so a tab whose count and light are unchanged skips one. */
+  onSelect: (tab: Tab) => void
 }) {
   return (
     <button
@@ -835,7 +856,7 @@ function BarTab({ tab, label, icon: Icon, active, badge, onClick }: {
       data-mobile-tab={tab}
       aria-current={active ? "page" : undefined}
       aria-label={badge ? `${label}, ${badge}` : label}
-      onClick={onClick}
+      onClick={() => onSelect(tab)}
       className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-[3px] pt-1 active:opacity-70 ${active ? "text-fg" : "text-muted"}`}
     >
       <span className="relative flex h-[26px] items-center justify-center">
@@ -845,7 +866,7 @@ function BarTab({ tab, label, icon: Icon, active, badge, onClick }: {
       <span className={`text-[10.5px] leading-[13px] tracking-[-0.005em] ${active ? "font-semibold" : ""}`}>{label}</span>
     </button>
   )
-}
+})
 
 // THE + (2026-12-02, colinhacks/frizz#175): New, floating over the list's bottom-right corner above the bar,
 // where a thumb rests. It was the bar's center slot from colinhacks/frizz#91 until then. NOT the accent: a
@@ -856,6 +877,139 @@ function BarTab({ tab, label, icon: Icon, active, badge, onClick }: {
 const FAB_PX = 56
 const FAB_GAP_PX = 16
 const FAB_CLEARANCE = FAB_PX + FAB_GAP_PX
+
+/**
+ * THE LISTS, EACH THE SAME ARRAY UNTIL ITS ROWS MOVE. Every delta re-cuts every list from the whole board, so
+ * each was a new array on each one, and the open list measured every row's box and diffed its rows for motion
+ * (ThreadRows) though the delta had touched a thread in another list. A list whose rows are the same threads,
+ * in the same order, keeps the array it had, and its memoized ThreadRows skips.
+ */
+function useSteadyLists(next: Record<PhoneList, ThreadView[]>): Record<PhoneList, ThreadView[]> {
+  const held = useRef(next)
+  const prev = held.current
+  if (prev === next) return prev
+  let changed = false
+  const steady = {} as Record<PhoneList, ThreadView[]>
+  for (const key of Object.keys(next) as PhoneList[]) {
+    const a = prev[key]
+    const b = next[key]
+    const same = a.length === b.length && a.every((t, i) => t === b[i])
+    steady[key] = same ? a : b
+    if (!same) changed = true
+  }
+  const out = changed ? steady : prev
+  held.current = out
+  return out
+}
+
+/**
+ * THE BOARD'S HEADER: the way to the Projects page, the scope's mark and name (its project's sheet behind it on
+ * a project's board), the label filter, search and the gear. Its own component and memoized, because it reads
+ * nothing off the board but the name MobileBoard hands it: MobileBoard re-renders on every delta, and drew all
+ * of this again with it until 2026-12-18.
+ */
+const PhoneBoardHeader = memo(function PhoneBoardHeader({ scope, onConsole, scopeProject, boardTitle, openSheet }: {
+  scope: PhoneScope | null
+  onConsole: boolean
+  /** The project this board shows, or the card this device kept until the registry answers (MobileBoard). */
+  scopeProject: ProjectCard | undefined
+  boardTitle: string | null
+  /** Opens the project's sheet, where this board has one. */
+  openSheet: (() => void) | null
+}) {
+  const registry = useProjectsList()
+  const projectCounts = useProjectCounts()
+  // The scope's own mark beside its name (MobileBoard's scopeProject has why it is there from the first frame).
+  const scopeMark = onConsole
+    ? <AllProjectsFolder projects={registry.data ?? []} counts={projectCounts.data} size={PHONE_TITLE_MARK} />
+    : scopeProject
+      ? <span className={scopeProject.stale ? "grayscale" : undefined}><ProjectSquare project={scopeProject} size={PHONE_TITLE_MARK} /></span>
+      : registry.data
+        ? null
+        : <span aria-hidden data-mobile-title-placeholder className="identity-placeholder shrink-0" style={{ width: PHONE_TITLE_MARK, height: PHONE_TITLE_MARK, borderRadius: "30%" }} />
+  // Sized inline: `.identity-placeholder` is unlayered CSS, so its `width: 100%` beats a `w-24` utility, and
+  // inside the shrink-to-fit title that is 0. A name's x-height and about a short name's length.
+  const titleText = boardTitle ?? <span aria-hidden data-mobile-title-placeholder className="identity-placeholder" style={{ width: 96, height: 12 }} />
+  // A tile is all ink, so its center is what the eye sets against the title's CAP band, not the line box
+  // `items-center` centers it on. Here, under `items-center` alone, it sat high: 0.53px at a real 3x and
+  // 0.19px at 2x (sans, 16.5px, raw pixels, 2026-11-30). 0.025em leaves -0.08px at 3x and +0.15px at 2x;
+  // the 0.042em first measured under an emulated scale put it 0.55px low at 2x.
+  const headerIcon = scopeMark ? <span className="flex shrink-0 translate-y-[0.025em]">{scopeMark}</span> : null
+  // Fixed. `env(safe-area-inset-top)`: on a notched phone the status bar sits over the top of the viewport,
+  // and no headless shot has that inset — so this is a defect no screenshot here can show and every real
+  // device would.
+  return (
+    <div data-mobile-board-header className={`fixed inset-x-0 top-0 ${Z_CHROME} border-b border-border/70 bg-bg pt-[env(safe-area-inset-top)]`}>
+      <div className="flex items-center gap-0.5 px-0.5" style={{ height: HEADER_ROW_PX }}>
+        {/* ‹ TO THE PROJECTS PAGE (lib/phoneScope.ts projectsPageState): a new entry, so Back from the page
+            comes back here, and its state names this board, which the page checks and which keeps the bare
+            `/` from forwarding straight back. No badge: what other projects ask waits on that page.
+            Its target reaches 2px past its right side, over the row's gap, to the title's: a tap between
+            the two opened nothing until 2026-12-17. */}
+        <Link
+          to="/"
+          state={projectsPageState(scope)}
+          data-mobile-projects
+          aria-label="Projects"
+          className={`relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} before:left-[-2px] before:right-[-2px]`}
+        >
+          {/* 1.2px down: the chevron's ink is centered in its box, and the title's cap band sits below the
+              row's center, so it rode 1.19px high against a capitalized name (dsf 8, sans, 2026-12-02). */}
+          <ChevronLeft size={26} strokeWidth={2} className="translate-y-[1.2px]" />
+        </Link>
+        <div className="min-w-0 flex-1">
+          {/* ON A PROJECT'S BOARD THE TITLE IS A BUTTON: the project's sheet (MobileProjectActionsSheet),
+              the phone's counterpart of the rail's right-click menu, and the door to it that is not a
+              gesture (the Projects page's long-press is the other). The mark is in the button too, so
+              the whole of it is the target. */}
+          {openSheet ? (
+            <button
+              type="button"
+              data-mobile-board-title
+              aria-label={boardTitle ? `${boardTitle}: project actions` : "Project actions"}
+              onClick={openSheet}
+              // The 21px line is the ink; the TARGET is the header's whole 56px. The empty stretch between
+              // it and the gear stays inert, so a stray tap there opens nothing. The truncation is the
+              // inner span's: on the button, its overflow clip would clip this.
+              className={`${PHONE_TITLE} relative rounded text-left active:opacity-70 before:absolute before:inset-x-0 before:top-1/2 before:h-[56px] before:-translate-y-1/2 before:content-['']`}
+            >
+              {headerIcon}
+              <span className="truncate">{titleText}</span>
+            </button>
+          ) : (
+            <div data-mobile-board-title className={PHONE_TITLE}>
+              {headerIcon}
+              <span className="truncate">{titleText}</span>
+            </div>
+          )}
+        </div>
+        {/* SEARCH: the phone's way into the command palette, which a computer opens with ⌘K. The same
+            palette, so it finds the same threads, projects, older sessions and actions. Drawn as the
+            gear is, so the two read as one pair. `-mr-[9px]` sets the pair's INK 19.5px apart, as the ‹
+            and the project's mark are: side by side on the row's 2px gap the two 44px circles drew 28.5px
+            of ink between the glass and the gear (dsf 4, sans, scripts/ink-gaps.mjs, 2026-12-08), and
+            read as two strangers. The 7px the two targets share is split at its middle (PHONE_HEADER_HIT_SPLIT).
+            The tap raises the keyboard on a stand-in that hands it to the palette's field as it opens
+            (lib/focusInTap.ts holdKeyboard): a field focused after the tap leaves an iPhone's keyboard down. */}
+        <PhoneLabelFilter />
+        <button
+          type="button"
+          aria-label="Search"
+          data-mobile-search
+          onClick={() => {
+            holdKeyboard()
+            store.showShortcuts = false
+            store.showPalette = true
+          }}
+          className={`relative flex size-[44px] shrink-0 items-center justify-center -mr-[9px] rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} ${PHONE_HEADER_HIT_SPLIT} before:left-0 before:right-[3.5px] [[data-phone-label-filter]+&]:before:left-[3px]`}
+        >
+          <Search size={21} strokeWidth={1.9} />
+        </button>
+        <PhoneSettingsButton />
+      </div>
+    </div>
+  )
+})
 
 /** Whether the Queue can draw empty before its board arrives (MobileBoard's queueKnownEmpty): the rail's
  *  counts say nothing is queued, and the Queue drew no rows the last time it showed. The counts leave out a
@@ -951,7 +1105,7 @@ export function MobileBoard() {
   // minute rather than on every tick of the clock: only the order of Snoozed reads it, and a wake moves
   // relative to another only when one of them passes.
   const minute = Math.floor(now / 60_000)
-  const lists = useMemo(() => phoneLists(sections, queueOrder, minute * 60_000), [sections, queueOrder, minute])
+  const lists = useSteadyLists(useMemo(() => phoneLists(sections, queueOrder, minute * 60_000), [sections, queueOrder, minute]))
   // The Queue's rows as Settings › Queue › Show picks them: every waiting thread, or the asks alone, by the
   // predicate the badges count asks with. A filter, never a re-sort: the asks keep the Queue's order.
   const queueRows = useMemo(() => (phoneQueueShow === "asks" ? lists.queue.filter(needsAction) : lists.queue), [lists.queue, phoneQueueShow])
@@ -993,9 +1147,9 @@ export function MobileBoard() {
   useEffect(() => {
     if (archivedRoute && boardLoaded) store.view = "todos"
   }, [archivedRoute, boardLoaded])
-  // Leaving a status list replaces its entry with the board's, as it always has.
-  const leaveStatus = () => spaNavigate(queueDestination("/"), { replace: true })
-  const selectTab = (next: Tab) => {
+  // One function for as long as the board shows the same list or status page, so a bar tab whose count and
+  // light are unchanged skips a board delta (BarTab).
+  const selectTab = useCallback((next: Tab) => {
     setOpenSwipe(null)
     setTabState(next)
     // A tab is a different list: it starts at its top, and so does a tab picked again. Leaving a status
@@ -1003,14 +1157,15 @@ export function MobileBoard() {
     // the status list is still on screen, which would keep that 0 as its own place for a Forward.
     if (statusView) {
       landNextViewAtTop()
-      leaveStatus()
+      // Leaving a status list replaces its entry with the board's, as it always has.
+      spaNavigate(queueDestination("/"), { replace: true })
       return
     }
     // Switching to the questions view, or leaving it, rewrites this entry's address (lib/router.ts's sync), as a tab
     // switch writes no entry of its own.
     if ((next === "questions") !== store.paneQuestions) store.paneQuestions = next === "questions"
     window.scrollTo({ top: 0, left: 0, behavior: "auto" })
-  }
+  }, [statusView])
 
   const onQueueTab = tab === "queue" && !statusView
   // THE PINNED SHELF stands at the head of the Queue tab while the board has a pinned thread, and until the
@@ -1101,14 +1256,10 @@ export function MobileBoard() {
   // then the name with its square pushing it right: three headers in the first 150ms (2026-12-01, a report). On a device that never read the list, a placeholder holds the
   // square's place and the name's, so nothing shifts when they arrive, and the header never says "Frizz":
   // that names no project, and is not this one's name.
-  const scopeProject = onConsole ? undefined : (registry.data?.find((p) => p.slug === scope) ?? (registry.data ? undefined : keptProjectCard(scope)))
-  const scopeMark = onConsole
-    ? <AllProjectsFolder projects={registry.data ?? []} counts={projectCounts.data} size={PHONE_TITLE_MARK} />
-    : scopeProject
-      ? <span className={scopeProject.stale ? "grayscale" : undefined}><ProjectSquare project={scopeProject} size={PHONE_TITLE_MARK} /></span>
-      : registry.data
-        ? null
-        : <span aria-hidden data-mobile-title-placeholder className="identity-placeholder shrink-0" style={{ width: PHONE_TITLE_MARK, height: PHONE_TITLE_MARK, borderRadius: "30%" }} />
+  const scopeProject = useMemo(
+    () => (onConsole ? undefined : (registry.data?.find((p) => p.slug === scope) ?? (registry.data ? undefined : keptProjectCard(scope)))),
+    [onConsole, registry.data, scope],
+  )
   // The Console's name comes from the path, not its board: the merged board waits for every project's first
   // answer (api/consoleFeed.ts), and the header read "Frizz" until it came. A project's is its own name
   // (lib/projectName.ts), the one its row on the Projects page, the new-thread page's title and the desktop
@@ -1116,20 +1267,16 @@ export function MobileBoard() {
   // header disagreed with the row just tapped and never followed a rename. The repository is a row in the
   // project's sheet, behind this title (MobileProjectActionsSheet).
   const boardTitle = onConsole ? CONSOLE_LABEL : projectDisplayName(scopeProject, board)
-  // Sized inline: `.identity-placeholder` is unlayered CSS, so its `width: 100%` beats a `w-24` utility, and
-  // inside the shrink-to-fit title that is 0. A name's x-height and about a short name's length.
-  const titleText = boardTitle ?? <span aria-hidden data-mobile-title-placeholder className="identity-placeholder" style={{ width: 96, height: 12 }} />
-  // A tile is all ink, so its center is what the eye sets against the title's CAP band, not the line box
-  // `items-center` centers it on. Here, under `items-center` alone, it sat high: 0.53px at a real 3x and
-  // 0.19px at 2x (sans, 16.5px, raw pixels, 2026-11-30). 0.025em leaves -0.08px at 3x and +0.15px at 2x;
-  // the 0.042em first measured under an emulated scale put it 0.55px low at 2x.
-  const headerIcon = scopeMark ? <span className="flex shrink-0 translate-y-[0.025em]">{scopeMark}</span> : null
-  const rowProps: RowListProps = {
+  // The title's press, held to one function so the header skips a board delta (PhoneBoardHeader).
+  const openSheetRef = useRef<(() => void) | null>(null)
+  openSheetRef.current = currentProject && projectSheet.open ? () => projectSheet.open?.(currentProject.project) : null
+  const openSheet = useCallback(() => openSheetRef.current?.(), [])
+  const rowProps = useMemo<RowListProps>(() => ({
     project: (t) => (onConsole ? consoleProjects.bySlug.get(keyProject(t.id) ?? "") : undefined),
     openSwipe,
     setOpenSwipe,
     openActions: setActionsFor,
-  }
+  }), [onConsole, consoleProjects, openSwipe])
   // A PROJECT WHOSE QUEUE IS KNOWN TO BE EMPTY OPENS ON ITS EMPTY QUEUE, before its board arrives
   // (2026-12-01). Switching projects drops the board (store.ts resetProjectState), so every switch drew the
   // list blank for a round trip, started the loader and then cut the aurora in at full strength: a flash per
@@ -1161,78 +1308,7 @@ export function MobileBoard() {
   return (
     // NO VIEWPORT HEIGHT, here or on the list below: a phone page is as tall as what is in it (EmptyStage).
     <div data-mobile-board className="relative bg-bg">
-      {/* The header, fixed. `env(safe-area-inset-top)`: on a notched phone the status bar sits over the
-          top of the viewport, and no headless shot has that inset — so this is a defect no screenshot
-          here can show and every real device would. */}
-      <div data-mobile-board-header className={`fixed inset-x-0 top-0 ${Z_CHROME} border-b border-border/70 bg-bg pt-[env(safe-area-inset-top)]`}>
-        <div className="flex items-center gap-0.5 px-0.5" style={{ height: HEADER_ROW_PX }}>
-          {/* ‹ TO THE PROJECTS PAGE (lib/phoneScope.ts projectsPageState): a new entry, so Back from the page
-              comes back here, and its state names this board, which the page checks and which keeps the bare
-              `/` from forwarding straight back. No badge: what other projects ask waits on that page.
-              Its target reaches 2px past its right side, over the row's gap, to the title's: a tap between
-              the two opened nothing until 2026-12-17. */}
-          <Link
-            to="/"
-            state={projectsPageState(scope)}
-            data-mobile-projects
-            aria-label="Projects"
-            className={`relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} before:left-[-2px] before:right-[-2px]`}
-          >
-            {/* 1.2px down: the chevron's ink is centered in its box, and the title's cap band sits below the
-                row's center, so it rode 1.19px high against a capitalized name (dsf 8, sans, 2026-12-02). */}
-            <ChevronLeft size={26} strokeWidth={2} className="translate-y-[1.2px]" />
-          </Link>
-          <div className="min-w-0 flex-1">
-            {/* ON A PROJECT'S BOARD THE TITLE IS A BUTTON: the project's sheet (MobileProjectActionsSheet),
-                the phone's counterpart of the rail's right-click menu, and the door to it that is not a
-                gesture (the Projects page's long-press is the other). The mark is in the button too, so
-                the whole of it is the target. */}
-            {currentProject && projectSheet.open ? (
-              <button
-                type="button"
-                data-mobile-board-title
-                aria-label={boardTitle ? `${boardTitle}: project actions` : "Project actions"}
-                onClick={() => projectSheet.open?.(currentProject.project)}
-                // The 21px line is the ink; the TARGET is the header's whole 56px. The empty stretch between
-                // it and the gear stays inert, so a stray tap there opens nothing. The truncation is the
-                // inner span's: on the button, its overflow clip would clip this.
-                className={`${PHONE_TITLE} relative rounded text-left active:opacity-70 before:absolute before:inset-x-0 before:top-1/2 before:h-[56px] before:-translate-y-1/2 before:content-['']`}
-              >
-                {headerIcon}
-                <span className="truncate">{titleText}</span>
-              </button>
-            ) : (
-              <div data-mobile-board-title className={PHONE_TITLE}>
-                {headerIcon}
-                <span className="truncate">{titleText}</span>
-              </div>
-            )}
-          </div>
-          {/* SEARCH: the phone's way into the command palette, which a computer opens with ⌘K. The same
-              palette, so it finds the same threads, projects, older sessions and actions. Drawn as the
-              gear is, so the two read as one pair. `-mr-[9px]` sets the pair's INK 19.5px apart, as the ‹
-              and the project's mark are: side by side on the row's 2px gap the two 44px circles drew 28.5px
-              of ink between the glass and the gear (dsf 4, sans, scripts/ink-gaps.mjs, 2026-12-08), and
-              read as two strangers. The 7px the two targets share is split at its middle (PHONE_HEADER_HIT_SPLIT).
-              The tap raises the keyboard on a stand-in that hands it to the palette's field as it opens
-              (lib/focusInTap.ts holdKeyboard): a field focused after the tap leaves an iPhone's keyboard down. */}
-          <PhoneLabelFilter />
-          <button
-            type="button"
-            aria-label="Search"
-            data-mobile-search
-            onClick={() => {
-              holdKeyboard()
-              store.showShortcuts = false
-              store.showPalette = true
-            }}
-            className={`relative flex size-[44px] shrink-0 items-center justify-center -mr-[9px] rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} ${PHONE_HEADER_HIT_SPLIT} before:left-0 before:right-[3.5px] [[data-phone-label-filter]+&]:before:left-[3px]`}
-          >
-            <Search size={21} strokeWidth={1.9} />
-          </button>
-          <PhoneSettingsButton />
-        </div>
-      </div>
+      <PhoneBoardHeader scope={scope} onConsole={onConsole} scopeProject={scopeProject} boardTitle={boardTitle} openSheet={currentProject && projectSheet.open ? openSheet : null} />
 
       <div
         data-mobile-board-list={listKey}
@@ -1291,7 +1367,7 @@ export function MobileBoard() {
           <>
             {shelfShown ? (
               <section aria-label="Pinned" data-mobile-pinned-shelf={pinnedFolded ? "folded" : "open"}>
-                <ShelfHead label="Pinned" folded={pinnedFolded} asks={pinnedAsks} onToggle={() => toggleBandFold("pinned")} />
+                <ShelfHead label="Pinned" folded={pinnedFolded} asks={pinnedAsks} onToggle={togglePinnedFold} />
                 {/* Its own rows, in the rail's pin order, reading their rest time as the rail's Pinned band
                     does. Folded, not mounted: a fold is not every row leaving. */}
                 {pinnedFolded ? null : (
@@ -1368,10 +1444,10 @@ export function MobileBoard() {
         style={{ background: "color-mix(in oklab, var(--color-bg) 92%, transparent)" }}
       >
         <div className="flex items-stretch" style={{ height: BAR_SLOTS_PX }}>
-          <BarTab tab="queue" label="Queue" icon={Inbox} active={(tab === "queue" || (tab === "questions" && questionsRow)) && !statusView} badge={queueBadge} onClick={() => selectTab("queue")} />
-          <BarTab tab="running" label="Running" icon={Activity} active={onRunning} badge={lists.running.length} onClick={() => selectTab("running")} />
-          <BarTab tab="snoozed" label="Snoozed" icon={AlarmClock} active={tab === "snoozed" && !statusView} onClick={() => selectTab("snoozed")} />
-          <BarTab tab="done" label="Done" icon={CircleCheck} active={tab === "done" && !statusView} onClick={() => selectTab("done")} />
+          <BarTab tab="queue" label="Queue" icon={Inbox} active={(tab === "queue" || (tab === "questions" && questionsRow)) && !statusView} badge={queueBadge} onSelect={selectTab} />
+          <BarTab tab="running" label="Running" icon={Activity} active={onRunning} badge={lists.running.length} onSelect={selectTab} />
+          <BarTab tab="snoozed" label="Snoozed" icon={AlarmClock} active={tab === "snoozed" && !statusView} onSelect={selectTab} />
+          <BarTab tab="done" label="Done" icon={CircleCheck} active={tab === "done" && !statusView} onSelect={selectTab} />
         </div>
       </nav>
       {/* A THREAD'S ADDRESS WAITS FOR ITS BOARD UNDER THE THREAD'S OWN PLACEHOLDERS (ThreadSkeleton.tsx), over the

@@ -1,0 +1,139 @@
+import { createRoot } from "react-dom/client"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { MemoryRouter, Route, Routes } from "react-router"
+import type { BoardSnapshot, ProjectCard, ThreadView } from "@frizz/shared"
+import { MobileBoard } from "./components/MobileBoard.tsx"
+import { TooltipProvider } from "./components/Tooltip.tsx"
+import { plainArray, plainThreads, store, threadsWithDelta } from "./store.ts"
+import { threadKey } from "./lib/threadKey.ts"
+import "./styles.css"
+
+// THE PHONE'S TWO LISTS, under a board that keeps changing: the REAL phone board, on a project's address
+// (`?scope=project`, the default) or on All projects' (`?scope=console`), whose rows name their project. A
+// running thread sends the board several deltas a second, and until 2026-12-18 each one re-rendered every
+// row of the open list. phoneBoardPush.e2e.test.ts drives `window.__phoneFixture` and counts renders with
+// the dev render scan (`?scan=1`).
+//
+//   http://localhost:5907/phone-board-push-fixture.html?scan=1&scope=console
+document.documentElement.dataset.font = "sans"
+
+const console_ = new URLSearchParams(location.search).get("scope") === "console"
+const PROJECTS = 3
+const projects: ProjectCard[] = Array.from({ length: PROJECTS }, (_, i) => ({
+  id: `project-${i}`,
+  slug: `p${i}`,
+  name: `Project ${i}`,
+  path: `/Users/me/code/p${i}`,
+  lastOpenedAt: "2026-12-01T09:00:00.000Z",
+  stale: false,
+  iconStatus: "none",
+}) as ProjectCard)
+
+// The board's address, read off `location` as well as the router (lib/base-path.ts isConsolePath).
+const path = console_ ? "/console" : "/project/p0"
+history.replaceState(null, "", `${path}${location.search}`)
+
+const base = {
+  kind: "session",
+  backend: "claude",
+  status: "active",
+  hasPlan: false,
+  mechanism: null,
+  humanBlocked: false,
+  ready: false,
+  dependsOn: [],
+  externalDeps: [],
+  agents: [],
+  errors: [],
+  warnings: [],
+  unread: false,
+  archived: false,
+  subAgents: [],
+  bgShells: [],
+  watches: [],
+  pendingQuestion: false,
+  questions: [],
+  titleAuto: false,
+  pendingAsk: false,
+  foreign: false,
+  state: "open",
+  crashed: false,
+  spawnedAt: "2026-12-01T09:00:00.000Z",
+} as const
+
+// On All projects a thread is named by its project and its slug (lib/threadKey.ts), as the merged board
+// names it.
+const key = (slug: string, i: number) => (console_ ? threadKey(projects[i % PROJECTS]!.slug, slug) : slug)
+let tick = 0
+const stamp = () => new Date(Date.UTC(2026, 11, 1, 10, 0, tick)).toISOString()
+const running = (id: string, title = `Running ${id}`): ThreadView =>
+  ({ ...base, id, title, runtime: "running", needsYou: false, lastAssistantAt: stamp() }) as unknown as ThreadView
+const rested = (id: string, title = `Waiting ${id}`): ThreadView =>
+  ({ ...base, id, title, runtime: "turn-idle", needsYou: true, lastAssistantAt: "2026-12-01T09:30:00.000Z" }) as unknown as ThreadView
+
+const ids = {
+  running: ["r0", "r1", "r2", "r3"].map(key),
+  queued: ["q0", "q1", "q2", "q3", "q4"].map(key),
+}
+const initial = [...ids.running.map((id) => running(id)), ...ids.queued.map((id) => rested(id))]
+store.board = {
+  projectSlug: console_ ? undefined : "p0",
+  projectDir: console_ ? "" : "/Users/me/code/p0",
+  projectName: console_ ? "All projects" : "Project 0",
+  errors: [],
+  warnings: [],
+  threads: plainArray(plainThreads(initial)),
+} as unknown as BoardSnapshot
+
+/** One delta, as the server sends it: the upserted threads replace their slots in a new array. */
+function push(upserts: ThreadView[]): void {
+  const board = store.board!
+  board.threads = threadsWithDelta(board.threads as ThreadView[], plainThreads(upserts), [])
+}
+const find = (id: string) => (store.board!.threads as ThreadView[]).find((t) => t.id === id)!
+
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, refetchInterval: false } } })
+queryClient.setQueryData(["projectsList"], projects)
+queryClient.setQueryData(["projectsRailCounts"], Object.fromEntries(projects.map((p) => [p.id, { queued: 0, running: 0, asks: 0 }])))
+
+declare global {
+  interface Window {
+    __phoneFixture: {
+      ids: typeof ids
+      /** What a running thread's next record does: the same thread, a new object, its counts unchanged. */
+      delta(id: string): void
+      /** A thread's title moves: its row must show it. */
+      rename(id: string, title: string): void
+      /** A thread starts: the Running count moves. */
+      start(): void
+    }
+  }
+}
+let started = 0
+window.__phoneFixture = {
+  ids,
+  delta(id) {
+    tick++
+    const t = find(id)
+    push([{ ...t, lastAssistantAt: t.runtime === "running" ? stamp() : t.lastAssistantAt }])
+  },
+  rename(id, title) {
+    push([{ ...find(id), title }])
+  },
+  start() {
+    push([running(key(`n${started++}`, started))])
+  },
+}
+
+createRoot(document.getElementById("root")!).render(
+  <QueryClientProvider client={queryClient}>
+    <MemoryRouter initialEntries={[path]}>
+      <TooltipProvider>
+        <Routes>
+          <Route path="/project/:slug" element={<MobileBoard />} />
+          <Route path="/console" element={<MobileBoard />} />
+        </Routes>
+      </TooltipProvider>
+    </MemoryRouter>
+  </QueryClientProvider>,
+)
