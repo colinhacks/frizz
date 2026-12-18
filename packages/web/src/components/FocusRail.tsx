@@ -1,5 +1,5 @@
 import { ExternalLink, File, FileDiff, FileMinus, FilePlus, FileText, Folder } from "lucide-react"
-import { memo, useEffect, useMemo, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useSnapshot } from "valtio"
 import { isDirectSubAgent, type EditedFile, type ScratchFiles, type ThreadLinkView, type ThreadView, type WorktreeChangedFile, type WorktreeChanges } from "@frizz/shared"
@@ -17,7 +17,7 @@ import { useNowMs } from "../lib/liveClock.ts"
 import { splitPath, tildePath } from "../lib/paths.ts"
 import { prefs } from "../lib/prefs.ts"
 import { PRIMER } from "../lib/primer.ts"
-import { AgentRow, BgShellRow, ChildThreadRow, CommandWatchRow, GithubWatchRow, ON_CAP, ROW_INSET, TimerRow, WaitGrid, WaitRow, type WaitGroup } from "./AwaitingBackgroundCard.tsx"
+import { AgentRow, BgShellRow, ChildThreadRow, childThreadRowView, CommandWatchRow, GithubWatchRow, ON_CAP, ROW_INSET, TimerRow, WaitGrid, WaitRow, type WaitGroup } from "./AwaitingBackgroundCard.tsx"
 import { transcriptBackgroundShells } from "../lib/transcriptShells.ts"
 import { useAsideRailRows } from "./AsideRail.tsx"
 
@@ -365,7 +365,36 @@ type FocusRailProps = {
 export const FocusRail = memo(FocusRailBox, (a: FocusRailProps, b: FocusRailProps) =>
   a.thread.id === b.thread.id && a.centred === b.centred && a.drawn === b.drawn && (b.drawn === false || a.thread === b.thread))
 
+/** What the reader chose on the rail of one thread: the asides they opened, and each checkout's fold where it
+ *  differs from the saved default (toggleChangesFold). */
+export interface RailView {
+  readonly slug: string
+  readonly asidesOpen: ReadonlySet<string>
+  readonly changesOverrides: Readonly<Record<string, boolean>>
+}
+export type RailViewUpdate = (change: (view: RailView) => Partial<Omit<RailView, "slug">>) => void
+const freshRailView = (slug: string): RailView => ({ slug, asidesOpen: new Set(), changesOverrides: {} })
+
+// THE READER'S CHOICES LIVE IN THE BOX, which stays mounted, not in the rows, which do not: a window narrowed
+// below the split width and widened again unmounts the rows, and with them every answer the reader had open
+// and every checkout they folded. Scoped to the thread: the full-screen page moves from one thread to the
+// next without remounting the box, and another thread's rail opens as a fresh one.
+function useRailView(slug: string): [RailView, RailViewUpdate] {
+  const [held, setHeld] = useState<RailView>(() => freshRailView(slug))
+  let view = held
+  if (held.slug !== slug) {
+    view = freshRailView(slug)
+    setHeld(view)
+  }
+  const update = useCallback<RailViewUpdate>((change) => setHeld((was) => {
+    const base = was.slug === slug ? was : freshRailView(slug)
+    return { ...base, ...change(base) }
+  }), [slug])
+  return [view, update]
+}
+
 function FocusRailBox({ thread, centred = false, drawn = true }: FocusRailProps) {
+  const [view, updateView] = useRailView(thread.id)
   const rail = useRef<HTMLElement | null>(null)
   const filesGate = useDrawnRefreshGate(thread.id, rail)
   // A hidden rail cannot see the edges that call for a read of the groups (a file written, a turn ending), so
@@ -382,26 +411,26 @@ function FocusRailBox({ thread, centred = false, drawn = true }: FocusRailProps)
     // Keyed on the thread, so another thread's rail opens at its top: the full-screen page moves from one
     // thread to the next without remounting this (scrollViews.guard.test.ts).
     <aside key={thread.id} ref={rail} data-focus-rail aria-label="Thread activity" className="flex h-full shrink-0 flex-col overflow-y-auto px-4 [view-transition-name:thread-rail]" style={{ width: RAIL_WIDTH }}>
-      {drawn && <FocusRailDrawn thread={thread} centred={centred} filesGate={filesGate} />}
+      {drawn && <FocusRailDrawn thread={thread} centred={centred} filesGate={filesGate} view={view} updateView={updateView} />}
     </aside>
   )
 }
 
 /** The drawn rail: its reads of the transcript and the file groups, and its rows. */
-function FocusRailDrawn({ thread, centred, filesGate }: { thread: ThreadView; centred: boolean; filesGate: DrawnRefreshGate }) {
+function FocusRailDrawn({ thread, centred, filesGate, view, updateView }: { thread: ThreadView; centred: boolean; filesGate: DrawnRefreshGate; view: RailView; updateView: RailViewUpdate }) {
   // Shared with ChatView's own subscription (same key), so this adds no request and no poll.
   const transcript = useTranscript(thread.id, { poll: false })
   const changeKey = useMemo(() => newestFileChangeKey(transcript.data?.messages ?? []), [transcript.data?.messages])
   useEditedFilesRefresh(thread.id, transcript.data !== undefined, changeKey, thread.runtime === "running" || thread.runtime === "spawning", filesGate)
   useFilesRefreshOnReturn(thread.id, filesGate)
-  return <FocusRailRows thread={thread} transcript={transcript.data} centred={centred} />
+  return <FocusRailRows thread={thread} transcript={transcript.data} centred={centred} view={view} updateView={updateView} />
 }
 
 const NO_FILES: readonly EditedFile[] = []
 const NO_CHANGES: readonly WorktreeChanges[] = []
 
 /** The rail's groups and rows: what is on screen, mounted only while the rail is (FocusRail `drawn`). */
-function FocusRailRows({ thread, transcript, centred }: { thread: ThreadView; transcript: TranscriptData | undefined; centred: boolean }) {
+function FocusRailRows({ thread, transcript, centred, view, updateView }: { thread: ThreadView; transcript: TranscriptData | undefined; centred: boolean; view: RailView; updateView: RailViewUpdate }) {
   const now = useNowMs()
   const files = transcript?.editedFiles ?? NO_FILES
   const changes = transcript?.worktreeChanges ?? NO_CHANGES
@@ -427,16 +456,13 @@ function FocusRailRows({ thread, transcript, centred }: { thread: ThreadView; tr
   // emits it only while that fan-out runs, tailer anchorRoots), so it stands for its branch here.
   const agents = unresolved.filter(isDirectSubAgent)
   // The thread's side questions (AsideRail), on a thread that has them.
-  const asideRows = useAsideRailRows(thread, now)
+  const asideRows = useAsideRailRows(thread, now, view.asidesOpen, updateView)
   const { railFilesCollapsed, railChangesCollapsed, railScratchCollapsed } = useSnapshot(prefs)
-  const [changesOverrides, setChangesOverrides] = useState<Record<string, boolean>>({})
-  useEffect(() => {
-    setChangesOverrides({})
-  }, [thread.id])
+  const changesOverrides = view.changesOverrides
   const changeRoots = changes.map((c) => c.root)
   const toggleChanges = (root: string) => {
     const result = toggleChangesFold(changeRoots, root, changesOverrides, railChangesCollapsed)
-    setChangesOverrides(result.overrides)
+    updateView(() => ({ changesOverrides: result.overrides }))
     if (result.nextDefault !== undefined) prefs.railChangesCollapsed = result.nextDefault
   }
   // The card's order — most-alive first — then the files, which are not a wait at all. The file groups
@@ -448,7 +474,7 @@ function FocusRailRows({ thread, transcript, centred }: { thread: ThreadView; tr
     { head: "Asides", rows: asideRows },
     { head: "Sub-agents", rows: agents.map((a) => <AgentRow key={a.id ?? a.label} agent={a} slug={thread.id} now={now} onDismiss={childOpDismisser(thread.id, a)} />) },
     // Beside the sub-agents they resemble, as the counts over a prompt box order them (lib/queueOpsCounts).
-    { head: "Child threads", rows: children.map((c) => <ChildThreadRow key={c.id} child={c} now={now} />) },
+    { head: "Child threads", rows: children.map((c) => <ChildThreadRow key={c.id} {...childThreadRowView(c)} now={now} />) },
     { head: "Background shells", rows: shells.map((s) => <BgShellRow key={s.id ?? s.label} shell={s} slug={thread.id} now={now} onDismiss={childOpDismisser(thread.id, s, "SHELL")} watched={isWatched(s)} />) },
     { head: "Pull requests", rows: prs.map((w) => <GithubWatchRow key={w.id} watch={w} />) },
     { head: "Issues", rows: issues.map((w) => <GithubWatchRow key={w.id} watch={w} />) },

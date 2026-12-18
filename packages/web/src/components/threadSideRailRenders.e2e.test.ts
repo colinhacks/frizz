@@ -11,9 +11,10 @@ import test from "node:test"
 // (store.ts sharedUpserts), a row's callbacks are held per item (lib/heldCallback.ts), and the rail draws no
 // rows below the split width, where it is hidden (StandaloneThreadPage.tsx SidePane).
 //
-// Drives transcript-tail-fixture with `?ops=1` (sub-agents, background shells, a watched PR, a monitor and a
-// timer beside the running thread). Each delta is the thread again as a new object with its last line and
-// activity time moved on, nothing any row draws. Skipped unless FRIZZ_TRANSCRIPT_TAIL_E2E_URL names a vite
+// Drives transcript-tail-fixture with `?ops=1` (sub-agents, background shells, a child thread, a watched PR, a
+// monitor and a timer beside the running thread). Each delta is the thread again as a new object with its last
+// line and activity time moved on, and the work it lists moved on as well (each sub-agent's activity and count
+// of calls, each shell's last output, the child thread's last line): nothing any row draws. Skipped unless FRIZZ_TRANSCRIPT_TAIL_E2E_URL names a vite
 // serving the fixtures (scripts/e2e-web.mjs sets it).
 const baseUrl = process.env.FRIZZ_TRANSCRIPT_TAIL_E2E_URL
 
@@ -37,15 +38,21 @@ async function clearOfClockTick(): Promise<void> {
 async function open(viewport: { width: number; height: number; isMobile?: boolean; hasTouch?: boolean }, query: string) {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
-  const page = await browser.newPage()
-  await page.setViewport({ ...viewport, deviceScaleFactor: 1 })
-  const errors: string[] = []
-  page.on("pageerror", (e) => errors.push(String(e)))
-  await page.goto(`${baseUrl}/transcript-tail-fixture.html?scan=1&ops=1&${query}`, { waitUntil: "load" })
-  await page.waitForSelector("[data-transcript-source-id]")
-  await page.waitForFunction(() => Boolean((window as unknown as { __frizzScan?: Scan }).__frizzScan))
-  await sleep(1500)
-  return { browser, page, errors }
+  // The caller closes the browser once this returns; a setup that fails closes it here, or it outlives the run.
+  try {
+    const page = await browser.newPage()
+    await page.setViewport({ ...viewport, deviceScaleFactor: 1 })
+    const errors: string[] = []
+    page.on("pageerror", (e) => errors.push(String(e)))
+    await page.goto(`${baseUrl}/transcript-tail-fixture.html?scan=1&ops=1&${query}`, { waitUntil: "load" })
+    await page.waitForSelector("[data-transcript-source-id]")
+    await page.waitForFunction(() => Boolean((window as unknown as { __frizzScan?: Scan }).__frizzScan))
+    await sleep(1500)
+    return { browser, page, errors }
+  } catch (error) {
+    await browser.close()
+    throw error
+  }
 }
 
 /** Renders per component over `times` deltas, each made by `delta` (a plain delta by default). */
@@ -153,6 +160,40 @@ test("a board delta to a thread renders none of the rows in its line of counts, 
     const counts = await renders(page)
     assert.ok((counts.AwaitingBackgroundCard ?? 0) >= DELTAS, `the resting card reads each delta (${counts.AwaitingBackgroundCard})`)
     assert.deepEqual(rowRenders(counts), {}, "no row of the resting card renders")
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+// THE READER'S CHOICES ON THE RAIL OUTLAST A NARROWER WINDOW. Below the split width the rail draws no rows, and
+// the rows are where an open answer and a folded checkout were kept until 2026-12-18: narrowed and widened
+// again, the rail came back with the answer closed and the checkout unfolded. They are kept in the rail's box,
+// which stays mounted (FocusRail useRailView).
+test("an aside's answer the reader opened and a checkout they folded stay so when the window narrows and widens", { skip: !baseUrl, timeout: 90_000 }, async () => {
+  const { browser, page, errors } = await open({ width: 1410, height: 900 }, "surface=page")
+  try {
+    await page.waitForSelector("[data-focus-rail] [data-aside-rail='asd_tail1'] button")
+    await page.waitForSelector("[data-focus-rail] [data-worktree-changes]")
+    await page.click("[data-focus-rail] [data-aside-rail='asd_tail1'] button")
+    await page.waitForSelector("[data-focus-rail] [data-aside-rail-answer]")
+    // Fold the first checkout's group, which keeps the second open: an override of the saved default.
+    const folds = () => page.evaluate(() => [...document.querySelectorAll("[data-focus-rail] button[aria-expanded]")].filter((b) => b.textContent?.startsWith("Changes in")).map((b) => b.getAttribute("aria-expanded")))
+    const before = await folds()
+    assert.equal(before.length, 2, "two checkouts are listed")
+    await page.evaluate(() => ([...document.querySelectorAll("[data-focus-rail] button[aria-expanded]")].find((b) => b.textContent?.startsWith("Changes in")) as HTMLElement).click())
+    await sleep(200)
+    const folded = await folds()
+    assert.notDeepEqual(folded, before, "the first checkout folds")
+    assert.notEqual(folded[0], folded[1], "on its own")
+
+    await page.setViewport({ width: 1000, height: 900, deviceScaleFactor: 1 })
+    await page.waitForFunction(() => document.querySelectorAll("[data-focus-rail] [data-wait-row]").length === 0, { timeout: 5000 })
+    await page.setViewport({ width: 1400, height: 900, deviceScaleFactor: 1 })
+    await page.waitForSelector("[data-focus-rail] [data-aside-rail='asd_tail1']")
+    await sleep(300)
+    assert.ok(await page.$("[data-focus-rail] [data-aside-rail-answer]"), "the answer is still open")
+    assert.deepEqual(await folds(), folded, "the checkouts are folded as they were")
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

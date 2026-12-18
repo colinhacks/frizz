@@ -25,8 +25,10 @@ import "./styles.css"
 // none it is the bare ThreadView. Every host re-renders on every board delta to the thread, as on a live board.
 //
 // `?ops=1` gives the thread work running beside it, so the rows that list it are drawn: sub-agents and
-// background shells (running, and one of each settled, which carries a ×), a watched pull request, a monitor
-// and a timer. threadSideRailRenders.e2e.test.ts counts what those rows render on board deltas.
+// background shells (running, and one of each settled, which carries a ×), a child thread, a watched pull
+// request, a monitor and a timer, with an answered aside and two checkouts' changes on its side rail. Each
+// delta then moves that work on as well, in what no row draws. threadSideRailRenders.e2e.test.ts counts what
+// those rows render on board deltas.
 //
 //   http://localhost:5907/transcript-tail-fixture.html?scan=1
 document.documentElement.dataset.font = "sans"
@@ -147,7 +149,18 @@ const thread = {
 } as unknown as ThreadViewModel
 
 // Through the door the board stream uses, so the fixture's deltas (`touch`) apply as a live board's do.
-setBoard({ projectDir: "/Users/me/code/acme", threads: [thread] } as unknown as BoardSnapshot)
+// With `?ops=1`, a child thread it started, working: a row of the board of its own, drawn under this one.
+const CHILD = "tail-fixture-child"
+const child = OPS
+  ? ({
+      id: CHILD, parentSlug: SLUG, title: "Check the retry docs", titleAuto: false, state: "open", status: "active", runtime: "running",
+      sessionId: "sid-tail-fixture-child", unread: false, archived: false, hasPlan: false, pendingQuestion: false, kind: "session",
+      foreign: false, backend: "claude", permissionMode: "default", subAgents: [], bgShells: [], watches: [], questions: [],
+      spawnedAt: ago(1200), lastUserAt: ago(1200),
+    } as unknown as ThreadViewModel)
+  : undefined
+
+setBoard({ projectDir: "/Users/me/code/acme", threads: child ? [thread, child] : [thread] } as unknown as BoardSnapshot)
 // The transcript comes down the socket, as on a live page: no interval poll stands beside it.
 store.socketTranscripts = true
 
@@ -159,6 +172,20 @@ const first = wire(window_)
 tails.whole(SLUG, first)
 writeTranscriptPush(queryClient, SLUG, { t: "transcript", slug: SLUG, messages: first })
 tails.adopt(SLUG, cachedMessages(queryClient, SLUG))
+
+// With `?ops=1`, the file groups the side rail lists: two checkouts the thread registered, each folding on its
+// own. Carried in the transcript's cache entry (transcript pushes leave them as they are), and what a read of
+// the groups returns.
+const ROOT = "/Users/me/code/acme/.frizz/worktrees"
+const FILES = {
+  editedFiles: [],
+  worktreeChanges: OPS
+    ? ["retry-backoff", "retry-docs"].map((name) => ({ root: `${ROOT}/${name}`, base: "main", files: [{ path: `${ROOT}/${name}/src/upload.ts`, status: "modified", added: 12, removed: 3 }] }))
+    : [],
+}
+if (OPS) queryClient.setQueryData(["transcript", SLUG], (prev: object | undefined) => prev && { ...prev, ...FILES })
+// …and an aside the human asked, answered.
+const ASIDES = OPS ? [{ id: "asd_tail1", question: "Why does a failed chunk retry at all?", at: ago(60), status: "done", answer: "Because the upload service drops a chunk under load, and a second try usually lands.", steps: [] }] : []
 
 /** One frame, handled as api/socket.ts handles `transcript-tail`: the window's first `keepEnd` messages stay,
  *  less what the cap drops off the head, and `sent` follows them (a message sent again, changed, or a new one). */
@@ -206,8 +233,20 @@ window.__tailFixture = {
    *  a function of the thread as the board holds it. */
   touch(patch = {}) {
     const now = threadSnapshotBySlug(SLUG)!
-    const upsert = wire({ ...now, ...(typeof patch === "function" ? patch(now) : patch), lastActivityAt: at(clock), lastAssistantLine: `Step ${step}, line ${clock++}` })
-    if (!applyDelta({ type: "board-delta", seq: ++seq, upserts: [upsert], removed: [] } as unknown as BoardDelta)) throw new Error("the fixture's delta did not apply")
+    const patched = { ...now, ...(typeof patch === "function" ? patch(now) : patch) }
+    // The work it lists moves on too, in what no row draws: each sub-agent's activity and count of calls, each
+    // shell's last output, and the child thread's last line and activity time.
+    const moved = OPS
+      ? {
+          subAgents: patched.subAgents.map((agent) => ({ ...agent, lastActivityAt: at(clock), toolUses: (agent.toolUses ?? 0) + 1 })),
+          bgShells: patched.bgShells.map((shell) => ({ ...shell, lastActivityAt: at(clock) })),
+        }
+      : {}
+    const upsert = wire({ ...patched, ...moved, lastActivityAt: at(clock), lastAssistantLine: `Step ${step}, line ${clock}` })
+    const kid = OPS ? threadSnapshotBySlug(CHILD) : undefined
+    const upserts = kid ? [upsert, wire({ ...kid, lastActivityAt: at(clock), lastAssistantLine: `Child line ${clock}` })] : [upsert]
+    clock++
+    if (!applyDelta({ type: "board-delta", seq: ++seq, upserts, removed: [] } as unknown as BoardDelta)) throw new Error("the fixture's delta did not apply")
   },
   messages: () => window_.length,
 }
@@ -222,7 +261,8 @@ window.fetch = async (input, init) => {
     // shells takes is a board delta's or nothing's.
     const ids = url.pathname.endsWith("/backgroundShellActivity") ? (JSON.parse(String(init?.body ?? "{}")) as { ids?: string[] }).ids ?? [] : []
     const result = url.pathname.endsWith("/threadSettledQuestions") ? { questions: [] }
-      : url.pathname.endsWith("/threadAsides") ? { asides: [] }
+      : url.pathname.endsWith("/threadAsides") ? { asides: ASIDES }
+      : url.pathname.endsWith("/threadFiles") ? FILES
       : url.pathname.endsWith("/backgroundShellActivity") ? { shells: ids.map((id) => ({ id, running: false, lines: 42 })) }
       : {}
     return new Response(JSON.stringify({ result }), { headers: { "content-type": "application/json" } })

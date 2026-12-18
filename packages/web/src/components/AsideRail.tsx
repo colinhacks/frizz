@@ -2,7 +2,7 @@
 // when the rail is in sight (maintainer). One row per aside, newest first, the one just asked open with its
 // answer filling in; a row opens and closes on a click. With no rail in sight the answer comes up over the
 // prompt box instead (AsideAnswer), and SidePane tells the box which it is (store.asideRails).
-import { memo, useCallback, useEffect, useState, type ReactNode } from "react"
+import { memo, useCallback, useEffect, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useSnapshot } from "valtio"
 import { Loader2, MessageCircleQuestion } from "lucide-react"
@@ -17,11 +17,14 @@ import { compactAge } from "../lib/activityTime.ts"
 import { useMarkdownHtml } from "../lib/useMarkdown.ts"
 import { LinkedHtml } from "./LinkedHtml.tsx"
 import { ON_CAP, WaitRow } from "./AwaitingBackgroundCard.tsx"
+import type { RailViewUpdate } from "./FocusRail.tsx"
 
 const POLL_MS = 1000
 
 /** The rail's Asides rows: the thread's asides, and the one just asked before the server has named it. */
-export function useAsideRailRows(thread: ThreadView, now: number): ReactNode[] {
+/** `open` and `updateView` are the rail's own (FocusRail useRailView), held in its box so the answers the reader
+ *  opened outlast the rows when a narrower window unmounts them. */
+export function useAsideRailRows(thread: ThreadView, now: number, open: ReadonlySet<string>, updateView: RailViewUpdate): ReactNode[] {
   const snap = useSnapshot(store)
   const projectDir = useProjectDir()
   const asked = snap.aside?.slug === thread.id ? snap.aside : null
@@ -34,19 +37,18 @@ export function useAsideRailRows(thread: ThreadView, now: number): ReactNode[] {
   })
   const { refetch } = list
   // The one just asked opens; any other opens and closes on a click.
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set())
   useEffect(() => {
     if (!asked?.id) return
     const id = asked.id
-    setOpen((was) => new Set(was).add(id))
+    updateView((view) => ({ asidesOpen: new Set(view.asidesOpen).add(id) }))
     void refetch()
-  }, [asked?.id, refetch])
+  }, [asked?.id, refetch, updateView])
   // Held, as each row is (AsideRailItem): the rail draws these rows on every board delta to its thread.
-  const toggle = useCallback((id: string) => setOpen((was) => {
-    const next = new Set(was)
+  const toggle = useCallback((id: string) => updateView((view) => {
+    const next = new Set(view.asidesOpen)
     if (!next.delete(id)) next.add(id)
-    return next
-  }), [])
+    return { asidesOpen: next }
+  }), [updateView])
   const slug = thread.id
   const sessionId = thread.sessionId
   const addToPrompt = useCallback((text: string) => {
