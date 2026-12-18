@@ -95,3 +95,66 @@ test("the sub-agent drawer shows native follow-up arrivals and exact Frizz-autho
     await browser.close()
   }
 })
+
+// THE WORDS OUTLAST THE BOX. The steer box goes while the parent runs a turn of its own (the router answers
+// `steerable: false` with a note) and comes back when it rests, and the desktop box and the phone bar are
+// drawn in different places: words typed before either are still there after, as long as the drawer stays
+// open. And a keystroke skips the profile beside the box (SubAgentSteerFooter).
+test("a steer typed into a sub-agent's drawer survives the parent's turn and a switch to the phone bar", {
+  skip: !baseUrl,
+  timeout: 60_000,
+}, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  const page = await browser.newPage()
+  const errors: string[] = []
+  page.on("console", (message) => {
+    if (message.type() === "error" && !/404|favicon/i.test(message.text())) errors.push(message.text())
+  })
+  page.on("pageerror", (error) => errors.push(String(error)))
+  type Scan = { reset(): void; records: Map<string, { count: number }> }
+  const steerable = (on: boolean) => page.evaluate((value) => (window as unknown as { __steerFixture: { steerable(on: boolean): void } }).__steerFixture.steerable(value), on)
+  const box = "[data-subagent-steer] textarea"
+  const draft = () => page.$eval(box, (el) => (el as HTMLTextAreaElement).value)
+  try {
+    await page.setViewport({ width: 1200, height: 900, deviceScaleFactor: 1 })
+    await page.goto(`${baseUrl}/subagent-steer-fixture.html?state=steerable&scan=1`, { waitUntil: "domcontentloaded" })
+    const opener = await page.waitForSelector("[data-open-drawer]")
+    await opener!.click()
+    await page.waitForSelector(box)
+    await page.waitForFunction(() => Boolean((window as unknown as { __frizzScan?: Scan }).__frizzScan))
+    const typed = "Leave the storage path alone."
+    await page.click(box)
+    await page.keyboard.type(typed[0])
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    await page.evaluate(() => (window as unknown as { __frizzScan: Scan }).__frizzScan.reset())
+    for (const ch of typed.slice(1)) {
+      await page.keyboard.type(ch)
+      await new Promise((resolve) => setTimeout(resolve, 30))
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    const profileRenders = await page.evaluate(() => (window as unknown as { __frizzScan: Scan }).__frizzScan.records.get("SubAgentProfileReadout")?.count ?? 0)
+    assert.equal(profileRenders, 0, "typing leaves the profile beside the box alone")
+    assert.equal(await draft(), typed)
+
+    // The parent starts a turn: the box gives way to the note, then comes back with the words in it.
+    await steerable(false)
+    await page.waitForSelector("[data-subagent-steer-note]")
+    assert.equal(await page.$(box), null, "no box while the parent's turn runs")
+    await steerable(true)
+    await page.waitForSelector(box)
+    assert.equal(await draft(), typed, "the words come back with the box")
+
+    // The drawer narrows to a phone's width: the same words in the phone bar, and back.
+    // Width alone: puppeteer reloads the page when `isMobile` or `hasTouch` changes, which would close the drawer.
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 })
+    await page.waitForSelector(`[data-subagent-steer] [data-phone-composer="bar"] textarea`)
+    assert.equal(await draft(), typed, "the phone bar holds the words the desktop box did")
+    await page.setViewport({ width: 1200, height: 900, deviceScaleFactor: 1 })
+    await page.waitForFunction((sel) => document.querySelector(sel) !== null && !document.querySelector(`[data-subagent-steer] [data-phone-composer="bar"]`), {}, box)
+    assert.equal(await draft(), typed, "and the desktop box again")
+    assert.deepEqual(errors, [], `browser console/page errors: ${errors.join("\n")}`)
+  } finally {
+    await browser.close()
+  }
+})

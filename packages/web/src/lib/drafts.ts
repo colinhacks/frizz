@@ -113,7 +113,10 @@ export class DraftStore {
     if (legacy) this.migrate(legacy)
   }
   getSnapshot = (): DraftSnapshot => this.snapshot
-  subscribe = (listener: Listener) => { this.listeners.add(listener); return () => this.listeners.delete(listener) }
+  subscribe = (listener: Listener): (() => void) => {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
   get(key: string): string { return this.snapshot.entries[key]?.value ?? "" }
   /** `touchedAt` is when the words were last current: now for typing, or the server's date for words another device sent (lib/sharedDrafts.ts). */
   set(key: string, value: string, touchedAt = Date.now()): void {
@@ -300,6 +303,13 @@ export function useDraft(key: string): readonly [string, (value: string) => void
   const set = useCallback((next: string) => draftStore.set(key, next), [key])
   const clear = useCallback(() => draftStore.clear(key), [key])
   return [value, set, clear] as const
+}
+
+// WHETHER A DRAFT HOLDS WORDS, for a control outside its box that arms on them (the phone's new-thread
+// Start). A boolean, so it re-renders its reader when the box fills or empties, not on every keystroke.
+export function useDraftHasText(key: string): boolean {
+  const read = useCallback(() => draftStore.get(key).trim().length > 0, [key])
+  return useSyncExternalStore(draftStore.subscribe, read, read)
 }
 
 // A form can expose several independently addressed text fields. One subscription keeps duplicate

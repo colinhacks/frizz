@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react"
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
 import type { AccountBackend, ThreadView } from "@frizz/shared"
 import { hasOpenAsk, hasStandingQuestion, questionAnswerMessage, withAnswersNote } from "@frizz/shared"
@@ -187,7 +187,12 @@ function LocalThreadComposerBox({
     : sendPlaceholder({ staged: answersStaged, comments: pendingComments, openQuestions: Boolean(thread?.pendingQuestion) || (thread ? hasStandingQuestion(thread) : false), running: behind, mode, steerable })
   const projectDir = useProjectDir()
   const key = draftKey.followUp(projectDir, slug, thread?.sessionId)
-  const [message, setMessage, clearMessage] = useDraft(key)
+  // THE WORDS ARE THE BOX'S, NOT THIS COMPONENT'S. The Composer reads and writes the draft under `key`
+  // itself, so a keystroke renders the box and not this block, whose model picker, Goal, comments line and
+  // sheets re-rendered on every character until 2026-12-18 (composerKeystrokeBudget.e2e.test.ts). What
+  // needs the words reads them where it acts: a send, a fork, the sweep of staged context below.
+  const setMessage = useCallback((value: string) => draftStore.set(key, value), [key])
+  const clearMessage = useCallback(() => draftStore.clear(key), [key])
   const controls = useThreadComposerControls(slug)
   const followUp = useEagerFollowUp(slug)
   const [signInFor, setSignInFor] = useState<AccountBackend | null>(null)
@@ -220,16 +225,24 @@ function LocalThreadComposerBox({
   // text and may reach this device first, on mount above all, and dropping it there would share a clear
   // back to the device that staged it. An item whose token is not in the text is never sent anyway
   // (buildMessageWithContext), and a send clears the roster.
-  const sweptProse = useRef<{ slug: string; prose: string } | null>(null)
+  // Subscribed to the draft rather than rendered from it (see `setMessage` above), so it runs on each edit.
+  const sweptProse = useRef<{ slug: string; value: string; prose: string } | null>(null)
   useEffect(() => {
-    const { prose } = splitComposerValue(message)
-    const before = sweptProse.current?.slug === slug ? sweptProse.current.prose : null
-    sweptProse.current = { slug, prose }
-    const items = store.composerContext[slug]
-    if (before === null || !items?.length) return
-    const kept = items.filter((item) => hasToken(prose, item.token) || !hasToken(before, item.token))
-    if (kept.length !== items.length) store.composerContext[slug] = kept
-  }, [slug, message])
+    const sweep = () => {
+      const value = draftStore.get(key)
+      const last = sweptProse.current
+      if (last?.slug === slug && last.value === value) return
+      const { prose } = splitComposerValue(value)
+      const before = last?.slug === slug ? last.prose : null
+      sweptProse.current = { slug, value, prose }
+      const items = store.composerContext[slug]
+      if (before === null || !items?.length) return
+      const kept = items.filter((item) => hasToken(prose, item.token) || !hasToken(before, item.token))
+      if (kept.length !== items.length) store.composerContext[slug] = kept
+    }
+    sweep()
+    return draftStore.subscribe(sweep)
+  }, [slug, key])
 
   // INTERRUPT AND SEND is offered only when there is something to interrupt AND a runtime that can be
   // preempted — `runtime === "running"` is exactly "process alive, turn in flight". The backend policy
@@ -262,6 +275,7 @@ function LocalThreadComposerBox({
   const goal = thread && thread.kind === "session" && thread.foreign !== true ? <RecurringPromptControl thread={thread as ThreadView} /> : undefined
 
   function send(interrupt = false, literal = false) {
+    const message = draftStore.get(key)
     // `/fork` and `/btw` (lib/threadCommands) take the words after them, with the comments under them,
     // somewhere other than this turn, before anything staged is taken: the answers on the cards and the
     // ticks on the to-do list answer THIS thread, so they stay for its next send. Not on a `literal` send
@@ -380,7 +394,7 @@ function LocalThreadComposerBox({
   // ⌘I context, and put back if the call fails. Claude threads only (offersFork), since both are a fork of
   // its Claude session.
   function compose(words: string): { text: string; putBack: () => void } {
-    const draft = message
+    const draft = draftStore.get(key)
     const comments = transcriptComments?.take() ?? []
     const context = takeContextItems(slug)
     const withComments = buildMessageWithComments(words, comments)
@@ -420,17 +434,22 @@ function LocalThreadComposerBox({
   // in the click or tap that asked (lib/focusInTap.ts). A `/fork` already typed is the same Fork: its words
   // go, or with none yet the caret goes after it.
   const boxRef = useRef<HTMLDivElement>(null)
-  const typedCommand = parseThreadCommand(message)
-  const typedFork = typedCommand?.name === "fork" ? typedCommand : null
-  const forkWords = typedFork ? typedFork.text : message.trim()
-  const forkEmpty = !forkWords && pendingComments === 0
+  // Read from the draft when asked, not when drawn (see `setMessage` above).
+  const forkTarget = () => {
+    const message = draftStore.get(key)
+    const typedCommand = parseThreadCommand(message)
+    const typedFork = typedCommand?.name === "fork" ? typedCommand : null
+    const words = typedFork ? typedFork.text : message.trim()
+    return { typedFork, words, empty: !words && pendingComments === 0 }
+  }
   const forkRef = useRef<{ fork: () => void; empty: () => boolean }>({ fork: () => {}, empty: () => true })
   forkRef.current = {
-    empty: () => forkEmpty,
+    empty: () => forkTarget().empty,
     fork: () => {
+      const { typedFork, words, empty } = forkTarget()
       // Mid-upload the words would leave without the file's path, as a send from outside the box would.
-      if (!forkEmpty && uploadingRef.current) return showToast("An attachment is still uploading — fork once it lands")
-      if (!forkEmpty) return sendAsFork(forkWords)
+      if (!empty && uploadingRef.current) return showToast("An attachment is still uploading — fork once it lands")
+      if (!empty) return sendAsFork(words)
       focusInTap(() => boxRef.current?.querySelector("textarea"), { commit: () => { if (!typedFork) setMessage("/fork ") }, caretAtEnd: true })
     },
   }
@@ -498,8 +517,6 @@ function LocalThreadComposerBox({
             contextTokens={contextTokens}
             id={id}
             surface={SURFACE}
-            value={message}
-            onChange={setMessage}
             draftKey={key}
             onSubmit={() => send()}
             onInterruptSubmit={canInterrupt ? () => send(true) : undefined}
@@ -551,8 +568,6 @@ function LocalThreadComposerBox({
               contextTokens={contextTokens}
               id={id}
               surface={SURFACE}
-              value={message}
-              onChange={setMessage}
               draftKey={key}
               onSubmit={() => send()}
               onInterruptSubmit={canInterrupt ? () => send(true) : undefined}

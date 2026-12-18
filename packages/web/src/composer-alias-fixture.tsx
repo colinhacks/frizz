@@ -22,6 +22,9 @@ import "./styles.css"
 // direct assertion, not an inference.
 //
 //   ?answerable=1              — the agent's last message carries a ```question block (layout check)
+//
+// composerKeystrokeBudget.e2e.test.ts types into this box too, on a desktop and a phone viewport, and counts
+// every component that renders per keystroke: it must be the box's Composer and nothing else.
 
 const SLUG = "alias-thread"
 const params = new URLSearchParams(location.search)

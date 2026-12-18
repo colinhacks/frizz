@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react"
 import { useSnapshot } from "valtio"
-import { closeFilePanel, overlayOverDrawersCloser, store, threadBySlug } from "../store.ts"
-import { useBoard } from "../hooks.ts"
+import { closeFilePanel, overlayOverDrawersCloser, store } from "../store.ts"
+import { useThreadSnapshot } from "../hooks.ts"
 import { displayTitle } from "../groups.ts"
 import { closeDrawerAnimated } from "../lib/overlays.ts"
 import { dismissOpenSelect } from "../lib/selectOverlay.ts"
@@ -31,7 +31,6 @@ import { keyProject } from "../lib/threadKey.ts"
 // leave: /full passes "exit fullscreen". It runs only when no layer above took the key.
 export function DrawerStack({ onEscapeAtRest }: { onEscapeAtRest?: () => void } = {}) {
   const snap = useSnapshot(store)
-  const board = useBoard()
   const onEscapeAtRestRef = useRef(onEscapeAtRest)
   onEscapeAtRestRef.current = onEscapeAtRest
 
@@ -132,14 +131,7 @@ export function DrawerStack({ onEscapeAtRest }: { onEscapeAtRest?: () => void } 
         ) : d.kind === "markdown" ? (
           <MarkdownDrawer key={d.id} id={d.id} path={d.path ?? d.slug} title={d.label ?? d.slug} depth={i} widthDepth={widthDepth} />
         ) : (
-          <ThreadDrawer
-            key={d.id}
-            id={d.id}
-            slug={d.slug}
-            depth={i}
-            widthDepth={widthDepth}
-            title={(() => { const t = threadBySlug(board, d.slug); return t ? displayTitle(t) : d.slug })()}
-          />
+          <ThreadDrawerLayer key={d.id} id={d.id} slug={d.slug} depth={i} widthDepth={widthDepth} />
         )
         // A drawer that throws while rendering used to blank the whole window — the board it was
         // opened FROM included. Now the failure stays inside its own layer: the fallback re-mounts
@@ -162,4 +154,12 @@ export function DrawerStack({ onEscapeAtRest }: { onEscapeAtRest?: () => void } 
       })}
     </>
   )
+}
+
+// ITS OWN THREAD, READ ALONE (hooks.ts useThreadSnapshot): the stack read the whole board for this one title
+// until 2026-12-18, which re-rendered it on every delta to any thread, on every page that mounts it, with
+// no drawer open at all.
+function ThreadDrawerLayer({ id, slug, depth, widthDepth }: { id: number; slug: string; depth: number; widthDepth: number }) {
+  const thread = useThreadSnapshot(slug)
+  return <ThreadDrawer id={id} slug={slug} depth={depth} widthDepth={widthDepth} title={thread ? displayTitle(thread) : slug} />
 }
