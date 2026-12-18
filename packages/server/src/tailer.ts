@@ -11,7 +11,7 @@ import { promisify } from "node:util"
 import { basename, join, win32 } from "node:path"
 import { homedir, tmpdir } from "node:os"
 import type { AskQuestion, AwaitingHint, CodexModel, LiveTool } from "@frizz/shared"
-import { carriesNetworkResumeWake } from "@frizz/shared"
+import { assistantFirstLine, assistantPreview, carriesNetworkResumeWake } from "@frizz/shared"
 import { awaitingStatus, awaitingStepItems, BURIED_ANSWERS_HEADER, COMPACT_COMMAND, DONE_FENCE_CORRECTION_LEAD, fenceWaitsOnHuman, isParkCorrection, SIGNOFF_CORRECTION_LEAD, repliesStepsDone, humanTypedMessagesIn, insideFence, isAllInjectedNoise, isHumanTypedMessage, isInterruptMarker, LOCAL_COMMAND_RECEIPT, mayHoldQuestionFence, parseAskUserQuestionInput, parseCrossSessionMessage, parseMergedWake, PermissionMode, QUESTION_FENCE_CORRECTION_LEAD, questionFenceBlocks, questionFencesLive, saysAllDone, signalFenceBlocks, signalFenceOf, unclosedSignalFence, splitAwaitingFrontmatter, splitDoneFrontmatter, splitWakeDeliveries, stepsReportOf, stripHumanGapNote, stripSignOffMarker, carriesSignOffMarker, fromOtherThreadsOnly } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
 import { permMarkerPath, type Project } from "./project.ts"
@@ -1608,29 +1608,19 @@ function lastTextBlock(content: unknown): string | undefined {
   return text
 }
 
-// The board preview of an assistant text block: whitespace collapsed to single spaces, trimmed, capped
-// at ~200 chars. Empty/whitespace-only → undefined (leaves the prior preview in place).
+// The board preview of an assistant text block (shared assistant-text.ts). Empty/whitespace-only →
+// undefined (leaves the prior preview in place).
 function previewText(raw: string): string | undefined {
-  const norm = raw.replace(/\s+/g, " ").trim()
-  if (!norm) return undefined
+  const preview = assistantPreview(raw)
   // Stored for the life of the thread: copy, or the preview keeps the whole reply alive (detached-string.ts).
-  return detached(norm.length > 200 ? `${norm.slice(0, 200)}…` : norm)
+  return preview === undefined ? undefined : detached(preview)
 }
 
-// How long the first line of a handoff may run. A verdict line is a sentence, not a paragraph; this only
-// bounds the message that opens with one long unbroken paragraph.
-const ASSISTANT_LINE_MAX = 240
-
-/** The FIRST non-empty line of an assistant text, markdown intact — the handoff's verdict line, which the
- *  preview above cannot give back because it collapses the newline that ended it. Runs of whitespace
- *  inside the line collapse, as the preview's do; nothing else is touched. */
+/** The FIRST non-empty line of an assistant text, markdown intact (shared assistant-text.ts), copied so
+ *  it keeps nothing else alive. */
 export function firstTextLine(raw: string | undefined): string | undefined {
-  if (typeof raw !== "string") return undefined
-  for (const line of raw.split("\n")) {
-    const norm = line.replace(/\s+/g, " ").trim()
-    if (norm) return detached(norm.length > ASSISTANT_LINE_MAX ? `${norm.slice(0, ASSISTANT_LINE_MAX)}…` : norm)
-  }
-  return undefined
+  const line = assistantFirstLine(raw)
+  return line === undefined ? undefined : detached(line)
 }
 
 /** Set the board's two readings of the newest assistant text together, so they never describe different

@@ -15,7 +15,7 @@ import assert from "node:assert/strict"
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { applyBoardDelta, type BoardSnapshot, type ClaudeModel, type InteractionRequest, type ServerEvent } from "@frizz/shared"
+import { applyBoardDelta, assistantPreviewOf, type BoardSnapshot, type ClaudeModel, type InteractionRequest, type ServerEvent } from "@frizz/shared"
 import { createBoard, type BoardManager, type ClaudeBrokerLivenessSnapshot } from "./board.ts"
 import { GITHUB_STATUS_SETTING } from "./awaiting.ts"
 import { Bus } from "./bus.ts"
@@ -344,7 +344,7 @@ test("golden: an open thread that did not change ships the same view object, and
     f.tailer.tick()
     const moved = f.board.refresh()
     assert.notEqual(view(moved, "busy"), view(again, "busy"), "the thread that moved ships a new view")
-    assert.equal(view(moved, "busy").lastAssistant, "made progress")
+    assert.equal(assistantPreviewOf(view(moved, "busy")), "made progress")
     assert.equal(view(moved, "quiet"), view(first, "quiet"), "the others keep theirs")
     const delta = f.events.filter((e) => e.type === "board-delta").at(-1) as Extract<ServerEvent, { type: "board-delta" }>
     assert.deepEqual(delta.upserts.map((t) => t.id), ["busy"], "the delta carries the one that moved")

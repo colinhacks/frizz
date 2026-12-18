@@ -9,7 +9,7 @@ import { dirname, join } from "node:path"
 import watcher from "@parcel/watcher"
 import type { AwaitingItemKind, BoardDelta, BoardSnapshot, ClaudeModel, ThreadView, RuntimeState, ThreadRecurringPrompt, ProviderError } from "@frizz/shared"
 import { standingQuestions, type QuestionFenceFault } from "./question-fences.ts"
-import { AskedQuestionSchema, BoardDiffer, boardLabelCatalog, normalizeThreadLabel, sortThreadLabels, catchUpDeltas, activeBandThreadAt, doneBandThread, githubReadingStale, PermissionMode, SnoozeUntil, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, restsOnOwedSteps, isDirectSubAgent, hasLiveSubAgents, splitDoneFrontmatter, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
+import { AskedQuestionSchema, assistantPreviewOf, boardAssistantText, BoardDiffer, boardLabelCatalog, normalizeThreadLabel, sortThreadLabels, catchUpDeltas, activeBandThreadAt, doneBandThread, githubReadingStale, PermissionMode, SnoozeUntil, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, restsOnOwedSteps, isDirectSubAgent, hasLiveSubAgents, splitDoneFrontmatter, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
 import type { Project } from "./project.ts"
 import { isHeadlessRow, isBrokerClaudeRow, sessionTitleLocked, type ThreadQuestionRow } from "./storage.ts"
@@ -2553,8 +2553,9 @@ function sessionThreadView(
     threadName: row.thread_name,
     unread: row.unread === 1,
     archived,
-    lastAssistant: tele?.lastAssistant,
-    lastAssistantLine: tele?.lastAssistantLine,
+    // The preview goes only when the line cannot give it back (shared assistant-text.ts): for a running
+    // thread's one-paragraph narration it is the line cut shorter, and every update carried both.
+    ...boardAssistantText(tele?.lastAssistant, tele?.lastAssistantLine),
     restFenceAlone: tele?.lastAssistantFenceAlone || undefined,
     restMarked: tele?.lastAssistantMarked || undefined,
     liveTool: tele?.liveTool,
@@ -2729,8 +2730,7 @@ function foreignThreadView(sessionId: string, tele: SessionTelemetry, backend: "
     sessionId,
     unread: false,
     archived: false,
-    lastAssistant: tele.lastAssistant,
-    lastAssistantLine: tele.lastAssistantLine,
+    ...boardAssistantText(tele.lastAssistant, tele.lastAssistantLine),
     restFenceAlone: tele.lastAssistantFenceAlone || undefined,
     restMarked: tele.lastAssistantMarked || undefined,
     lastActivityAt: tele.lastActivityAt,
@@ -3077,7 +3077,7 @@ export function createBoard(
       if (!t.needsYou) continue
       const was = needsYouPrev.has(t.id)
       if (notifyPrimed && !was) {
-        bus.publish({ type: "notify", slug: t.id, kind: "needs-decision", title: t.aiTitle || t.title || t.id, body: capLine(t.lastAssistant) })
+        bus.publish({ type: "notify", slug: t.id, kind: "needs-decision", title: t.aiTitle || t.title || t.id, body: capLine(assistantPreviewOf(t)) })
       }
       needsYouPrev.set(t.id, build)
     }

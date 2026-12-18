@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { questionAnswerMessage, questionsCancelledWakeMessage, type InteractionRequest, type ThreadView } from "@frizz/shared"
+import { assistantPreviewOf, questionAnswerMessage, questionsCancelledWakeMessage, type InteractionRequest, type ThreadView } from "@frizz/shared"
 import { deriveWaitStatus, githubWithRunReadings, threadWorking } from "./board.ts"
 import { runWatchLiveKeys } from "./awaiting.ts"
 import { ANSWER_IN_FLIGHT_EXCUSAL_MS, DELIVERY_IN_FLIGHT_SPIN_MS, answerAwaitingDelivery, deriveDeliveryInFlight, answersInFlight, answersReceivedAt, wakeQuestionAnswer, appServerTurnStalled, createBoard, deriveAwaitingBackground, deriveNeedsYou, degradeIfAwaitingAnswer, degradeIfNoTranscript, fenceWatchViews, hasDeclaredWait, hasParkedTimerWatch, hasRegisteredBackgroundPark, isBoardRelevantFrizzPath, registeredDoneFence, resolveLimitPause, resolveNetworkBlock, resolveSessionPermission, resolveSessionProfile, resolveSessionTitle, wakesOnItsOwn, type RegisteredWatch } from "./board.ts"
@@ -1706,7 +1706,9 @@ test("the External band lists only RESTED foreign sessions, and drops one the mo
     // Claude titles its own sessions, so a real terminal row carries a real name rather than a slug.
     assert.equal(rested?.title, "Debug a flaky test")
     assert.equal(rested?.aiTitle, "Debug a flaky test")
-    assert.equal(rested?.lastAssistant, "done for now")
+    // The line gives the preview back, so the board leaves it out (shared assistant-text.ts).
+    assert.equal(rested?.lastAssistant, undefined)
+    assert.equal(assistantPreviewOf(rested!), "done for now")
     assert.equal(rested?.lastAssistantLine, "done for now")
     // Only rested rows are emitted, so this is the only truthful runtime.
     assert.equal(rested?.runtime, "turn-idle")

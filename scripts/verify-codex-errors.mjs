@@ -11,6 +11,7 @@ import { once } from "node:events"
 import { launchHeadless } from "./lib/headless-browser.mjs"
 import { buildFrizzArtifact } from "../src/artifacts.ts"
 import { resolveProject } from "../packages/server/src/project.ts"
+import { assistantPreviewOf } from "../packages/shared/src/assistant-text.ts"
 import { findByPath } from "../packages/server/src/project-registry.ts"
 import { createStorage } from "../packages/server/src/storage.ts"
 import { acquireProjectLaunchOwner, projectLaunchEnvironment } from "../packages/server/src/project-launch.ts"
@@ -193,7 +194,7 @@ try {
     + record({ type: "task_started" }, resumedAt)
     + record({ type: "agent_message", phase: "final_answer", message: "Recovered." }, resumedAt)
     + record({ type: "task_complete", last_agent_message: "Recovered.", error: null }, resumedAt))
-  await until(async () => { const row = await thread(); return row?.lastAssistant === "Recovered." && row.providerError === undefined }, "clearing the current failure after recovery")
+  await until(async () => { const row = await thread(); return !!row && assistantPreviewOf(row) === "Recovered." && row.providerError === undefined }, "clearing the current failure after recovery")
   assert.equal((await api.query("threadTranscript", { slug: "policy-failure" })).messages.filter((entry) => entry.providerError).length, 1)
   console.log("PASS successful recovery clears the current failure while preserving its history")
   console.log(JSON.stringify({ artifact: artifact.digest, shots }))

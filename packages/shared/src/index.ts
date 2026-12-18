@@ -4907,7 +4907,9 @@ export const ThreadView = z.object({
   threadName: z.string().optional(),
   unread: z.boolean(),
   archived: z.boolean(), // user hid the row from the nav; respawn/resume un-archives
-  lastAssistant: z.string().optional(), // trimmed preview of last assistant text
+  // Trimmed preview of the last assistant text. The board leaves it out when `lastAssistantLine` gives it
+  // back (assistant-text.ts `boardAssistantText`), so read it through `assistantPreviewOf`, never directly.
+  lastAssistant: z.string().optional(),
   // The FIRST non-empty line of that same text, markdown intact and newlines honoured (capped) — the
   // handoff's verdict line ("**Fixed** — …"), which `lastAssistant` cannot give back because its preview
   // collapses every newline to a space. The phone board's rested row reads it. Optional so old
@@ -9715,6 +9717,7 @@ export * from "./signal-fence.ts"
 export * from "./sign-off-marker.ts"
 export * from "./delta.ts"
 export * from "./wire-patch.ts"
+export * from "./assistant-text.ts"
 export * from "./fence-head.ts"
 export * from "./drainable-worker.ts"
 export * from "./interactions.ts"

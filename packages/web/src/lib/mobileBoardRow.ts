@@ -1,4 +1,4 @@
-import { HEAD_MARKERS, awaitingFenceTitle, futureSnoozedUntil, type ThreadView } from "@frizz/shared"
+import { HEAD_MARKERS, assistantPreviewOf, awaitingFenceTitle, futureSnoozedUntil, type ThreadView } from "@frizz/shared"
 import type { SessionIndicatorKind } from "../groups.ts"
 import { awaitingProse, awaitingWaitClause, hintGloss } from "./awaitingPresentation.ts"
 import { toolActivityLabel } from "./toolActivity.ts"
@@ -18,7 +18,8 @@ import { limitResumeWhen, limitWindowName, networkBlockShortLabel, networkResume
 // with the markdown intact, and `lastAssistant`, a whitespace-collapsed ~200-char preview. The handoff
 // line reads the first; the preview is only the fallback for a view without it, and there `handoffLine`
 // approximates the line by stopping where the next block (a bullet, a fence, a heading) would have
-// begun, because the preview's newlines are already spaces.
+// begun, because the preview's newlines are already spaces. The board leaves the preview out when the
+// line gives it back, so it is read through `assistantPreviewOf` (shared assistant-text.ts).
 
 /** One line of text, with an optional leading verdict the row draws in the foreground weight, and an
  *  optional tail the row keeps whole after it (the text ellipsizes first): a Snoozed row's wake. */
@@ -203,12 +204,13 @@ function ownLine(
   // `watching` rest takes (2026-10-05). Its preview is the fence's YAML, which must never reach the reader
   // (awaitingPresentation's FENCE_SYNTAX_KEYS), so the line is the fence's own prose when it has any, and
   // otherwise the wait it names.
-  const parked = t.lastFence?.kind === "awaiting" && /^`{3,}awaiting\b/.test((t.lastAssistant ?? "").trimStart()) ? t.lastFence : undefined
+  const preview = assistantPreviewOf(t)
+  const parked = t.lastFence?.kind === "awaiting" && /^`{3,}awaiting\b/.test((preview ?? "").trimStart()) ? t.lastFence : undefined
   // A ```done FENCE ALONE is the same trap since 2026-10-13, when a done fence learned to open on
   // `title: …` and `---`: the preview would hand the row "title: Fixed the cache ---". The fence was
   // already split server-side, so the line is the worker's own heading for what landed, else the
   // ledger's first line — which is what the preview gave for a done fence with no title.
-  const signedOff = t.lastFence?.kind === "done" && /^`{3,}done\b/.test((t.lastAssistant ?? "").trimStart()) ? t.lastFence : undefined
+  const signedOff = t.lastFence?.kind === "done" && /^`{3,}done\b/.test((preview ?? "").trimStart()) ? t.lastFence : undefined
   const handoff = (): RowLine | null => {
     if (parked) {
       const prose = awaitingProse(parked)
@@ -221,9 +223,9 @@ function ownLine(
       const line = title ? handoffLine(title, true) : handoffLine(signedOff.body)
       if (line) return line
     }
-    const code = codeLedLine(t.lastAssistantLine, t.lastAssistant)
+    const code = codeLedLine(t.lastAssistantLine, preview)
     if (code !== undefined) return code
-    return handoffLine(t.lastAssistantLine, true) ?? handoffLine(t.lastAssistant)
+    return handoffLine(t.lastAssistantLine, true) ?? handoffLine(preview)
   }
   if (kind === "needs-input") {
     // The questions standing at this rest — the ones the row's mark is about. An older open one the
