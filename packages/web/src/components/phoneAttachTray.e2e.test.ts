@@ -126,35 +126,35 @@ for (const layout of LAYOUTS) {
 
       // ── No keyboard measured yet: the tray guesses 40% of the screen, and rises to it as a keyboard would,
       // carrying the tool row up over several frames rather than in one.
-      let stop = await sample()
-      // The + turning into the ×, every frame: on the reply bar this tap also opens the bar, whose toolbar
-      // mounts a + of its own, and that one must turn too rather than arrive turned.
-      await page.evaluate(() => {
-        const w = window as unknown as { turns: number[]; turning: boolean }
-        w.turns = []
-        w.turning = true
-        const tick = () => {
-          if (!w.turning) return
-          const icon = document.querySelector("[data-phone-attach] svg")
-          if (icon) w.turns.push(parseFloat(getComputedStyle(icon).rotate) || 0)
-          requestAnimationFrame(tick)
-        }
-        requestAnimationFrame(tick)
-      })
+      // Read the real transforms at 60 Hz, not at whatever intervals the test machine can deliver
+      // animation frames (a stall can skip the entire steep part of the curve). Read at window bubble,
+      // after React has mounted the open bar's own +: it must turn too rather than arrive turned.
+      const opening = await page.evaluateHandle((selector) => {
+        const samples = { tops: [] as number[], turns: [] as number[] }
+        const initial = document.querySelector(selector)
+        if (initial) samples.tops.push(initial.getBoundingClientRect().top)
+        window.addEventListener("click", () => {
+          const row = document.querySelector(selector)!
+          const icon = document.querySelector("[data-phone-attach] svg")!
+          const slides = document.getAnimations().filter((a) => a.id === "attach-tray-slide")
+          const motion = [...slides, ...icon.getAnimations()]
+          for (let ms = 0; ms <= 600; ms += 1000 / 60) {
+            for (const animation of motion) animation.currentTime = ms
+            samples.tops.push(row.getBoundingClientRect().top)
+            samples.turns.push(parseFloat(getComputedStyle(icon).rotate) || 0)
+          }
+        }, { once: true })
+        return samples
+      }, layout.toolRow)
       await page.tap("[data-phone-attach]")
-      await page.waitForSelector("[data-attach-tray]")
-      await wait(600)
+      await waitForRise()
       {
-        const turns = await page.evaluate(() => {
-          const w = window as unknown as { turns: number[]; turning: boolean }
-          w.turning = false
-          return w.turns
-        })
+        const { turns, tops } = await opening.jsonValue()
+        await opening.dispose()
         assert.equal(turns[turns.length - 1], 45, "the + ends as an ×")
         assert.ok(turns.some((turn) => turn > 1 && turn < 44), `the + turns through the frames between (${turns.map((t) => t.toFixed(0)).join(",")})`)
-      }
-      {
-        const frames = (await stop()).filter((top, i, all) => i === 0 || top !== all[i - 1])
+        tops.push(await toolRowTop())
+        const frames = tops.filter((top, i, all) => i === 0 || top !== all[i - 1])
         const steps = frames.slice(1).map((top, i) => frames[i]! - top)
         assert.ok(steps.length >= 8, `the tool row rose over ${steps.length} frames (${frames.join(",")})`)
         assert.ok(steps.every((step) => step > 0), `and only ever up (${frames.join(",")})`)
@@ -250,7 +250,7 @@ for (const layout of LAYOUTS) {
       await page.waitForFunction((h) => document.querySelector<HTMLElement>("[data-keyboard-spacer]")?.getBoundingClientRect().height === h, {}, KEYBOARD)
       await wait(100)
       const top = await toolRowTop()
-      stop = await sample()
+      let stop = await sample()
       await page.tap("[data-phone-attach]")
       // iOS takes the keyboard away a beat after the prompt lets go.
       await wait(60)
