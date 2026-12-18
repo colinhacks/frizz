@@ -118,7 +118,8 @@ try {
   // attribute, every lookup below found the FIRST `snoozed` twice and the alarm clock was never measured
   // — it printed the hourglass's numbers under its own row. The fixture wraps each slot in a
   // `title`, so that is the name; the calibration span has none and keeps its attribute.
-  const sizes = await page.$$eval("[data-rail-glyph] svg, [data-rail-glyph] .frizz-rail-dot", (marks) =>
+  // The spinner's own SVGs (its outline and its lap's strip) are the frame, not a mark.
+  const sizes = await page.$$eval("[data-rail-glyph] svg:not([data-box-spinner] > svg), [data-rail-glyph] .frizz-rail-dot", (marks) =>
     marks.map((s) => {
       const host = s.closest("[data-rail-glyph]")
       return { name: host.closest("[title]")?.getAttribute("title") ?? host.getAttribute("data-rail-glyph"), w: s.getBoundingClientRect().width }
@@ -143,7 +144,7 @@ try {
     // standing inside it too (2026-10-08, the running thread's "?"), or the frame would paint over it.
     await mark.evaluate((root) => {
       for (const el of [root, ...root.querySelectorAll("*")]) el.style.borderColor = "transparent"
-      const frames = [...root.querySelectorAll('svg[viewBox="0 0 15 15"]')]
+      const frames = [...root.querySelectorAll('svg[viewBox="0 0 15 15"], [data-box-spinner] > svg')]
       const inner = [...root.querySelectorAll("svg, .frizz-rail-dot, .frizz-rail-glyph")].filter((el) => !frames.includes(el))
       if (inner.length) for (const f of frames) f.style.visibility = "hidden"
     })
@@ -151,7 +152,7 @@ try {
     const buf = await mark.screenshot({ encoding: "base64" })
     await mark.evaluate((root) => {
       for (const el of [root, ...root.querySelectorAll("*")]) el.style.borderColor = ""
-      for (const f of root.querySelectorAll('svg[viewBox="0 0 15 15"]')) f.style.visibility = ""
+      for (const f of root.querySelectorAll('svg[viewBox="0 0 15 15"], [data-box-spinner] > svg')) f.style.visibility = ""
     })
 
     const ink = await page.evaluate(async (b64, dsf) => {

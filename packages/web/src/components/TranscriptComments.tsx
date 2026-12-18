@@ -109,6 +109,9 @@ export interface TranscriptComments {
   selectionReady: boolean
   /** Start a comment on the selected passage. */
   commentOnSelection(): void
+  /** How to start a comment on the passage selected NOW: held by a press, so the comment is still taken on
+   *  that passage when a tap clears the selection on its way up. */
+  holdSelection(): (() => void) | null
   /** The layer says what is selected, and how to start a comment on it. */
   bindSelection(start: (() => void) | null): void
   /** A bar offering the Comment button is on screen (PhoneCommentsLine), so the layer draws none over the
@@ -230,6 +233,7 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
     reveal,
     selectionReady,
     commentOnSelection: () => startRef.current?.(),
+    holdSelection: () => startRef.current,
     bindSelection: (start) => {
       startRef.current = start
       setSelectionReady(start !== null)
@@ -1231,6 +1235,36 @@ export function PendingCommentsCount(): ReactElement | null {
   )
 }
 
+// How far a finger may drift between press and lift and still be a tap (lib/longPress.ts holds a press to
+// the same 8px).
+const TAP_SLOP = 8
+
+/** Run `act` when the pointer pressed by `down` lifts without having moved past TAP_SLOP, and never once the
+ *  browser takes the gesture (pointercancel). Listened for on the window, not the button: the press can
+ *  clear the selection, and the bar with it, before the finger lifts. */
+function takeOnTap(down: PointerEvent, act: () => void): void {
+  const { pointerId, clientX: x, clientY: y } = down
+  const stop = () => {
+    window.removeEventListener("pointermove", move, true)
+    window.removeEventListener("pointerup", up, true)
+    window.removeEventListener("pointercancel", cancel, true)
+  }
+  const move = (event: PointerEvent) => {
+    if (event.pointerId === pointerId && Math.hypot(event.clientX - x, event.clientY - y) > TAP_SLOP) stop()
+  }
+  const up = (event: PointerEvent) => {
+    if (event.pointerId !== pointerId) return
+    stop()
+    act()
+  }
+  const cancel = (event: PointerEvent) => {
+    if (event.pointerId === pointerId) stop()
+  }
+  window.addEventListener("pointermove", move, true)
+  window.addEventListener("pointerup", up, true)
+  window.addEventListener("pointercancel", cancel, true)
+}
+
 // ── the phone's line above the prompt box ──────────────────────────────────────────────────────────────
 // What the phone bar shows for comments (ThreadComposerBox). A touch screen gets thumb-sized controls: the
 // Comment button for a selected passage, at the thumb and clear of the browser's own menu over the
@@ -1270,20 +1304,32 @@ export function PhoneCommentsLine(): ReactElement | null {
       {overlay && selection.entries.map(({ key, phase }) => createPortal(
         // LAST in the layer's column, whatever mounted first: "Jump to latest" always stands above it, never
         // under it, so neither moves when the other comes or goes.
+        // NO DEAD GAP AROUND EITHER BUTTON. A tap that missed a pill landed on the transcript and cleared the
+        // selection, and the bar with it: the layer's 16px padding below and beside the pills, the 8px
+        // between them and the 8px above them (2026-12-18). So each button's `before:` box is an invisible
+        // hit halo over its share of that space, as the pending-comments pill's is: Comment's reaches the
+        // layer's left edge and half the gap, Cancel's the right edge and the other half, both down to the
+        // prompt box and up to "Jump to latest". Its insets are the layer's `p-4` and `gap-2` (ChatView's
+        // data-transcript-overlay), each 1px more on Cancel, whose halo is placed inside its border;
+        // transcriptSelectionTouch.e2e samples the whole band for a point that misses both. The frame and
+        // the pills keep their boxes, so nothing measured against them moves.
         <PresenceFrame key={key} phase={phase} onSettled={() => selection.settle(key)} className="order-last flex gap-2 self-stretch" data-comment-selection-bar="">
           <button
             type="button"
             data-comment-selection
-            // ON THE PRESS, as the button over the selection does: the selection must still be there when
-            // it is read, and the tap that ends on this button can clear it first.
+            // HELD ON THE PRESS, TAKEN ON THE LIFT. The passage is held when the finger lands, since the tap
+            // that ends on this button can clear the selection first; the comment opens only once the finger
+            // lifts having stayed put. It opened on the press until 2026-12-18, so a swipe that began on the
+            // bar, and on its wider target since, opened the sheet before the finger had moved.
             onPointerDown={(event) => {
               event.preventDefault()
-              controller.commentOnSelection()
+              const start = controller.holdSelection()
+              if (start) takeOnTap(event.nativeEvent, start)
             }}
             onClick={(event) => {
               if (event.detail === 0) controller.commentOnSelection()
             }}
-            className={`${SHEET_BUTTON} flex-1 gap-2 rounded-full bg-fg text-bg shadow-lg shadow-shadow-ink/30 active:opacity-90`}
+            className={`${SHEET_BUTTON} relative flex-1 gap-2 rounded-full bg-fg text-bg shadow-lg shadow-shadow-ink/30 before:absolute before:-bottom-4 before:-left-4 before:-right-1 before:-top-2 before:content-[''] active:opacity-90`}
           >
             {/* Its ink sat 0.56px above the word's cap band (ink-align, sans, dark and light, 2026-12-01). */}
             <MessageSquarePlus size={18} strokeWidth={2} aria-hidden className="translate-y-[0.5px]" />
@@ -1293,7 +1339,7 @@ export function PhoneCommentsLine(): ReactElement | null {
             type="button"
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => window.getSelection()?.removeAllRanges()}
-            className={`${SHEET_BUTTON} rounded-full border border-border-strong bg-elevated px-[18px] font-medium text-fg/80 shadow-lg shadow-shadow-ink/30 active:bg-panel-2`}
+            className={`${SHEET_BUTTON} relative rounded-full border border-border-strong bg-elevated px-[18px] font-medium text-fg/80 shadow-lg shadow-shadow-ink/30 before:absolute before:-bottom-[17px] before:-left-[5px] before:-right-[17px] before:-top-[9px] before:content-[''] active:bg-panel-2`}
           >
             Cancel
           </button>

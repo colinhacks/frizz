@@ -173,6 +173,7 @@ import { CodexDirectiveCard, MermaidDiagram } from "./CodexRichOutput.tsx"
 import { LightboxGallery } from "./Lightbox.tsx"
 import { lightboxEntryForPath } from "../lib/lightbox.ts"
 import { TranscriptSkeleton } from "./ThreadSkeleton.tsx"
+import { ShimmerText } from "./ShimmerText.tsx"
 import { HUMAN_RUN_STEP, META_CARD_STEP, PICTURE_STEP, STEP, USER_TAIL_EXTRA, VSpace } from "./rhythm.tsx"
 
 // Answer types moved to lib/questionBlocks.ts (shared by the thread view and the answering
@@ -646,7 +647,9 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
       {/* Floating-affordance layer, pinned to the bottom-right of the scroll VIEWPORT. It is a
           sibling of the scroller, so nothing here moves when the transcript scrolls; the layer
           itself is click-through and only its children take pointer events. A column, so the phone's
-          Comment bar (TranscriptOverlayContext) runs the width under "Jump to latest" when both show. */}
+          Comment bar (TranscriptOverlayContext) runs the width under "Jump to latest" when both show.
+          The bar's buttons reach their hit halos over this `p-4` and `gap-2` (TranscriptComments
+          PhoneCommentsLine), so a change to either moves those insets too. */}
       <div
         ref={setJumpOverlay}
         data-transcript-overlay
@@ -6892,7 +6895,7 @@ export function WorkingIndicator({ since, startedAt, activityLabel, run }: { sin
           this group and the text inside it is what lets the label truncate instead of shoving the clock
           off the row. */}
       <span className="flex min-w-0 items-baseline gap-1.5">
-        <span className="min-w-0 truncate shimmer-text">{activityLabel ?? thinkingToolActivityLabel(total)}</span>
+        <ShimmerText className="min-w-0 truncate" text={activityLabel ?? thinkingToolActivityLabel(total)} />
         {/* Only when there is a run to open. The glyph places ITSELF off the text baseline — see
             transcriptMetaChevronClass — so this row needs no alignment of its own. */}
         {expandable && (

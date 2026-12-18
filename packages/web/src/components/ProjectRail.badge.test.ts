@@ -42,7 +42,7 @@ test("a project with running threads and an empty queue draws the ring alone, wi
 test("running threads add the ring around the badge and leave the number alone", () => {
   const still = render({ queued: 12, running: 0, asks: 0 })
   assert.doesNotMatch(still, ring)
-  const strip = (html: string) => html.replace(/<svg[^>]*data-rail-running-ring[\s\S]*?<\/svg>/, "").replace(/ data-rail-running="\d+"/, "")
+  const strip = (html: string) => html.replace(/<span[^>]*data-rail-running-ring[^>]*>(?:<svg[\s\S]*?<\/svg>)+<\/span>/, "").replace(/ data-rail-running="\d+"/, "")
   for (const running of [1, 12]) {
     const html = render({ queued: 12, running, asks: 0 })
     assert.match(html, ring)
