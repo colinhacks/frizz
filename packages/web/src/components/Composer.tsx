@@ -8,7 +8,7 @@ import { leavePromptBox } from "../lib/arrowNav.ts"
 import { composerAttachmentKind, joinComposerValue, splitComposerValue } from "../lib/imagePaths.ts"
 import { splitProseByTokens } from "../lib/composerContext.ts"
 import { boxKey, isForcedSendChord, shouldInterruptSubmitComposerEnter, shouldRestoreOptionEnterNewline, shouldSubmitComposerEnter } from "../lib/composerKeyboard.ts"
-import { composerRail, MIC_GLYPH, PAPERCLIP_GLYPH, PROMPT_BOX_CORNER, PROMPT_FOOTER_ROW, PROMPT_ROW_INSET, PROMPT_ROW_INSET_SINGLE_LINE, RAIL_MARK_SQUARE, SEND_SOLO_WIDTH, sendSplitWidth } from "../lib/iconRhythm.ts"
+import { composerRail, MIC_GLYPH, PAPERCLIP_GLYPH, PROMPT_BOX_CORNER, PROMPT_FOOTER_ROW, PROMPT_LEAD_HEIGHT, PROMPT_LEAD_TEXT_TOP, PROMPT_ROW_INSET, PROMPT_ROW_INSET_SINGLE_LINE, PROMPT_TEXT_LEFT, RAIL_MARK_SQUARE, SEND_SOLO_WIDTH, sendSplitWidth } from "../lib/iconRhythm.ts"
 import type { SendMode } from "../lib/sendMode.ts"
 import { SendSplitButton } from "./SendSplitButton.tsx"
 import { paneEnabled } from "../store.ts"
@@ -527,7 +527,7 @@ export function Composer({
       setLeadIndent(0)
       return
     }
-    const measure = () => setLeadIndent(Math.ceil(el.getBoundingClientRect().width) + LEAD_GAP)
+    const measure = () => setLeadIndent(PROMPT_ROW_INSET + Math.ceil(el.getBoundingClientRect().width) + LEAD_GAP - PROMPT_TEXT_LEFT)
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(el)
@@ -1262,6 +1262,9 @@ export function Composer({
     )
   }
 
+  // The text's top and bottom padding, shared with the marker backdrop behind it.
+  const textPadding = `${lead ? PROMPT_LEAD_TEXT_TOP : "pt-2.5"} ${footer ? "pb-2" : "pb-2.5"}`
+
   return (
     // Focused = the accent border: the visual handoff from the nav chevron to the box.
     // While a file drags over, the border dashes and a hint overlay appears (screenshot intake).
@@ -1284,11 +1287,16 @@ export function Composer({
           textarea, and the padding/typography class string is IDENTICAL on both by construction —
           any drift between them detaches every pill from its token. */}
       <div className="relative">
-        {/* The lead stands on the first line: the line's 21px band, 10px down (the text's `pt-2.5`), its left
-            edge on the text's (`px-3.5`). The clip keeps it inside the box when the text scrolls it away. */}
+        {/* The lead stands on the first line, in the box's corner at the footer row's inset (lib/iconRhythm.ts
+            PROMPT_LEAD_HEIGHT). The clip keeps it inside the box when the text scrolls it away. */}
         {lead && (
           <div className="pointer-events-none absolute inset-0 z-[1] overflow-hidden">
-            <div ref={leadRef} data-composer-lead className="pointer-events-auto absolute left-3.5 top-2.5 flex h-[21px] max-w-[60%] items-center">
+            <div
+              ref={leadRef}
+              data-composer-lead
+              className="pointer-events-auto absolute flex max-w-[60%] items-center"
+              style={{ left: PROMPT_ROW_INSET, top: PROMPT_ROW_INSET, height: PROMPT_LEAD_HEIGHT }}
+            >
               {lead}
             </div>
           </div>
@@ -1298,7 +1306,7 @@ export function Composer({
             ref={contextRef}
             aria-hidden
             data-composer-context-backdrop
-            className={`pointer-events-none absolute inset-0 select-none overflow-hidden whitespace-pre-wrap [overflow-wrap:break-word] px-3.5 ${footer ? "pt-2.5 pb-2" : "py-2.5"} text-[13px] leading-relaxed text-transparent`}
+            className={`pointer-events-none absolute inset-0 select-none overflow-hidden whitespace-pre-wrap [overflow-wrap:break-word] px-3.5 ${textPadding} text-[13px] leading-relaxed text-transparent`}
             style={{ paddingRight: footer ? undefined : rail.reserve, textIndent: leadIndent || undefined }}
           >
             {backdropSegments}
@@ -1358,7 +1366,7 @@ export function Composer({
           // out of every line). Without a footer the box is a single compact row and the right padding is
           // what keeps text from sliding under the floating paperclip/send buttons. `relative` keeps the
           // caret and text painting above the marker backdrop behind it.
-          className={`relative block w-full resize-none bg-transparent px-3.5 ${footer ? "pt-2.5 pb-2" : "py-2.5"} text-[13px] leading-relaxed text-fg outline-none placeholder:text-muted scrollbar-none disabled:opacity-60`}
+          className={`relative block w-full resize-none bg-transparent px-3.5 ${textPadding} text-[13px] leading-relaxed text-fg outline-none placeholder:text-muted scrollbar-none disabled:opacity-60`}
         />
       </div>
       {/* Attachment chips along the bottom row — one square tile per attached file (image thumbnail or

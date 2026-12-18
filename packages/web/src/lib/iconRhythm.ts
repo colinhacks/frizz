@@ -111,6 +111,18 @@ export const PROMPT_ROW_INSET_SINGLE_LINE = 10
 export const PROMPT_BOX_CORNER = "rounded-[14px]"
 /** The footer row: the 24px controls on the 7px inset, below and to the left. */
 export const PROMPT_FOOTER_ROW = "min-h-[31px] pb-[7px] pl-[7px]"
+/** A control INLINE on the text's first line (Composer's `lead`, the Console's project chip) sits in the box's
+ *  top-left corner as the model chip sits in its bottom-left: 24px tall, PROMPT_ROW_INSET from both edges. It
+ *  stood on the prose's left edge at 22px until 2026-12-18, 15px from the box's left and 10.5px from its top
+ *  with the model chip under it 8px from both of its edges, so the two chips' edges never lined up. The text's
+ *  first line centers on it, and its wrapped lines start 15px in, over the model chip's label. */
+export const PROMPT_LEAD_HEIGHT = 24
+/** The prose's left padding inside the box's border (Composer's `px-3.5`). */
+export const PROMPT_TEXT_LEFT = 14
+/** The text's top padding beside a lead. Half a pixel above centering its 21.125px line, which puts its capitals
+ *  in the middle of the lead and its baseline on the project name's: at a real 2x the two baselines stood 1.5px
+ *  apart with the name lifted half a pixel and 8.5px here, and within 0.5px now. */
+export const PROMPT_LEAD_TEXT_TOP = "pt-2"
 /** A rail mark's square (the Goal, the paperclip, the microphone, the plain send): the chip's height and corner. */
 export const RAIL_MARK_SQUARE = "h-6 w-6 rounded-md"
 

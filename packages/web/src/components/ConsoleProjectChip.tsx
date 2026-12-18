@@ -38,19 +38,20 @@ export function useConsoleDispatchTarget(enabled = true): { project: ProjectCard
 
 // In a prompt box the chip is a token on the text's first line, drawn as the composer's own inline tokens are
 // (a staged `@` reference: Composer's backdrop pill): a filled rounded box with an inset hairline, at the
-// prose's size. It is 22px tall inside the line's 21.125px band, with its 18px square 2px from each edge it
-// meets (`pl-[2px]`), a whole-pixel `leading-4` (16px) so Chrome does not snap the baseline a full pixel low
+// prose's size. It is the model chip's 24px, in the box's corner at the model chip's inset
+// (lib/iconRhythm.ts PROMPT_LEAD_HEIGHT), with its 18px square 3px from each edge it meets (`pl-[3px]`), a
+// whole-pixel `leading-4` (16px) so Chrome does not snap the baseline a full pixel low
 // on fractional `y` positions as `leading-none` (12.5px) did, and a trailing dropdown chevron. A hover changes
 // the fill and draws no edge.
 const INLINE_CHIP =
-  "group inline-flex h-[22px] min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md bg-panel-2 pl-[2px] pr-[3px] text-left text-[12.5px] leading-4 text-fg/85 outline-none inset-ring inset-ring-border transition-colors hover:bg-hover-strong hover:text-fg focus-visible:inset-ring-border-strong data-[state=open]:bg-hover-strong data-[state=open]:text-fg"
+  "group inline-flex h-6 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md bg-panel-2 pl-[3px] pr-[3px] text-left text-[12.5px] leading-4 text-fg/85 outline-none inset-ring inset-ring-border transition-colors hover:bg-hover-strong hover:text-fg focus-visible:inset-ring-border-strong data-[state=open]:bg-hover-strong data-[state=open]:text-fg"
 
 /** The PROJECT chip: where a task typed in this box will run. Never on a phone, whose new-thread page names the
  *  project in its header instead (PhoneProjectTitle), and whose board draws no prompt box. */
 function ProjectChip({ project, projects, onPick }: { project: ProjectCard; projects: ProjectCard[]; onPick: (slug: string) => void }) {
   return (
     // `alignOffset` puts the menu's squares under the chip's: a row's square stands 13px inside the menu (its
-    // 1px border, 6px of padding and the row's own 6px), and the chip's 2px inside it. The left collision margin
+    // 1px border, 6px of padding and the row's own 6px), and the chip's 3px inside it. The left collision margin
     // is the smaller one so that offset survives a box against the window's edge: when the chip stood in the
     // status row, in the one-thread pane up to 1440px, it started 12px in, the menu 5px, and a margin of 8
     // pushed the menu 3px right of the chip's square.
@@ -59,7 +60,7 @@ function ProjectChip({ project, projects, onPick }: { project: ProjectCard; proj
       projects={projects}
       current={project.slug}
       onPick={onPick}
-      alignOffset={-11}
+      alignOffset={-10}
       sideOffset={5}
       collisionPadding={{ top: 8, right: 8, bottom: 8, left: 4 }}
     >
@@ -74,9 +75,9 @@ function ProjectChip({ project, projects, onPick }: { project: ProjectCard; proj
         <span className="shrink-0">
           <ProjectSquare project={project} size={18} />
         </span>
-        {/* Half a pixel up in sans (`leading-4`, 12.5px): puts lowercase names like `frizz` (+0.25px on x-height)
-            and mixed-case descenders like `Pullfrog` (0.00px) optically centred in the 22px pill. */}
-        <span className="min-w-0 -translate-y-[0.5px] truncate">{project.name}</span>
+        {/* No lift: its capitals stand in the middle of the pill and its baseline on the prose's beside it
+            (lib/iconRhythm.ts PROMPT_LEAD_TEXT_TOP). */}
+        <span className="min-w-0 truncate">{project.name}</span>
         {/* Lucide's 12px chevron paints the middle 6px (3px dead space a side); `-ml-[3px]` hands the near
             dead space back so the gap after the name matches the 6px after the square, and `pr-[3px]` on
             the chip leaves 6px of ink clearance to the right border. */}
