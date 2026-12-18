@@ -288,10 +288,21 @@ export type MessageMeaning = {
   readonly [meant]: true
 }
 
-/** The meaning `held` while every part of `next` is the identical value, else `next`. */
+/** The meaning `held` while every part of `next` is the identical value, a list of the identical items or a set
+ *  of the same members, else `next`. The lists and sets are shared by the message's INDEX (shareLists,
+ *  shareMap), so once a full window slides, each message is handed the list its neighbor had: the same
+ *  questions in another array, which an identity check took for a change on every message the questions
+ *  stand over. */
 function sameMeaning(held: MessageMeaning, next: Omit<MessageMeaning, typeof meant>): boolean {
-  for (const key in next) if (!Object.is(held[key as keyof typeof next], next[key as keyof typeof next])) return false
+  for (const key in next) if (!samePart(held[key as keyof typeof next], next[key as keyof typeof next])) return false
   return true
+}
+
+function samePart(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (Array.isArray(a) && Array.isArray(b)) return sameItems(a, b)
+  if (a instanceof Set && b instanceof Set) return a.size === b.size && [...a].every((x) => b.has(x))
+  return false
 }
 
 export interface ThreadSurfaceState {

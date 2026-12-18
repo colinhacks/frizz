@@ -850,18 +850,23 @@ type VirtualThreadRow =
 // every such row re-rendered for every push: on a phone, every message on screen, several times a second.
 // Each row is handed the previous list's object for its key while the content is equal. A message object the
 // cache kept compares as itself, and a rebuilt one mostly holds the cache's objects, so `sameContent` stops
-// at the first level.
-function sharedRowMessages(previous: readonly VirtualThreadRow[], next: VirtualThreadRow[]): VirtualThreadRow[] {
+// at the first level. A row of questions standing in place is the same: its list is built afresh too, and it
+// keeps the one it drew while it holds the same questions, so its memoized stack stands still.
+function sharedRows(previous: readonly VirtualThreadRow[], next: VirtualThreadRow[]): VirtualThreadRow[] {
   if (previous.length === 0) return next
-  const before = new Map<string, ChatMessage>()
-  for (const row of previous) if (row.kind === "message") before.set(row.key, row.message)
+  const before = new Map<string, VirtualThreadRow>()
+  for (const row of previous) if (row.kind === "message" || row.kind === "questions") before.set(row.key, row)
   let out: VirtualThreadRow[] | null = null
   for (let i = 0; i < next.length; i++) {
     const row = next[i]
-    if (row.kind !== "message") continue
     const held = before.get(row.key)
-    if (!held || held === row.message || !sameContent(held, row.message)) continue
-    ;(out ??= next.slice())[i] = { ...row, message: held }
+    let shared: VirtualThreadRow | undefined
+    if (row.kind === "message" && held?.kind === "message" && held.message !== row.message && sameContent(held.message, row.message)) {
+      shared = { ...row, message: held.message }
+    } else if (row.kind === "questions" && held?.kind === "questions" && held.questions !== row.questions && sameItems(held.questions, row.questions)) {
+      shared = { ...row, questions: held.questions }
+    }
+    if (shared) (out ??= next.slice())[i] = shared
   }
   return out ?? next
 }
@@ -1441,9 +1446,9 @@ function VirtualizedThreadTranscript({
     return { rows: next, held, drawnRows }
   }, [beforeCursor, doneIdx, earlierError, folds, hasEarlier, hasRuntimeRow, loadingEarlier, messageRows, messages, openFolds, pictures, placement, questionGroups, settledByRow, transcriptRef, transportFallback, turnRows, windowStart])
   // Each message row carries the object the last list drew while its message says the same thing
-  // (sharedRowMessages), so the memoized row only renders for a message a change touched.
+  // (sharedRows), so the memoized row only renders for a message a change touched.
   const sharedRowsRef = useRef<VirtualThreadRow[]>([])
-  const rows = useMemo(() => (sharedRowsRef.current = sharedRowMessages(sharedRowsRef.current, built.rows)), [built.rows])
+  const rows = useMemo(() => (sharedRowsRef.current = sharedRows(sharedRowsRef.current, built.rows)), [built.rows])
   useLayoutEffect(() => {
     heldRowsRef.current = built.held
     drawnRowsRef.current = built.drawnRows

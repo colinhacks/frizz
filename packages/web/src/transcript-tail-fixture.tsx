@@ -46,11 +46,24 @@ for (step = 1; step <= 11; step++) window_.push(narration(step), call(step, "com
   const first = call(step, "completed")
   window_.push({ ...words, tools: first.tools, parts: [...words.parts!, ...first.parts!] } as TranscriptMessage, { ...call(step, "completed"), sourceId: "c12a" } as TranscriptMessage, { ...call(step, "completed"), sourceId: "c12b" } as TranscriptMessage)
 }
+// The human's word after the question the worker left standing there (STANDING, below), which puts the
+// question's card in place under that run rather than at the tail.
+window_.push({ sourceId: "u1", role: "user", text: "Keep going on the retry helper while that question waits.", tools: [], parts: [], at: new Date(START + 26_800).toISOString() } as TranscriptMessage)
 step++
 window_.push(narration(step))
 // THE WINDOW IS FULL: as on a thread past the server's 300 messages, each new message pushes one off the
 // head, so every message moves one place up on every change.
 const CAP = window_.length
+
+// A question the worker asked after the twelfth step's calls and left standing while it works on: its card
+// stands in place under that run, since the human has spoken after it, and every message since stands
+// under the question (ThreadSurface shadowedByMessage). Both are lists shared by position, so a change that
+// slides the window hands each message the list its neighbor had, and the in-place row a list built afresh.
+const STANDING = {
+  id: "qst_0001aaaa",
+  askedAt: new Date(START + 26_500).toISOString(),
+  spec: { kind: "question", question: "Should a failed chunk retry with backoff, or give up after one try?", options: [{ label: "Back off" }, { label: "Give up" }] },
+}
 
 const thread = {
   id: SLUG,
@@ -71,7 +84,7 @@ const thread = {
   subAgents: [],
   bgShells: [],
   watches: [],
-  questions: [],
+  questions: [STANDING],
   spawnedAt: at(0),
 } as unknown as ThreadViewModel
 

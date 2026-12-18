@@ -149,6 +149,12 @@ function retainOptimistic(message: QueuedMessage, serverNow: number, atSend: num
 // twelve threads, the signatures were 22 MB of a 50 MB string heap, more than the transcripts they described
 // (heap snapshot, copy of the real boards, 2026-11-09). The walk costs no more than stringifying the incoming
 // side did, and stops at the first difference.
+//
+// A SET OR A MAP IS COMPARED BY WHAT IT HOLDS, and any other object that is not a plain one only as itself
+// (2026-12-18). A row the transcript draws carries a Set and Maps the surface hangs on it (hooks.ts
+// ChatMessage: the refused fences, their reasons, the question owners), and neither has an enumerable key,
+// so a key walk called any two of them the same: a message whose refusals went from one to two kept the row
+// it drew before, and its second card stayed pending (ChatView sharedRows).
 export function sameContent(a: unknown, b: unknown): boolean {
   if (a === b) return true
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false
@@ -158,6 +164,17 @@ export function sameContent(a: unknown, b: unknown): boolean {
     return true
   }
   if (Array.isArray(b)) return false
+  if (a instanceof Set || b instanceof Set) {
+    if (!(a instanceof Set && b instanceof Set) || a.size !== b.size) return false
+    for (const value of a) if (!b.has(value)) return false
+    return true
+  }
+  if (a instanceof Map || b instanceof Map) {
+    if (!(a instanceof Map && b instanceof Map) || a.size !== b.size) return false
+    for (const [key, value] of a) if (!b.has(key) || !sameContent(value, b.get(key))) return false
+    return true
+  }
+  if (!plainObject(a) || !plainObject(b)) return false
   // What JSON would have kept: a key whose value is undefined is the same as no key at all.
   const ra = a as Record<string, unknown>
   const rb = b as Record<string, unknown>
@@ -169,6 +186,11 @@ export function sameContent(a: unknown, b: unknown): boolean {
   }
   for (const key in rb) if (Object.hasOwn(rb, key) && rb[key] !== undefined) count--
   return count === 0
+}
+
+function plainObject(value: object): boolean {
+  const proto = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
 }
 
 export function preserveMessageIdentity(

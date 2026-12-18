@@ -7,7 +7,7 @@ import test from "node:test"
 // every change, and the rows a run of tool calls draws were rebuilt as new objects on every change too. On
 // a phone watching a running thread that was 639 message renders in 15s for 41 changes. Now a message
 // renders when it arrives or changes, and only then (ThreadSurface.tsx MessageMeaning, ChatView.tsx
-// sharedRowMessages), and so does what stands at the tail beside it.
+// sharedRows), and so does what stands at the tail beside it.
 //
 // Drives transcript-tail-fixture: the real thread view, fed as the socket feeds it. Skipped unless
 // FRIZZ_TRANSCRIPT_TAIL_E2E_URL names a vite serving the fixtures (scripts/e2e-web.mjs sets it).
@@ -31,6 +31,8 @@ for (const viewport of [{ name: "phone", width: 390, height: 844, isMobile: true
       await page.waitForFunction(() => Boolean((window as unknown as { __frizzScan?: Scan }).__frizzScan))
       // The rows above the reader are measured in batches after the first paint; let that finish.
       await new Promise((resolve) => setTimeout(resolve, 1500))
+      // The question the worker left standing is on screen, in place, so its stack is counted below.
+      await page.waitForSelector("[data-virtualized-transcript] [data-question-id='qst_0001aaaa']", { timeout: 5000 })
 
       const fixture = (action: keyof Fixture) => page.evaluate((a) => { (window as unknown as { __tailFixture: Fixture }).__tailFixture[a]() }, action)
       const settle = () => new Promise((resolve) => setTimeout(resolve, 250))
@@ -70,8 +72,10 @@ for (const viewport of [{ name: "phone", width: 390, height: 844, isMobile: true
       assert.equal(appended.body, appended.mounts)
       const ids = await shown()
       for (let i = 0; i < STEPS; i++) assert.ok(ids.includes(`s${14 + i}`), `the new message s${14 + i} is drawn`)
-      // The slot at the tail and the stacks beside it stand still while what they say does.
-      assert.deepEqual({ stack: appended.stack, jump: appended.jump }, { stack: 0, jump: 0 })
+      // The question standing in place stays as it was while it is the same question. (Jump to latest is not
+      // counted here: the rows sliding under the reader can take the list off its end for a frame, and then
+      // the button is handed a real change. The in-place change below moves nothing.)
+      assert.equal(appended.stack, 0, "the question standing in place renders nothing")
 
       // A message already drawn changes: it renders, alone.
       await reset()
@@ -79,6 +83,7 @@ for (const viewport of [{ name: "phone", width: 390, height: 844, isMobile: true
       await settle()
       const streamed = await renders()
       assert.equal(streamed.message - streamed.mounts, 1, "the message that grew renders, and no other")
+      assert.deepEqual({ stack: streamed.stack, jump: streamed.jump }, { stack: 0, jump: 0 }, "and nothing at the tail beside it")
       assert.ok(await page.evaluate(() => document.querySelector("[data-transcript-source-id='s19']")?.textContent?.includes("And then the next part of it.")), "with its new words")
 
       // A call starts and its result lands: both are the slot's, which draws the live run at the tail, and
