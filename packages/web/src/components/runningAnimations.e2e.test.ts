@@ -6,7 +6,8 @@ import test from "node:test"
 // rail's rings, the home screen tile's ring, the working shimmer) and nothing else that moves. Each must be
 // one the compositor runs. An animation of a stroke, a background or a custom property costs a style pass
 // per frame (infiniteAnimations.guard.test.ts refuses those in the source; this proves the browser
-// agrees). Each mark must also run on its own clock through that window, and really move: held at two
+// agrees). Every spinner and ring must be at the same point of its lap as the others, including ones that
+// mounted later. Each mark must also run on its own clock through that window, and really move: held at two
 // instants of its lap, its own crop must differ.
 //
 // Composited animations are not quite free on a React page: React listens for `animationiteration` at its
@@ -18,7 +19,7 @@ import test from "node:test"
 //   FRIZZ_RUNNING_ANIMATIONS_E2E_URL=http://127.0.0.1:5951 nub run test packages/web/src/components/runningAnimations.e2e.test.ts
 const baseUrl = process.env.FRIZZ_RUNNING_ANIMATIONS_E2E_URL
 
-test("the running marks turn without a style pass per frame", { skip: !baseUrl, timeout: 90_000 }, async () => {
+test("the running marks turn in step, each one moving, without a style pass per frame", { skip: !baseUrl, timeout: 90_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
   try {
@@ -31,11 +32,29 @@ test("the running marks turn without a style pass per frame", { skip: !baseUrl, 
       page.on("pageerror", (error) => errors.push(String(error)))
       await page.setViewport(viewport)
       await page.goto(`${baseUrl}/running-animations-fixture.html`, { waitUntil: "networkidle0" })
-      await page.waitForFunction(() => document.querySelectorAll("[data-shot]").length === 4)
+      // Four spinners, six rail rings, three tile rings and two shimmers; three of them mount late.
+      await page.waitForFunction(() => document.querySelectorAll("[data-mark]").length === 15)
       const marks = await page.$$eval("[data-mark]", (els) => els.map((el) => el.getAttribute("data-mark")!))
-      // Three spinners, five rail rings, two tile rings and two shimmers.
-      assert.equal(marks.length, 12, `${device}: the fixture draws ${marks.length} marks`)
       await new Promise((resolve) => setTimeout(resolve, 500))
+
+      // 0. That every spinner and ring is at the same point of its lap, the late ones too: each lap's clock,
+      //    read at one instant, modulo the 1.1s lap (lib/sharedLap.ts).
+      const laps = await page.evaluate(() => {
+        const out: Record<string, number> = {}
+        for (const animation of document.getAnimations()) {
+          const name = (animation as Animation & { animationName?: string }).animationName
+          if (name !== "frizz-box-spinner-lap" && name !== "frizz-tile-badge-lap") continue
+          const mark = (animation.effect as KeyframeEffect | null)?.target?.closest("[data-mark]")?.getAttribute("data-mark")
+          if (mark) out[mark] = Number(animation.currentTime ?? 0) % 1100
+        }
+        return out
+      })
+      assert.equal(Object.keys(laps).length, 13, `${device}: laps found on ${Object.keys(laps).join(", ")}`)
+      const lead = laps.spinner
+      const apart = Object.entries(laps)
+        .map(([mark, at]) => [mark, Math.round(Math.min(Math.abs(at - lead), 1100 - Math.abs(at - lead)))] as const)
+        .filter(([, ms]) => ms > 1)
+      assert.deepEqual(apart, [], `${device}: these marks are this many ms of the lap away from the first spinner`)
 
       // 1. What they cost while they run.
       const cdp = await page.createCDPSession()

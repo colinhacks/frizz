@@ -1,3 +1,5 @@
+import { joinSharedLap } from "../lib/sharedLap.ts"
+
 // THE TRAVELING SEGMENT EVERY RUNNING RING DRAWS — the rail's box spinner, the project rail's ring round a
 // badge and its lone ring — as a FILM STRIP the compositor can play, not a stroke the page redraws.
 //
@@ -15,6 +17,8 @@
 // per 60Hz frame, so the lap reads as continuous where the old one was; on a 120Hz screen each frame is
 // shown twice, a step of 0.76 units of the 50-unit lap at the spinner's 15px.
 //
+// Every strip laps in step with every other on the page, whenever it mounted (lib/sharedLap.ts).
+//
 // The strip is one <path>: every frame's segment computed here as an arc-length span of the rounded rect
 // (lapSegment), not 66 dashed copies of the shape, so a spinner adds two nodes to the page and not 132.
 
@@ -26,11 +30,10 @@ const DASH_UNITS = 11
 
 /**
  * A rounded rect with one corner radius, in its viewBox's units: the box spinner's square, the rail badge's
- * pill (r = half its height) and a circle (a square with r = half its side). `start` is where the shape's
- * own SVG path begins, in lap units past the top edge's left end, where a `<rect>`'s path starts: 0 for a
- * rect, 12.5 for a `<circle>`, whose path starts at three o'clock.
+ * pill (r = half its height) and a circle (a square with r = half its side). Every lap starts where a
+ * `<rect>`'s path does, at the top edge's left end: twelve o'clock on a circle.
  */
-export type LapShape = { x: number; y: number; width: number; height: number; r: number; start?: number }
+export type LapShape = { x: number; y: number; width: number; height: number; r: number }
 
 type Piece = { length: number; at: (d: number) => [number, number]; arc: boolean }
 
@@ -72,7 +75,7 @@ export function lapSegment(shape: LapShape, from: number, dx = 0): string {
   const parts = pieces(shape)
   const total = parts.reduce((sum, p) => sum + p.length, 0)
   const scale = total / LAP_UNITS
-  let start = ((((from + (shape.start ?? 0)) % LAP_UNITS) + LAP_UNITS) % LAP_UNITS) * scale
+  let start = (((from % LAP_UNITS) + LAP_UNITS) % LAP_UNITS) * scale
   let left = DASH_UNITS * scale
   let i = 0
   while (start >= parts[i].length && i < parts.length - 1) start -= parts[i++].length
@@ -93,7 +96,7 @@ const strips = new Map<string, string>()
 
 /** Every frame of one lap, frame k `k * frameWidth` to the right of frame 0, as one path. Computed once per shape. */
 export function lapStripPath(shape: LapShape, frameWidth: number): string {
-  const key = `${shape.x} ${shape.y} ${shape.width} ${shape.height} ${shape.r} ${shape.start ?? 0} ${frameWidth}`
+  const key = `${shape.x} ${shape.y} ${shape.width} ${shape.height} ${shape.r} ${frameWidth}`
   let d = strips.get(key)
   if (d === undefined) {
     d = ""
@@ -121,6 +124,7 @@ export function LapStrip({ width, height, viewWidth, viewHeight, shape, strokeWi
 }) {
   return (
     <svg
+      ref={joinSharedLap}
       aria-hidden
       width={width * LAP_FRAMES}
       height={height}

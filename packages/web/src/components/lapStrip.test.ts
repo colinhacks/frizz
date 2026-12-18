@@ -36,9 +36,9 @@ test("a dash that runs past the path's end carries on round the start, as a dash
   assert.match(d, /A3\.5 3\.5 0 0 1 4 0\.5L/, "round the last corner to the start point, and on along the top edge")
 })
 
-test("a circle's lap starts at three o'clock, where its own path does", () => {
-  const circle: LapShape = { x: 2.625, y: 2.625, width: 10.75, height: 10.75, r: 5.375, start: 12.5 }
-  assert.deepEqual(start(lapSegment(circle, 0)), [13.375, 8])
+test("a circle's lap starts at twelve o'clock, where the rings round a badge start theirs", () => {
+  const circle: LapShape = { x: 2.625, y: 2.625, width: 10.75, height: 10.75, r: 5.375 }
+  assert.deepEqual(start(lapSegment(circle, 0)), [8, 2.625])
 })
 
 test("the strip holds every frame, each a frame's width to the right and a lap's share further on", () => {

@@ -32,6 +32,7 @@ import { Menu, MenuContent, MenuTrigger } from "./ui/Menu.tsx"
 import { ProjectMenuItems, useProjectActions } from "./ProjectActions.tsx"
 import { ProjectSquare, projectSquareLabel, railCountsLabel } from "./ProjectRail.tsx"
 import { CountBadge } from "./CountBadge.tsx"
+import { joinSharedLap } from "../lib/sharedLap.ts"
 import { Tooltip } from "./Tooltip.tsx"
 import { SettingsDrawer } from "./SettingsDrawer.tsx"
 import { PhoneSettingsButton } from "./PhoneSettingsButton.tsx"
@@ -94,7 +95,8 @@ export function TileBadge({ queued, running }: { queued: number; running: number
     >
       {running ? (
         <span aria-hidden className="frizz-tile-badge-ring absolute -inset-1 rounded-full text-accent-fill">
-          <span className="frizz-tile-badge-lap" />
+          {/* In step with every other spinner on the page (lib/sharedLap.ts). */}
+          <span ref={joinSharedLap} className="frizz-tile-badge-lap" />
         </span>
       ) : null}
       <CountBadge count={count} size="tile" label={railCountsLabel(queued, running)} className="relative ring-2 ring-bg" />

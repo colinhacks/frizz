@@ -464,8 +464,10 @@ function LoneRing({ moat }: { moat: boolean }) {
         {moat ? <circle cx={centre} cy={centre} r={LONE_RING_PX / 2 + 1} fill="var(--color-bg)" /> : null}
         <circle cx={centre} cy={centre} r={r} pathLength={50} fill="none" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.25" />
       </svg>
-      {/* A circle is a square with its corners rounded all the way, and its own path starts at three o'clock. */}
-      <LapStrip width={BADGE_PX} height={BADGE_PX} viewWidth={BADGE_PX} viewHeight={BADGE_PX} shape={{ x: centre - r, y: centre - r, width: 2 * r, height: 2 * r, r, start: 12.5 }} strokeWidth={1.25} />
+      {/* A circle is a square with its corners rounded all the way. Its lap starts at twelve o'clock, where the
+          rings round a badge start theirs (as a <circle>'s dash it started at three, a quarter-lap ahead of
+          them), so a lone ring turns in step with the ring above it (lib/sharedLap.ts). */}
+      <LapStrip width={BADGE_PX} height={BADGE_PX} viewWidth={BADGE_PX} viewHeight={BADGE_PX} shape={{ x: centre - r, y: centre - r, width: 2 * r, height: 2 * r, r }} strokeWidth={1.25} />
     </span>
   )
 }
