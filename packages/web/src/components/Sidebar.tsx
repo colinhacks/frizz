@@ -117,7 +117,6 @@ export function usePaneMarker(): { railRef: RefObject<HTMLDivElement | null>; ac
 
 export function Sidebar() {
   const inPane = useInPaneSidebar()
-  const snap = useSnapshot(store)
   // A just-sent steer is folded into the board BEFORE anything is derived from it, so the row's
   // spinner and its POSITION land together. Consulting the hint further down (in the indicator alone,
   // as this once did) left the two disagreeing for the whole injection + tailer round-trip: the row
@@ -333,7 +332,7 @@ export function Sidebar() {
                   label="Running"
                   count={runningCount}
                   collapsed={collapsed.running}
-                  onToggle={() => toggleBandFold("running")}
+                  onToggle={FOLD_BAND.running}
                 />
               )}
               {/* Newest first, the band's own order (orderRunning): a thread that starts lands at the
@@ -363,7 +362,7 @@ export function Sidebar() {
                 label="Snoozed"
                 count={heldThreads.length}
                 collapsed={collapsed.snoozed}
-                onToggle={() => toggleBandFold("snoozed")}
+                onToggle={FOLD_BAND.snoozed}
               />
               {/* The rest-time column is ON here too (colinhacks/frizz#66: "It's hard for me to know
                   how long some of these snoozes have been snoozed for"). A parked row says nothing else
@@ -390,7 +389,7 @@ export function Sidebar() {
                 label="Done"
                 count={doneTotal}
                 collapsed={collapsed.inactive}
-                onToggle={() => toggleBandFold("inactive")}
+                onToggle={FOLD_BAND.inactive}
               />
               {!collapsed.inactive && (
                 <DoneBand list={done} total={doneTotal} railRef={railRef} activeId={activeId} revealRef={doneRevealRef} />
@@ -411,7 +410,7 @@ export function Sidebar() {
                 label="External"
                 count={externalSessions.length}
                 collapsed={collapsed.external}
-                onToggle={() => toggleBandFold("external")}
+                onToggle={FOLD_BAND.external}
               />
               {/* The rest-time column is ON here, as in the cue and Snoozed, and unlike Done. Every row in
                   this band is by definition at rest, so "how long ago" is the only thing that distinguishes
@@ -428,6 +427,15 @@ export function Sidebar() {
     </aside>
   )
 }
+
+// A band header's fold, one function per band, so a memoized SectionHeader keeps the same onToggle from one
+// render of the rail to the next.
+const FOLD_BAND = {
+  running: () => toggleBandFold("running"),
+  snoozed: () => toggleBandFold("snoozed"),
+  inactive: () => toggleBandFold("inactive"),
+  external: () => toggleBandFold("external"),
+} as const
 
 // THE PINNED BAND, rearranged by dragging a row (maintainer 2026-10-17). It is the project rail's drag (ProjectRail.tsx), adapted to rows that
 // are not one height — a title wraps, and a thread's live sub-agents hang under it — so each row is
@@ -680,7 +688,9 @@ export function StartingRow({ entry, leading }: { entry: PendingDispatchEntry; l
 // Done, External, and All projects' Pinned band (since 2026-12-01) are collapsible; a project board's
 // Pinned and every board's Queue omit onToggle and render as a static div with a caret-width spacer, so a
 // non-collapsible label still aligns with the collapsible ones.
-export function SectionHeader({ label, count, collapsed, onToggle }: { label: string; count: number; collapsed?: boolean; onToggle?: () => void }) {
+// Memoized: the rail re-renders on every board delta, and a header whose count did not move need not. A
+// caller that folds passes the same onToggle each render (FOLD_BAND).
+export const SectionHeader = memo(function SectionHeader({ label, count, collapsed, onToggle }: { label: string; count: number; collapsed?: boolean; onToggle?: () => void }) {
   const inner = (
     <>
       {onToggle ? (
@@ -719,7 +729,7 @@ export function SectionHeader({ label, count, collapsed, onToggle }: { label: st
   ) : (
     <div data-band-header={band} className={cls}>{inner}</div>
   )
-}
+})
 
 // THE DONE BAND, VIRTUALIZED — the only band that is, because it is the only one that grows without
 // bound. Done holds every thread the human has ever finished, and it mounted all of them: 553 rows on a
@@ -1316,7 +1326,12 @@ function childOpTitle(s: { label: string; subagentType?: string }): string {
 // (hooks.ts useChildThreads), so a row re-renders only when one of ITS children changes. Like a sub-agent,
 // a child rows here only while it has something going on of its own (lib/childThreads railChildThread):
 // one resting on a handoff to its parent drops off the rail and stays on the parent's own surfaces.
-export function SubAgentRows({ t }: { t: ThreadView }) {
+//
+// MEMOIZED ON THE THREAD'S IDENTITY: a board delta keeps every unchanged thread the same object (store.ts
+// threadsWithDelta), so only the row whose thread moved re-renders. Until 2026-12-18 every row's sub-agent
+// list re-rendered with the rail on each delta to any thread, a few thousand renders every 15s with a dozen
+// threads running.
+export const SubAgentRows = memo(function SubAgentRows({ t }: { t: ThreadView }) {
   const subs = visibleChildOps(t.subAgents ?? [], "rail")
   const childThreads = useChildThreads(t.id).filter(railChildThread)
   if (subs.length === 0 && childThreads.length === 0) return null
@@ -1344,7 +1359,7 @@ export function SubAgentRows({ t }: { t: ThreadView }) {
       <ChildThreadRows parent={t.id} childThreads={childThreads} density="rail" />
     </div>
   )
-}
+})
 
 // Small-caps bordered status label on legacy rows. Inline so it flows after a wrapped title's last
 // word. Colors come from the shared status palette so chips + picker dots speak one language.
