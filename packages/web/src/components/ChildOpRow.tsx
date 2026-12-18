@@ -1,4 +1,4 @@
-import type { ReactElement, ReactNode } from "react"
+import { memo, type ReactElement, type ReactNode } from "react"
 import { X } from "lucide-react"
 import { BoxSpinner } from "./BoxSpinner.tsx"
 import { LiveDot } from "./LiveDot.tsx"
@@ -81,7 +81,10 @@ export type ChildOpDensity = "rail" | "card" | "sheet" | "panel"
 // the same layout, no hover, no focus stop. Never a `disabled` button (which announces an affordance
 // that isn't there) and never a dropped row (which silently hides live work). Same rule on all three
 // densities: `onOpen` absent ⇒ non-interactive, present ⇒ a real button.
-export function ChildOpRow({
+// MEMOIZED (2026-12-18): every list that draws these rows renders on each board delta to its thread, several a
+// second while it runs, and a row is handed plain readings and callbacks held per item (lib/heldCallback.ts),
+// so it renders when what it reads changes or its clock ticks.
+export const ChildOpRow = memo(function ChildOpRow({
   kind,
   label,
   state,
@@ -383,4 +386,4 @@ export function ChildOpRow({
       {reading}
     </div>
   )
-}
+})

@@ -147,8 +147,10 @@ export async function refreshThreadFiles(qc: QueryClient, key: string, read: (ke
 // widened past the split width): one read for however many edges and returns went by, and none at all
 // on a phone that never draws it. (Measured 2026-12-04: a phone-width page widened past the split
 // remounts the rail and re-reads the transcript page, which carries the groups; a 1000px window widened
-// to 1400px keeps the rail mounted and pays its owed read, 29 bytes.) Cheaper than unmounting the rail below the split width, which would move the
-// decision out of CSS and into a width listener on every surface that mounts it.
+// to 1400px keeps the rail mounted and pays its owed read, 29 bytes.) Since 2026-12-18 only the rail's box
+// stays mounted under the hidden pane, which is what owes and pays: its rows and its read of the transcript
+// mount only while the side pane is drawn (SidePane's split-width query), so a hidden rail owes the read for
+// as long as it is hidden rather than on the edges it can no longer see (FocusRail).
 
 /** Runs a rail refresh now while the rail is drawn, or once when it is next drawn. */
 export class DrawnRefreshGate {

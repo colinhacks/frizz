@@ -55,6 +55,26 @@ test("a delta replaces a slot and notifies, and every lookup finds the replaceme
   stop()
 })
 
+test("a thread a delta sends whole keeps every part that did not change, and takes every part that did", () => {
+  store.board = null
+  const agents = [{ id: "s1", label: "one", state: "running" }, { id: "s2", label: "two", state: "running" }]
+  const watches = [{ id: "w1", kind: "timer", target: "tmr_1", state: "armed" }]
+  setBoard(board(row("a", { subAgents: agents, watches } as Partial<ThreadView>)))
+  const before = threadSnapshotBySlug("a")!
+  // Whole, as off the wire: every list and object new. Its last line moved on, and its second sub-agent.
+  const wire = JSON.parse(JSON.stringify({ ...before, lastAssistantLine: "next", subAgents: [agents[0], { ...agents[1], state: "stale" }] })) as ThreadView
+  applyDelta(delta(2, [wire]))
+  const after = threadSnapshotBySlug("a")!
+  assert.equal(after, wire, "the thread is the object the delta carried")
+  assert.equal(after.lastAssistantLine, "next")
+  assert.equal(after.watches, before.watches, "an equal list is the one the board held")
+  assert.equal(after.dependsOn, before.dependsOn)
+  assert.notEqual(after.subAgents, before.subAgents, "a list that changed is new")
+  assert.equal(after.subAgents[0], before.subAgents[0], "and keeps the items that did not")
+  assert.equal(after.subAgents[1].state, "stale")
+  store.board = null
+})
+
 test("deltas keep finding each thread's slot across adds, replaces and removals", () => {
   store.board = null
   setBoard(board(row("a"), row("b"), row("c")))
