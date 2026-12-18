@@ -879,10 +879,10 @@ const sameCounts = (a: ProjectRailCounts | undefined, b: ProjectRailCounts | und
  * the prompt box lag (dev build at 4x CPU throttle: idle main thread 35% busy, key events up to 144ms).
  * Reading here costs the three walks above per delta, and the column skips.
  *
- * AND WHILE THE RAIL IS NOT DRAWN IT READS NOTHING AT ALL. RootLayout keeps it mounted where it is hidden (a
+ * AND WHILE THE RAIL IS NOT DRAWN IT TAKES NO DELTA AT ALL. RootLayout keeps it mounted where it is hidden (a
  * phone, under 800px, the grid, a phone's thread page), so coming back to it rebuilds nothing, and until
- * 2026-12-18 this wrapper still took every delta there: about four renders a second on a phone's thread page
- * with workers running, three walks over every thread each, for a column nobody could see. Hidden, it
+ * 2026-12-18 this wrapper still took every delta there: 12 renders in 15s on a phone's thread page with five
+ * workers running (dev build), three walks over every thread each, for a column nobody could see. Hidden, it
  * subscribes to no board update (hooks.ts useBoardThreads `drawn`). The render that shows it again is the one
  * `useProjectRailShowing` flips, and that render reads the board as it is, so the squares come back with the
  * current counts in the same commit that draws them.

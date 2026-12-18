@@ -17,7 +17,7 @@ import "./styles.css"
 // its project menu and the prompt box, which is what made typing lag with many threads running.
 // railBoardPush.e2e.test.ts drives `window.__railFixture` and counts renders with the dev render scan
 // (`?scan=1`). At a phone's width the rail is hidden here as on every phone page (ProjectRail.tsx `phone:hidden`),
-// and widening the window past the phone shell draws it again.
+// and under 800px as on a desktop (`max-columns:hidden`); widening the window past 800px draws it again.
 //
 //   http://localhost:5907/rail-board-push-fixture.html?scan=1
 document.documentElement.dataset.font = "sans"

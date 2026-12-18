@@ -69,13 +69,16 @@ test("a board delta that moves no count re-renders no rail square, no drawer sta
 })
 
 // AND WHERE THE RAIL IS MOUNTED BUT NOT DRAWN, IT TAKES NO DELTA AT ALL. RootLayout keeps it mounted, hidden, on
-// a phone and on the grid, so coming back to it rebuilds nothing, and its thin wrapper still took every delta
-// there: about four renders a second on a phone's thread page with workers running, for a column nobody could
-// see. Hidden, it subscribes to no board update (hooks.ts useBoardThreads `drawn`), even one that moves its
+// a phone, under 800px and on the grid, so coming back to it rebuilds nothing, and its thin wrapper still took
+// every delta there: 12 renders in 15s on a phone's thread page with five workers running, for a column nobody
+// could see. Hidden, it subscribes to no board update (hooks.ts useBoardThreads `drawn`), even one that moves its
 // counts. Drawn again, it shows the counts of that moment from its first visible frame: every frame is sampled
-// from before the change, so a frame of the counts it was hidden with fails here.
+// from before the change, so a frame of the counts it was hidden with fails here. One case per way the rail is
+// hidden: the phone's own shell (`phone:hidden`), a desktop window under 800px (`max-columns:hidden`), and the
+// route (the grid, lib/projectRail.ts routeShowsRail).
 const HIDDEN = [
   { name: "a phone's thread page, widened to a desktop's", at: "/project/p0/thread/a", viewport: { width: 390, height: 844 }, show: { viewport: { width: 1100, height: 900 } } },
+  { name: "a desktop window under 800px, widened", at: "/project/p0/thread/a", viewport: { width: 760, height: 900 }, show: { viewport: { width: 1100, height: 900 } } },
   { name: "the grid, left for a board", at: "/", viewport: { width: 1100, height: 900 }, show: { path: "/project/p0/thread/a" } },
 ] as const
 for (const { name, at, viewport, show } of HIDDEN) {
