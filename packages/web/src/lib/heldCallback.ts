@@ -19,8 +19,12 @@ const HELD_MAX = 2000
 type Held = { call: (...args: never[]) => unknown; latest: (...args: never[]) => unknown }
 const held = new Map<string, Held>()
 
+/** A callback that returns a function is refused: it is the maker this took until 2026-12-18 (`() => () => open()`),
+ *  which still typechecks as a callback, and called now it would build the function and never run it. */
+type NotAMaker<F extends (...args: never[]) => unknown> = ReturnType<F> extends (...args: never[]) => unknown ? never : F
+
 /** One function per `key`, the same on every call, which runs the `callback` handed in with that key most recently. */
-export function heldCallback<F extends (...args: never[]) => unknown>(key: string, callback: F): F {
+export function heldCallback<F extends (...args: never[]) => unknown>(key: string, callback: NotAMaker<F>): F {
   const entry = held.get(key)
   if (entry) {
     entry.latest = callback
