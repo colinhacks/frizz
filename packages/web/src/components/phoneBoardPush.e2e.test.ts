@@ -8,8 +8,8 @@ import test from "node:test"
 // running threads, ~1,500 row renders every 15s on a project's Queue and ~4,300 on All projects, each row a
 // swipe frame, a mark, a link and two icons, and the header and the bar's tabs with them. Now a row
 // re-renders when its own thread does, a list when one of its rows does, a tab when its count does, and the
-// header not at all. This pins the class on both lists: a new read of the board in a row, or a prop that
-// changes every render, puts a count here off by the number of rows.
+// header and the Pinned and Queue heads not at all. This pins the class on both lists: a new read of the
+// board in a row, or a prop that changes every render (a fold's press written inline), puts a count here off.
 //
 // Drives phone-board-push-fixture. Skipped unless FRIZZ_PHONE_BOARD_PUSH_E2E_URL names a vite serving the
 // fixtures (scripts/e2e-web.mjs sets it).
@@ -17,7 +17,7 @@ const baseUrl = process.env.FRIZZ_PHONE_BOARD_PUSH_E2E_URL
 
 type Scan = { reset(): void; records: Map<string, { count: number }> }
 type Fixture = {
-  ids: { running: string[]; queued: string[] }
+  ids: { running: string[]; queued: string[]; pinned: string[] }
   delta(id: string): void
   rename(id: string, title: string): void
   start(): void
@@ -26,7 +26,7 @@ type Page = Awaited<ReturnType<Awaited<ReturnType<typeof import("../../../../scr
 const DELTAS = 12
 const settle = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms))
 
-const COUNTED = ["MobileBoard", "PhoneBoardHeader", "ThreadRows", "MobileThreadRow", "SwipeRow", "MobileThreadMark", "BarTab", "PhoneTabBadge"] as const
+const COUNTED = ["MobileBoard", "PhoneBoardHeader", "ShelfHead", "ThreadRows", "MobileThreadRow", "SwipeRow", "MobileThreadMark", "BarTab", "PhoneTabBadge"] as const
 function renders(page: Page) {
   return page.evaluate((names) => {
     const records = (window as unknown as { __frizzScan: Scan }).__frizzScan.records
@@ -78,15 +78,18 @@ for (const scope of ["project", "console"] as const) {
       await page.waitForFunction(() => Boolean((window as unknown as { __frizzScan?: Scan }).__frizzScan))
       await settle(300)
       if (scope === "console") assert.ok(await page.$("[data-mobile-row-project]"), "All projects' rows name their project")
+      // The Pinned and Queue heads stand, so the zeros below are theirs to keep, each fold's press included.
+      assert.ok(await page.$('[data-mobile-section-header="pinned"]'), "the Pinned shelf's head is drawn")
+      assert.ok(await page.$('[data-mobile-section-header="queue"]'), "the Queue's head is drawn")
 
-      // ON THE QUEUE, a running thread's deltas touch no row, no tab and the header: none of its rows is that
-      // thread, and the list is the same list.
+      // ON THE QUEUE, a running thread's deltas touch no row, no tab, no band head and the header: none of its
+      // rows is that thread, and the lists are the same lists.
       const offList = await measure(page, () => deltas(page, ids.running[0]!))
       // Exact, not "at most": a scan that stopped seeing renders must fail here rather than pass the zeros.
       assert.equal(offList.MobileBoard, DELTAS, "the board reads every delta")
       assert.deepEqual(
-        { header: offList.PhoneBoardHeader, list: offList.ThreadRows, rows: offList.MobileThreadRow, swipes: offList.SwipeRow, marks: offList.MobileThreadMark, tabs: offList.BarTab, badges: offList.PhoneTabBadge },
-        { header: 0, list: 0, rows: 0, swipes: 0, marks: 0, tabs: 0, badges: 0 },
+        { header: offList.PhoneBoardHeader, heads: offList.ShelfHead, list: offList.ThreadRows, rows: offList.MobileThreadRow, swipes: offList.SwipeRow, marks: offList.MobileThreadMark, tabs: offList.BarTab, badges: offList.PhoneTabBadge },
+        { header: 0, heads: 0, list: 0, rows: 0, swipes: 0, marks: 0, tabs: 0, badges: 0 },
       )
 
       // A queued thread's own deltas re-render its list and its row, once each, and no other row.

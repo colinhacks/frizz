@@ -74,8 +74,14 @@ const rested = (id: string, title = `Waiting ${id}`): ThreadView =>
 const ids = {
   running: ["r0", "r1", "r2", "r3"].map(key),
   queued: ["q0", "q1", "q2", "q3", "q4"].map(key),
+  // A pin, so the Queue tab draws the Pinned shelf, and with it the Pinned and Queue heads.
+  pinned: ["pin0"].map(key),
 }
-const initial = [...ids.running.map((id) => running(id)), ...ids.queued.map((id) => rested(id))]
+const initial = [
+  ...ids.running.map((id) => running(id)),
+  ...ids.queued.map((id) => rested(id)),
+  ...ids.pinned.map((id) => ({ ...rested(id, `Pinned ${id}`), pinnedAt: "2026-12-01T09:00:00.000Z" })),
+]
 store.board = {
   projectSlug: console_ ? undefined : "p0",
   projectDir: console_ ? "" : "/Users/me/code/p0",
