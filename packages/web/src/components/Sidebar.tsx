@@ -1190,7 +1190,32 @@ export const ThreadRow = memo(function ThreadRow({
           live in this row's subtitle. */}
     </div>
   )
-})
+}, sameThreadRowProps)
+
+// WHAT A RUNNING THREAD'S DELTAS MOVE, AND A ROW NEVER DRAWS. Each record a worker writes patches its thread's
+// last activity, its last words and its live tool (measured 2026-12-18: those five paths were every op of
+// 102 patches in 15s across twelve busy threads), and a patch keeps every other field the same object
+// (shared wire-patch.ts applyJsonPatch). So the row compares the thread field by field and passes these by:
+// a running row re-rendered with each of them, its two Radix tooltips with it, for a row that looked the
+// same. The rest instants are drawn by RestedAge, so a row that carries that column still compares them.
+// Nothing the row draws may read UNDRAWN_ROW_FIELDS (Sidebar.rowFields.test.ts reads the row's sources).
+export const UNDRAWN_ROW_FIELDS: ReadonlySet<string> = new Set(["liveTool", "lastAssistant", "lastAssistantLine"])
+const REST_TIME_FIELDS: ReadonlySet<string> = new Set(["lastActivityAt", "lastAssistantAt"])
+
+/** Every prop but the thread by identity, as memo would; the thread by its fields, past the ones it does not draw. */
+function sameThreadRowProps(a: { t: ThreadView; restedAge?: boolean }, b: { t: ThreadView; restedAge?: boolean }): boolean {
+  const propKeys = Object.keys(b) as (keyof typeof b)[]
+  if (Object.keys(a).length !== propKeys.length) return false
+  for (const key of propKeys) if (key !== "t" && a[key] !== b[key]) return false
+  if (a.t === b.t) return true
+  const prev = a.t as unknown as Record<string, unknown>
+  const next = b.t as unknown as Record<string, unknown>
+  const passed = (key: string) => UNDRAWN_ROW_FIELDS.has(key) || (!b.restedAge && REST_TIME_FIELDS.has(key))
+  for (const key in next) if (prev[key] !== next[key] && !passed(key)) return false
+  // A field the thread no longer carries counts as a change too.
+  for (const key in prev) if (!(key in next) && !passed(key)) return false
+  return true
+}
 
 // THE CUE'S RIGHT-HAND COLUMN — how long ago this thread came to REST (maintainer 2026-08-08).
 //
@@ -1350,7 +1375,7 @@ export const SubAgentRows = memo(function SubAgentRows({ t }: { t: ThreadView })
       <ChildThreadRows parent={t.id} childThreads={childThreads} density="rail" />
     </div>
   )
-})
+}, (a, b) => a.t === b.t || (a.t.id === b.t.id && a.t.subAgents === b.t.subAgents))
 
 // Small-caps bordered status label on legacy rows. Inline so it flows after a wrapped title's last
 // word. Colors come from the shared status palette so chips + picker dots speak one language.

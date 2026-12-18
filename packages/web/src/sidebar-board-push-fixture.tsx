@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router"
 import type { BoardSnapshot, ProjectCard, ThreadView } from "@frizz/shared"
 import { ConsoleSidebar } from "./components/ConsoleSidebar.tsx"
 import { Sidebar } from "./components/Sidebar.tsx"
+import { PaneLayout } from "./components/ThreadPane.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
 import { setConsoleGroup } from "./lib/consoleBoard.ts"
 import { threadKey } from "./lib/threadKey.ts"
@@ -15,11 +16,13 @@ import "./styles.css"
 // one and a pinned one. A running thread sends the board several deltas a second, and until 2026-12-18 each
 // one re-rendered every row's sub-agent list, every band header, the status row, the prompt box and, on All
 // projects, every project's header and running block. sidebarBoardPush.e2e.test.ts drives
-// `window.__sidebarFixture` and counts renders with the dev render scan (`?scan=1`).
+// `window.__sidebarFixture` and counts renders with the dev render scan (`?scan=1`). The sidebar stands in the
+// real pane layout, as the app draws it, so the pane beside it is counted too.
 //
 //   /sidebar-board-push-fixture.html?scan=1                               — a project's board
 //   /sidebar-board-push-fixture.html?scan=1&surface=console&group=project — All projects, by project
 //   /sidebar-board-push-fixture.html?scan=1&surface=console&group=status  — All projects, by status
+//   &pane=questions                                                       — the Questions view in the pane
 document.documentElement.dataset.font = "sans"
 
 const params = new URL(window.location.href).searchParams
@@ -114,6 +117,7 @@ if (consoleSurface) {
 } else history.replaceState(null, "", `/project/alpha${window.location.search}`)
 store.board = { projectDir: "/Users/me/code/alpha", projectSlug: "alpha", projectLabel: "acme/alpha", projectName: "alpha", threads } as BoardSnapshot
 store.drawers = []
+store.paneQuestions = params.get("pane") === "questions"
 
 const json = (result: unknown) => new Response(JSON.stringify({ result }), { headers: { "content-type": "application/json" } })
 const nativeFetch = window.fetch.bind(window)
@@ -131,15 +135,32 @@ window.fetch = async (input, init) => {
 
 declare global {
   interface Window {
-    __sidebarFixture: { delta(): void; start(): void }
+    __sidebarFixture: { delta(): void; retitle(): void; rest(): void; subagent(): void; start(): void }
   }
 }
+/** Thread `i` with `fields` changed and every other field the same object, as a patched delta leaves it. */
+function patch(i: number, fields: Partial<ThreadView> | Record<string, unknown>) {
+  threads = threads.map((t, j) => (j === i ? ({ ...t, ...fields } as ThreadView) : t))
+  store.board = { ...store.board!, threads } as BoardSnapshot
+}
 window.__sidebarFixture = {
-  /** What a running thread's next record does: the same thread, a new object, a new array. No count moves. */
+  /** What a running thread's next record does (measured on a stack: these five fields, and nothing else). */
   delta() {
     tick++
-    threads = threads.map((t, i) => (i === 0 ? running("alpha", "alpha-upload") : t))
-    store.board = { ...store.board!, threads } as BoardSnapshot
+    patch(0, { lastActivityAt: at(tick), lastAssistantAt: at(tick), liveTool: { name: "Bash", desc: `step ${tick}` }, lastAssistant: `Step ${tick}`, lastAssistantLine: `Step ${tick}` })
+  },
+  /** The running thread is renamed: its row draws the title. */
+  retitle() {
+    patch(0, { title: `Refactor the upload module, take ${++tick}` })
+  },
+  /** The queued thread rests again later: its row draws the rest time. */
+  rest() {
+    patch(2, { lastAssistantAt: new Date(Date.now() - 60_000 * ++tick).toISOString(), lastActivityAt: new Date().toISOString() })
+  },
+  /** The running thread starts a second sub-agent. */
+  subagent() {
+    const t = threads[0]!
+    patch(0, { subAgents: [...t.subAgents, { id: `toolu_more_${++tick}`, label: "Audit more", subagentType: "general-purpose", startedAt: at(0), state: "running" }] })
   },
   /** A thread starts in beta: its block and the Running count move. */
   start() {
@@ -152,11 +173,8 @@ createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })}>
     <TooltipProvider>
       <MemoryRouter initialEntries={[consoleSurface ? "/console" : "/project/alpha"]}>
-        <div className="relative min-h-screen bg-bg text-fg text-sm">
-          <div className="flex min-h-screen justify-center gap-[clamp(28px,3.4vw,52px)] px-5">
-            {consoleSurface ? <ConsoleSidebar /> : <Sidebar />}
-            <main id="workpane" className="w-[720px] max-w-[62vw] min-w-0 py-5" />
-          </div>
+        <div className="relative h-dvh overflow-clip bg-bg text-fg text-sm">
+          <PaneLayout sidebar={consoleSurface ? <ConsoleSidebar /> : <Sidebar />} />
         </div>
       </MemoryRouter>
     </TooltipProvider>
