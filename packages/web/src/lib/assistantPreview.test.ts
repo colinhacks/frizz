@@ -93,10 +93,10 @@ test("a view read from the board reads the same preview as the tailer's, for eve
 })
 
 test("the preview stays home for the shapes a running thread writes", () => {
-  const left = (name: string) => boardAssistantText(...(() => {
+  const left = (name: string) => {
     const r = CASES.find(([n]) => n === name)![1]
-    return [r.lastAssistant, r.lastAssistantLine] as const
-  })()).lastAssistant === undefined
+    return boardAssistantText(r.lastAssistant, r.lastAssistantLine).lastAssistant === undefined
+  }
   for (const name of ["one short line", "one line with a dash inside", "one paragraph between the caps", "one paragraph past both caps", "a markdown verdict line", "leading blank lines", "a fence opener alone", "a provider error on one line"]) {
     assert.ok(left(name), `${name}: the line gives the preview back, so it is not sent`)
   }
