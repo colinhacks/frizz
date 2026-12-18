@@ -40,7 +40,7 @@ const PROBE = `(() => {
     order.push({
       id: row.dataset.sidebarItem,
       band: seenHr ? 'rested' : 'running',
-      spinner: !!row.querySelector('svg[data-box-spinner]'),
+      spinner: !!row.querySelector('[data-box-spinner]'),
     })
   }
   return {

@@ -84,7 +84,7 @@ const TILE_PX = 112
  * shadow to get its fractions (629d4f76 has it). The wrapper sizes to the face, so the ring follows a
  * two-digit badge into a pill without measuring anything.
  */
-function TileBadge({ queued, running }: { queued: number; running: number }) {
+export function TileBadge({ queued, running }: { queued: number; running: number }) {
   const count = queued + running
   return (
     <span
@@ -92,7 +92,11 @@ function TileBadge({ queued, running }: { queued: number; running: number }) {
       data-home-tile-running={running || undefined}
       className="pointer-events-none absolute -bottom-1.5 -right-1.5 flex"
     >
-      {running ? <span aria-hidden className="frizz-tile-badge-ring absolute -inset-1 rounded-full text-accent-fill" /> : null}
+      {running ? (
+        <span aria-hidden className="frizz-tile-badge-ring absolute -inset-1 rounded-full text-accent-fill">
+          <span className="frizz-tile-badge-lap" />
+        </span>
+      ) : null}
       <CountBadge count={count} size="tile" label={railCountsLabel(queued, running)} className="relative ring-2 ring-bg" />
     </span>
   )

@@ -172,6 +172,7 @@ import { CodexDirectiveCard, MermaidDiagram } from "./CodexRichOutput.tsx"
 import { LightboxGallery } from "./Lightbox.tsx"
 import { lightboxEntryForPath } from "../lib/lightbox.ts"
 import { TranscriptSkeleton } from "./ThreadSkeleton.tsx"
+import { ShimmerText } from "./ShimmerText.tsx"
 import { HUMAN_RUN_STEP, META_CARD_STEP, PICTURE_STEP, STEP, USER_TAIL_EXTRA, VSpace } from "./rhythm.tsx"
 
 // Answer types moved to lib/questionBlocks.ts (shared by the thread view and the answering
@@ -6878,7 +6879,7 @@ export function WorkingIndicator({ since, startedAt, activityLabel, run }: { sin
           this group and the text inside it is what lets the label truncate instead of shoving the clock
           off the row. */}
       <span className="flex min-w-0 items-baseline gap-1.5">
-        <span className="min-w-0 truncate shimmer-text">{activityLabel ?? thinkingToolActivityLabel(total)}</span>
+        <ShimmerText className="min-w-0 truncate" text={activityLabel ?? thinkingToolActivityLabel(total)} />
         {/* Only when there is a run to open. The glyph places ITSELF off the text baseline — see
             transcriptMetaChevronClass — so this row needs no alignment of its own. */}
         {expandable && (

@@ -24,7 +24,7 @@ test("minimal tool activity is settled history with no live shimmer or spinner i
   assert.match(digest, /settledToolActivityLabel\(total, editedFileCount\(tools\)\)/, "settled batches render the completed summary, including how many files the run edited")
   assert.match(digest, /<SettledDisclosure[\s\S]*"data-tool-activity-state": "settled"/, "every historical disclosure is settled presentation")
   assert.match(source.match(/function TurnChangesDisclosure[\s\S]*?\n}\n/)?.[0] ?? "", /<SettledDisclosure/, "a turn's changed files draw the digest's own row")
-  for (const part of [digest, block]) assert.doesNotMatch(part, /shimmer-text/, "the historical disclosure must never own the live shimmer")
+  for (const part of [digest, block]) assert.doesNotMatch(part, /shimmer-text|<ShimmerText/, "the historical disclosure must never own the live shimmer")
   assert.match(block, /className=\{`group flex w-full[^`]*gap-1/, "the disclosure keeps the full row click target and a compact label gap")
   // The focus ring's padding is cancelled in layout, so the digest is the same 20px line as the live
   // Working row it replaces when a run settles — with it counted, the settle moved the transcript 3px.
@@ -48,13 +48,13 @@ test("the current gerund replaces Thinking in the exact bottom shimmer span", ()
   // that the session is alive, which the reader can already see (maintainer 2026-08-01). It also carries the run's count, so the gap
   // between two calls reads as progress rather than a stall (maintainer 2026-08-08) — the wording lives
   // in lib/toolActivity.thinkingToolActivityLabel, never inline here.
-  assert.match(block, /<span className="[^"]*shimmer-text">\{activityLabel \?\? thinkingToolActivityLabel\(total\)\}<\/span>/, "tool activity and the generic reading must use the exact same shimmer element")
+  assert.match(block, /<ShimmerText className="[^"]*" text=\{activityLabel \?\? thinkingToolActivityLabel\(total\)\} \/>/, "tool activity and the generic reading must use the exact same shimmer element")
   assert.doesNotMatch(block, /"Thinking…"/, "the generic reading's wording belongs to the shared label helper, not a literal in the row")
   assert.doesNotMatch(block, /"Working…"/, "the generic reading is Thinking, not Working")
-  assert.equal((block.match(/shimmer-text/g) ?? []).length, 1, "the runtime tail must have one shimmer treatment")
+  assert.equal((block.match(/<ShimmerText\b|shimmer-text/g) ?? []).length, 1, "the runtime tail must have one shimmer treatment")
   // ONE LINE, always. The label TRUNCATES rather than wrapping (maintainer 2026-07-31) — a live status
   // reading that grows taller as a path lengthens makes the whole transcript tail jump.
-  assert.match(block, /<span className="min-w-0 truncate shimmer-text"/, "the label truncates to one line")
+  assert.match(block, /<ShimmerText className="min-w-0 truncate"/, "the label truncates to one line")
   assert.doesNotMatch(block, /break-words/, "and never wraps")
   assert.match(block, /\{durationLabel\}/, "the runtime tail still reads its own elapsed time")
   assert.match(block, /<span className="shrink-0 whitespace-nowrap [^"]*">\{durationLabel\}<\/span>/, "the elapsed reading never breaks mid-value or shrinks")

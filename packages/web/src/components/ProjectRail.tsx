@@ -3,6 +3,7 @@ import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState, ty
 import { Copy, ExternalLink, House, PanelLeftClose, PanelLeftOpen, Plus, Settings as SettingsIcon } from "lucide-react"
 import { Link, useLocation } from "react-router"
 import { CountBadge, countBadgeWidth } from "./CountBadge.tsx"
+import { LapStrip } from "./LapStrip.tsx"
 import { pauseWhileOffscreen } from "../lib/offscreenPause.ts"
 import { isGridAddress } from "../lib/router.ts"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
@@ -375,7 +376,7 @@ const BADGE_PX = 16
  * The count is the queue alone (see RailLink). With nothing queued and something running, a smaller ring
  * stands in the badge's place (LoneRing), so a project that is only working says so in either style.
  */
-function RailBadge({ queued, running, corner = false }: { queued: number; running: number; corner?: boolean }) {
+export function RailBadge({ queued, running, corner = false }: { queued: number; running: number; corner?: boolean }) {
   if (!queued && !running) return null
   const width = queued ? countBadgeWidth(queued, "rail") : BADGE_PX
   return (
@@ -422,21 +423,21 @@ function RunningRing({ width, moat }: { width: number; moat: boolean }) {
   const w = width + 2 * inset
   const h = BADGE_PX + 2 * inset
   const ring = { x: 0.875, y: 0.875, width: w - 1.75, height: h - 1.75, rx: (h - 1.75) / 2 }
+  // The segment laps as a strip under this box (LapStrip), so the compositor runs it; the box is its window.
   return (
-    <svg
+    <span
       ref={pauseWhileOffscreen}
       aria-hidden
       data-rail-running-ring
-      width={w}
-      height={h}
-      viewBox={`0 0 ${w} ${h}`}
-      className="absolute text-accent-fill"
-      style={{ left: -inset, top: -inset }}
+      className="absolute overflow-hidden text-accent-fill"
+      style={{ left: -inset, top: -inset, width: w, height: h }}
     >
-      {moat ? <rect x="0.25" y="0.25" width={w - 0.5} height={h - 0.5} rx={(h - 0.5) / 2} fill="var(--color-bg)" /> : null}
-      <rect {...ring} pathLength={50} fill="none" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.25" />
-      <rect {...ring} pathLength={50} fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeDasharray="11 39" className="frizz-box-spinner-lap" />
-    </svg>
+      <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="absolute left-0 top-0 block">
+        {moat ? <rect x="0.25" y="0.25" width={w - 0.5} height={h - 0.5} rx={(h - 0.5) / 2} fill="var(--color-bg)" /> : null}
+        <rect {...ring} pathLength={50} fill="none" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.25" />
+      </svg>
+      <LapStrip width={w} height={h} viewWidth={w} viewHeight={h} shape={{ x: ring.x, y: ring.y, width: ring.width, height: ring.height, r: ring.rx }} strokeWidth={1.25} />
+    </span>
   )
 }
 
@@ -458,19 +459,14 @@ function LoneRing({ moat }: { moat: boolean }) {
   const r = LONE_RING_PX / 2 - 0.625
   const centre = BADGE_PX / 2
   return (
-    <svg
-      ref={pauseWhileOffscreen}
-      aria-hidden
-      data-rail-running-ring
-      width={BADGE_PX}
-      height={BADGE_PX}
-      viewBox={`0 0 ${BADGE_PX} ${BADGE_PX}`}
-      className="absolute inset-0 text-accent-fill"
-    >
-      {moat ? <circle cx={centre} cy={centre} r={LONE_RING_PX / 2 + 1} fill="var(--color-bg)" /> : null}
-      <circle cx={centre} cy={centre} r={r} pathLength={50} fill="none" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.25" />
-      <circle cx={centre} cy={centre} r={r} pathLength={50} fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeDasharray="11 39" className="frizz-box-spinner-lap" />
-    </svg>
+    <span ref={pauseWhileOffscreen} aria-hidden data-rail-running-ring className="absolute inset-0 overflow-hidden text-accent-fill">
+      <svg width={BADGE_PX} height={BADGE_PX} viewBox={`0 0 ${BADGE_PX} ${BADGE_PX}`} className="absolute left-0 top-0 block">
+        {moat ? <circle cx={centre} cy={centre} r={LONE_RING_PX / 2 + 1} fill="var(--color-bg)" /> : null}
+        <circle cx={centre} cy={centre} r={r} pathLength={50} fill="none" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.25" />
+      </svg>
+      {/* A circle is a square with its corners rounded all the way, and its own path starts at three o'clock. */}
+      <LapStrip width={BADGE_PX} height={BADGE_PX} viewWidth={BADGE_PX} viewHeight={BADGE_PX} shape={{ x: centre - r, y: centre - r, width: 2 * r, height: 2 * r, r, start: 12.5 }} strokeWidth={1.25} />
+    </span>
   )
 }
 

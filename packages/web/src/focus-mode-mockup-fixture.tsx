@@ -33,6 +33,7 @@ import {
   ArrowLeft, ArrowUp, Bot, Check, ChevronRight, Circle, CircleCheck, Copy, ExternalLink, Eye,
   FileDiff, GitPullRequest, Loader2, MessageSquare, Paperclip, Plus, TerminalSquare, Timer, X,
 } from "lucide-react"
+import { ShimmerText } from "./components/ShimmerText.tsx"
 import "./styles.css"
 
 const params = new URLSearchParams(location.search)
@@ -142,7 +143,7 @@ function ThreadColumn({ narrow, contextChip }: { narrow?: boolean; contextChip?:
         </div>
         <div className="mt-5 flex items-center gap-2 text-[12.5px] text-muted">
           {spinner}
-          <span className="shimmer-text">Running focused tests</span>
+          <ShimmerText text="Running focused tests" />
           <span className="tabular-nums text-muted-50">3m</span>
         </div>
       </div>
