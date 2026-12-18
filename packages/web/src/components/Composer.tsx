@@ -102,6 +102,9 @@ function uploadBase(project: string | undefined): string {
 const PAGE_CLOSED_GAP = "env(safe-area-inset-bottom)"
 const BAR_CLOSED_GAP = "max(0px, env(safe-area-inset-bottom) - 10px)"
 
+// The × can close a tray from the start of its rise. Yielding still holds the slot, but shows the +.
+const isTrayOpen = (state: AttachTrayState) => state === "open" || state === "rising"
+
 // Even icons in even buttons: Chrome paints a 17px SVG in a 36px disc half a pixel low and right,
 // including the turned +. The same goes for 19px in the resting bar's 42px disc.
 const phoneIconSize = (compact: boolean) => compact ? 18 : 20
@@ -187,7 +190,7 @@ const GLYPH = {
 // The phone bar's + and ↑, whose glyphs follow the tray and the press: memos on what they draw, so a
 // keystroke that changes none of it leaves them alone.
 const PhoneAttachGlyph = memo(function PhoneAttachGlyph({ compact, spinning, tray }: { compact: boolean; spinning: boolean; tray: AttachTrayState }) {
-  const trayOpen = tray === "open" || tray === "rising"
+  const trayOpen = isTrayOpen(tray)
   return spinning
     ? <Loader2 size={phoneIconSize(compact)} strokeWidth={2.2} className="animate-spin" />
     : <Plus size={phoneIconSize(compact)} strokeWidth={2.2} className={`transition-transform duration-[280ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${trayOpen ? "rotate-45 starting:rotate-0" : tray === "leaving" ? "starting:rotate-45" : ""}`} />
@@ -905,13 +908,13 @@ export function Composer({
     // once and the keyboard carries the bar, as it opened at once over it. Falling, it would lift the bar by its
     // whole height above a keyboard that is still there.
     const keyboardUp = keyboardInsetRef.current > 0
-    setTray((state) => state === "open" || state === "rising" ? (keyboardUp ? "closed" : "leaving") : state === "yielding" ? "closed" : state)
+    setTray((state) => isTrayOpen(state) ? (keyboardUp ? "closed" : "leaving") : state === "yielding" ? "closed" : state)
   }
   // Escape gives focus to the + immediately, so Enter can reverse a fall. An empty bar folds as the fall
   // starts, which replaces that button: follow the focus to its replacement once React has committed the
   // fold. A focus that has already moved on stays where it went.
   const restoreAttachFocus = useRef(false)
-  const trayOpen = tray === "open" || tray === "rising"
+  const trayOpen = isTrayOpen(tray)
   // The end of the rise must not take focus back from a row the reader has already tabbed to.
   useLayoutEffect(() => {
     if (trayOpen) trayRef.current?.focus({ preventScroll: true })
@@ -1064,7 +1067,7 @@ export function Composer({
             keptSelection.onFocus(e.currentTarget)
             // Back to typing: the tray holds the slot until the keyboard has filled it (lib/attachTray.ts). A
             // tray falling meanwhile rises again under the coming keyboard.
-            if (trayStateRef.current === "open" || trayStateRef.current === "rising" || trayStateRef.current === "leaving") setTray("yielding")
+            if (isTrayOpen(trayStateRef.current) || trayStateRef.current === "leaving") setTray("yielding")
           }}
           onBlur={(e) => {
             setFocused(false)
