@@ -19,7 +19,7 @@ import { sameContent } from "../lib/transcript-sync.ts"
 import { useTranscriptHeldForBoard } from "../lib/restAhead.ts"
 import { queuedRunOf, type QueuedRun } from "../lib/restReply.ts"
 import { restOf, restingStatement } from "../lib/restatedFences.ts"
-import { useSendNowKey } from "../lib/sendNowKey.ts"
+import { useSurfaceEnter } from "../lib/sendNowKey.ts"
 import { ComposerSendContext, SendScopeContext, useComposerSendHandle, useComposerSendPresent, useSendScope, type SendScope } from "../lib/sendScope.tsx"
 import { settledQuestionPositions, type SettledPlacement } from "../lib/settledQuestions.ts"
 import { latestSignOffs, restingDoneIndex, stretchSignOffs } from "../lib/signOffs.ts"
@@ -51,8 +51,8 @@ import { learnImageSizes } from "../lib/imageSizes.ts"
 //     `<ThreadMessage meaning={transcript.meaningOf(m, index)}>` (ChatView.tsx), which takes all of it from here,
 //   · the thread's slug, for everything in the transcript that acts on its thread (ThreadSlugContext),
 //   · how the surface leaves the page when its thread is handed back, where it does (QueueDismissContext),
-//   · ⌘⏎ with nothing typed pressing Send now under the queued messages, from anywhere in the surface
-//     (lib/sendNowKey),
+//   · ⌘⏎ with nothing typed pressing Send now under the queued messages, and Enter pressing the rest's
+//     Mark as done or Snooze, from anywhere in the surface (lib/sendNowKey),
 //   · inline comments: a passage of an agent message selected and commented on, painted over its prose
 //     while it waits, and carried by the prompt box's next send (TranscriptComments).
 //
@@ -523,8 +523,8 @@ export function ThreadSurface({
   // Inside a page that is this thread's alone, the PAGE is the zone (ThreadPageZone): the handlers go
   // up to it, and this root binds none. Handed over after every render, since they close over it.
   const pageZone = useThreadPageZone()
-  // ⌘⏎ for Send now, after whatever the surface itself does with the key.
-  const sendNowKey = useSendNowKey(surface.slug, surface.queuedRun)
+  // ⌘⏎ for Send now and Enter for the rest's verb, after whatever the surface itself does with the key.
+  const surfaceEnter = useSurfaceEnter(surface.slug, surface.queuedRun, surface.sendScope.recommended)
   const zone = surface.zone
   // The comment layer reads the surface's own element: the selection it takes a comment on, and the
   // passages it paints, are this surface's and no other's.
@@ -558,7 +558,7 @@ export function ThreadSurface({
                 <ThreadSurfaceBoxContext.Provider value={surface.box}>
                   <TranscriptCommentsProvider value={surface.comments}>
                     <QuestionNavProvider value={surface.questionNav}>
-                      <div {...root} {...(pageZone ? null : zone)} data-thread-surface={surface.slug} ref={ref} onKeyDown={(e) => { root.onKeyDown?.(e); sendNowKey(e) }}>
+                      <div {...root} {...(pageZone ? null : zone)} data-thread-surface={surface.slug} ref={ref} onKeyDown={(e) => { root.onKeyDown?.(e); surfaceEnter(e) }}>
                         {children}
                         <TranscriptCommentLayer root={element} />
                       </div>
