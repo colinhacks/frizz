@@ -30,7 +30,7 @@ import { ProviderMark } from "./ProviderMark.tsx"
 import { STATUS_CHIP } from "../lib/status.ts"
 import { retrySession } from "../lib/retrySession.ts"
 import { formatSnoozedUntil, formatAutoSnoozedUntil, formatUserSnooze } from "../lib/snooze.ts"
-import { formatCompactElapsed } from "../lib/durationLabels.ts"
+import { formatRuntimeElapsed } from "../lib/durationLabels.ts"
 import { awaitingProse, awaitingWaitClause } from "../lib/awaitingPresentation.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
 import { useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
@@ -1649,7 +1649,7 @@ function timerWake(t: Pick<ThreadView, "watches">, nowMs = Date.now()): string |
     .filter((ms) => Number.isFinite(ms))
     .sort((a, b) => a - b)[0]
   if (soonest === undefined) return null
-  return soonest > nowMs ? `fires in ${formatCompactElapsed(soonest - nowMs)}` : "firing…"
+  return soonest > nowMs ? `fires in ${formatRuntimeElapsed(soonest - nowMs)}` : "firing…"
 }
 
 /** "waiting on the monitor “Errors in app.log”" for a thread resting on monitors it never named in a

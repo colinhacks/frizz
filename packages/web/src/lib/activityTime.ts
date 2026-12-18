@@ -95,6 +95,11 @@ export function compactAge(at: string | undefined, nowMs = Date.now()): string |
   return seconds < 60 ? JUST_NOW : `${ageLadder(seconds)} ago`
 }
 
+/** A timer can fall on today's month and day next year. Keep that date unambiguous on the phone and in its drawer. */
+export function shortCalendarDate(at: Date, now: Date): string {
+  return at.toLocaleDateString([], { month: "short", day: "numeric", year: at.getFullYear() === now.getFullYear() ? undefined : "numeric" })
+}
+
 /**
  * An instant as a local WALL CLOCK: the bare time today ("5:50 PM"), the short weekday with it inside
  * the coming week ("Mon 8:00 AM"), and the date beyond that ("Dec 8 8:00 AM"), where a weekday alone
@@ -109,7 +114,7 @@ export function wallClock(ms: number, nowMs = Date.now()): string {
   const days = Math.round((startOf(when) - startOf(now)) / 86_400_000)
   if (days === 0) return time
   if (days > 0 && days < 7) return `${when.toLocaleDateString([], { weekday: "short" })} ${time}`
-  return `${when.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`
+  return `${shortCalendarDate(when, now)} ${time}`
 }
 
 /** A limit's reset as a wall clock, so a limit that resets tomorrow afternoon cannot read as if it comes

@@ -36,7 +36,7 @@ import { CHILD_DISMISS_NOUN, CHILD_DISMISS_TITLE, CHILD_DISMISS_VERB, CHILD_REST
 import { childThreadStartedAt, childThreadState, childThreadWaiting } from "../lib/childThreads.ts"
 import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
 import { useChildThreads } from "../hooks.ts"
-import { compactElapsedSince, formatCompactElapsed } from "../lib/durationLabels.ts"
+import { compactElapsedSince, formatRuntimeElapsed } from "../lib/durationLabels.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { compactAge } from "../lib/activityTime.ts"
 import { useMarkdownHtml } from "../lib/useMarkdown.ts"
@@ -904,7 +904,7 @@ export function timerWatchStatus(watch: ThreadWatchView, now: number): string {
   // for its own gap ("Checking…"). That gap is usually a scheduler tick, but it can run to minutes: a
   // timer wake is not exempt from the quiet window after a handoff (wake-store.ts), and the row settles
   // only once the delivery is confirmed.
-  return !Number.isFinite(fireMs) ? "armed" : fireMs > now ? `in ${formatCompactElapsed(fireMs - now)}` : "firing…"
+  return !Number.isFinite(fireMs) ? "armed" : fireMs > now ? `in ${formatRuntimeElapsed(fireMs - now)}` : "firing…"
 }
 
 // ---- THE ARMED COMMAND WATCHES --------------------------------------------------------------------

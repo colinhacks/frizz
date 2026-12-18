@@ -3166,7 +3166,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     // a replacement session could never have read them anyway.
     delRetiredOps.run(existing.slug)
     // Same reasoning for the thread's one-off timers: an alarm set for a thread that no longer exists
-    // has nothing to wake, and the scheduler would otherwise carry the armed row for up to thirty days.
+    // has nothing to wake, and the scheduler would otherwise carry the armed row for up to a year.
     delThreadTimers.run(existing.slug)
     // And its PR watchers, for the same reason: a watcher on a thread that no longer exists has nothing
     // to wake, and the scheduler polls every armed row.

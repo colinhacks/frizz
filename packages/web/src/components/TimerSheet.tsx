@@ -1,6 +1,7 @@
 import { Clock } from "lucide-react"
 import { useThreadTimer } from "../hooks.ts"
-import { formatAgo, formatCompactElapsed } from "../lib/durationLabels.ts"
+import { shortCalendarDate } from "../lib/activityTime.ts"
+import { formatAgo, formatRuntimeElapsed } from "../lib/durationLabels.ts"
 import { useInnerHtml } from "../lib/innerHtml.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { useMarkdownHtml } from "../lib/useMarkdown.ts"
@@ -51,7 +52,7 @@ export function TimerSheet({
   const stateLabel = !timer
     ? ""
     : timer.state === "armed"
-      ? fireMs > now ? `in ${formatCompactElapsed(fireMs - now)}` : "firing…"
+      ? fireMs > now ? `in ${formatRuntimeElapsed(fireMs - now)}` : "firing…"
       : timer.state === "fired"
         ? `fired ${formatAgo(timer.settledAt ?? timer.fireAt, now)}`
         : "cancelled"
@@ -153,9 +154,10 @@ function TimerPromptSkeleton() {
 function clockTime(ms: number, now: number): string {
   if (!Number.isFinite(ms)) return ""
   const at = new Date(ms)
-  const sameDay = at.toDateString() === new Date(now).toDateString()
+  const today = new Date(now)
+  const sameDay = at.toDateString() === today.toDateString()
   const time = at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
   if (sameDay) return `today at ${time}`
   if (Math.abs(ms - now) < 6 * 24 * 60 * 60_000) return `${at.toLocaleDateString(undefined, { weekday: "short" })} at ${time}`
-  return `${at.toLocaleDateString(undefined, { month: "short", day: "numeric" })} at ${time}`
+  return `${shortCalendarDate(at, today)} at ${time}`
 }
