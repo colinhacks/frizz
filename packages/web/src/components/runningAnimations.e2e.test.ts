@@ -6,7 +6,7 @@ import test from "node:test"
 // rail's rings, the home screen tile's ring, the working shimmer) and nothing else that moves. Each must be
 // one the compositor runs. An animation of a stroke, a background or a custom property costs a style pass
 // per frame (infiniteAnimations.guard.test.ts refuses those in the source; this proves the browser
-// agrees). The marks must also really move, so two screenshots a fraction of a lap apart must differ.
+// agrees). Each mark must also really move: held at two instants of its lap, its own crop must differ.
 //
 // Composited animations are not quite free on a React page: React listens for `animationiteration` at its
 // root, and while anything listens for it Chrome looks in on running animations several times a second to
@@ -31,25 +31,46 @@ test("the running marks turn without a style pass per frame", { skip: !baseUrl, 
       await page.setViewport(viewport)
       await page.goto(`${baseUrl}/running-animations-fixture.html`, { waitUntil: "networkidle0" })
       await page.waitForFunction(() => document.querySelectorAll("[data-shot]").length === 4)
-      const running = await page.evaluate(() => document.getAnimations().filter((a) => a.playState === "running").length)
-      // Three spinners, five rail rings, two tile rings and two shimmers: at least one animation each.
-      assert.ok(running >= 12, `${device}: only ${running} animations running`)
+      const marks = await page.$$eval("[data-mark]", (els) => els.map((el) => el.getAttribute("data-mark")!))
+      // Three spinners, five rail rings, two tile rings and two shimmers.
+      assert.equal(marks.length, 12, `${device}: the fixture draws ${marks.length} marks`)
       await new Promise((resolve) => setTimeout(resolve, 500))
 
+      // 1. What they cost while they run.
       const cdp = await page.createCDPSession()
       await cdp.send("Performance.enable")
       const metrics = async () => Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map((m: { name: string; value: number }) => [m.name, m.value]))
-      const shot = async () => Buffer.from(await page.screenshot({ encoding: "binary" })).toString("base64")
       const start = await metrics()
-      const first = await shot()
       await new Promise((resolve) => setTimeout(resolve, 2_000))
-      const second = await shot()
       const end = await metrics()
       const recalcs = end.RecalcStyleCount - start.RecalcStyleCount
-      assert.notEqual(first, second, `${device}: nothing moved in 2s`)
       // On the main thread these cost one pass per frame: 240 in 2s here (2026-12-18). On the compositor, only
       // the iteration checks above: about 7 a second.
       assert.ok(recalcs < 60, `${device}: ${recalcs} style recalculations in 2s while the marks ran`)
+
+      // 2. That EACH ONE moves: every animation on the page held at one instant of its lap and then at another,
+      //    and each mark's crop compared on its own, so one mark standing still is named even while the rest
+      //    turn. 0.6s and 0.8s are 12 of the spinners' 66 frames apart, 65° of the tile ring's turn, and both
+      //    inside the stretch where the shimmer's band is on its text, at whatever width.
+      const at = async (ms: number) => {
+        await page.evaluate((ms) => {
+          for (const animation of document.getAnimations()) {
+            animation.pause()
+            animation.currentTime = ms
+          }
+        }, ms)
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve(true))))
+        const crops: Record<string, string> = {}
+        for (const handle of await page.$$("[data-mark]")) {
+          const name = await handle.evaluate((el) => el.getAttribute("data-mark")!)
+          crops[name] = Buffer.from(await handle.screenshot({ encoding: "binary" })).toString("base64")
+        }
+        return crops
+      }
+      const early = await at(600)
+      const late = await at(800)
+      const still = marks.filter((mark) => early[mark] === late[mark])
+      assert.deepEqual(still, [], `${device}: these marks drew the same picture at two instants of their lap`)
       assert.deepEqual(errors, [])
       await page.close()
     }
