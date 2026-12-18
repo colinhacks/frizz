@@ -31,8 +31,10 @@ for (const viewport of [{ name: "phone", width: 390, height: 844, isMobile: true
       await page.waitForFunction(() => Boolean((window as unknown as { __frizzScan?: Scan }).__frizzScan))
       // The rows above the reader are measured in batches after the first paint; let that finish.
       await new Promise((resolve) => setTimeout(resolve, 1500))
-      // The question the worker left standing is on screen, in place, so its stack is counted below.
+      // The question the worker left standing is on screen, in place, so its stack is counted below, and so is
+      // the human's answer to the fenced question before it, so the message it pairs with is counted too.
       await page.waitForSelector("[data-virtualized-transcript] [data-question-id='qst_0001aaaa']", { timeout: 5000 })
+      await page.waitForSelector("[data-transcript-source-id='u1']", { timeout: 5000 })
 
       const fixture = (action: keyof Fixture) => page.evaluate((a) => { (window as unknown as { __tailFixture: Fixture }).__tailFixture[a]() }, action)
       const settle = () => new Promise((resolve) => setTimeout(resolve, 250))

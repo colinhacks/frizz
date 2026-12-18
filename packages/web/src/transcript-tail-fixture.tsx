@@ -46,9 +46,17 @@ for (step = 1; step <= 11; step++) window_.push(narration(step), call(step, "com
   const first = call(step, "completed")
   window_.push({ ...words, tools: first.tools, parts: [...words.parts!, ...first.parts!] } as TranscriptMessage, { ...call(step, "completed"), sourceId: "c12a" } as TranscriptMessage, { ...call(step, "completed"), sourceId: "c12b" } as TranscriptMessage)
 }
-// The human's word after the question the worker left standing there (STANDING, below), which puts the
-// question's card in place under that run rather than at the tail.
-window_.push({ sourceId: "u1", role: "user", text: "Keep going on the retry helper while that question waits.", tools: [], parts: [], at: new Date(START + 26_800).toISOString() } as TranscriptMessage)
+// Then the worker asked a fenced question and the human answered it: the answer is paired with the question
+// (pairAllAnswers), a list rebuilt and shared by position, like the ones below. The answer is the human's
+// word after the question the worker left standing (STANDING, below), which puts that question's card in
+// place rather than at the tail.
+{
+  const ask = "```question\nHow many tries before a chunk gives up?\n- A. Three\n- B. Five\n```"
+  window_.push(
+    { sourceId: "q12", role: "assistant", text: ask, tools: [], parts: [{ kind: "text", text: ask }], at: new Date(START + 26_600).toISOString() } as TranscriptMessage,
+    { sourceId: "u1", role: "user", text: "Answers:\n1. A. Three", tools: [], parts: [], at: new Date(START + 26_800).toISOString() } as TranscriptMessage,
+  )
+}
 step++
 window_.push(narration(step))
 // THE WINDOW IS FULL: as on a thread past the server's 300 messages, each new message pushes one off the

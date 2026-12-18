@@ -15,6 +15,7 @@ import { lastHumanTurnIndex } from "../lib/messagePresentation.ts"
 import { useOpsHeldForTranscript } from "../lib/opsAhead.ts"
 import { namesOnlyClosedQuestions, placeQuestions, registeredStandingAt, suppressedQuestionIdsByMessage, type QuestionPlacement } from "../lib/questionShadow.ts"
 import { sameItems, shareLists, shareMap, useSameWhileEqual, useShared } from "../lib/sameWhileEqual.ts"
+import { sameContent } from "../lib/transcript-sync.ts"
 import { useTranscriptHeldForBoard } from "../lib/restAhead.ts"
 import { queuedRunOf, type QueuedRun } from "../lib/restReply.ts"
 import { restOf, restingStatement } from "../lib/restatedFences.ts"
@@ -288,11 +289,11 @@ export type MessageMeaning = {
   readonly [meant]: true
 }
 
-/** The meaning `held` while every part of `next` is the identical value, a list of the identical items or a set
- *  of the same members, else `next`. The lists and sets are shared by the message's INDEX (shareLists,
- *  shareMap), so once a full window slides, each message is handed the list its neighbor had: the same
- *  questions in another array, which an identity check took for a change on every message the questions
- *  stand over. */
+/** The meaning `held` while every part of `next` is the identical value, a list of the same items or a set of
+ *  the same members, else `next`. The lists and sets are shared by the message's INDEX (shareLists, shareMap,
+ *  replaceEqualDeep), so once a full window slides, each message is handed the list its neighbor had: the
+ *  same questions in another array, or its answers rebuilt (pairAllAnswers), which an identity check took for
+ *  a change on every message they stand over or pair with. */
 function sameMeaning(held: MessageMeaning, next: Omit<MessageMeaning, typeof meant>): boolean {
   for (const key in next) if (!samePart(held[key as keyof typeof next], next[key as keyof typeof next])) return false
   return true
@@ -300,7 +301,7 @@ function sameMeaning(held: MessageMeaning, next: Omit<MessageMeaning, typeof mea
 
 function samePart(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true
-  if (Array.isArray(a) && Array.isArray(b)) return sameItems(a, b)
+  if (Array.isArray(a) && Array.isArray(b)) return sameItems(a, b) || sameContent(a, b)
   if (a instanceof Set && b instanceof Set) return a.size === b.size && [...a].every((x) => b.has(x))
   return false
 }
