@@ -58,6 +58,7 @@ import type { BlockAnswer } from "../lib/questionBlocks.ts"
 import { ReadAndAnswerCardNote } from "./ReadAndAnswerNote.tsx"
 import { usePhoneApprovals } from "../lib/phoneApprovals.ts"
 import { createListeners } from "../lib/listeners.ts"
+import { sameProps } from "../lib/sameWhileEqual.ts"
 
 function errorText(error: unknown): string {
   const message = error instanceof Error ? error.message : "The request could not be updated."
@@ -69,17 +70,19 @@ function newResponseId(): string {
   return `frizz-response-${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
+type InteractionStackProps = {
+  thread: ThreadView | undefined
+  className?: string
+  autoFocusFirst?: boolean
+}
+
 // Memoized: the transcript draws it at its tail and re-renders on every change to a running thread's
 // transcript, which leaves the thread, and so this stack, as it was.
 export const InteractionStack = memo(function InteractionStack({
   thread,
   className = "",
   autoFocusFirst = false,
-}: {
-  thread: ThreadView | undefined
-  className?: string
-  autoFocusFirst?: boolean
-}) {
+}: InteractionStackProps) {
   const scope = pendingInteractionScope(thread)
   const query = usePendingInteractions(thread)
   const interactions = useMemo(
@@ -123,7 +126,17 @@ export const InteractionStack = memo(function InteractionStack({
       ))}
     </section>
   )
-})
+}, sameProps<InteractionStackProps>({
+  // WHAT IT READS OF THE THREAD, compared (2026-12-18): the session its requests are asked under. The thread is
+  // a new object on every board delta to it, several a second while it runs.
+  thread: (a, b) => sameInteractionScope(pendingInteractionScope(a), pendingInteractionScope(b)),
+  className: Object.is,
+  autoFocusFirst: Object.is,
+}))
+
+function sameInteractionScope(a: { slug: string; sessionId: string } | undefined, b: { slug: string; sessionId: string } | undefined): boolean {
+  return a === b || (!!a && !!b && a.slug === b.slug && a.sessionId === b.sessionId)
+}
 
 type MutationAction = {
   decision: CanonicalInteractionDecision

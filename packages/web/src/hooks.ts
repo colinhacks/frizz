@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react"
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react"
 import { subscribe, useSnapshot } from "valtio"
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
+import { replaceEqualDeep, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import type { BoardLabel, BoardSnapshot, InteractionRecord, ThreadView, TranscriptMessage } from "@frizz/shared"
 import { boardLabelCatalog, boardQueuedThread } from "@frizz/shared"
 import { boardThreadsNow, store, threadBySlug, threadSnapshotBySlug } from "./store.ts"
@@ -241,6 +241,34 @@ export function useForksOf(slug: string | null | undefined): readonly ForkRef[] 
 /** One thread, as a plain snapshot. Re-renders when THAT thread changes, and only then. */
 export function useThreadSnapshot(slug: string | null | undefined): ThreadView | undefined {
   return useSyncExternalStore(onStoreChange, () => threadSnapshotBySlug(slug))
+}
+
+/**
+ * WHAT ONE COMPONENT READS OF A THREAD, and nothing else: `pick` reads the thread and the component re-renders
+ * when what it picked changes, not on every delta to the thread. A running thread gets several deltas a
+ * second, each a new thread object whose lists are new too, and almost none change what a reader like the
+ * prompt box draws: on a phone with a thread drawer open, the box rendered 58 times in 13s with nobody
+ * typing (2026-12-18). What `pick` returns is kept structurally (replaceEqualDeep), so a pick is the same
+ * object while its content is. `pick` reads the whole thread and may call any helper on it; what it returns
+ * should be the plain values the reader uses, never the thread itself, or every delta comes through again.
+ */
+export function useThreadPick<T>(slug: string | null | undefined, pick: (thread: ThreadView) => T): T | undefined {
+  const held = useRef<{ thread: ThreadView | undefined; picked: T | undefined } | null>(null)
+  const read = () => {
+    const thread = threadSnapshotBySlug(slug)
+    const last = held.current
+    if (last && last.thread === thread) return last.picked
+    const next = thread ? pick(thread) : undefined
+    const picked = last ? (replaceEqualDeep(last.picked, next) as T | undefined) : next
+    held.current = { thread, picked }
+    return picked
+  }
+  return useSyncExternalStore(onStoreChange, read, read)
+}
+
+/** Whether a thread is on the board. A boolean, so only the edge re-renders. */
+export function useThreadExists(slug: string | null | undefined): boolean {
+  return useSyncExternalStore(onStoreChange, () => threadSnapshotBySlug(slug) !== undefined)
 }
 
 /** One thread's to-do list for the human, read alone: a card listing steps re-renders when the list moves,

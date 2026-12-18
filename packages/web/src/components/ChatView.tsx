@@ -98,6 +98,7 @@ import { QueueOpsSummary } from "./QueueOpsSummary.tsx"
 import { useQuestionNav } from "./OpenQuestionsCount.tsx"
 import { questionCardScrollTop } from "../lib/openQuestionNav.ts"
 import type { QueueOpsKind } from "../lib/queueOpsCounts.ts"
+import type { PhoneBarApi } from "./Composer.tsx"
 import { SHELL_WATCHED_NOTE, shellWatched, threadOps } from "../lib/threadOps.ts"
 import { MobileThreadHeader } from "./MobileThreadHeader.tsx"
 import { HeaderActions } from "./HeaderActions.tsx"
@@ -260,6 +261,14 @@ export function ThreadView({ slug, onStatusApplied, onClose, showReturnToQueue =
 
 const TODO_ONLY = ["todo"] as const
 
+/** The line of live-op counts over the prompt box, reading its thread by slug so its surface can hold the
+ *  element still across board deltas (ChatView `opsLine`); the counts follow the transcript's own copy of
+ *  the thread inside a surface (QueueOpsSummary useSurfaceOpsThread). */
+function SurfaceOpsSummary({ slug, transcriptShells, only }: { slug: string; transcriptShells: ComponentPropsWithoutRef<typeof QueueOpsSummary>["transcriptShells"]; only?: readonly QueueOpsKind[] }) {
+  const thread = useThreadSnapshot(slug)
+  return thread ? <QueueOpsSummary thread={thread} transcriptShells={transcriptShells} only={only} /> : null
+}
+
 /** The longest a revisit waits for the board's newer transcript before it opens on the copy it has. */
 const TRANSCRIPT_CATCH_UP_MS = 1000
 
@@ -392,6 +401,26 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
         }
       : null),
     [phoneApprovalList],
+  )
+  // WHAT THE SURFACE HANDS ITS PROMPT BOX IS HELD STILL. The box is memoized (ThreadComposerBox), and this
+  // component re-renders on every board delta to the thread, several a second while it runs; a fresh
+  // element or function here each time re-rendered the box and its whole footer on every one, 58 times in
+  // 13s on a phone with nobody typing (2026-12-18). The line of counts reads its thread itself
+  // (SurfaceOpsSummary), and the bar's third state is made again only when what it draws changes.
+  const hasThread = thread !== undefined
+  const opsOnly = railBeside ? TODO_ONLY : undefined
+  const opsLine = useMemo(
+    () => (phone || !hasThread ? undefined : <SurfaceOpsSummary slug={slug} transcriptShells={transcriptShells} only={opsOnly} />),
+    [phone, hasThread, slug, transcriptShells, opsOnly],
+  )
+  const answersInSheet = sheetQuestions.length > 0
+  const phoneBarOverride = useMemo<((api: PhoneBarApi) => ReactNode) | undefined>(
+    () => (phone && barApproval
+      ? (api) => <PhoneApprovalBar key={barApproval.id} record={barApproval} siblings={pendingInteractions ?? []} position={phoneApprovals?.positionOf(barApproval.id)} onMore={() => setApprovalSheetId(barApproval.id)} onReply={api.editReply} />
+      : phone && answersInSheet
+      ? (api) => <PhoneAnswerBar count={sheetQuestionCount} onAnswer={() => { setAnswerSheetAt(undefined); setAnswerSheetOpen(true) }} onReply={readAndAnswerHost ? undefined : api.editReply} />
+      : undefined),
+    [phone, barApproval, pendingInteractions, phoneApprovals, answersInSheet, sheetQuestionCount, readAndAnswerHost],
   )
   // …and the Working line's clock starts at that send. Until the turn lands, the newest landed message
   // is the rest's own, which would caption the fresh run with the hours since the agent last spoke.
@@ -613,13 +642,9 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
           // row the line counts, its saved links and Codex shells included, except the human's to-dos: those
           // are the reader's own work, not the agent's, so beside the rail the line keeps their count alone
           // (maintainer 2026-11-11).
-          above={phone || !thread ? undefined : <QueueOpsSummary thread={thread} transcriptShells={transcriptShells} only={railBeside ? TODO_ONLY : undefined} />}
+          above={opsLine}
           // An approval comes before the questions: the turn is blocked on it, and a question waits for a rest.
-          phoneBarOverride={phone && barApproval
-            ? (api) => <PhoneApprovalBar key={barApproval.id} record={barApproval} siblings={pendingInteractions ?? []} position={phoneApprovals?.positionOf(barApproval.id)} onMore={() => setApprovalSheetId(barApproval.id)} onReply={api.editReply} />
-            : phone && sheetQuestions.length > 0
-            ? (api) => <PhoneAnswerBar count={sheetQuestionCount} onAnswer={() => { setAnswerSheetAt(undefined); setAnswerSheetOpen(true) }} onReply={readAndAnswerHost ? undefined : api.editReply} />
-            : undefined}
+          phoneBarOverride={phoneBarOverride}
           // The review writes into the bar's own draft. Keep the transcript still through the sheet's exit.
           phoneBarDraftHeld={phone && answerSheetDrawn}
           // The box matches the header above it: the phone bar under the phone's chrome, the desktop box

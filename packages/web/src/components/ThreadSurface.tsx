@@ -123,13 +123,17 @@ export function useThreadMessages(thread: ThreadView | undefined, loaded: ChatMe
   const forks = useForksOf(thread?.id)
   const forked = useMemo(() => withForkDividers(loaded, thread, forks), [loaded, thread, forks])
   const held = useTranscriptHeldForBoard(thread, forked)
-  const transcriptShells = useMemo(() => transcriptBackgroundShells(held), [held])
+  // Held while equal: `held` is new on every board delta to the thread, and the line of counts the prompt box
+  // draws takes these (ChatView opsLine).
+  const transcriptShells = useShared(useMemo(() => transcriptBackgroundShells(held), [held]), replaceEqualDeep)
   // A child the awaiting card is listing as running is drawn there alone: its dispatch folds into the run
   // (lib/toolActivity withDispatchesListedLive). Keyed by the ids, so a board delta that changes nothing
   // about them keeps the list's identity.
   const listedKey = useCardListedDispatches(thread, held).join(" ")
   const shown = useMemo(() => withDispatchesListedLive(withoutLiveTranscriptBackgroundTools(held), new Set(listedKey ? listedKey.split(" ") : [])), [held, listedKey])
-  const openQuestions = useArrivedQuestions(boardQuestions, held)
+  // Held while they say the same: the thread's questions come as a new list on every board delta to it, and
+  // what reads them (the phone's question context, the answer sheet) would be new on each.
+  const openQuestions = useShared(useArrivedQuestions(boardQuestions, held), replaceEqualDeep)
   const refused = useRefusedFences(shown, thread, openQuestions, settledQuestions)
   const owned = useQuestionOwners(refused, thread, openQuestions, settledQuestions)
   const messages = useKeptSignOffs(owned, thread)
@@ -449,7 +453,9 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
   )
   const paired = useShared(useMemo(() => pairAllAnswers(messages), [messages]), replaceEqualDeep)
   const stepsDone = useShared(useMemo(() => stepsDoneReplies(messages), [messages]), shareStepsDone)
-  const inFlightAnswers = useMemo(() => unrenderedAnswers(messages, thread?.answersInFlight), [messages, thread?.answersInFlight])
+  // Held while equal: a fork's messages are rebuilt on every board delta to it (withForkDividers), and the
+  // question stack at the tail compares this by identity (RegisteredQuestionStack).
+  const inFlightAnswers = useShared(useMemo(() => unrenderedAnswers(messages, thread?.answersInFlight), [messages, thread?.answersInFlight]), replaceEqualDeep)
   const opsThread = useOpsHeldForTranscript(thread, messages)
   const run = useMemo(() => queuedRunOf(messages), [messages])
   const queuedRun = useMemo<QueuedRun>(() => ({ held: run.held, steered: run.steered }), [run.held, run.steered])

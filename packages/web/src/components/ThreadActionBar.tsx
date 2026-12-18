@@ -1,5 +1,5 @@
-import { type ReactNode } from "react"
-import { useThreadSnapshot } from "../hooks.ts"
+import { memo, type ReactNode } from "react"
+import { useThreadExists } from "../hooks.ts"
 import { ThreadComposerBox } from "./ThreadComposerBox.tsx"
 import type { PhoneBarApi } from "./Composer.tsx"
 
@@ -12,10 +12,12 @@ import type { PhoneBarApi } from "./Composer.tsx"
 // Everything the two surfaces must agree on (the draft key, the `/login`/`/logout` intercept, the
 // model/effort footer, the status line) lives in that component.
 // `phoneBarOverride` passes straight through to the phone bar's answer seam (ThreadComposerBox).
-export function ThreadActionBar({ slug, above, phoneBarOverride, phoneBarDraftHeld, phoneChrome }: { slug: string; above?: ReactNode; phoneBarOverride?: (api: PhoneBarApi) => ReactNode; phoneBarDraftHeld?: boolean; phoneChrome?: boolean }) {
-  const thread = useThreadSnapshot(slug)
-
-  if (!thread) return null
+//
+// Memoized, and it asks only whether the thread is there: its surface re-renders on every board delta to the
+// thread, and the props it hands down are held stable (ChatView), so a delta that changes nothing the box
+// draws renders neither this nor the box (threadTranscriptRenders.e2e.test.ts).
+export const ThreadActionBar = memo(function ThreadActionBar({ slug, above, phoneBarOverride, phoneBarDraftHeld, phoneChrome }: { slug: string; above?: ReactNode; phoneBarOverride?: (api: PhoneBarApi) => ReactNode; phoneBarDraftHeld?: boolean; phoneChrome?: boolean }) {
+  if (!useThreadExists(slug)) return null
 
   // AN EXTERNAL SESSION GETS THE ORDINARY COMPOSER, and that is the whole feature. It has no registry
   // row yet, so frizz has no channel into it — but SENDING is what opens one: the follow-up promotes
@@ -42,7 +44,7 @@ export function ThreadActionBar({ slug, above, phoneBarOverride, phoneBarDraftHe
       phoneChrome={phoneChrome}
     />
   )
-}
+})
 
 // The old ⋯ overflow menu is gone: the frizz-document, retry, and done actions all live as direct
 // icons in the shared <HeaderActions> (Kill and Dismiss were dropped entirely — an exited session

@@ -98,3 +98,13 @@ export function sameListProps<P extends object>(a: Readonly<P>, b: Readonly<P>):
     return Array.isArray(x) && Array.isArray(y) ? sameItems(x, y) : Object.is(x, y)
   })
 }
+
+/**
+ * `memo`'s comparison for a component that reads only part of a prop (the thread, of which a stack reads its
+ * session): one comparison per prop, `Object.is` where `memo`'s own will do. The type asks for every prop, so
+ * one added to the component later is a type error here, not a change its memo never sees.
+ */
+export function sameProps<P extends object>(same: { [K in keyof P]-?: (a: P[K], b: P[K]) => boolean }): (a: Readonly<P>, b: Readonly<P>) => boolean {
+  const keys = Object.keys(same) as (keyof P)[]
+  return (a, b) => keys.every((key) => same[key](a[key], b[key]))
+}

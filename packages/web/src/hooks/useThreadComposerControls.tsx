@@ -1,12 +1,13 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
 import type { ReactNode } from "react"
+import type { ThreadView } from "@frizz/shared"
 import { acpAgentIdFromModel, type PermissionMode } from "@frizz/shared"
 import { rpc, rpcFor } from "../api/rpc.ts"
 import { scopedKey } from "../lib/projectScope.tsx"
 import { keyProject } from "../lib/threadKey.ts"
 import { threadFollowUpBlocked, threadComposerStatus, threadPermissionBlockedReason, threadPermissionEffectMessage } from "../lib/threadPermissions.ts"
 import { showToast, store } from "../store.ts"
-import { useThreadSnapshot } from "../hooks.ts"
+import { useThreadPick } from "../hooks.ts"
 import { ProfileGridSelector } from "../components/ProfileGridSelector.tsx"
 import { AgentMarks } from "../components/AgentMarks.tsx"
 import { Select } from "../components/ui/Select.tsx"
@@ -42,8 +43,30 @@ import { useAntigravityModels } from "./useAntigravityModels.ts"
 // ON A PHONE the strip is `phoneTools`: the model chip alone (it opens the phone's model sheet — the
 // ProfileGridSelector's own phone branch), with no permission picker and no agent marks. Those stay on the
 // desktop.
+// What the strip reads of its thread (hooks.ts useThreadPick): it renders inside the prompt box, which
+// re-renders with it, so a delta that changes none of this renders neither.
+function controlsView(thread: ThreadView) {
+  return {
+    id: thread.id,
+    foreign: thread.foreign,
+    kind: thread.kind,
+    backend: thread.backend,
+    runtime: thread.runtime,
+    sessionId: thread.sessionId,
+    model: thread.model,
+    effort: thread.effort,
+    profilePendingModel: thread.profilePendingModel,
+    profilePendingEffort: thread.profilePendingEffort,
+    permissionMode: thread.permissionMode,
+    runningModelLabel: thread.runningModelLabel,
+    modelUpgrade: thread.modelUpgrade,
+    followUpBlocked: threadFollowUpBlocked(thread),
+    permissionBlocked: threadPermissionBlockedReason(thread),
+  }
+}
+
 export function useThreadComposerControls(slug: string): { busy: boolean; footer: ReactNode; phoneTools: ReactNode; status: ReactNode } {
-  const thread = useThreadSnapshot(slug)
+  const thread = useThreadPick(slug, controlsView)
   const profiles = useQuery({
     queryKey: ["threadProfileOptions", slug],
     queryFn: () => rpc.threadProfileOptions({ slug }),
@@ -89,7 +112,7 @@ export function useThreadComposerControls(slug: string): { busy: boolean; footer
   // The board's pending bit is authoritative across every mounted surface (queue + drawer + another
   // tab). A local React mutation alone cannot prevent a second composer from steering the pane during
   // the backend handoff.
-  const busy = localBusy || threadFollowUpBlocked(thread)
+  const busy = localBusy || thread.followUpBlocked
 
   const model = thread.model?.trim()
   const effort = thread.effort?.trim()
@@ -126,7 +149,7 @@ export function useThreadComposerControls(slug: string): { busy: boolean; footer
   // OPTIMISTIC, exactly like the profile control above: the write is a round trip, and a picker that
   // snaps back to the old value for its duration reads as a dropped click.
   const shownPermission = permission.isPending ? (permission.variables as PermissionMode) : permissionValue
-  const permissionBlocked = threadPermissionBlockedReason(thread)
+  const permissionBlocked = thread.permissionBlocked
 
   function changePermission(next: PermissionMode) {
     if (next === permissionValue) return
@@ -138,7 +161,7 @@ export function useThreadComposerControls(slug: string): { busy: boolean; footer
 
   // The same process-restart gate the permission picker uses, because it is the same act: the upgrade
   // retires the worker so the next turn starts in a fresh one. The server re-checks it on its own.
-  const upgradeBlocked = backend === "claude" ? threadPermissionBlockedReason(thread) : null
+  const upgradeBlocked = backend === "claude" ? thread.permissionBlocked : null
   function upgradeModel() {
     if (!thread?.sessionId) return
     upgrade.mutate(thread.sessionId, {
