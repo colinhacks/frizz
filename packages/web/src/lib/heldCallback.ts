@@ -1,3 +1,5 @@
+import { useRef, useState } from "react"
+
 // A ROW'S CALLBACK IS ONE FUNCTION FOR AS LONG AS ITS ITEM IS LISTED, AND IT CALLS THE NEWEST ONE IT WAS HANDED.
 //
 // A list of running work (a thread's sub-agents, its shells, its watches) draws one memoized row per item
@@ -39,4 +41,18 @@ export function heldCallback<F extends (...args: never[]) => unknown>(key: strin
 /** A key for heldCallback from the action and the item it acts on, in order. */
 export function heldKey(...parts: readonly unknown[]): string {
   return JSON.stringify(parts)
+}
+
+/**
+ * The same, for ONE mounted component rather than a list's rows: a function that stays the same for as long
+ * as the component is mounted and calls the `callback` of its latest render, or `undefined` while it is handed
+ * none, so a control that is drawn only when it has a callback still comes and goes with it. For a parent that
+ * re-renders on every board delta and hands a memoized control an inline function (ChatView ThreadHeader).
+ * Not keyed by the thread, as heldCallback is: two surfaces can show one thread at once, and each acts on its own.
+ */
+export function useHeldCallback<F extends (...args: never[]) => unknown>(callback: F | undefined): F | undefined {
+  const latest = useRef(callback)
+  latest.current = callback
+  const [call] = useState(() => ((...args: Parameters<F>) => latest.current?.(...args)) as F)
+  return callback ? call : undefined
 }

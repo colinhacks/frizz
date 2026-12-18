@@ -3,7 +3,7 @@ import test from "node:test"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import type { ThreadView } from "@frizz/shared"
+import { displayTitle, type ThreadView } from "@frizz/shared"
 import { ThreadTitle } from "./ThreadTitle.tsx"
 import { TooltipProvider } from "./Tooltip.tsx"
 
@@ -19,7 +19,7 @@ function render(extra: Partial<ThreadView>): string {
     createElement(
       QueryClientProvider,
       { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) },
-      createElement(TooltipProvider, null, createElement(ThreadTitle, { thread: t })),
+      createElement(TooltipProvider, null, createElement(ThreadTitle, { thread: t, title: displayTitle(t) })),
     ),
   )
 }
