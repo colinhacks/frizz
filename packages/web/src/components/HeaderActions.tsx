@@ -4,6 +4,7 @@ import { ChevronsDownUp, ChevronsUpDown, FileText, GitFork, Loader2, RotateCcw }
 import type { ThreadView } from "@frizz/shared"
 import { Tooltip } from "./Tooltip.tsx"
 import { MarkAsButton } from "./MarkAsButton.tsx"
+import { offersRetry } from "../groups.ts"
 import { retrySession } from "../lib/retrySession.ts"
 import { HEADER_ICON_CLASS } from "../lib/headerIcon.ts"
 import { RestartWorkerButton } from "./RestartWorkerButton.tsx"
@@ -41,17 +42,18 @@ export { STALLED_RETRY_MESSAGE } from "../lib/retrySession.ts"
 // Fork). A control here that starts to read another field adds it to the list. The header holds the
 // callbacks it hands the strip (lib/heldCallback.ts useHeldCallback).
 //
-// WHETHER IT OFFERS RETRY IS A PROP, `retry`, worked out by the header as it renders (groups.ts offersRetry).
-// It reads much of the thread and the CLOCK as well: a snooze over is a park no longer, so a session the
-// snooze hid offers Retry again the moment its deadline passes. Worked out inside the comparison, both
-// snapshots read the same clock after the deadline and agreed, and Retry stayed hidden until some field
-// the strip draws happened to change (2026-12-18). Anything the strip draws from the clock comes in this way.
+// WHETHER IT OFFERS RETRY (groups.ts offersRetry) reads much of the thread and the CLOCK as well: a snooze over
+// is a park no longer, so a session the snooze hid offers Retry again the moment its deadline passes. Worked out
+// inside the comparison, both snapshots read the same clock after the deadline and agreed, and Retry stayed
+// hidden until some field the strip draws happened to change (2026-12-18). So HeaderActions works it out at
+// every render of its header and hands the answer to the memoized strip (HeaderActionStrip) as `retry`, which
+// the memo compares. It stays this component's own reading and never its caller's, so no surface can hand the
+// strip a Retry of its own (HeaderActions.retry.test.ts, 2026-07-23). Anything the strip draws from the clock
+// comes in this way.
 const HEADER_ACTIONS_FIELDS = ["id", "kind", "foreign", "backend", "runtime", "labels"] as const
 const sameDrawnThread = sameFields<ThreadView>(HEADER_ACTIONS_FIELDS)
 type HeaderActionsProps = {
   thread: ThreadView
-  // offersRetry(thread), worked out by the caller as it renders (see above).
-  retry: boolean
   expand?: boolean // queue cards and the drawer → the fullscreen door (ExpandThreadLink)
   collapse?: boolean // the /full page → the same door, closing (CollapseThreadLink). Never both.
   onDoc?: () => void // present only on the thread header → shows the frizz-document icon
@@ -65,7 +67,11 @@ type HeaderActionsProps = {
   onStatusApplied?: () => void
   onStatusFailed?: () => void
 }
-export const HeaderActions = memo(function HeaderActions({
+export function HeaderActions(props: HeaderActionsProps) {
+  return <HeaderActionStrip {...props} retry={offersRetry(props.thread)} />
+}
+type HeaderActionStripProps = HeaderActionsProps & { retry: boolean }
+const HeaderActionStrip = memo(function HeaderActionStrip({
   thread,
   retry,
   expand,
@@ -78,7 +84,7 @@ export const HeaderActions = memo(function HeaderActions({
   onStatusMutate,
   onStatusApplied,
   onStatusFailed,
-}: HeaderActionsProps) {
+}: HeaderActionStripProps) {
   const isSession = thread.kind === "session"
 
   return (
@@ -133,7 +139,7 @@ export const HeaderActions = memo(function HeaderActions({
       )}
     </div>
   )
-}, sameProps<HeaderActionsProps>({
+}, sameProps<HeaderActionStripProps>({
   thread: sameDrawnThread,
   retry: Object.is,
   expand: Object.is,

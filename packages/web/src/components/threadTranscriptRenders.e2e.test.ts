@@ -134,7 +134,7 @@ for (const viewport of [{ name: "phone", width: 390, height: 844, isMobile: true
 // and each is shown rendering once for a delta that changes what it draws and not for the others.
 const DELTAS = 8
 /** The header's controls, by the name the render scan knows each by. */
-const HEADER_CONTROLS = { snooze: "SnoozeMenu", done: "StateButton", actions: "HeaderActions", title: "ThreadTitle" } as const
+const HEADER_CONTROLS = { snooze: "SnoozeMenu", done: "StateButton", actions: "HeaderActionStrip", title: "ThreadTitle" } as const
 type HeaderCounts = Record<keyof typeof HEADER_CONTROLS, number>
 const SURFACES = [
   { name: "a phone's drawer", surface: "drawer", viewport: { width: 390, height: 844, isMobile: true, hasTouch: true } },

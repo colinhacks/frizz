@@ -42,7 +42,6 @@ window.fetch = async (input, init) => {
 const { ThreadLifecycleActions } = await import("./components/ThreadLifecycle.tsx")
 const { RecurringPromptControl } = await import("./components/RecurringPromptControl.tsx")
 const { HeaderActions } = await import("./components/HeaderActions.tsx")
-const { offersRetry } = await import("./groups.ts")
 const { AiRenameButton } = await import("./components/AiRenameButton.tsx")
 const { Composer } = await import("./components/Composer.tsx")
 const { TooltipProvider } = await import("./components/Tooltip.tsx")
@@ -120,7 +119,6 @@ function Fixture() {
                   <div className="flex shrink-0 items-center gap-0.5">
                     <HeaderActions
                       thread={thread}
-                      retry={offersRetry(thread)}
                       collapsed={false}
                       onCollapse={() => {}}
                       onDoc={() => {}}

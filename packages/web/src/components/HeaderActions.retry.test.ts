@@ -25,7 +25,7 @@ function header(extra: Partial<ThreadView>): string {
     createElement(
       QueryClientProvider,
       { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) },
-      createElement(TooltipProvider, null, createElement(HeaderActions, { thread: t, retry: offersRetry(t), onDone: () => {} })),
+      createElement(TooltipProvider, null, createElement(HeaderActions, { thread: t, onDone: () => {} })),
     ),
   )
 }
