@@ -16,6 +16,7 @@ ContextStartupError,
 } from "./context.ts"
 import { createApp, type AppOptions } from "./app.ts"
 import { compress, compressMax, etagMatches, negotiateEncoding, shouldCompress, type ContentEncoding } from "./compression.ts"
+import { STABLE_UPDATE_STABILIZE_MS } from "./dev-supervisor.ts"
 import { accountLogins } from "./backend/account-login.ts"
 import { createAppSocketServer, makeTranscriptReader } from "./app-socket.ts"
 import { catchUpTranscriptFold } from "./transcript.ts"
@@ -581,6 +582,45 @@ const staticMaxQueued = new Set<string>()
  */
 let staticMaxQueue: Promise<void> = Promise.resolve()
 
+type StaticMaxHold = {
+  readonly promise: Promise<void>
+  cancelled: boolean
+  release: () => void
+}
+let staticMaxHold: StaticMaxHold | null = null
+
+/**
+ * Hold background q11/level-9 static compression until a freshly started server is past its
+ * supervisor stability window (`STABLE_UPDATE_STABILIZE_MS`).
+ *
+ * Node's `process.exit()` waits for in-flight libuv threadpool work to finish before the OS process
+ * actually exits: a ~2 s brotli q11 job started at boot holds a crashed update candidate alive past
+ * the 1 s `STABLE_UPDATE_STABILIZE_MS` window, so the supervisor commits the broken release instead
+ * of rolling back (caught by `verify-server-updates.mjs` on 2026-12-18). Holding `queueStaticMax`
+ * until the candidate has cleared that window keeps early requests fast (q4) and lets any early
+ * crash exit in milliseconds.
+ */
+export function holdStaticCompression(): { release: () => void; cancel: () => void } {
+  let resolveHold!: () => void
+  const promise = new Promise<void>((resolve) => { resolveHold = resolve })
+  const hold: StaticMaxHold = {
+    promise,
+    cancelled: false,
+    release: () => {
+      if (staticMaxHold === hold) staticMaxHold = null
+      resolveHold()
+    },
+  }
+  staticMaxHold = hold
+  return {
+    release: hold.release,
+    cancel: () => {
+      hold.cancelled = true
+      hold.release()
+    },
+  }
+}
+
 function cacheEncodedStatic(key: string, body: Uint8Array, max: boolean): void {
   const previous = staticEncodedCache.get(key)
   if (previous) {
@@ -598,7 +638,15 @@ function cacheEncodedStatic(key: string, body: Uint8Array, max: boolean): void {
 function queueStaticMax(key: string, encoding: ContentEncoding, raw: Uint8Array): void {
   if (staticMaxQueued.has(key) || staticEncodedCache.get(key)?.max) return
   staticMaxQueued.add(key)
+  const hold = staticMaxHold
   staticMaxQueue = staticMaxQueue.then(async () => {
+    if (hold) {
+      await hold.promise
+      if (hold.cancelled) {
+        staticMaxQueued.delete(key)
+        return
+      }
+    }
     try {
       cacheEncodedStatic(key, await compressMax(raw, encoding), true)
       // Unmarked once cached, so a copy the byte budget later evicts is made again on its next request.
@@ -1028,6 +1076,16 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
   let removeSignalHandlers = () => {}
   let ownerStopHandler = opts.requestOwnerStop
   let ownerStopPending = false
+  let staticWarmTimer: ReturnType<typeof setTimeout> | null = null
+  let staticHold: ReturnType<typeof holdStaticCompression> | null = null
+  const cancelStaticWarm = () => {
+    if (staticWarmTimer) {
+      clearTimeout(staticWarmTimer)
+      staticWarmTimer = null
+    }
+    staticHold?.cancel()
+    staticHold = null
+  }
 
   const diagnostic = (event: ShutdownDiagnostic) => {
     diagnostics.push(event)
@@ -1047,6 +1105,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
 
   const stopHttp = (): Promise<void> => {
     accepting = false
+    cancelStaticWarm()
     for (const controller of requestControllers) controller.abort()
     if (httpClose) return httpClose
     const server = httpServer
@@ -1251,11 +1310,6 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
     await phase("launch ownership", () => claimServing(project, true))
     const webRoot = resolve(import.meta.dirname, "..", "..", "web")
     const distDir = opts.webDistDir ? resolve(opts.webDistDir) : join(webRoot, "dist")
-    // Started here, as soon as this server knows it will serve, so the smallest copy of the entry chunk
-    // (~2 s of brotli q11 on a thread of its own) is partly made while the phases below run. Measured
-    // on a --prod stack on 2026-12-18: the port opened at the same ~1 s as without it, and the small
-    // copy was served from ~1.8 s after that. Nothing waits on it (encodedStatic).
-    if (!opts.dev) warmStaticCompression(distDir)
     // The executables every backend below will run. First boot on a machine downloads the pins (a few
     // hundred MB, once per pin), and the launcher's readout follows it through bootProgress; after
     // that the phase is a marker read. An explicit executable skips it; a failure falls back to PATH
@@ -1447,6 +1501,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
       return built ? { surfaces: built, url: split.rest } : undefined
     }
 
+    if (!opts.dev) staticHold = holdStaticCompression()
     accepting = true
     httpServer = await phase("HTTP server", () => runtime.createHttpServer(answerThrows((req, res) => {
       if (!accepting) {
@@ -1705,6 +1760,19 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
     // The port is listening and /health answers: the launcher no longer needs the progress signal.
     bootProgress.done()
 
+    // Start background q11 static compression only after the supervisor's stability window has passed:
+    // a ~2 s brotli q11 job on libuv's thread pool holds `process.exit()` open long enough to defeat
+    // `STABLE_UPDATE_STABILIZE_MS` if a newly updated server crashes right after `frizz-ready`.
+    if (!opts.dev && accepting) {
+      staticWarmTimer = setTimeout(() => {
+        staticWarmTimer = null
+        staticHold?.release()
+        staticHold = null
+        if (accepting) warmStaticCompression(distDir)
+      }, STABLE_UPDATE_STABILIZE_MS + 500)
+      staticWarmTimer.unref()
+    }
+
     // From here on, a change to the project list reaches every tab on every open project's stream —
     // the tab that made it is the only one that would otherwise re-read the list.
     stopProjectAnnouncements = announceProjectListChanges({
@@ -1730,6 +1798,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
     return { httpServer, ctx, port, close: beginClose, shutdownFence }
   } catch (startupError) {
     accepting = false
+    cancelStaticWarm()
     bootProgress.done()
     let cleanupError: unknown
     let reportedStartupError = startupError

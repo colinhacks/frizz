@@ -8,7 +8,7 @@ import { basename, join } from "node:path"
 import { brotliCompressSync, brotliDecompressSync, constants, gunzipSync, gzipSync } from "node:zlib"
 import { after, before, test } from "node:test"
 import { compress } from "./compression.ts"
-import { serveStatic, staticCompressionSettled, warmStaticCompression } from "./index.ts"
+import { holdStaticCompression, serveStatic, staticCompressionSettled, warmStaticCompression } from "./index.ts"
 import { documentScriptPolicy } from "./local-origin.ts"
 
 // Driven through a REAL node http server and real fetch, because every claim here is about wire
@@ -330,6 +330,51 @@ test("a boot starts the small copies of the files the shell names, so the first 
     const unnamed = await rawRequest(port, "/assets/lazy-EEEE.js", { "accept-encoding": "br" })
     assert.ok(unnamed.body.equals(Buffer.from(compress(lazy, "br"))))
   } finally {
+    await staticCompressionSettled()
+    await new Promise<void>((resolve) => own.close(() => resolve()))
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("holding static compression serves q4 while held and waits for release before starting q11", async () => {
+  const root = mkdtempSync(join(tmpdir(), "frizz-static-hold-"))
+  mkdirSync(join(root, "assets"))
+  const heldBody = Buffer.from(fixtureScript(120_000, 11))
+  const cancelledBody = Buffer.from(fixtureScript(120_000, 13))
+  writeFileSync(join(root, "assets", "held-FFFF.js"), heldBody)
+  writeFileSync(join(root, "assets", "cancelled-GGGG.js"), cancelledBody)
+  const own = createServer((req, res) => serveStatic(root, req, res))
+  await new Promise<void>((resolve) => own.listen(0, "127.0.0.1", resolve))
+  const port = (own.address() as { port: number }).port
+  const q11 = (body: Buffer) => brotliCompressSync(body, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: body.byteLength } })
+  const hold1 = holdStaticCompression()
+  try {
+    const quick = await rawRequest(port, "/assets/held-FFFF.js", { "accept-encoding": "br" })
+    assert.ok(quick.body.equals(Buffer.from(compress(heldBody, "br"))))
+    // Still held: a second request keeps receiving q4 because q11 has not started.
+    const stillQuick = await rawRequest(port, "/assets/held-FFFF.js", { "accept-encoding": "br" })
+    assert.ok(stillQuick.body.equals(Buffer.from(compress(heldBody, "br"))))
+    hold1.release()
+    await staticCompressionSettled()
+    const upgraded = await rawRequest(port, "/assets/held-FFFF.js", { "accept-encoding": "br" })
+    assert.ok(upgraded.body.equals(q11(heldBody)), "releasing the hold upgrades queued assets to q11")
+
+    // Canceling a hold drops its queued q11 work cleanly without poisoning later requests.
+    const hold2 = holdStaticCompression()
+    try {
+      const firstCancel = await rawRequest(port, "/assets/cancelled-GGGG.js", { "accept-encoding": "br" })
+      assert.ok(firstCancel.body.equals(Buffer.from(compress(cancelledBody, "br"))))
+    } finally {
+      hold2.cancel()
+    }
+    await staticCompressionSettled()
+    const afterCancel = await rawRequest(port, "/assets/cancelled-GGGG.js", { "accept-encoding": "br" })
+    assert.ok(afterCancel.body.equals(Buffer.from(compress(cancelledBody, "br"))), "cancelled hold did not run q11")
+    await staticCompressionSettled()
+    const afterRetry = await rawRequest(port, "/assets/cancelled-GGGG.js", { "accept-encoding": "br" })
+    assert.ok(afterRetry.body.equals(q11(cancelledBody)), "a request after cancellation still upgrades to q11")
+  } finally {
+    hold1.cancel()
     await staticCompressionSettled()
     await new Promise<void>((resolve) => own.close(() => resolve()))
     rmSync(root, { recursive: true, force: true })
