@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef } from "react"
+import { memo, useEffect, useMemo, useRef } from "react"
 import type { FrizzStatus, ThreadView } from "@frizz/shared"
 import { doneBandThread } from "@frizz/shared"
 import { pushDrawer } from "../store.ts"
-import { useBoard, useBoardThreads, asThreads } from "../hooks.ts"
+import { useBoardThreads, asThreads } from "../hooks.ts"
 import { sortThreads, displayTitle, orderDone } from "../groups.ts"
 import { loadMoreDone, useDoneList, useDoneTotal } from "../lib/doneHistory.ts"
 import { DonePlaceholderBar, DoneReadFailed } from "./DonePlaceholder.tsx"
@@ -51,15 +51,13 @@ const HEADER_CLASS = STATUS_LIST_HEADER_CLASS
 const ROW_CLASS = "w-full text-left px-4 py-2"
 
 export function StatusListView({ status }: { status: string }) {
-  const board = useBoard()
+  // Untracked snapshots (hooks.ts § The board's threads, read without tracking): both lists walk every thread.
   const held = useBoardThreads()
   const doneBand = useMemo(() => (status === "archived" ? orderDone(held.filter(doneBandThread)) : []), [status, held])
   const done = useDoneList(doneBand, held)
   const doneTotal = useDoneTotal(doneBand.length, held)
-  const threads =
-    status === "archived"
-      ? done.rows
-      : frontmatterStatusRows(board?.threads ?? [], status)
+  const statusRows = useMemo(() => (status === "archived" ? [] : frontmatterStatusRows(held, status)), [status, held])
+  const threads = status === "archived" ? done.rows : statusRows
   const count = status === "archived" ? doneTotal : threads.length
   const scroller = useRef<HTMLDivElement>(null)
   const foot = useRef<HTMLDivElement>(null)
@@ -102,18 +100,7 @@ export function StatusListView({ status }: { status: string }) {
       {/* Keyed on the status: Back and Forward move between status lists without remounting this view. */}
       <div key={status} ref={scroller} data-status-list={status} className="flex-1 min-h-0 overflow-y-auto py-1.5">
         {threads.length === 0 && !paging && <p className="px-4 py-6 text-sm text-muted">No threads.</p>}
-        {threads.map((t) => (
-          <AppLink
-            key={t.id}
-            data-status-list-row={t.id}
-            className={`${ROW_CLASS} block hover:bg-panel-2/60`}
-            href={threadLinkHref(t.id)}
-            onNavigate={() => pushDrawer("thread", t.id)}
-          >
-            <div className="leading-snug">{displayTitle(t)}</div>
-            {t.statusText && <div className="text-[11px] text-muted mt-0.5">{t.statusText}</div>}
-          </AppLink>
-        ))}
+        {threads.map((t) => <StatusListRow key={t.id} t={t} />)}
         {paging ? (
           <div ref={foot} data-status-list-more aria-busy={done.loading || undefined}>
             {done.failed ? (
@@ -134,6 +121,25 @@ export function StatusListView({ status }: { status: string }) {
     </>
   )
 }
+
+/**
+ * One row of a status list. Memoized on its thread, which a board delta keeps as the same object unless it
+ * touched it (store.ts threadsWithDelta): the list re-renders on every delta, since it is cut from every
+ * thread, and drew every row again with it until 2026-12-18.
+ */
+const StatusListRow = memo(function StatusListRow({ t }: { t: ThreadView }) {
+  return (
+    <AppLink
+      data-status-list-row={t.id}
+      className={`${ROW_CLASS} block hover:bg-panel-2/60`}
+      href={threadLinkHref(t.id)}
+      onNavigate={() => pushDrawer("thread", t.id)}
+    >
+      <div className="leading-snug">{displayTitle(t)}</div>
+      {t.statusText && <div className="text-[11px] text-muted mt-0.5">{t.statusText}</div>}
+    </AppLink>
+  )
+})
 
 /** The placeholder rows' title widths. */
 const SKELETON_TITLES = ["58%", "44%", "63%", "51%", "47%", "60%", "39%", "55%"]

@@ -728,9 +728,10 @@ const DONE_PLACEHOLDER_ROWS = 3
  * placeholder rows every Done list draws for rows still to come (DonePlaceholder.tsx). It reads the next
  * page once it comes within DONE_READ_AHEAD_PX of the screen — asked on every scroll and after every page
  * lands, since a page that leaves it still in reach must read another. A read that failed offers to try
- * again rather than trying forever.
+ * again rather than trying forever. Memoized on its list, which useDoneList keeps until its rows or its
+ * read's state move, so a board delta elsewhere does not draw it again.
  */
-function DoneMore({ list }: { list: DoneList }) {
+const DoneMore = memo(function DoneMore({ list }: { list: DoneList }) {
   const ref = useRef<HTMLDivElement>(null)
   const { loading, failed } = list
   const rowCount = list.rows.length
@@ -777,7 +778,7 @@ function DoneMore({ list }: { list: DoneList }) {
       )}
     </div>
   )
-}
+})
 
 /** What a filtered list says when no thread in it carries a picked label: "No threads labeled bug or design." */
 export function filteredEmptyLine(labels: readonly string[], what = "threads"): string {

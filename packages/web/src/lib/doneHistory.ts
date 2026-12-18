@@ -218,12 +218,12 @@ export function useDoneList(rows: readonly ThreadView[], held: readonly ThreadVi
   // server counts it, and counted it would stop the list one row early (Pullfrog on #224, 9b0b6b2).
   const counted = useMemo(() => doneRowsCounted(shown, held), [shown, held])
   const all = Object.values(scopes)
-  return {
-    rows: shown,
-    more: doneListMore(scopes, counted),
-    loading: all.some((s) => s.loading),
-    failed: all.some((s) => s.failed && s.before !== null),
-  }
+  const more = doneListMore(scopes, counted)
+  const loading = all.some((s) => s.loading)
+  const failed = all.some((s) => s.failed && s.before !== null)
+  // The same object until one of the four moves, so a memoized footer (MobileBoard DoneMore) skips a board
+  // delta that changed nothing it draws.
+  return useMemo(() => ({ rows: shown, more, loading, failed }), [shown, more, loading, failed])
 }
 
 /**

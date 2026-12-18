@@ -10,6 +10,8 @@ import test from "node:test"
 // re-renders when its own thread does, a list when one of its rows does, a tab when its count does, and the
 // header and the Pinned and Queue heads not at all. This pins the class on both lists: a new read of the
 // board in a row, or a prop that changes every render (a fold's press written inline), puts a count here off.
+// The same for the board's other views: the Done tab's foot, a status list's rows (`/status/<status>`) and the
+// questions feed's cards, each of which re-rendered whole on every delta too.
 //
 // Drives phone-board-push-fixture. Skipped unless FRIZZ_PHONE_BOARD_PUSH_E2E_URL names a vite serving the
 // fixtures (scripts/e2e-web.mjs sets it).
@@ -17,17 +19,22 @@ const baseUrl = process.env.FRIZZ_PHONE_BOARD_PUSH_E2E_URL
 
 type Scan = { reset(): void; records: Map<string, { count: number }> }
 type Fixture = {
-  ids: { running: string[]; queued: string[]; pinned: string[] }
+  ids: { running: string[]; queued: string[]; pinned: string[]; done: string[] }
   delta(id: string): void
   rename(id: string, title: string): void
   start(): void
   poll(): Promise<void>
+  finish(id: string): void
 }
 type Page = Awaited<ReturnType<Awaited<ReturnType<typeof import("../../../../scripts/lib/headless-browser.mjs").launchHeadless>>["newPage"]>>
 const DELTAS = 12
 const settle = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms))
 
-const COUNTED = ["MobileBoard", "PhoneBoardHeader", "ShelfHead", "ThreadRows", "MobileThreadRow", "SwipeRow", "MobileThreadMark", "BarTab", "PhoneTabBadge", "ConsoleSidebar", "ThreadRow", "RowSquare"] as const
+const COUNTED = [
+  "MobileBoard", "PhoneBoardHeader", "ShelfHead", "ThreadRows", "MobileThreadRow", "SwipeRow", "MobileThreadMark", "BarTab", "PhoneTabBadge",
+  "ConsoleSidebar", "ThreadRow", "RowSquare",
+  "DoneMore", "StatusListView", "StatusListRow", "AppLink", "FeedItem", "FeedCard",
+] as const
 function renders(page: Page) {
   return page.evaluate((names) => {
     const records = (window as unknown as { __frizzScan: Scan }).__frizzScan.records
@@ -64,20 +71,36 @@ async function deltas(page: Page, id: string) {
   }
 }
 
+const fixtureCall = (page: Page, call: "rename" | "finish", id: string, title = "") =>
+  page.evaluate((call, id, title) => {
+    const f = (window as unknown as { __phoneFixture: Fixture }).__phoneFixture
+    if (call === "rename") f.rename(id, title)
+    else f.finish(id)
+  }, call, id, title)
+
+/** A fresh page on the fixture at a phone's width, on `view` (the board's tabs when empty), once `ready` draws. */
+async function open(scope: string, view: string, ready: (ids: Fixture["ids"]) => string) {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  const page = await browser.newPage()
+  await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true })
+  const errors: string[] = []
+  page.on("pageerror", (e) => errors.push(String(e)))
+  // `load`, not network idle: the Done tab's read of an older page, the server's status and the counts are
+  // all reads a fixture vite answers with a 404, on their own time.
+  await page.goto(`${baseUrl}/phone-board-push-fixture.html?scan=1&scope=${scope}&view=${view}`, { waitUntil: "load" })
+  await page.waitForFunction(() => Boolean((window as unknown as { __phoneFixture?: Fixture; __frizzScan?: Scan }).__phoneFixture && (window as unknown as { __frizzScan?: Scan }).__frizzScan))
+  const ids = await fixture(page)
+  await page.waitForSelector(ready(ids))
+  await settle(300)
+  return { browser, page, ids, errors }
+}
+
 for (const scope of ["project", "console"] as const) {
-  test(`${scope === "console" ? "All projects" : "a project's board"}: a delta re-renders its own thread's row and no other`, { skip: !baseUrl, timeout: 90_000 }, async () => {
-    const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
-    const browser = await launchHeadless()
+  const where = scope === "console" ? "All projects" : "a project's board"
+  test(`${where}: a delta re-renders its own thread's row and no other`, { skip: !baseUrl, timeout: 90_000 }, async () => {
+    const { browser, page, ids, errors } = await open(scope, "", (ids) => `[data-mobile-thread-row="${ids.queued[0]}"]`)
     try {
-      const page = await browser.newPage()
-      await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true })
-      const errors: string[] = []
-      page.on("pageerror", (e) => errors.push(String(e)))
-      await page.goto(`${baseUrl}/phone-board-push-fixture.html?scan=1&scope=${scope}`, { waitUntil: "networkidle0" })
-      const ids = await fixture(page)
-      await page.waitForSelector(`[data-mobile-thread-row="${ids.queued[0]}"]`)
-      await page.waitForFunction(() => Boolean((window as unknown as { __frizzScan?: Scan }).__frizzScan))
-      await settle(300)
       if (scope === "console") assert.ok(await page.$("[data-mobile-row-project]"), "All projects' rows name their project")
       // The Pinned and Queue heads stand, so the zeros below are theirs to keep, each fold's press included.
       assert.ok(await page.$('[data-mobile-section-header="pinned"]'), "the Pinned shelf's head is drawn")
@@ -119,6 +142,54 @@ for (const scope of ["project", "console"] as const) {
       assert.equal(started.BarTab, 1, "the Running tab, and only it")
       assert.ok(started.PhoneTabBadge >= 1, "with its badge")
       assert.notEqual(await badge(), before)
+
+      // ON DONE, its rows and its foot (the older page it has not read) hold still under a running thread's
+      // deltas: the foot's list is the same list until a row or the read moves.
+      await page.click('[data-mobile-tab="done"]')
+      await page.waitForSelector(`[data-mobile-thread-row="${ids.done[0]}"]`)
+      await page.waitForSelector("[data-mobile-done-more]")
+      await settle(300)
+      const done = await measure(page, () => deltas(page, ids.running[0]!))
+      assert.deepEqual(
+        { list: done.ThreadRows, rows: done.MobileThreadRow, foot: done.DoneMore, tabs: done.BarTab },
+        { list: 0, rows: 0, foot: 0, tabs: 0 },
+      )
+      // A thread marked done joins the list, and the foot reads the list it now ends.
+      const finished = await measure(page, () => fixtureCall(page, "finish", ids.running[2]!))
+      assert.equal(finished.DoneMore, 1, "the foot, once")
+      assert.ok(await page.$(`[data-mobile-thread-row="${ids.running[2]}"]`), "the finished thread's row")
+      assert.deepEqual(errors, [])
+    } finally {
+      await browser.close()
+    }
+  })
+
+  test(`${where}: a status list re-renders the row of the thread that changed, and no other`, { skip: !baseUrl, timeout: 90_000 }, async () => {
+    const { browser, page, ids, errors } = await open(scope, "status", (ids) => `[data-status-list-row="${ids.running[0]}"]`)
+    try {
+      const rows = await page.$$eval("[data-status-list-row]", (els) => els.length)
+      assert.ok(rows > 5, "the list holds every open thread")
+      const changed = await measure(page, () => deltas(page, ids.running[0]!))
+      // Each row is a link, and the view draws no other: the links count the rows whatever they are called.
+      assert.deepEqual({ list: changed.StatusListView, rows: changed.StatusListRow, links: changed.AppLink }, { list: DELTAS, rows: DELTAS, links: DELTAS })
+      await fixtureCall(page, "rename", ids.queued[1]!, "Renamed on the board")
+      await page.waitForFunction((id) => document.querySelector(`[data-status-list-row="${id}"]`)?.textContent?.includes("Renamed on the board"), {}, ids.queued[1]!)
+      assert.deepEqual(errors, [])
+    } finally {
+      await browser.close()
+    }
+  })
+
+  test(`${where}: the questions feed re-renders the card of the thread that changed, and no other`, { skip: !baseUrl, timeout: 90_000 }, async () => {
+    const { browser, page, ids, errors } = await open(scope, "questions", () => "[data-questions-feed-card]")
+    try {
+      assert.equal(await page.$$eval("[data-questions-feed-card]", (els) => els.length), 2, "a card per question asked")
+      // A running thread asks nothing: no card draws again.
+      const off = await measure(page, () => deltas(page, ids.running[0]!))
+      assert.deepEqual({ cards: off.FeedItem, card: off.FeedCard }, { cards: 0, card: 0 })
+      // An asking thread's deltas draw its own card, once each.
+      const on = await measure(page, () => deltas(page, ids.queued[0]!))
+      assert.deepEqual({ cards: on.FeedItem, card: on.FeedCard }, { cards: DELTAS, card: DELTAS })
       assert.deepEqual(errors, [])
     } finally {
       await browser.close()
