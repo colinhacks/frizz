@@ -27,6 +27,7 @@ import {
   type ShutdownBarrierOptions,
   type ShutdownDiagnostic,
 } from "./shutdown.ts"
+import type { RestartRunner } from "./stop-request.ts"
 import { openableFileRoots, projectLaunchTarget, resolveProject, type Project, projectFromRegistryEntry } from "./project.ts"
 import { resolveWatchableLocalFile } from "./local-file.ts"
 import { registeredWorktreeRoots } from "./worktree-changes.ts"
@@ -218,7 +219,7 @@ export interface StartOptions {
   /** Internal: the machine-wide owner's token under the stable launcher; see AppOptions.machineToken. */
   machineOwnerToken?: string
   /** Internal token-bound path used by a supervised child to ask its durable owner to stop. */
-  requestOwnerStop?: () => void
+  requestOwnerStop?: (restart?: RestartRunner) => void
   /** Internal deterministic fixture seam; never configured by production launchers. */
   runtime?: Partial<StartServerRuntime>
 }
@@ -947,8 +948,8 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
     }
   }
 
-  const requestOwnerStop = () => {
-    if (ownerStopHandler) ownerStopHandler()
+  const requestOwnerStop = (restart?: RestartRunner) => {
+    if (ownerStopHandler) ownerStopHandler(restart)
     else ownerStopPending = true
   }
 

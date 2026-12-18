@@ -103,11 +103,11 @@ test("HTTP control plane accepts exact local origins and intentional no-Origin C
 
 test("token-bound health and stop control never expose or accept a forged owner capability", async () => {
   const port = 49_177
-  let stops = 0
+  const stops: (string | undefined)[] = []
   const app = originTestApp(port, undefined, {
     ownerProof: "project-bound-proof",
     controlToken: "owner-capability",
-    requestOwnerStop: () => { stops++ },
+    requestOwnerStop: (restart) => { stops.push(restart) },
   })
   const health = await app.request(`http://127.0.0.1:${port}/_frizz/health`, {
     headers: { host: `127.0.0.1:${port}` },
@@ -134,13 +134,16 @@ test("token-bound health and stop control never expose or accept a forged owner 
     },
   })
   assert.equal(crossOrigin.status, 403)
-  const accepted = await app.request(`http://127.0.0.1:${port}/_frizz/control/stop`, {
-    method: "POST",
-    headers: { host: `127.0.0.1:${port}`, "x-frizz-launch-token": "owner-capability" },
-  })
-  assert.equal(accepted.status, 202)
-  await new Promise((resolve) => setTimeout(resolve, 35))
-  assert.equal(stops, 1)
+  // A `restart` says who runs the board next; any other stop, or a word this server does not know, says nothing.
+  for (const runner of [undefined, "service", "terminal", "elsewhere"]) {
+    const accepted = await app.request(`http://127.0.0.1:${port}/_frizz/control/stop`, {
+      method: "POST",
+      headers: { host: `127.0.0.1:${port}`, "x-frizz-launch-token": "owner-capability", ...(runner ? { "x-frizz-restart-runner": runner } : {}) },
+    })
+    assert.equal(accepted.status, 202)
+    await new Promise((resolve) => setTimeout(resolve, 35))
+  }
+  assert.deepEqual(stops, [undefined, "service", "terminal", undefined])
 })
 
 test("the launch route answers a launcher holding either owner token, and nobody else", async () => {

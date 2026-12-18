@@ -14,7 +14,7 @@ import { listSessions, signOutSession } from "./sessions-cli.ts";
 import { SUPERVISOR_ACCESS_CODE_PATH } from "@frizz/server/restart-supervisor";
 import { createAccessPane, NO_LINK_NOTICE, type AccessPane } from "./access-pane.ts";
 import { installPaneHost, type PaneHost } from "./pane-host.ts";
-import { restartFrizz } from "./restart.ts";
+import { farewell, restartFrizz, stopLogLine } from "./restart.ts";
 import { registryServiceLaunches, registryServiceProgram, runServiceCommand } from "./service.ts";
 import { createRemoteController, type RemoteController } from "./remote-controller.ts";
 import { awaitRemoteLink, describeReopened, readRemoteLink } from "./reopened.ts";
@@ -457,11 +457,11 @@ async function restartBoard(asked: NonNullable<CliOptions["restart"]>): Promise<
     service: { stateDir: frizzPaths().state },
     command: launcherCommand,
     terminal: process.stdout.isTTY === true,
-    stop: async () => {
+    stop: async (next) => {
       const { stateDir, target, host } = await runningBoard();
       restartedPort = await restartPort({ stateDir, target, host }, options.port);
       readout?.begin("server", "stopping the running board");
-      const { kind } = await stopProjectLaunch({ stateDir, target, onSlow: () => readout?.detail("server", "waiting for the running board to stop") });
+      const { kind } = await stopProjectLaunch({ stateDir, target, restart: next, onSlow: () => readout?.detail("server", "waiting for the running board to stop") });
       logger.info("launcher", kind === "stopped" ? "restart: stopped the running board" : "restart: no board was running");
       // The old launcher gives up the machine-wide record as it exits, a moment after the board's own.
       // Until then a start, here or from the service, would find it and join a board that is gone.
@@ -973,22 +973,17 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
     force: () => supervisor.forceStop(),
     release: () => { owner.release(); if (serverOwner) releaseStableServerOwner(serverOwner); },
     // Acknowledge the first signal on the spot; the drain that follows is bounded but not instant.
-    onStop: () => {
-      logger.info("launcher", "stop signal received; draining the control plane");
+    onStop: (restart) => {
+      logger.info("launcher", stopLogLine(restart));
       activityReadout?.notice("progress", "Stopping", "draining the control plane — press ctrl-c again to force");
     },
-    exit: (code) => {
+    exit: (code, restart) => {
       logger.info("launcher", `stopped with code ${code}`);
       // Before the farewell, or the operator's shell is left in raw mode echoing nothing.
       paneHost?.dispose();
       // Down with the board: a surviving cloudflared keeps the hostname resolving to a 530.
       remote?.stop();
-      const suffix = logger.file ? `\n  log: ${tildePath(logger.file, homedir())}` : "";
-      process.stdout.write(
-        code === 0
-          ? `\n  Frizz stopped. Running agents keep going — they are detached daemons.${suffix}\n\n`
-          : `\n  Frizz stopped with errors (exit ${code}).${suffix}\n\n`,
-      );
+      process.stdout.write(farewell({ code, restart, command: launcherCommand, ...(logger.file ? { log: tildePath(logger.file, homedir()) } : {}) }));
       process.exit(code);
     },
     error: (line) => logger.error("supervisor", line.startsWith("[frizz] ") ? line.slice(10) : line),

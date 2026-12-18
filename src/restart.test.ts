@@ -37,7 +37,7 @@ async function machine(options: { installed: boolean; refuses?: boolean; unreach
       service,
       command: "frizz-dev",
       terminal: true,
-      stop: async () => { did.push("stop"); },
+      stop: async (next) => { did.push(`stop for ${next}`); },
       find: async () => "board",
       ...overrides,
     });
@@ -49,15 +49,15 @@ const START = "systemctl --user restart frizz.service";
 test("restart stops the board and starts it from the login service, or leaves it to this terminal", async () => {
   const served = await machine({ installed: true });
   assert.deepEqual(await served.restart({ terminal: false }), { by: "service", service: "systemd user unit frizz.service", board: "board" });
-  assert.deepEqual(served.did, ["stop", START]);
+  assert.deepEqual(served.did, ["stop for service", START]);
 
   const here = await machine({ installed: true });
   assert.deepEqual(await here.restart({ here: true }), { by: "terminal" });
-  assert.deepEqual(here.did, ["stop"]);
+  assert.deepEqual(here.did, ["stop for terminal"]);
 
   const bare = await machine({ installed: false });
   assert.deepEqual(await bare.restart(), { by: "terminal" });
-  assert.deepEqual(bare.did, ["stop"]);
+  assert.deepEqual(bare.did, ["stop for terminal"]);
 });
 
 test("a restart that would move the board into a shell with no terminal is refused while the board still runs", async () => {
@@ -78,7 +78,7 @@ test("a login service this shell cannot reach is found out while the board still
 test("a service that will not start leaves the board to this terminal, with the reason", async () => {
   const refused = await machine({ installed: true, refuses: true });
   const restarted = await refused.restart({ find: async () => assert.fail("nothing to wait for") });
-  assert.deepEqual(refused.did, ["stop", START]);
+  assert.deepEqual(refused.did, ["stop for service", START]);
   assert.equal(restarted.by, "terminal");
   assert.match((restarted.by === "terminal" && restarted.warning) || "", /Failed to connect to bus/u);
 });
@@ -88,7 +88,7 @@ test("a service that starts and never answers leaves the board to this terminal 
   let now = 0;
   const wait = { now: () => now, sleep: async (ms: number) => { now += ms; } };
   const restarted = await dead.restart({ find: async () => undefined, wait });
-  assert.deepEqual(dead.did, ["stop", START]);
+  assert.deepEqual(dead.did, ["stop for service", START]);
   assert.ok(restarted.by === "terminal" && restarted.warning);
 });
 

@@ -128,7 +128,7 @@ try {
     project,
     launchOwnerToken,
     ...(machineOwnerToken ? { machineOwnerToken } : {}),
-    requestOwnerStop: () => notifySupervisor({ type: "frizz-stop-owner", token: launchOwnerToken }),
+    requestOwnerStop: (restart) => notifySupervisor({ type: "frizz-stop-owner", token: launchOwnerToken, ...(restart ? { restart } : {}) }),
   })
   notifySupervisor({
     type: "frizz-ready",
