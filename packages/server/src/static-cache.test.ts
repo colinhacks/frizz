@@ -120,12 +120,17 @@ test("the root URL is the shell on every platform, with or without a query strin
   }
 })
 
-test("a request for a hashed asset that does not exist gets the SPA shell's policy, not the asset's", async () => {
-  // The fallback resolves to index.html, so the policy has to follow the RESOLVED file. Deciding it
-  // from the URL would pin the app shell forever under an /assets/ URL.
-  const res = await fetch(`${origin}/assets/index-GONE.js`)
-  assert.equal(res.status, 200)
-  assert.equal(res.headers.get("cache-control"), "no-cache")
+test("a hashed asset that does not exist is a 404 nobody keeps, never the SPA shell", async () => {
+  // Only a page running an earlier build asks for one. Answered with the shell, its chunk failed as a
+  // module of the wrong MIME type; sent `immutable`, the shell would be pinned under an /assets/ URL.
+  const res = await fetch(`${origin}/assets/threadSurfaces-GONE.js`)
+  assert.equal(res.status, 404)
+  assert.equal(res.headers.get("cache-control"), "no-store")
+  assert.doesNotMatch(await res.text(), /<script/)
+  // Negative control: a route that is not a file still gets the shell.
+  const route = await fetch(`${origin}/project/acme/thread/gone`)
+  assert.equal(route.status, 200)
+  assert.match(await route.text(), /index-/)
 })
 
 test("a conditional request is answered 304 with no body", async () => {

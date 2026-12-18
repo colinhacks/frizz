@@ -708,14 +708,24 @@ export function serveStatic(distDir: string, req: IncomingMessage, res: ServerRe
   let file = join(distDir, rel === "/" ? "index.html" : rel)
   // Separator-aware: `web-dist-private` starts with `web-dist` and is still outside it.
   if (!file.startsWith(distDir + sep)) file = join(distDir, "index.html")
-  if (!existsSync(file)) file = join(distDir, "index.html") // SPA fallback
+  const assetsDir = join(distDir, "assets") + sep
+  if (!existsSync(file)) {
+    // A built file that is not here is a 404, never the SPA shell. Only a page running an EARLIER build
+    // asks for one, and the shell answered as its chunk failed as "'text/html' is not a valid JavaScript
+    // MIME type" (2026-12-18), which the page could not tell from a broken build. `no-store`, so the
+    // miss is not kept either: the page asks again after it reloads (web lib/staleBundle.ts).
+    if (file.startsWith(assetsDir)) {
+      res.writeHead(404, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" })
+      res.end("not found")
+      return
+    }
+    file = join(distDir, "index.html") // SPA fallback
+  }
   try {
     const stats = statSync(file)
-    // The policy follows the file we RESOLVED, never the URL that was asked for. A request for a
-    // hashed asset that no longer exists lands on the SPA fallback above, and answering that with
-    // `immutable` would pin the app shell forever under an /assets/ URL — the stale-build bug, with
-    // no way out but a manual cache clear.
-    const cacheControl = file.startsWith(join(distDir, "assets") + sep) ? STATIC_CACHE_IMMUTABLE : STATIC_CACHE_REVALIDATE
+    // The policy follows the file we RESOLVED, never the URL that was asked for, so nothing but a built
+    // file under assets/ is ever sent `immutable`.
+    const cacheControl = file.startsWith(assetsDir) ? STATIC_CACHE_IMMUTABLE : STATIC_CACHE_REVALIDATE
     const etag = staticFileEtag(stats)
     const headers: Record<string, string> = {
       "content-type": MIME[extname(file)] ?? "application/octet-stream",

@@ -28,6 +28,7 @@ import { installDisclosureInterceptor } from "./lib/toggle-disclosure.ts"
 import { installThreadLinkInterceptor } from "./lib/thread-links.ts"
 import { primeRoute, threadParam } from "./lib/router.ts"
 import { loadThreadSurfaces } from "./components/lazySurfaces.tsx"
+import { watchForStaleBundle } from "./lib/staleBundle.ts"
 import { warmTranscript } from "./hooks.ts"
 import { adoptBootMark } from "./components/Skeleton.tsx"
 import { store } from "./store.ts"
@@ -65,6 +66,11 @@ if (!settingsFixture && !standalonePage) {
   // beat later and `useRouteToStore` re-applies it, which is idempotent.
   primeRoute()
 }
+
+// A document the browser took from its cache without asking (Safari restoring its tabs, a back/forward
+// load) can be a build the server no longer serves, so it asks before it reaches for a chunk that is gone,
+// and again whenever a chunk fails to load.
+if (!settingsFixture) watchForStaleBundle()
 
 // A page whose first paint is a thread — a full-screen page, a `?thread=` link, a drawer the route just
 // primed — needs the thread-surfaces chunk now, beside the board read; every other page fetches it once
