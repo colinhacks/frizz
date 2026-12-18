@@ -43,7 +43,7 @@ import { readCodexAccountId } from "./auth-status.ts"
 import { codexThreadMcpConfig, codexThreadMcpOff } from "./codex-mcp.ts"
 import { codexThreadShellConfig } from "./codex-shell-env.ts"
 import { codexProviderError } from "./codex-error.ts"
-import { CodexExecutionHealth } from "./codex-execution-health.ts"
+import { CodexExecutionHealth, CodexUnresponsiveError } from "./codex-execution-health.ts"
 import { FRIZZ_CODEX_CLIENT_NAME, codexContextWindowConfig, type FrizzCli, type FrizzMcp } from "./types.ts"
 import { log as frizzLog } from "../logging.ts"
 import { isLinkTo } from "../project-registry.ts"
@@ -3536,7 +3536,7 @@ export class CodexAppServerBridge {
     try {
       await this.executionHealth.check(connection, this.executionScope)
     } catch (error) {
-      const detail = (error as Error).message
+      const detail = error instanceof CodexUnresponsiveError ? error.detail : (error as Error).message
       this.options.diagnostic?.({ event: "execution-health-failed", detail })
       frizzLog.error("codex", detail)
       throw error
