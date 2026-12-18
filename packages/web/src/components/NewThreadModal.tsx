@@ -19,7 +19,7 @@ import { dispatchProfileGroups, dispatchProfileUpdate, dispatchProfileValue } fr
 import { CLAUDE_DISPATCH_PERMISSION_OPTIONS, CLAUDE_LAUNCH_PERMISSION_HELP } from "../lib/options.ts"
 import { useDispatchProfile } from "../hooks/useDispatchProfile.ts"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
-import { draftKey, draftStore, useDraft, useProjectDir } from "../lib/drafts.ts"
+import { draftKey, draftStore, useDraftHasText, useProjectDir } from "../lib/drafts.ts"
 import { agentCommand, agentSignInNote, parseAccountAlias } from "../lib/signIn.ts"
 import { PROMPT_CONTROL_TYPOGRAPHY_CLASS } from "../lib/promptControlTypography.ts"
 import { useIsMobile } from "../lib/mobile.ts"
@@ -63,7 +63,10 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
   const projectDir = useProjectDir()
   const promptKey = draftKey.dispatch(isConsolePath() ? "@console" : projectDir)
   // Queue and modal are the same semantic new-thread composer.
-  const [prompt, setPrompt, clearPrompt] = useDraft(promptKey)
+  // The box reads and writes the words itself (Composer, `draftKey` without a `value`), so a keystroke
+  // renders the box and not the form: this hook reads them where it acts on them, at submit.
+  const setPrompt = useCallback((value: string) => draftStore.set(promptKey, value), [promptKey])
+  const clearPrompt = useCallback(() => draftStore.clear(promptKey), [promptKey])
   const submittedDraftRef = useRef("")
   const [pendingDispatch, setPendingDispatch] = useState<string | null>(null)
 
@@ -187,13 +190,14 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
   // thread is actually being started — a gated submit leaves the draft intact.
   function runDispatch(input: DispatchInput) {
     setDispatches((count) => count + 1)
-    submittedDraftRef.current = prompt
+    submittedDraftRef.current = draftStore.get(promptKey)
     clearPrompt()
     setPendingDispatch(input.prompt)
     dispatch.mutate(input)
   }
 
   function submit() {
+    const prompt = draftStore.get(promptKey)
     if (!prompt.trim() || !resolved || savingSettings) return
     // `/login` and `/logout` are frizz-owned aliases for the typed provider account actions — they
     // invoke the sign-in / sign-out flow for the SELECTED backend and never become prompt text.
@@ -352,8 +356,6 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
   )
 
   return {
-    prompt,
-    setPrompt,
     submit,
     busy: dispatch.isPending || savingSettings,
     footer,
@@ -397,8 +399,6 @@ function LocalDispatchForm({
       <Composer
         surface="newComposer"
         autoFocus={autoFocus}
-        value={form.prompt}
-        onChange={form.setPrompt}
         onSubmit={form.submit}
         placeholder="Describe the task…"
         slashSuggest={form.slashSuggest}
@@ -474,11 +474,17 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: {
   const titleProject = consoleTarget ? consoleTarget.project : registry.data?.find((p) => p.slug === board?.projectSlug)
   const projectName = projectDisplayName(titleProject, board) ?? ""
   const [uploading, setUploading] = useState(false)
-  const canStart = form.prompt.trim().length > 0 && !form.busy && !uploading
+  // Whether there are words, not the words: Start re-renders the page when it arms, not on every keystroke.
+  const canStart = useDraftHasText(form.promptKey) && !form.busy && !uploading
   const [listOpen, setListOpen] = useState(false)
   const closeList = useCallback(() => setListOpen(false), [])
   // Typing goes on into the prompt under the list, so a keystroke puts the list away.
-  useEffect(closeList, [form.prompt, closeList])
+  const promptKey = form.promptKey
+  useEffect(() => {
+    if (!listOpen) return
+    const opened = draftStore.get(promptKey)
+    return draftStore.subscribe(() => { if (draftStore.get(promptKey) !== opened) closeList() })
+  }, [listOpen, promptKey, closeList])
   // Escape puts it away too, and leaves the page open (NewThreadDialog).
   useEffect(() => {
     if (!listOpen) return
@@ -541,8 +547,6 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: {
           surface="newComposer"
           // Not on mount: the page is still below the screen then. NewThreadDialog focuses the prompt once
           // the page has arrived, taking the keyboard the tap raised (lib/focusInTap.ts holdKeyboard).
-          value={form.prompt}
-          onChange={form.setPrompt}
           onSubmit={form.submit}
           placeholder="Describe the task…"
           slashSuggest={form.slashSuggest}

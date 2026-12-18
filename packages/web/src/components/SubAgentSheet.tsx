@@ -303,33 +303,7 @@ function SubAgentSteerFooter({
   // exists to show it.
   ops?: (className: string) => ReactNode
 }) {
-  const [message, setMessage] = useState("")
-  const [busy, setBusy] = useState(false)
-  const qc = useQueryClient()
   const phone = useIsMobile()
-
-  function send() {
-    const text = message.trim()
-    if (!text || busy) return
-    setBusy(true)
-    // Cleared optimistically like every other composer here. A FAILED send re-fills the box rather
-    // than losing what was typed — the one thing a dropped steer must never do, and the likeliest
-    // failure is the honest one: the child settled between the render and the send.
-    setMessage("")
-    rpc.subAgentSteer({ slug, id: subId, message: text, deliveryId: crypto.randomUUID() })
-      .then(() => {
-        // The provider does not persist addressed input in the child's JSONL, so the server journals
-        // accepted drawer steers and merges them into this transcript. Refetch that durable record;
-        // do not fabricate an optimistic bubble before delivery succeeds.
-        void qc.invalidateQueries({ queryKey: ["subAgentTranscript", slug, subId] })
-        showToast("Steer sent")
-      })
-      .catch((error: unknown) => {
-        setMessage(text)
-        showToast(error instanceof Error ? error.message : "Could not steer this sub-agent")
-      })
-      .finally(() => setBusy(false))
-  }
 
   if (!steerable) {
     const unavailableNote = note
@@ -376,30 +350,14 @@ function SubAgentSteerFooter({
     return (
       <div data-subagent-steer className="w-full shrink-0 border-t border-border/60 bg-bg">
         {ops?.("px-4 pt-2.5")}
-        <Composer
-          value={message}
-          onChange={setMessage}
-          onSubmit={send}
-          surface="subAgentComposer"
-          placeholder="Steer this sub-agent…"
-          busy={busy}
-          phone={{ layout: "bar", tools: <SubAgentPhoneProfile subagentType={subagentType} observedModel={observedModel} /> }}
-        />
+        <SubAgentSteerBox slug={slug} subId={subId} profile={<SubAgentPhoneProfile subagentType={subagentType} observedModel={observedModel} />} phone />
       </div>
     )
   }
 
   return (
     <div data-subagent-steer className="w-full shrink-0 border-t border-border bg-panel px-3 py-3">
-      <Composer
-        value={message}
-        onChange={setMessage}
-        onSubmit={send}
-        surface="subAgentComposer"
-        placeholder="Steer this sub-agent…"
-        busy={busy}
-        footer={<SubAgentProfileReadout subagentType={subagentType} observedModel={observedModel} />}
-      />
+      <SubAgentSteerBox slug={slug} subId={subId} profile={<SubAgentProfileReadout subagentType={subagentType} observedModel={observedModel} />} />
       {/* Same optical bottom inset ThreadComposerBox gives the thread-level prompt box (styles.css).
           No `empty:hidden` wrapper needed — the strip itself renders nothing when it has no rows, so
           the class comes and goes with them. */}
@@ -479,5 +437,50 @@ function SubAgentOutcome({ outcome, startedAt, finishedAt }: { outcome: "failed"
     <LifecycleReadout data-subagent-outcome={outcome} tooltip={tooltip}>
       {word}
     </LifecycleReadout>
+  )
+}
+
+// THE STEER'S WORDS LIVE HERE, below the footer that draws the rows of work and the profile. They are not a
+// draft (a steer is for the child as it runs now), so the box cannot read them itself as a thread's does
+// (Composer `draftKey`); held in this small component, a keystroke renders it and the box, and the
+// footer around them and the profile handed in stay as they were.
+function SubAgentSteerBox({ slug, subId, profile, phone }: { slug: string; subId: string; profile: ReactNode; phone?: boolean }) {
+  const [message, setMessage] = useState("")
+  const [busy, setBusy] = useState(false)
+  const qc = useQueryClient()
+
+  function send() {
+    const text = message.trim()
+    if (!text || busy) return
+    setBusy(true)
+    // Cleared optimistically like every other composer here. A FAILED send re-fills the box rather
+    // than losing what was typed — the one thing a dropped steer must never do, and the likeliest
+    // failure is the honest one: the child settled between the render and the send.
+    setMessage("")
+    rpc.subAgentSteer({ slug, id: subId, message: text, deliveryId: crypto.randomUUID() })
+      .then(() => {
+        // The provider does not persist addressed input in the child's JSONL, so the server journals
+        // accepted drawer steers and merges them into this transcript. Refetch that durable record;
+        // do not fabricate an optimistic bubble before delivery succeeds.
+        void qc.invalidateQueries({ queryKey: ["subAgentTranscript", slug, subId] })
+        showToast("Steer sent")
+      })
+      .catch((error: unknown) => {
+        setMessage(text)
+        showToast(error instanceof Error ? error.message : "Could not steer this sub-agent")
+      })
+      .finally(() => setBusy(false))
+  }
+
+  return (
+    <Composer
+      value={message}
+      onChange={setMessage}
+      onSubmit={send}
+      surface="subAgentComposer"
+      placeholder="Steer this sub-agent…"
+      busy={busy}
+      {...(phone ? { phone: { layout: "bar" as const, tools: profile } } : { footer: profile })}
+    />
   )
 }
