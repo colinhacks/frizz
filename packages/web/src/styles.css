@@ -3029,10 +3029,15 @@ html[data-code-wrap="off"] {
    0 → 1 → 0 over 60% of the text's width, as the gradient went muted → fg → muted over 30% of its
    200%-wide tile, and the band crosses once per 1.1s (the 2.2s sweep crossed a two-tile image), its peak
    running from half a width before the text to half a width past it. The -0.825s delay starts it where the
-   gradient started, at the text's right edge. */
+   gradient started, at the text's right edge.
+   ONE LINE, truncated, set here rather than by each caller: the copy is one line with an ellipsis, so text
+   that wrapped or clipped any other way would leave the highlight drawing a different line over it. */
 .shimmer-text {
   position: relative;
   color: var(--color-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .shimmer-text-glint {
   position: absolute;
