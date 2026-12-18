@@ -19,6 +19,8 @@ const PNG = Uint8Array.from(
   atob("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAF0lEQVR42mNk+M/wn4EIwDiqEF3hKAUAxvcH/eKt6jkAAAAASUVORK5CYII="),
   (c) => c.charCodeAt(0),
 )
+// `?messages=1`: a short thread, whose transcript has room to spare under its last message.
+const MESSAGES = Number(new URL(location.href).searchParams.get("messages") ?? 12)
 const attachDelay = Number(new URL(location.href).searchParams.get("attachDelay") ?? 400)
 const nativeFetch = window.fetch.bind(window)
 window.fetch = async (input, init) => {
@@ -54,12 +56,14 @@ function Bar() {
   return (
     <div data-fixture-thread-page className="fixed inset-0 flex flex-col bg-bg text-fg">
       <header className="flex min-h-[56px] shrink-0 items-center border-b border-border px-4 text-[15px] font-semibold">Fix the flaky upload</header>
-      <div data-fixture-transcript className="min-h-0 flex-1 overflow-y-auto px-4 py-3 text-[15px] leading-[22px] text-fg/85">
+      {/* As a thread's column is (ChatView): a clipped column, the transcript that follows the prompt, the dock. */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-clip">
+      <div ref={tailFollow} data-fixture-transcript data-composer-follower className="min-h-0 flex-1 overflow-y-auto px-4 py-3 text-[15px] leading-[22px] text-fg/85">
         {/* A link in the transcript: a tap on it under the attach tray still follows it, as it would under the keyboard. */}
         <p className="mb-3">The failing run is <a data-fixture-transcript-link href="#run-4821" className="text-accent underline">run 4821</a>.</p>
-        {Array.from({ length: 12 }, (_, i) => <p key={i} className="mb-3">Message {i + 1} of the transcript, long enough to wrap onto a second line at a phone's width.</p>)}
+        {Array.from({ length: MESSAGES }, (_, i) => <p key={i} className="mb-3">Message {i + 1} of the transcript, long enough to wrap onto a second line at a phone's width.</p>)}
       </div>
-      <div data-thread-composer-box="fixture" data-phone-thread-bar="">
+      <div data-thread-composer-box="fixture" data-phone-thread-bar="" data-composer-dock className="relative z-10 bg-bg">
         <Composer
           surface="chatComposer"
           value={value}
@@ -81,8 +85,18 @@ function Bar() {
           }}
         />
       </div>
+      </div>
     </div>
   )
+}
+
+// The transcript's tail-follow, as ChatView's: a transcript read at its end stays at its end when its box
+// changes size.
+function tailFollow(el: HTMLDivElement | null) {
+  if (!el) return
+  let atEnd = el.scrollHeight - el.scrollTop - el.clientHeight <= 2
+  el.addEventListener("scroll", () => { atEnd = el.scrollHeight - el.scrollTop - el.clientHeight <= 2 })
+  new ResizeObserver(() => { if (atEnd) el.scrollTop = el.scrollHeight }).observe(el)
 }
 
 createRoot(document.getElementById("root")!).render(
