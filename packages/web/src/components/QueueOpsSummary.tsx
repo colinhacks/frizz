@@ -524,7 +524,7 @@ function WaitPanelRows({ thread, kind }: { thread: ThreadView; kind: "command" |
               startedAt={watch.createdAt}
               counter={commandWatchStatus(watch)}
               title={commandWatchTitle(watch, now)}
-              onOpen={heldCallback(heldKey("open-monitor", thread.id, watch.target, commandWatchLabel(watch)), () => () => pushMonitorDrawer(thread.id, watch.target, { label: commandWatchLabel(watch) }))}
+              onOpen={heldCallback(heldKey("open-monitor", thread.id, watch.target), () => pushMonitorDrawer(thread.id, watch.target, { label: commandWatchLabel(watch) }))}
             />
           ))
         : timers.map((watch) => (
@@ -536,7 +536,7 @@ function WaitPanelRows({ thread, kind }: { thread: ThreadView; kind: "command" |
               density="panel"
               counter={timerWatchStatus(watch, now)}
               title={timerWatchTitle(watch)}
-              onOpen={heldCallback(heldKey("open-timer", thread.id, watch.target, timerWatchLabel(watch)), () => () => pushTimerDrawer(thread.id, watch.target, { label: timerWatchLabel(watch) }))}
+              onOpen={heldCallback(heldKey("open-timer", thread.id, watch.target), () => pushTimerDrawer(thread.id, watch.target, { label: timerWatchLabel(watch) }))}
             />
           ))}
     </div>

@@ -63,5 +63,5 @@ export function childOpDismisser(
   const id = op.id
   // The same function for the same op, so the memoized row it is handed skips a board delta that did not
   // change it (lib/heldCallback.ts).
-  return heldCallback(heldKey("dismiss", slug, id, kind), () => () => dismissChildOp(slug, id, kind))
+  return heldCallback(heldKey("dismiss", slug, id, kind), () => dismissChildOp(slug, id, kind))
 }

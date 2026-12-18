@@ -53,7 +53,7 @@ export function QueueSubAgentLines({
           startedAt={agent.startedAt}
           // What the child is DOING right now. The counters stay off a handoff card (see ChildOpRow).
           parentSlug={slug}
-          onOpen={agent.id ? heldCallback(heldKey("open-agent", slug, agent.id, agent.label, agent.subagentType, agent.startedAt), () => () => pushSubAgentDrawer(slug, agent.id!, { label: agent.label, subagentType: agent.subagentType, startedAt: agent.startedAt })) : undefined}
+          onOpen={agent.id ? heldCallback(heldKey("open-agent", slug, agent.id), () => pushSubAgentDrawer(slug, agent.id!, { label: agent.label, subagentType: agent.subagentType, startedAt: agent.startedAt })) : undefined}
           onDismiss={childOpDismisser(slug, agent)}
         />
       ))}

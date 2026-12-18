@@ -1,4 +1,4 @@
-// A ROW'S CALLBACK IS THE SAME FUNCTION FOR AS LONG AS WHAT IT CLOSES OVER IS THE SAME.
+// A ROW'S CALLBACK IS ONE FUNCTION FOR AS LONG AS ITS ITEM IS LISTED, AND IT CALLS THE NEWEST ONE IT WAS HANDED.
 //
 // A list of running work (a thread's sub-agents, its shells, its watches) draws one memoized row per item
 // and hands each a callback: open its drawer, clear it. Written inline, that callback is a new function on
@@ -7,25 +7,32 @@
 // a shell's object is new whenever its live progress moves (its tool, its count of calls, its last output),
 // which its row does not draw, and a live stack's shell rows still rendered 74 times in 15s.
 //
-// So a callback is held by `key`, which spells out everything it closes over (the thread's slug, the item's
-// id, the label a drawer opens under), and is the same function for as long as those are the same.
+// So a callback is held by `key`, which names the item and the action (the thread's slug, the item's id,
+// "open" or "dismiss"). The function handed back for a key never changes, and calling it calls the function
+// the list handed in on its latest render. A row the memo skipped therefore still acts on what the list read
+// last (a drawer opens under the label it has now), and a key cannot go stale by leaving out something its
+// function closes over (2026-12-18).
 //
 // The table is cleared once it holds HELD_MAX callbacks, which costs each row on screen one render when it
 // next gets its callback, and keeps a long session from holding one for every item it ever listed.
 const HELD_MAX = 2000
-const held = new Map<string, unknown>()
+type Held = { call: (...args: never[]) => unknown; latest: (...args: never[]) => unknown }
+const held = new Map<string, Held>()
 
-/** The function `make` returns, made once for `key` and handed back on every later call with that key. */
-export function heldCallback<F extends (...args: never[]) => unknown>(key: string, make: () => F): F {
-  let callback = held.get(key) as F | undefined
-  if (!callback) {
-    if (held.size >= HELD_MAX) held.clear()
-    held.set(key, (callback = make()))
+/** One function per `key`, the same on every call, which runs the `callback` handed in with that key most recently. */
+export function heldCallback<F extends (...args: never[]) => unknown>(key: string, callback: F): F {
+  const entry = held.get(key)
+  if (entry) {
+    entry.latest = callback
+    return entry.call as F
   }
-  return callback
+  if (held.size >= HELD_MAX) held.clear()
+  const made: Held = { latest: callback, call: (...args) => made.latest(...args) }
+  held.set(key, made)
+  return made.call as F
 }
 
-/** A key for heldCallback from the values its callback closes over, in order. */
+/** A key for heldCallback from the action and the item it acts on, in order. */
 export function heldKey(...parts: readonly unknown[]): string {
   return JSON.stringify(parts)
 }

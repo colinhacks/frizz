@@ -670,7 +670,7 @@ export function issueStatusLine(status: GithubIssueStatus | undefined): string {
 // its identity while it says the same (store.ts sharedUpserts), so a plain memo holds for most of them. A
 // sub-agent's and a shell's carry their live progress besides (the tool a child is running, its count of
 // calls), which these rows do not draw, so theirs compare the fields they draw (AGENT_ROW_FIELDS,
-// SHELL_ROW_FIELDS). A callback a row is handed is held by what it closes over (lib/heldCallback.ts).
+// SHELL_ROW_FIELDS, each the type of its row's prop). A callback a row is handed is held per item (lib/heldCallback.ts).
 export const GithubWatchRow = memo(function GithubWatchRow({ watch }: { watch: ThreadWatchView }) {
   // AN ISSUE ROW is the same four cells with GitHub's issue marks in the first and no CI in the third:
   // its subject has no checks, and a "No checks" reading off it would be a PR fact stated about a thing
@@ -836,8 +836,11 @@ function railDismiss(onDismiss: (() => void) | undefined, running: boolean, kind
  *  A STALE shell is a process the OS has confirmed gone (CHILD_STALE_SHELL_TITLE), so it drops the
  *  shell blue and says "stale". It read "running · 3h" here until 2026-10-05: a declared watch keeps
  *  its row after the shell it names dies, and that row is the reason the thread is back in the queue. */
+/** What BgShellRow draws of its shell, and so all its memo compares of it. Its `shell` is typed as these fields
+ *  alone, so a field the row starts to read fails the typecheck until it is added here. */
+const SHELL_ROW_FIELDS = ["id", "label", "startedAt", "state", "outputUnavailable", "monitor"] as const
 type BgShellRowProps = {
-  shell: ThreadView["bgShells"][number]
+  shell: Pick<ThreadView["bgShells"][number], (typeof SHELL_ROW_FIELDS)[number]>
   slug: string
   now: number
   testId?: string
@@ -846,8 +849,6 @@ type BgShellRowProps = {
   // strip's row ends on, so the rail that replaces the strip on /full answers the same question.
   watched?: boolean
 }
-/** What BgShellRow draws of its shell, and so all its memo compares of it. A field it starts to read goes here. */
-const SHELL_ROW_FIELDS = ["id", "label", "startedAt", "state", "outputUnavailable", "monitor"] as const
 export const BgShellRow = memo(function BgShellRow({ shell, slug, now, testId, onDismiss, watched }: BgShellRowProps) {
   const elapsed = compactElapsedSince(shell.startedAt, now)
   const running = shell.state === "running"
@@ -1019,9 +1020,10 @@ export function liveAgents(thread: Pick<ThreadView, "subAgents">) {
   return (thread.subAgents ?? []).filter((a) => isDirectSubAgent(a) && a.state === "running")
 }
 
-type AgentRowProps = { agent: ThreadView["subAgents"][number]; slug: string; now: number; onDismiss?: () => void }
-/** What AgentRow draws of its sub-agent, and so all its memo compares of it. A field it starts to read goes here. */
+/** What AgentRow draws of its sub-agent, and so all its memo compares of it. Its `agent` is typed as these fields
+ *  alone, so a field the row starts to read fails the typecheck until it is added here. */
 const AGENT_ROW_FIELDS = ["id", "label", "subagentType", "startedAt", "state"] as const
+type AgentRowProps = { agent: Pick<ThreadView["subAgents"][number], (typeof AGENT_ROW_FIELDS)[number]>; slug: string; now: number; onDismiss?: () => void }
 export const AgentRow = memo(function AgentRow({ agent, slug, now, onDismiss }: AgentRowProps) {
   const elapsed = compactElapsedSince(agent.startedAt, now)
   // The profile in the words every other surface names a child's runtime with ("opus 5.5 › High", edition

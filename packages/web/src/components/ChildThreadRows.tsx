@@ -42,7 +42,7 @@ export function ChildThreadRows({ parent, childThreads, density }: { parent: str
             counterTitle={waiting ? CHILD_THREAD_WAITING_TITLE : undefined}
             parentSlug={parent}
             href={threadLinkHref(child.id)}
-            onOpen={heldCallback(heldKey("open-thread", child.id), () => () => openThread(child.id, { drillIn: true }))}
+            onOpen={heldCallback(heldKey("open-thread", child.id), () => openThread(child.id, { drillIn: true }))}
             title={`Open child thread: ${title}`}
           />
         )

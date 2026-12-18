@@ -233,31 +233,27 @@ window.fetch = async (input, init) => {
 const surface = new URLSearchParams(location.search).get("surface")
 if (surface === "drawer") store.drawers = [{ id: 1, kind: "thread", slug: SLUG, routed: true }]
 if (surface === "pane") store.paneSlug = SLUG
-// The page's own frame and providers, as routes.tsx mounts it.
-if (surface === "page") {
-  createRoot(document.getElementById("root")!).render(
-    <QueryClientProvider client={queryClient}>
-      <StandaloneThreadPage slug={SLUG} />
-    </QueryClientProvider>,
-  )
-} else
-
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={queryClient}>
-    <TooltipProvider>
-      <div className="relative h-screen bg-bg text-fg text-sm">
-        {surface === "drawer" ? (
-          <DrawerStack />
-        ) : surface === "pane" ? (
-          <div className="flex h-screen">
-            <PaneLayout sidebar={<aside className="w-full" />} />
-          </div>
-        ) : (
-          <div className="mx-auto flex h-screen w-[760px] max-w-full flex-col border-x border-border">
-            <ThreadView slug={SLUG} />
-          </div>
-        )}
-      </div>
-    </TooltipProvider>
+    {surface === "page" ? (
+      // The page's own frame and providers, as routes.tsx mounts it.
+      <StandaloneThreadPage slug={SLUG} />
+    ) : (
+      <TooltipProvider>
+        <div className="relative h-screen bg-bg text-fg text-sm">
+          {surface === "drawer" ? (
+            <DrawerStack />
+          ) : surface === "pane" ? (
+            <div className="flex h-screen">
+              <PaneLayout sidebar={<aside className="w-full" />} />
+            </div>
+          ) : (
+            <div className="mx-auto flex h-screen w-[760px] max-w-full flex-col border-x border-border">
+              <ThreadView slug={SLUG} />
+            </div>
+          )}
+        </div>
+      </TooltipProvider>
+    )}
   </QueryClientProvider>,
 )

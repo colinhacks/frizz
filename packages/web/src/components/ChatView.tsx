@@ -6368,7 +6368,7 @@ export function BackgroundOpsStrip({
           startedAt={s.startedAt}
           // The ops strip is where the full live reading belongs: the child's current step plus how far
           // it has got. All three are absent for a codex child, which just reads as it did before.
-          onOpen={s.id ? heldCallback(heldKey("open-agent", slug, s.id, s.label, s.subagentType, s.startedAt), () => () => pushSubAgentDrawer(slug, s.id!, { label: s.label, subagentType: s.subagentType, startedAt: s.startedAt })) : undefined}
+          onOpen={s.id ? heldCallback(heldKey("open-agent", slug, s.id), () => pushSubAgentDrawer(slug, s.id!, { label: s.label, subagentType: s.subagentType, startedAt: s.startedAt })) : undefined}
           onDismiss={childOpDismisser(slug, s)}
         />
       ))}
@@ -6389,7 +6389,7 @@ export function BackgroundOpsStrip({
           // here: the row still stops, and it renders non-interactive rather than opening a drawer
           // that could only report "unavailable".
           // A Claude Code Monitor (`s.monitor`) opens the same drawer onto the events it delivered.
-          onOpen={s.id && !s.outputUnavailable ? heldCallback(heldKey("open-shell", slug, s.id, s.label, s.startedAt, s.monitor), () => () => pushBackgroundShellDrawer(slug, s.id!, { label: s.label, startedAt: s.startedAt, monitor: s.monitor })) : undefined}
+          onOpen={s.id && !s.outputUnavailable ? heldCallback(heldKey("open-shell", slug, s.id), () => pushBackgroundShellDrawer(slug, s.id!, { label: s.label, startedAt: s.startedAt, monitor: s.monitor })) : undefined}
           onDismiss={childOpDismisser(slug, s, "SHELL")}
           // Overriding the row's default open-tooltip only when there IS a watcher: an unwatched shell
           // keeps exactly the row it has always had, so the marker is the exception rather than a new
@@ -6423,7 +6423,7 @@ export function BackgroundOpsStrip({
           counterTitle={w.subject === "issue"
             ? (w.issue ? `${w.target} — ${issueStatusLine(w.issue)}` : undefined)
             : (w.github ? `${w.target} — ${watchStatusLine(w.github)}` : undefined)}
-          onOpen={heldCallback(heldKey("open-watch", w.target, w.subject), () => () => window.open(githubRefUrl(w.target, w.subject === "issue" ? "issue" : "pull") ?? `https://github.com/${w.target.replace("#", w.subject === "issue" ? "/issues/" : "/pull/")}`, "_blank", "noreferrer,noopener"))}
+          onOpen={heldCallback(heldKey("open-watch", w.target, w.subject), () => window.open(githubRefUrl(w.target, w.subject === "issue" ? "issue" : "pull") ?? `https://github.com/${w.target.replace("#", w.subject === "issue" ? "/issues/" : "/pull/")}`, "_blank", "noreferrer,noopener"))}
           // The issue's or PR's own card on hover, as a `#123` in the transcript opens it. Only for a ref
           // that IS `owner/repo#N`: a worker writes the target by hand, and the card has nothing to show
           // for anything else. QueueOpsSummary asks for the cards before a panel opens.
@@ -6441,7 +6441,7 @@ export function BackgroundOpsStrip({
           counter={runCounterLabel(w)}
           counterTone={runCounterDanger(w.run) ? "danger" : undefined}
           counterTitle={runStatusLine(w)}
-          onOpen={heldCallback(heldKey("open-run", w.target, w.run?.url), () => () => {
+          onOpen={heldCallback(heldKey("open-run", w.target), () => {
             const url = w.run?.url ?? runRefUrl(w.target)
             if (url) window.open(url, "_blank", "noreferrer,noopener")
           })}
