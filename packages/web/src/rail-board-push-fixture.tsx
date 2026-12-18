@@ -64,7 +64,7 @@ queryClient.setQueryData(["projectsRailCounts"], Object.fromEntries(projects.map
 
 declare global {
   interface Window {
-    __railFixture: { delta(): void; start(): void; rest(): void; go?(path: string): void }
+    __railFixture: { delta(): void; start(): void; rest(): void; clear(): void; load(): void; go?(path: string): void }
   }
 }
 window.__railFixture = {
@@ -83,6 +83,14 @@ window.__railFixture = {
   rest() {
     const at = threads.findLastIndex((t) => t.runtime === "running")
     threads = threads.map((t, i) => (i === at ? { ...t, runtime: "turn-idle", needsYou: true } as ThreadView : t))
+    store.board = boardOf(threads)
+  },
+  /** The board goes, as it does while a project switch or a reconnect waits for the next one. */
+  clear() {
+    store.board = null
+  },
+  /** …and arrives, with the threads as they are now. */
+  load() {
     store.board = boardOf(threads)
   },
 }

@@ -160,9 +160,12 @@ const allThreadsNow = (): readonly ThreadView[] => boardThreadsNow() ?? NO_THREA
  * comes back with the board of that moment in the same commit that shows it, never the one it was hidden with.
  */
 export function useBoardThreads(drawn = true): readonly ThreadView[] {
-  return useSyncExternalStore(drawn ? onStoreChange : subscribeToNothing, allThreadsNow, allThreadsNow)
+  return useSyncExternalStore(subscribeWhile(drawn), allThreadsNow, allThreadsNow)
 }
 const subscribeToNothing = () => () => {}
+/** The store's subscription for a reader that is drawn, and none for one that is not (useBoardThreads `drawn`).
+ *  Every board read a hidden surface makes goes through this, so none of them is left listening. */
+const subscribeWhile = (drawn: boolean) => (drawn ? onStoreChange : subscribeToNothing)
 
 // The queue's threads, unordered. The SAME array until a queued thread changes or the set does, so the
 // queue page does not re-render while the threads that are merely running tick.
@@ -229,10 +232,12 @@ export function useOpenQuestionCount(): number {
   return useSyncExternalStore(onStoreChange, openQuestionsNow, openQuestionsNow)
 }
 
-/** Whether a board has arrived at all. A boolean, so only the edge re-renders. */
-export function useBoardLoaded(): boolean {
-  return useSyncExternalStore(onStoreChange, () => boardThreadsNow() !== undefined)
+/** Whether a board has arrived at all. A boolean, so only the edge re-renders. `drawn` as useBoardThreads': a
+ *  hidden reader is not rendered by a board arriving or being cleared either. */
+export function useBoardLoaded(drawn = true): boolean {
+  return useSyncExternalStore(subscribeWhile(drawn), boardLoadedNow)
 }
+const boardLoadedNow = () => boardThreadsNow() !== undefined
 
 /** Whether the board holds no thread at all (or has not arrived). A boolean, so only the edge re-renders. */
 export function useBoardIsEmpty(): boolean {

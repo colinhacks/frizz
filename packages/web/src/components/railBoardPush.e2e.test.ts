@@ -15,7 +15,7 @@ import test from "node:test"
 const baseUrl = process.env.FRIZZ_RAIL_BOARD_PUSH_E2E_URL
 
 type Scan = { reset(): void; records: Map<string, { count: number }> }
-type Fixture = { delta(): void; start(): void; rest(): void; go(path: string): void }
+type Fixture = { delta(): void; start(): void; rest(): void; clear(): void; load(): void; go(path: string): void }
 const DELTAS = 20
 
 test("a board delta that moves no count re-renders no rail square, no drawer stack, and nothing atop the sidebar", { skip: !baseUrl, timeout: 60_000 }, async () => {
@@ -71,11 +71,12 @@ test("a board delta that moves no count re-renders no rail square, no drawer sta
 // AND WHERE THE RAIL IS MOUNTED BUT NOT DRAWN, IT TAKES NO DELTA AT ALL. RootLayout keeps it mounted, hidden, on
 // a phone, under 800px and on the grid, so coming back to it rebuilds nothing, and its thin wrapper still took
 // every delta there: 12 renders in 15s on a phone's thread page with five workers running, for a column nobody
-// could see. Hidden, it subscribes to no board update (hooks.ts useBoardThreads `drawn`), even one that moves its
-// counts. Drawn again, it shows the counts of that moment from its first visible frame: every frame is sampled
-// from before the change, so a frame of the counts it was hidden with fails here. One case per way the rail is
-// hidden: the phone's own shell (`phone:hidden`), a desktop window under 800px (`max-columns:hidden`), and the
-// route (the grid, lib/projectRail.ts routeShowsRail).
+// could see. Hidden, it subscribes to no board update (hooks.ts useBoardThreads and useBoardLoaded `drawn`): not a
+// delta, not one that moves its counts, and not a board arriving or being cleared. Drawn again, it shows the
+// counts of that moment from its first visible frame: every frame is sampled from before the change, so a frame
+// of the counts it was hidden with fails here. One case per way the rail is hidden: the phone's own shell
+// (`phone:hidden`), a desktop window under 800px (`max-columns:hidden`), and the route (the grid,
+// lib/projectRail.ts routeShowsRail).
 const HIDDEN = [
   { name: "a phone's thread page, widened to a desktop's", at: "/project/p0/thread/a", viewport: { width: 390, height: 844 }, show: { viewport: { width: 1100, height: 900 } } },
   { name: "a desktop window under 800px, widened", at: "/project/p0/thread/a", viewport: { width: 760, height: 900 }, show: { viewport: { width: 1100, height: 900 } } },
@@ -107,9 +108,20 @@ for (const { name, at, viewport, show } of HIDDEN) {
         await page.evaluate(() => (window as unknown as { __railFixture: Fixture }).__railFixture.delta())
         await new Promise((resolve) => setTimeout(resolve, 30))
       }
+      // The board goes and comes back, each on its own frame: a board arriving or being cleared is an update too.
+      const fixture = (step: "clear" | "load" | "start" | "rest") => page.evaluate((s) => (window as unknown as { __railFixture: Fixture }).__railFixture[s](), step)
+      await fixture("clear")
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      await fixture("load")
+      await new Promise((resolve) => setTimeout(resolve, 100))
       // Two that move the project's counts: one more running, and one waiting on the human (a queue badge).
-      await page.evaluate(() => (window as unknown as { __railFixture: Fixture }).__railFixture.start())
-      await page.evaluate(() => (window as unknown as { __railFixture: Fixture }).__railFixture.rest())
+      await fixture("start")
+      await fixture("rest")
+      // And the board goes once more and arrives with those counts, so the rail is shown on a board that came
+      // while it was hidden.
+      await fixture("clear")
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      await fixture("load")
       await new Promise((resolve) => setTimeout(resolve, 500))
       const hidden = await renders()
       // The sidebar beside it draws every delta: a scan that stopped seeing renders fails here, not on the zeros.
