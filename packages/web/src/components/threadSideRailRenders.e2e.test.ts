@@ -178,10 +178,12 @@ test("an aside's answer the reader opened and a checkout they folded stay so whe
     await page.click("[data-focus-rail] [data-aside-rail='asd_tail1'] button")
     await page.waitForSelector("[data-focus-rail] [data-aside-rail-answer]")
     // Fold the first checkout's group, which keeps the second open: an override of the saved default.
-    const folds = () => page.evaluate(() => [...document.querySelectorAll("[data-focus-rail] button[aria-expanded]")].filter((b) => b.textContent?.startsWith("Changes in")).map((b) => b.getAttribute("aria-expanded")))
+    // Each checkout's heading by its group (`data-wait-group`), not by its words.
+    const CHECKOUT_HEADINGS = '[data-focus-rail] button[data-wait-group^="changes:"]'
+    const folds = () => page.$$eval(CHECKOUT_HEADINGS, (headings) => headings.map((b) => b.getAttribute("aria-expanded")))
     const before = await folds()
     assert.equal(before.length, 2, "two checkouts are listed")
-    await page.evaluate(() => ([...document.querySelectorAll("[data-focus-rail] button[aria-expanded]")].find((b) => b.textContent?.startsWith("Changes in")) as HTMLElement).click())
+    await page.click(CHECKOUT_HEADINGS)
     await sleep(200)
     const folded = await folds()
     assert.notDeepEqual(folded, before, "the first checkout folds")

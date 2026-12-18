@@ -1201,6 +1201,8 @@ function awaitingWaitGroups(thread: Pick<ThreadView, "id" | "subAgents" | "bgShe
  *  never hidden, because a hidden live wait is the thing this table exists to stop. */
 export interface WaitGroup {
   head: string
+  /** What the group is, as its heading's `data-wait-group`: a hook that holds when the heading's words change. */
+  id?: string
   /** The heading's tooltip, for what its few words cannot carry (a Changes group's checkout and base). */
   title?: string
   rows: ReactNode[]
@@ -1226,7 +1228,7 @@ function GroupHeading({ group, first }: { group: WaitGroup; first: boolean }) {
   // break (maintainer 2026-10-08).
   const cls = `px-2 text-[10.5px] uppercase tracking-wide text-muted-45 ${first ? "" : "mt-4"}`
   if (group.headless) return null
-  if (!group.onToggle) return <div className={cls} title={group.title}>{group.head}</div>
+  if (!group.onToggle) return <div className={cls} title={group.title} data-wait-group={group.id}>{group.head}</div>
   // `self-start max-w-full`: WaitGrid is a `flex-col` whose children stretch full-width by default.
   // Stretched, hovering the empty dark space to the right of a heading still lit `hover:text-muted-80`
   // with no background fill, making one heading look like a different resting color than the one below
@@ -1235,6 +1237,7 @@ function GroupHeading({ group, first }: { group: WaitGroup; first: boolean }) {
     <button
       type="button"
       title={group.title}
+      data-wait-group={group.id}
       onClick={group.onToggle}
       aria-expanded={!group.collapsed}
       onMouseDown={(e) => e.stopPropagation()}

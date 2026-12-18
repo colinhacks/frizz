@@ -488,6 +488,7 @@ function FocusRailRows({ thread, transcript, centred, view, updateView }: { thre
     // folds on its own so opening Scratch files or another checkout never expands a 500-file diff.
     ...changes.map((c, i) => ({
       head: changeHeads[i],
+      id: `changes:${c.root}`,
       title: c.base ? `${tildePath(c.root, homeDir)}\nCompared with ${c.base}` : tildePath(c.root, homeDir),
       rows: [<ChangesTree key={c.root} changes={c} />],
       count: c.files.length,
