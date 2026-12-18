@@ -84,7 +84,11 @@ export function SettingsRow({
       // A row that is one target reads as one control: a long press holds it, and selects none of its text
       // (styles.css, `data-press-row`).
       data-press-row={whole ? "" : undefined}
-      className={`relative flex items-center ${phone ? "min-h-[52px] gap-3 px-[14px] py-2.5" : "min-h-[50px] gap-4 px-[14px] py-[11px]"}`}
+      // A WHOLE ROW'S TAPS GO TO ITS SURFACE OR ITS CONTROL, never to what is drawn between them. Anything in
+      // the label that paints above the surface took the tap and did nothing with it: the GitHub row's ↗ is
+      // moved by `translate`, which lifts it over the link, so a tap on the arrow that says "opens GitHub"
+      // opened nothing (2026-12-18). Everything but the surface and the control lets the tap through.
+      className={`relative flex items-center ${whole ? "[&>:not([data-setting-press],[data-setting-control])]:pointer-events-none" : ""} ${phone ? "min-h-[52px] gap-3 px-[14px] py-2.5" : "min-h-[50px] gap-4 px-[14px] py-[11px]"}`}
     >
       {href !== undefined ? (
         <a aria-label={hrefLabel} href={href} target="_blank" rel="noreferrer" data-setting-press className={surface} />
@@ -100,7 +104,7 @@ export function SettingsRow({
       </div>
       {/* Positioned, so it paints over the row's press surface and keeps its own press and hover. Only
           then: the phone picker's select covers the row because nothing between them is positioned. */}
-      {whole && control ? <div className="relative flex shrink-0">{control}</div> : control}
+      {whole && control ? <div data-setting-control className="relative flex shrink-0">{control}</div> : control}
     </div>
   )
 }
