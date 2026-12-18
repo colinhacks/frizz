@@ -7,6 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { ThreadView } from "@frizz/shared"
 import { HeaderActions } from "./HeaderActions.tsx"
 import { TooltipProvider } from "./Tooltip.tsx"
+import { offersRetry } from "../groups.ts"
 import { store } from "../store.ts"
 import { clearFullscreenOrigin, rememberFullscreenOrigin } from "../lib/fullscreenHandoff.ts"
 
@@ -39,7 +40,7 @@ function strip(props: { expand?: boolean; collapse?: boolean }): string {
     createElement(
       QueryClientProvider,
       { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) },
-      createElement(TooltipProvider, null, createElement(HeaderActions, { thread: t, onDone: () => {}, onCollapse: () => {}, onDoc: () => {}, ...props })),
+      createElement(TooltipProvider, null, createElement(HeaderActions, { thread: t, retry: offersRetry(t), onDone: () => {}, onCollapse: () => {}, onDoc: () => {}, ...props })),
     ),
   )
 }

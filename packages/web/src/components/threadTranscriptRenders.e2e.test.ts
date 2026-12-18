@@ -223,6 +223,60 @@ for (const { name, surface, viewport } of SURFACES) {
         const parked = await header({ bgSnoozed: true })
         assert.deepEqual(parked, { ...only("snooze"), done: 1 }, "an event-snooze renders the menu and the check")
         assert.deepEqual((await after(() => touch({}), 3)).header, { snooze: 0, done: 0, actions: 0, title: 0 }, "and the same thread again renders none of them")
+
+        // WHAT A CONTROL WORKS OUT FROM THE CLOCK changes with no field changing: a snooze's deadline passes,
+        // a new thread's startup grace runs out. Worked out inside a memo's comparison, both snapshots read the
+        // same clock and agree, so the control kept what it drew before the deadline. The header works these
+        // out as it renders and hands them down as props, and each is shown here following a delta that
+        // changes nothing but the time it arrives at. The page's clock is moved on rather than waited out.
+        const advanceClock = (ms: number) => page.evaluate((by) => {
+          const w = window as unknown as { __clockOffset?: number }
+          if (w.__clockOffset === undefined) {
+            const real = Date.now.bind(Date)
+            w.__clockOffset = 0
+            Date.now = () => real() + (w.__clockOffset ?? 0)
+          }
+          w.__clockOffset += by
+        }, ms)
+        const pageNow = () => page.evaluate(() => Date.now())
+        const settle = () => new Promise((resolve) => setTimeout(resolve, 300))
+        // Each is collected rather than thrown, so one miss does not hide the next.
+        const missed: string[] = []
+        const expect = (ok: boolean, what: string) => {
+          if (!ok) missed.push(what)
+        }
+        const armed = () => page.evaluate(() => document.querySelector("[data-snooze-menu]")?.getAttribute("data-snoozed"))
+        // A bump whose time has come: the server keeps its deadline until the bump's wake has run, so the board
+        // still carries it, and the clock goes back to plain on the next delta.
+        await touch({ bgSnoozed: false, snoozedUntil: new Date((await pageNow()) + 10_000).toISOString(), snoozePrompt: "Check whether CI went green" })
+        await settle()
+        assert.equal(await armed(), "true", "a bump armed for later draws the clock armed")
+        await advanceClock(20_000)
+        await touch({})
+        await settle()
+        expect(await armed() === "false", "once its time has passed, the next delta draws the clock plain")
+        // A session killed by a usage limit and snoozed offers no Retry until the snooze is over; when it
+        // wakes, the server clears the deadline, and Retry is offered again.
+        const retry = () => page.evaluate(() => document.querySelector("[data-thread-header] [aria-label='Retry exited session']") !== null)
+        await touch({ runtime: "exited", questions: [], snoozePrompt: "", snoozedUntil: new Date((await pageNow()) + 10_000).toISOString(), limitPause: { backend: "claude", window: "session", at: new Date(await pageNow()).toISOString(), autoResume: false } })
+        await settle()
+        assert.equal(await retry(), false, "a snoozed session offers no Retry")
+        await advanceClock(20_000)
+        await page.evaluate(() => (window as unknown as { __tailFixture: Fixture }).__tailFixture.touch(() => ({ snoozedUntil: undefined, snoozePrompt: undefined })))
+        await settle()
+        expect(await retry(), "the session it wakes to offers Retry")
+        // A Codex thread just started, named by a guess: its startup placeholder stands for a short grace and
+        // gives way to a fallback name after it, on whatever delta comes next.
+        const shownTitle = () => page.evaluate(() => document.querySelector("[data-thread-header] .group\\/thread-title")?.firstElementChild?.textContent ?? "")
+        await page.evaluate(() => (window as unknown as { __tailFixture: Fixture }).__tailFixture.touch(() => ({ runtime: "running", limitPause: undefined, backend: "codex", titleAuto: true, aiTitle: undefined, spawnedAt: new Date(Date.now() - 1000).toISOString() })))
+        await settle()
+        const placeholder = await shownTitle()
+        await advanceClock(20_000)
+        await touch({})
+        await settle()
+        const named = await shownTitle()
+        expect(Boolean(named) && named !== placeholder, `the startup placeholder gives way after its grace (${placeholder} → ${named})`)
+        assert.deepEqual(missed, [], "what the header works out from the clock follows it")
       }
       assert.deepEqual(errors, [])
     } finally {

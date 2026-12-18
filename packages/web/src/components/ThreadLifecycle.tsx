@@ -9,7 +9,7 @@ import { isPinned, settleCompletion } from "../lib/completionPins.ts"
 import { HEADER_ICON_CLASS } from "../lib/headerIcon.ts"
 import { useRecommendedAction } from "../lib/sendScope.tsx"
 import { CompletionHoldBody } from "./CompletionHoldBody.tsx"
-import { SnoozeMenu } from "./SnoozeMenu.tsx"
+import { SnoozeMenu, snoozeMenuClock } from "./SnoozeMenu.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { Dialog } from "./ui/Dialog.tsx"
 import { sameFields, sameProps } from "../lib/sameWhileEqual.ts"
@@ -64,7 +64,8 @@ export function ThreadLifecycleActions({
         <DoneReadout />
       ) : (
         <>
-          {available.snooze && <SnoozeMenu thread={thread} onSnoozed={onSnoozed} />}
+          {/* What the menu reads off the clock is worked out here, at every render, and not in its memo. */}
+          {available.snooze && <SnoozeMenu thread={thread} {...snoozeMenuClock(thread)} onSnoozed={onSnoozed} />}
           <StateButton thread={thread} onArchived={onArchived} onDismissCancel={onDismissCancel} onSnoozed={onSnoozed} iconOnly />
         </>
       )}

@@ -45,9 +45,26 @@ import { sameFields, sameProps } from "../lib/sameWhileEqual.ts"
 // nobody touched anything. It reads the thread's fields in SNOOZE_MENU_FIELDS alone, which is its prop's
 // type, so a field it starts to read and the list leaves out is a type error, not a stale menu. Its
 // `onSnoozed` is held by its header (lib/heldCallback.ts useHeldCallback).
-export const SNOOZE_MENU_FIELDS = ["id", "sessionId", "snoozedUntil", "snoozePrompt", "bgSnoozed", "runtime", "wakesOnItsOwn"] as const
-type SnoozeMenuProps = { thread: Pick<ThreadView, (typeof SNOOZE_MENU_FIELDS)[number]>; onSnoozed?: () => void }
-export const SnoozeMenu = memo(function SnoozeMenu({ thread, onSnoozed }: SnoozeMenuProps) {
+//
+// WHAT IT DRAWS FROM THE CLOCK COMES IN AS PROPS (snoozeMenuClock): whether a snooze is still ahead, and the
+// words for when it wakes. A snooze whose time has passed is no snooze, with no field changing (a bump keeps
+// its deadline on the board until its wake has run), so a comparison or a field list cannot see it; the
+// parent works these out as it renders, and the memo compares the answers. The deadline itself is not in
+// SNOOZE_MENU_FIELDS, so the menu cannot read it any other way.
+export const SNOOZE_MENU_FIELDS = ["id", "sessionId", "snoozePrompt", "bgSnoozed", "runtime", "wakesOnItsOwn"] as const
+type SnoozeMenuProps = {
+  thread: Pick<ThreadView, (typeof SNOOZE_MENU_FIELDS)[number]>
+  onSnoozed?: () => void
+} & SnoozeMenuClock
+
+/** What the snooze menu draws from the clock, worked out by its parent at every render (see above). */
+export type SnoozeMenuClock = { snoozedUntil: string | undefined; snoozedWake: string | undefined }
+export function snoozeMenuClock(thread: Pick<ThreadView, "snoozedUntil">): SnoozeMenuClock {
+  const until = futureSnoozedUntil(thread)
+  return { snoozedUntil: until, snoozedWake: until ? formatSnoozeWake(until) : undefined }
+}
+
+export const SnoozeMenu = memo(function SnoozeMenu({ thread, onSnoozed, snoozedUntil, snoozedWake }: SnoozeMenuProps) {
   const [open, setOpen] = useState(false)
   // Closing the menu hands focus back to the clock, and the tooltip opens on focus — where it then takes
   // the next Escape for itself, so on /full one Escape closed the menu and the second only closed a
@@ -62,7 +79,6 @@ export const SnoozeMenu = memo(function SnoozeMenu({ thread, onSnoozed }: Snooze
   const customInputId = useId()
   const promptInputId = useId()
   const customFormId = useId()
-  const snoozedUntil = futureSnoozedUntil(thread)
   const prompt = thread.snoozePrompt?.trim()
   const minCustom = useMemo(() => localDateTimeInputValue(new Date(Date.now() + 60_000)), [customOpen])
   // Recomputed when the menu opens, so each row's wake time is read off the clock at the moment it is
@@ -83,7 +99,7 @@ export const SnoozeMenu = memo(function SnoozeMenu({ thread, onSnoozed }: Snooze
   // Two shapes: a plain park only re-surfaces the card, while an armed one resumes the agent with that
   // text — so naming the follow-up IS the detail.
   const state = snoozedUntil
-    ? (prompt ? `Bumps ${formatSnoozeWake(snoozedUntil)}` : `Snoozed until ${formatSnoozeWake(snoozedUntil)}`)
+    ? (prompt ? `Bumps ${snoozedWake}` : `Snoozed until ${snoozedWake}`)
     : byActivity ? "Snoozed until activity" : null
   const label = state ? (prompt ? `${state}\n${prompt}` : state) : "Snooze"
 
@@ -296,4 +312,4 @@ export const SnoozeMenu = memo(function SnoozeMenu({ thread, onSnoozed }: Snooze
       </Dialog>
     </>
   )
-}, sameProps<SnoozeMenuProps>({ thread: sameFields(SNOOZE_MENU_FIELDS), onSnoozed: Object.is }))
+}, sameProps<SnoozeMenuProps>({ thread: sameFields(SNOOZE_MENU_FIELDS), onSnoozed: Object.is, snoozedUntil: Object.is, snoozedWake: Object.is }))
