@@ -47,7 +47,9 @@ import { DividerHint, DividerQuotedTitle, WAKE_DIVIDER_WIDE_ONLY, WakeDivider } 
 import { usePromptBoxSends } from "../lib/sendScope.tsx"
 import { QueueDismissContext, QueuedRunContext, ThreadSlugContext, TranscriptOverlayContext, TranscriptStaticGrowthContext, type SurfaceExit } from "../lib/threadContexts.ts"
 import { lastAssistantIndex } from "../lib/lastAssistant.ts"
-import { ThreadSurface, useSurfaceRunning, useThreadMessages, useThreadSurface, useThreadTranscript, type ThreadTranscript } from "./ThreadSurface.tsx"
+import { sameItems, useSameWhileEqual, useShared } from "../lib/sameWhileEqual.ts"
+import { sameContent } from "../lib/transcript-sync.ts"
+import { ThreadSurface, useSurfaceRunning, useThreadMessages, useThreadSurface, useThreadTranscript, type MessageMeaning, type ThreadTranscript } from "./ThreadSurface.tsx"
 import { useIsMobile } from "../lib/mobile.ts"
 import { MobileAnswerSheet } from "./MobileAnswerSheet.tsx"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
@@ -840,6 +842,35 @@ type VirtualThreadRow =
   | { key: string; kind: "queued"; message: ChatMessage; messageIndex: number; gap: number }
   | { key: "queued-send-now"; kind: "queued-send-now" }
 
+// A MESSAGE ROW KEEPS ITS MESSAGE'S OBJECT WHILE THE MESSAGE SAYS THE SAME (2026-12-18). The query cache keeps
+// every unchanged message's object across a push (lib/transcript-sync preserveMessageIdentity), but what a row
+// draws is often not that object: a run of tool calls is drawn as one message coalesced from several
+// (lib/toolActivity coalesceToolActivityMessages), the live run's tail is cut off its message, and a fold's
+// lead is drawn as its words alone. Each of those is built afresh on every change, so on a running thread
+// every such row re-rendered for every push: on a phone, every message on screen, several times a second.
+// Each row is handed the previous list's object for its key while the content is equal. A message object the
+// cache kept compares as itself, and a rebuilt one mostly holds the cache's objects, so `sameContent` stops
+// at the first level. A row of questions standing in place is the same: its list is built afresh too, and it
+// keeps the one it drew while it holds the same questions, so its memoized stack stands still.
+function sharedRows(previous: readonly VirtualThreadRow[], next: VirtualThreadRow[]): VirtualThreadRow[] {
+  if (previous.length === 0) return next
+  const before = new Map<string, VirtualThreadRow>()
+  for (const row of previous) if (row.kind === "message" || row.kind === "questions") before.set(row.key, row)
+  let out: VirtualThreadRow[] | null = null
+  for (let i = 0; i < next.length; i++) {
+    const row = next[i]
+    const held = before.get(row.key)
+    let shared: VirtualThreadRow | undefined
+    if (row.kind === "message" && held?.kind === "message" && held.message !== row.message && sameContent(held.message, row.message)) {
+      shared = { ...row, message: held.message }
+    } else if (row.kind === "questions" && held?.kind === "questions" && held.questions !== row.questions && sameItems(held.questions, row.questions)) {
+      shared = { ...row, questions: held.questions }
+    }
+    if (shared) (out ??= next.slice())[i] = shared
+  }
+  return out ?? next
+}
+
 // THE GAP UNDER A ROW THAT IS NOT A MESSAGE. A message or fold row's gap is measured against the MESSAGE
 // above it (messageGap), and the first row of the list, with no message above it, opens at 0. But this list
 // also draws rows of its own between messages, and they pad only their top: a stack of question cards, the
@@ -981,7 +1012,9 @@ export function useRuntimeTail(
 ): RuntimeTail {
   const { thread, messages, running, lastAgentIdx, restingHandoff } = transcript
   const projectDir = useProjectDir()
-  return useMemo(() => {
+  // The same tail while it says the same thing (shareRuntimeTail): it is rebuilt on every change to the
+  // transcript, and the slot it is handed to is memoized.
+  return useShared(useMemo(() => {
     // A completion the worker REGISTERED rather than fenced, and the residual rested card, are both keyed
     // on the final assistant message (lib/registeredDone, RestedCard): a worker that also wrote the fence
     // gets one card, from the message, not two — and a rest whose only fence the server refused is a bare
@@ -1013,7 +1046,32 @@ export function useRuntimeTail(
       liveActivityLabel: liveToolActivity ? toolActivityLabel(liveToolActivity, projectDir) : undefined,
       liveToolRun: running ? liveToolActivityRun(coalesced) : undefined,
     }
-  }, [thread, messages, running, lastAgentIdx, restingHandoff, coalesced, drawn, steerSince, projectDir])
+  }, [thread, messages, running, lastAgentIdx, restingHandoff, coalesced, drawn, steerSince, projectDir]), shareRuntimeTail)
+}
+
+/** `previous` while `next` says the same: each field and each of its state's the identical value, and the
+ *  live run the same calls. A running thread's transcript changes several times a second, and most changes
+ *  leave the slot as it was (a narrating line, a result for a call the slot no longer names). It walks
+ *  every field rather than a list of them, so a field added to RuntimeTail is compared too, by identity,
+ *  instead of riding the previous tail unseen. */
+function shareRuntimeTail(previous: RuntimeTail, next: RuntimeTail): RuntimeTail {
+  if (previous === next) return previous
+  const same = sameFields(previous, next, {
+    state: (a, b) => sameFields(a, b),
+    liveToolRun: (a, b) => a === b || (!!a && !!b && a.at === b.at && sameItems(a.tools, b.tools)),
+  })
+  return same ? previous : next
+}
+
+/** Two objects with the same keys, each holding the identical value, or one its key's `compare` calls the same. */
+function sameFields<T extends object>(a: T, b: T, compare: { [K in keyof T]?: (x: T[K], y: T[K]) => boolean } = {}): boolean {
+  const keys = Object.keys(b) as (keyof T)[]
+  if (keys.length !== Object.keys(a).length) return false
+  for (const key of keys) {
+    const same = compare[key]
+    if (!(same ? same(a[key], b[key]) : Object.is(a[key], b[key]))) return false
+  }
+  return true
 }
 
 /** THE SLOT, as every surface draws it: the space above it, the one rung that won, and the policy-denial
@@ -1022,7 +1080,7 @@ export function useRuntimeTail(
  *  under whatever card won and stands alone without one. The resting card's snooze and steps reply take
  *  the surface's exit (QueueDismissContext): the pane moves on at a snooze and comes back if the server
  *  declines; a drawer or the full-screen page has no exit. */
-export function RuntimeStatusSlot({ tail }: { tail: RuntimeTail }) {
+export const RuntimeStatusSlot = memo(function RuntimeStatusSlot({ tail }: { tail: RuntimeTail }) {
   const slug = useContext(ThreadSlugContext)
   const exit = useContext(QueueDismissContext)
   const thread = tail.state.thread
@@ -1056,7 +1114,7 @@ export function RuntimeStatusSlot({ tail }: { tail: RuntimeTail }) {
       ) : null}
     </>
   )
-}
+})
 
 function VirtualizedThreadTranscript({
   slug,
@@ -1190,6 +1248,9 @@ function VirtualizedThreadTranscript({
     }
     return { byRow, tail, tailSend, sendRows }
   }, [messageRows, messages, openQuestions, placement, windowStart])
+  // The tail's questions, the same list while they are the same questions: rebuilt above on every change to
+  // the transcript, and handed to the memoized stack at the tail.
+  const questionsAtTail = useSameWhileEqual<readonly RegisteredQuestionView[]>(questionGroups.tail, sameItems)
   // The ANSWERED questions' anchors, keyed into `messageRows` the same way: the last row at or before
   // the anchor. No tail special case — a settled card is not an ask, so it never rides the
   // interactions row; anchored at the last message it simply follows that message's row.
@@ -1384,7 +1445,10 @@ function VirtualizedThreadTranscript({
     if (previousQueued) next.push({ key: "queued-send-now", kind: "queued-send-now" })
     return { rows: next, held, drawnRows }
   }, [beforeCursor, doneIdx, earlierError, folds, hasEarlier, hasRuntimeRow, loadingEarlier, messageRows, messages, openFolds, pictures, placement, questionGroups, settledByRow, transcriptRef, transportFallback, turnRows, windowStart])
-  const rows = built.rows
+  // Each message row carries the object the last list drew while its message says the same thing
+  // (sharedRows), so the memoized row only renders for a message a change touched.
+  const sharedRowsRef = useRef<VirtualThreadRow[]>([])
+  const rows = useMemo(() => (sharedRowsRef.current = sharedRows(sharedRowsRef.current, built.rows)), [built.rows])
   useLayoutEffect(() => {
     heldRowsRef.current = built.held
     drawnRowsRef.current = built.drawnRows
@@ -2521,6 +2585,11 @@ function VirtualizedThreadTranscript({
     }
     setOpenFolds((open) => new Set(open).add(key))
   }, [alignToAnchor, claimScroller, releaseClaim, rows, syncTailFollow, transcriptRef])
+  // What a fold's hairline is handed: one function for the transcript's life, calling the newest openFold,
+  // so a change to the rows does not re-render every memoized hairline (it reads `rows`).
+  const openFoldRef = useRef(openFold)
+  useLayoutEffect(() => { openFoldRef.current = openFold }, [openFold])
+  const expandFold = useCallback((key: string) => openFoldRef.current(key), [])
 
   // THE STALE FRAME. A row that is already mounted and changes height in a commit — the resting card
   // folding into its message the moment the worker picks up a Done, an answered question greying in
@@ -2884,6 +2953,27 @@ function VirtualizedThreadTranscript({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one jump per reveal seq
   }, [questionReveal?.seq])
 
+  // Stable for the memoized button: everything it reads is.
+  const jumpToLatest = useCallback(() => {
+    // JUMP TO LATEST TAKES THE READER THERE AT ONCE, and outranks any hold in flight (releaseHoldsForTail).
+    // The button is portalled outside the scroller, so no reader-intent listener sees the press, and the
+    // opening landing's 900ms hold put the scroller back on the landing the next frame: a press while a
+    // thread at rest was opening did nothing. It was a SMOOTH jump until 2026-11-27, and a smooth scroll
+    // across rows still at their estimates restarts from rest each time one measures, because
+    // virtual-core's reconcile re-aims at the new end with another smooth `scrollTo`: 59-65 restarts and
+    // 5.5-6s to cross a 16,000px folded thread on a stack (colinhacks/frizz#85; openLanding.e2e.test.ts
+    // pins both). And `scrollToEnd`, the one move here not written to the scroller (see the guard test on
+    // claimScroller), as colinhacks/frizz#90 shipped it: its loop writes only when the tail's offset moves,
+    // and the hold and tail-follow keep the reader there meanwhile. A write of the scroller's height measured
+    // no different once the fling the hold let go too early was found (holdAgainstMomentum, 2026-11-30).
+    releaseHoldsForTail()
+    readerMovedRef.current = true
+    tailHeightRef.current = -1
+    const scroller = transcriptRef.current
+    if (scroller) holdAgainstMomentum(scroller, "tail")
+    virtualizer.scrollToEnd({ behavior: "instant" })
+  }, [holdAgainstMomentum, releaseHoldsForTail, transcriptRef, virtualizer])
+
   const virtualItems = virtualizer.getVirtualItems()
   const totalSize = virtualizer.getTotalSize()
 
@@ -2916,7 +3006,7 @@ function VirtualizedThreadTranscript({
                 {/* The TAIL group only — questions asked at an older rest render up there, in place. The
                     in-flight answer stays here whatever the questions do: it is the human's newest turn,
                     and the delivered copy of it lands at the tail a second later. */}
-                <RegisteredQuestionStack thread={thread} questions={questionGroups.tail} inFlight={inFlightAnswers} showSend={questionGroups.tailSend} className="px-6 pt-5" />
+                <RegisteredQuestionStack thread={thread} questions={questionsAtTail} inFlight={inFlightAnswers} showSend={questionGroups.tailSend} className="px-6 pt-5" />
               </>
             )
             : row.kind === "questions" ? (
@@ -2949,11 +3039,11 @@ function VirtualizedThreadTranscript({
               <div className="relative flex flex-col px-6" style={{ paddingTop: row.gap }}>
                 {row.restGap
                   ? <RestGapLine rest={row.message} at={row.restGap} />
-                  : <ThreadMessage m={row.message} index={row.messageIndex} showSendButton />}
+                  : <ThreadMessage meaning={transcript.meaningOf(row.message, row.messageIndex)} showSendButton />}
               </div>
             ) : row.kind === "fold" ? (
               <div className="flex flex-col px-6" style={{ paddingTop: row.gap }}>
-                <StretchFold rounds={row.rounds} messages={row.messages} calls={row.calls} onExpand={() => openFold(row.key)} />
+                <StretchFold foldKey={row.key} rounds={row.rounds} messages={row.messages} calls={row.calls} onExpand={expandFold} />
               </div>
             ) : row.kind === "turn-changes" ? (
               <div className="flex flex-col px-6" style={{ paddingTop: row.gap }}>
@@ -2980,25 +3070,7 @@ function VirtualizedThreadTranscript({
         overlay={jumpOverlay}
         hidden={atEnd}
         onWheel={passWheelToTranscript}
-        onJump={() => {
-          // JUMP TO LATEST TAKES THE READER THERE AT ONCE, and outranks any hold in flight (releaseHoldsForTail).
-          // The button is portalled outside the scroller, so no reader-intent listener sees the press, and the
-          // opening landing's 900ms hold put the scroller back on the landing the next frame: a press while a
-          // thread at rest was opening did nothing. It was a SMOOTH jump until 2026-11-27, and a smooth scroll
-          // across rows still at their estimates restarts from rest each time one measures, because
-          // virtual-core's reconcile re-aims at the new end with another smooth `scrollTo`: 59-65 restarts and
-          // 5.5-6s to cross a 16,000px folded thread on a stack (colinhacks/frizz#85; openLanding.e2e.test.ts
-          // pins both). And `scrollToEnd`, the one move here not written to the scroller (see the guard test on
-          // claimScroller), as colinhacks/frizz#90 shipped it: its loop writes only when the tail's offset moves,
-          // and the hold and tail-follow keep the reader there meanwhile. A write of the scroller's height measured
-          // no different once the fling the hold let go too early was found (holdAgainstMomentum, 2026-11-30).
-          releaseHoldsForTail()
-          readerMovedRef.current = true
-          tailHeightRef.current = -1
-          const scroller = transcriptRef.current
-          if (scroller) holdAgainstMomentum(scroller, "tail")
-          virtualizer.scrollToEnd({ behavior: "instant" })
-        }}
+        onJump={jumpToLatest}
       />
     </div>
     </TranscriptStaticGrowthContext.Provider>
@@ -3010,7 +3082,7 @@ function VirtualizedThreadTranscript({
 // scrolling column. (It used to render inside the virtualized content and chase the viewport by
 // recomputing a content-space `top` every render — which meant it drifted with the content on every
 // scroll and snapped back a frame later.)
-function JumpToLatest({ overlay, hidden, onJump, onWheel }: { overlay: HTMLElement | null; hidden: boolean; onJump: () => void; onWheel: (event: WheelEvent) => void }) {
+const JumpToLatest = memo(function JumpToLatest({ overlay, hidden, onJump, onWheel }: { overlay: HTMLElement | null; hidden: boolean; onJump: () => void; onWheel: (event: WheelEvent) => void }) {
   // Not React's `onWheel`, which listens passively: the button's must keep the wheel from the page.
   const wheelTarget = useCallback((button: HTMLButtonElement | null) => {
     if (!button) return
@@ -3046,7 +3118,7 @@ function JumpToLatest({ overlay, hidden, onJump, onWheel }: { overlay: HTMLEleme
       ))}
     </>
   )
-}
+})
 
 // The thread's top bar: title, then "Last active · context" (ThreadHeaderFacts), and at the far right the
 // shared HeaderActions closed by the two lifecycle verbs, snooze and mark as done (ThreadLifecycleActions)
@@ -3626,7 +3698,7 @@ function rowKeysInView(scroller: HTMLElement | null): ReadonlySet<string> {
   return keys
 }
 
-function StretchFold({ rounds, messages, calls, onExpand }: { rounds: number; messages: number; calls: number; onExpand: () => void }) {
+const StretchFold = memo(function StretchFold({ foldKey, rounds, messages, calls, onExpand }: { foldKey: string; rounds: number; messages: number; calls: number; onExpand: (key: string) => void }) {
   const labels = [
     rounds > 0 ? `${rounds} more round${rounds === 1 ? "" : "s"}` : "",
     messages > 0 ? `${messages} incoming message${messages === 1 ? "" : "s"}` : "",
@@ -3636,7 +3708,7 @@ function StretchFold({ rounds, messages, calls, onExpand }: { rounds: number; me
     <WakeDivider
       icon={FoldGlyph}
       marker="stretch-fold"
-      onClick={onExpand}
+      onClick={() => onExpand(foldKey)}
       ariaLabel={`Expand ${labels.join(" and ") || "the work"} before the sign-off`}
     >
       {labels.length > 0 ? (
@@ -3656,7 +3728,7 @@ function StretchFold({ rounds, messages, calls, onExpand }: { rounds: number; me
       )}
     </WakeDivider>
   )
-}
+})
 // The chevron paints only x 7-17 of its 24-unit box (3px of dead space each side at 12px), where the
 // family's other glyphs fill theirs to within 1px, so on the divider's shared 4px gap its ink sat 7.6px
 // from the label against the shell wake's 5.9px. The trim brings it to the family's distance; px, since
@@ -5142,36 +5214,40 @@ function UserBubble({ text, rawText, queued, held, deliveryUnconfirmed, delivery
 }
 
 // A TRANSCRIPT MESSAGE ON A THREAD SURFACE — `Message`, handed everything its thread says about it.
-// Both of the thread view's columns draw a message through this, and it takes only what a LAYOUT decides
-// (`showSendButton`) plus the message's index in the surface's list. Which fence is settled, which registered question the message carries or restates, which answers
-// it pairs with and whether its fenced questions are answerable all come from the surface
-// (ThreadSurface.tsx ThreadTranscript). Each of those was a prop every call site had to remember — four
-// sites in two files, kept alike by tests that grepped each one for the same line — and a prop one site
-// forgot was a behaviour one surface silently lacked.
+// The thread view draws a message through this, and it takes only the message's meaning, which the shell
+// alone makes (ThreadSurface.tsx MessageMeaning: `transcript.meaningOf(m, index)`), plus what a LAYOUT
+// decides (`showSendButton`). Which fence is settled, which registered question the message carries or
+// restates, which answers it pairs with and whether its fenced questions are answerable all come from the
+// surface (ThreadSurface.tsx ThreadTranscript). Each of those was a prop every call site had to remember —
+// four sites in two files, kept alike by tests that grepped each one for the same line — and a prop one
+// site forgot was a behaviour one surface silently lacked.
+//
+// MEMOIZED, and it reads no context (2026-12-18): it read the transcript model until then, and that model
+// is new on every change to a running thread's transcript, so every message on screen re-rendered for
+// each one. The meaning keeps its identity while its parts do, so only the message a change touched
+// renders; threadTranscriptRenders.e2e.test.ts counts it.
 //
 // `Message` itself stays the component for a message that is NOT a thread's own transcript row: the
 // sub-agent sheet's, and a queued bubble, which is the human's unsent words and carries none of this.
-export function ThreadMessage({ m, index, showSendButton }: { m: ChatMessage; index: number; showSendButton?: boolean }) {
-  const t = useThreadTranscript()
-  const [staleAwaiting, restingCardShown] = t.hidesAwaiting(index)
+export const ThreadMessage = memo(function ThreadMessage({ meaning, showSendButton }: { meaning: MessageMeaning; showSendButton?: boolean }) {
   return (
     <Message
-      m={m}
+      m={meaning.m}
       showSendButton={showSendButton}
-      answering={t.fencesLive ? t.answeringForMessage(m) : undefined}
-      paired={t.paired[index]}
-      staleAwaiting={staleAwaiting}
-      doneLive={index === t.doneIdx}
-      restingCardShown={restingCardShown}
-      stepsDone={t.stepsDone.get(index)}
-      shadowedBy={t.shadowedByMessage.get(index)}
-      placed={t.placement.placed.get(index)}
-      settledPlaced={t.settledPlacement.placed.get(index)}
-      suppressedQuestionIds={t.suppressedQuestionIds.get(index)}
-      fenceQuestions={t.fenceQuestions}
+      answering={meaning.answering}
+      paired={meaning.paired}
+      staleAwaiting={meaning.staleAwaiting}
+      doneLive={meaning.doneLive}
+      restingCardShown={meaning.restingCardShown}
+      stepsDone={meaning.stepsDone}
+      shadowedBy={meaning.shadowedBy}
+      placed={meaning.placed}
+      settledPlaced={meaning.settledPlaced}
+      suppressedQuestionIds={meaning.suppressedQuestionIds}
+      fenceQuestions={meaning.fenceQuestions}
     />
   )
-}
+})
 
 // Exported for the transcripts that are not a thread's own (the sub-agent sheet) and for the fixtures; a
 // thread surface draws through ThreadMessage above. `answering` (the live message only) makes each

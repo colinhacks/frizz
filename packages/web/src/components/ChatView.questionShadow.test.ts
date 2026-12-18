@@ -5,9 +5,15 @@ import test from "node:test"
 const chat = readFileSync(new URL("./ChatView.tsx", import.meta.url), "utf8")
 const shell = readFileSync(new URL("./ThreadSurface.tsx", import.meta.url), "utf8")
 const threadMessage = () => {
-  const component = chat.match(/export function ThreadMessage\([\s\S]*?\n}\n/)?.[0]
+  const component = chat.match(/export const ThreadMessage = memo\(function ThreadMessage\([\s\S]*?\n}\)\n/)?.[0]
   assert.ok(component, "ThreadMessage must exist")
   return component
+}
+// What it hands over is read for each message by the shell (ThreadSurface.tsx MessageMeaning).
+const meaningOf = () => {
+  const reader = shell.match(/const meaningOf = \(m: ChatMessage, index: number\): MessageMeaning => \{[\s\S]*?\n {4}\}\n/)?.[0]
+  assert.ok(reader, "the shell's meaningOf must exist")
+  return reader
 }
 
 // A ```question fence restating or naming a question REGISTERED at that rest or an earlier one is folded
@@ -22,7 +28,8 @@ const threadMessage = () => {
 // (ThreadSurface.guard.test.ts pins the second half for the whole source tree).
 
 test("the one Message hand-over gives it the registered questions at its rest", () => {
-  assert.match(threadMessage(), /shadowedBy=\{t\.shadowedByMessage\.get\(index\)\}/)
+  assert.match(threadMessage(), /shadowedBy=\{meaning\.shadowedBy\}/)
+  assert.match(meaningOf(), /shadowedBy: shadowedByMessage\.get\(index\),/)
   assert.equal((chat.match(/shadowedBy=\{/g) ?? []).length, 1, "ThreadMessage is the only site that passes it")
 })
 
@@ -44,8 +51,10 @@ test("a folded fence leaves no Send button behind it", () => {
 // ---- PER-QUESTION PLACEMENT (2026-09-11) ----
 
 test("the hand-over gives the message its placed questions, and the stack at each placed card's rest carries its Send", () => {
-  assert.match(threadMessage(), /placed=\{t\.placement\.placed\.get\(index\)\}/)
-  assert.match(threadMessage(), /settledPlaced=\{t\.settledPlacement\.placed\.get\(index\)\}/)
+  assert.match(threadMessage(), /placed=\{meaning\.placed\}/)
+  assert.match(threadMessage(), /settledPlaced=\{meaning\.settledPlaced\}/)
+  assert.match(meaningOf(), /placed: placement\.placed\.get\(index\),/)
+  assert.match(meaningOf(), /settledPlaced: settledPlacement\.placed\.get\(index\),/)
   assert.equal((chat.match(/\bplaced=\{/g) ?? []).length, 1, "ThreadMessage is the only site that passes it")
   // The placement is the surface's, over the whole list. The pane draws a window of it, so it narrows
   // the same placement for its anchors (placedFrom) rather than computing one of its own.
@@ -66,6 +75,8 @@ test("a placed question leaves its anchor group, and each surface mounts ONE ans
 })
 
 test("a free-form fence in a post-retirement thread gets no answering controller, on any surface", () => {
-  assert.match(threadMessage(), /answering=\{t\.fencesLive \? t\.answeringForMessage\(m\) : undefined\}/)
-  assert.equal((chat.match(/answeringForMessage\(/g) ?? []).length, 1, "ThreadMessage is the only caller")
+  assert.match(threadMessage(), /answering=\{meaning\.answering\}/)
+  assert.match(meaningOf(), /answering: fencesLive \? answeringForMessage\(m\) : undefined,/)
+  assert.equal((chat.match(/answeringForMessage\(/g) ?? []).length, 0, "the shell's meaningOf is the only caller")
+  assert.equal((shell.match(/answeringForMessage\(/g) ?? []).length, 1, "the shell's meaningOf is the only caller")
 })

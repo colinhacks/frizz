@@ -89,7 +89,11 @@ test("what each transcript message means is derived in the shell alone, and hand
     assert.deepEqual(filesWith(prop), ["components/ChatView.tsx"], `${prop} is passed in ChatView.tsx alone`)
     assert.equal(chat.split(prop).length - 1, 1, `${prop} is passed once, by ThreadMessage`)
   }
-  assert.match(chat, /export function ThreadMessage\(\{ m, index, showSendButton \}/, "it takes the message, its index and what a layout decides — nothing a surface could get wrong")
+  // It takes the message's meaning, which only the shell can make (MessageMeaning is branded), and what a
+  // layout decides — nothing a surface could get wrong. Memoized: the meaning keeps its identity while its
+  // parts do, so a change to the transcript renders only the messages it touched.
+  assert.match(chat, /export const ThreadMessage = memo\(function ThreadMessage\(\{ meaning, showSendButton \}: \{ meaning: MessageMeaning; showSendButton\?: boolean \}\)/)
+  assert.equal((chat.match(/<ThreadMessage meaning=\{transcript\.meaningOf\(/g) ?? []).length, 1, "the surface hands it the shell's meaning")
   // Outside a surface it throws, like the prompt box.
   assert.match(sources.get(SHELL)!, /if \(!transcript\) throw new Error\(/)
 
@@ -169,7 +173,8 @@ test("nothing handed to every message changes on a push that did not move it", (
   assert.match(sends.slice(sends.indexOf("export function usePromptBoxSends")), /^export function usePromptBoxSends\(\): boolean \{\n  const composer = useContext\(ComposerSendContext\)/)
   // And it is handed no thread: the board replaces that object on every delta, and the message never read it.
   const view = sources.get("components/ChatView.tsx")!
-  const handed = view.slice(view.indexOf("export function ThreadMessage("), view.indexOf("// Exported for the transcripts that are not a thread's own"))
+  const handed = view.slice(view.indexOf("export const ThreadMessage = memo("), view.indexOf("// Exported for the transcripts that are not a thread's own"))
+  assert.ok(handed.length > 0)
   assert.doesNotMatch(handed, /\bthread=\{/)
 })
 
