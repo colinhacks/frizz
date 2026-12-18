@@ -6,7 +6,8 @@ import test from "node:test"
 // rail's rings, the home screen tile's ring, the working shimmer) and nothing else that moves. Each must be
 // one the compositor runs. An animation of a stroke, a background or a custom property costs a style pass
 // per frame (infiniteAnimations.guard.test.ts refuses those in the source; this proves the browser
-// agrees). Each mark must also really move: held at two instants of its lap, its own crop must differ.
+// agrees). Each mark must also run on its own clock through that window, and really move: held at two
+// instants of its lap, its own crop must differ.
 //
 // Composited animations are not quite free on a React page: React listens for `animationiteration` at its
 // root, and while anything listens for it Chrome looks in on running animations several times a second to
@@ -40,6 +41,10 @@ test("the running marks turn without a style pass per frame", { skip: !baseUrl, 
       const cdp = await page.createCDPSession()
       await cdp.send("Performance.enable")
       const metrics = async () => Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map((m: { name: string; value: number }) => [m.name, m.value]))
+      // Each animation's clock as the window opens, kept on the page so the same animations are read at its close.
+      await page.evaluate(() => {
+        ;(window as unknown as { clocks: Map<Animation, number> }).clocks = new Map(document.getAnimations().map((a) => [a, Number(a.currentTime ?? 0)]))
+      })
       const start = await metrics()
       await new Promise((resolve) => setTimeout(resolve, 2_000))
       const end = await metrics()
@@ -48,7 +53,21 @@ test("the running marks turn without a style pass per frame", { skip: !baseUrl, 
       // the iteration checks above: about 7 a second.
       assert.ok(recalcs < 60, `${device}: ${recalcs} style recalculations in 2s while the marks ran`)
 
-      // 2. That EACH ONE moves: every animation on the page held at one instant of its lap and then at another,
+      // 2. That each one RAN through that window by itself: some animation on the mark, inside it or on one of
+      //    its pseudo-elements kept time for most of the 2s. A paused animation (`animation-play-state`) holds
+      //    its clock, and so does a mark with no animation at all; the seek below would move the first anyway.
+      const ran = await page.evaluate(() => {
+        const out: Record<string, number> = {}
+        for (const [animation, before] of (window as unknown as { clocks: Map<Animation, number> }).clocks) {
+          const mark = (animation.effect as KeyframeEffect | null)?.target?.closest("[data-mark]")?.getAttribute("data-mark")
+          if (mark) out[mark] = Math.max(out[mark] ?? 0, Number(animation.currentTime ?? 0) - before)
+        }
+        return out
+      })
+      const idle = marks.filter((mark) => !((ran[mark] ?? 0) > 1_500))
+      assert.deepEqual(idle, [], `${device}: these marks ran no animation through 2s on their own`)
+
+      // 3. That EACH ONE moves: every animation on the page held at one instant of its lap and then at another,
       //    and each mark's crop compared on its own, so one mark standing still is named even while the rest
       //    turn. 0.6s and 0.8s are 12 of the spinners' 66 frames apart, 65° of the tile ring's turn, and both
       //    inside the stretch where the shimmer's band is on its text, at whatever width.
