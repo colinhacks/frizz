@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
 import { QueryClientContext } from "@tanstack/react-query"
 import { ArrowUp, FileText, Keyboard, Loader2, Mic, Paperclip, Plus, X } from "lucide-react"
@@ -36,6 +36,7 @@ import { useFileDropZone, type FileIntakeHandle, type SurfaceFileDrop } from "..
 import { BELOW_LINE, useSlashTypeahead } from "./SlashTypeahead.tsx"
 import { useKeptSelection } from "../lib/composerSelection.ts"
 import { fitTextareaHeight } from "../lib/textareaHeight.ts"
+import { useDraft } from "../lib/drafts.ts"
 
 /** Box px between an inline lead's right edge and the first letter after it (Composer's `lead`). */
 const LEAD_GAP = 6
@@ -158,15 +159,47 @@ export interface ComposerSendControl {
   steerable?: boolean
 }
 
+// THE BOX'S GLYPHS, AS ELEMENTS MADE ONCE. The Composer renders on every keystroke, and an element it
+// builds in its own render is a new one each time, so React re-renders the icon under it: the ↑, the +
+// and the paperclip each rendered once a character (composerKeystrokeBudget.e2e.test.ts). The same
+// element every time is skipped. Keyed by what varies between them, the size and the spin.
+const GLYPH = {
+  keyboard: { 17: <Keyboard size={17} strokeWidth={2} />, 19: <Keyboard size={19} strokeWidth={2} /> },
+  plus: { 17: <Plus size={17} strokeWidth={2.2} />, 19: <Plus size={19} strokeWidth={2.2} /> },
+  plusUploading: <Loader2 size={17} strokeWidth={2.2} className="animate-spin" />,
+  phoneSend: { 17: <ArrowUp size={17} strokeWidth={2.4} />, 19: <ArrowUp size={19} strokeWidth={2.4} /> },
+  phoneSendBusy: { 17: <Loader2 size={17} strokeWidth={2.4} className="animate-spin" />, 19: <Loader2 size={19} strokeWidth={2.4} className="animate-spin" /> },
+  paperclip: <Paperclip {...PAPERCLIP_GLYPH} />,
+  paperclipUploading: <Loader2 {...PAPERCLIP_GLYPH} className="animate-spin" />,
+  mic: <Mic {...MIC_GLYPH} />,
+  micStarting: <Loader2 {...MIC_GLYPH} className="animate-spin" />,
+  send: <ArrowUp size={14} strokeWidth={2.5} />,
+  sendBusy: <Loader2 size={14} strokeWidth={2.5} className="animate-spin" />,
+} as const
+
 // Auto-grow: snap to the content height clamped at maxHeight, measured without the transcript above seeing
 // the box collapse (lib/textareaHeight).
 function snapHeight(el: HTMLTextAreaElement, maxHeight: number): void {
   fitTextareaHeight(el, (collapsed) => Math.min(collapsed.scrollHeight, maxHeight))
 }
 
+// WHERE THE WORDS LIVE. A box whose words are a draft (lib/drafts.ts) names its key and passes no `value`:
+// it reads and writes the draft itself, so a keystroke renders this box and nothing around it. The box's
+// surface (a thread's prompt box, the new-thread form) re-rendered on every character until 2026-12-18,
+// and with it every control it hands in (the model picker, the Goal, the sheets), because the draft flowed
+// through it as a prop: about fifteen components a keystroke on a phone and a hundred on a desktop.
+// The caller reads the words when it needs them, at send, with `draftStore.get(key)`.
+// A box with no draft behind it (a sub-agent's steer) is controlled by its caller as before.
+type ComposerText =
+  | { value: string; onChange: (v: string) => void; draftKey?: string }
+  | { value?: undefined; onChange?: undefined; draftKey: string }
+
+// The key a controlled box subscribes to instead of a draft of its own: no box writes it, so it never moves.
+const NO_DRAFT = "composer:controlled"
+
 export function Composer({
-  value,
-  onChange,
+  value: valueProp,
+  onChange: onChangeProp,
   onSubmit,
   surface,
   placeholder,
@@ -188,9 +221,7 @@ export function Composer({
   fileDrop,
   fileIntake,
   draftKey,
-}: {
-  value: string
-  onChange: (v: string) => void
+}: ComposerText & {
   onSubmit: () => void
   // Pure data- tag on the textarea, which the e2e tests target a surface's input by. No focus registry
   // behind it anymore.
@@ -264,8 +295,11 @@ export function Composer({
   // KEEP THE CARET WITH THE DRAFT (lib/composerSelection.ts): the key `value` is kept under (lib/drafts.ts).
   // The box keeps its selection under it too, and a box mounting over a kept draft takes it back, scrolled
   // into view. Every box whose draft outlives it passes one; without one the caret still opens at the end.
-  draftKey?: string
+  // Without a `value`, it is also where the box reads and writes its words (ComposerText above).
 }) {
+  const [draftValue, setDraftValue] = useDraft(valueProp === undefined ? draftKey ?? NO_DRAFT : NO_DRAFT)
+  const value = valueProp ?? draftValue
+  const onChange = onChangeProp ?? setDraftValue
   // ONE LINE OF TEXT, by default. Over a footer row that is 10px above the line, the 21px line and 8px below
   // it, so the line and the row stand apart by about what stands above the line (lib/iconRhythm.ts, the prompt
   // box's bottom row). It was 44px there, with 12px under the line; those 4px and the 5px the footer row gave
@@ -292,7 +326,13 @@ export function Composer({
   // the worker/transcript pipeline stay untouched — but the box PRESENTS them as chips, not raw path
   // text. Split the value into the prose the textarea shows and the trailing attachment paths shown as
   // chips; recombine on every edit so the parent's `value` remains "prose + trailing paths" exactly.
-  const { prose, attachments } = useMemo(() => splitComposerValue(value), [value])
+  const split = useMemo(() => splitComposerValue(value), [value])
+  const prose = split.prose
+  // One array while only the prose moves, so a keystroke re-renders none of the tiles (AttachmentChip is a
+  // memo, and its handlers below keep one identity).
+  const attachmentsKey = split.attachments.map((a) => `${a.kind} ${a.path}`).join("\n")
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the key is what the array's contents are
+  const attachments = useMemo(() => split.attachments, [attachmentsKey])
   const attachmentPaths = attachments.map((a) => a.path)
   // Latest committed value, readable from an async callback that outlived its render. `takeFiles`
   // awaits the upload, so by the time it commits, `value`/`prose`/`attachmentPaths` in its closure may
@@ -301,20 +341,32 @@ export function Composer({
   valueRef.current = value
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
-  // The picture viewer's Remove (previewAttachment): it runs after the render that opened the viewer, so
-  // it reads the draft as it is now and drops just that path.
-  const removeAttachment = (path: string) => {
-    const latest = splitComposerValue(valueRef.current)
-    const paths = latest.attachments.map((a) => a.path)
-    const at = paths.indexOf(path)
-    if (at < 0) return
-    paths.splice(at, 1)
-    onChangeRef.current(joinComposerValue(latest.prose, paths))
-  }
-  // Synchronous in-box edits funnel through here: the textarea edits prose (paths unchanged); chip
-  // removal edits the path list (prose unchanged). Either way the parent gets the rejoined value.
+  const projectRef = useRef(project)
+  projectRef.current = project
+  // A tile's two taps, read against the draft as it is when tapped. The picture viewer's Remove
+  // (previewAttachment) runs after the render that opened the viewer, so it too reads the draft as it is
+  // now and drops just that path.
+  const chipHandlers = useMemo(() => {
+    const removePath = (path: string) => {
+      const latest = splitComposerValue(valueRef.current)
+      const paths = latest.attachments.map((a) => a.path)
+      const at = paths.indexOf(path)
+      if (at < 0) return
+      paths.splice(at, 1)
+      onChangeRef.current(joinComposerValue(latest.prose, paths))
+    }
+    const latestAttachments = () => splitComposerValue(valueRef.current).attachments
+    return {
+      open: (index: number) => previewAttachment(latestAttachments(), index, removePath, projectRef.current),
+      remove: (index: number) => {
+        const latest = splitComposerValue(valueRef.current)
+        onChangeRef.current(joinComposerValue(latest.prose, latest.attachments.map((a) => a.path).filter((_, j) => j !== index)))
+      },
+    }
+  }, [])
+  // Synchronous in-box edits funnel through here: the textarea edits prose (paths unchanged); a tile's
+  // removal (chipHandlers) edits the path list (prose unchanged). Either way the parent gets the rejoined value.
   const setProse = (nextProse: string) => onChange(joinComposerValue(nextProse, attachmentPaths))
-  const setPaths = (nextPaths: string[]) => onChange(joinComposerValue(prose, nextPaths))
 
   // Attachment intake: drag-and-drop, paste, or the paperclip file picker. Each allowed file's absolute
   // path (returned by /attach) is appended to the message on its own line — images render as inline
@@ -650,6 +702,15 @@ export function Composer({
   const rail = composerRail({ lead: Boolean(railLead), mic: micShown, sendWidth: send && !phone ? (send.steerable === false ? SEND_SOLO_WIDTH : sendSplitWidth(send.mode)) : undefined })
   // On the footer row's inset, or centred on the one line of a box with no footer row.
   const railBottom = footer ? PROMPT_ROW_INSET : PROMPT_ROW_INSET_SINGLE_LINE
+  // The rail's split Send (a memo) gets handlers of one identity that call this render's, so a keystroke
+  // re-renders it only when what it draws moves: the first character arms it, the rest leave it be.
+  const sendLatest = useRef({ submit, canSend: false })
+  sendLatest.current = { submit, canSend: armed && !busy && !uploading }
+  const sendHandlers = useMemo(() => ({
+    onSend: () => sendLatest.current.submit(),
+    onSendAndNext: () => sendAndNext(sendLatest.current.canSend, sendLatest.current.submit),
+    onMenuClosed: () => taRef.current?.focus({ preventScroll: true }),
+  }), [])
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     const el = e.currentTarget
@@ -911,10 +972,10 @@ export function Composer({
         }`}
       >
         {trayOpen
-          ? <Keyboard size={size === 42 ? 19 : 17} strokeWidth={2} />
+          ? GLYPH.keyboard[size === 42 ? 19 : 17]
           : uploading
-            ? <Loader2 size={17} strokeWidth={2.2} className="animate-spin" />
-            : <Plus size={size === 42 ? 19 : 17} strokeWidth={2.2} />}
+            ? GLYPH.plusUploading
+            : GLYPH.plus[size === 42 ? 19 : 17]}
       </button>
     )
     const textarea = (
@@ -985,9 +1046,10 @@ export function Composer({
             key={`${a.path}-${i}`}
             attachment={a}
             disabled={busy}
+            index={i}
             large={page}
-            onOpen={() => previewAttachment(attachments, i, removeAttachment, project)}
-            onRemove={() => setPaths(attachmentPaths.filter((_, j) => j !== i))}
+            onOpen={chipHandlers.open}
+            onRemove={chipHandlers.remove}
           />
         ))}
         {pending.map((p) => <PendingAttachmentChip key={p.key} pending={p} large={page} />)}
@@ -1091,7 +1153,7 @@ export function Composer({
           compact ? "size-[36px] after:absolute after:-inset-[4px] after:content-['']" : "size-[42px]"
         }`}
       >
-        {busy ? <Loader2 size={compact ? 17 : 19} strokeWidth={2.4} className="animate-spin" /> : <ArrowUp size={compact ? 17 : 19} strokeWidth={2.4} />}
+        {(busy ? GLYPH.phoneSendBusy : GLYPH.phoneSend)[compact ? 17 : 19]}
       </button>
     )
     const primary = (compact: boolean) => (armed ? sendButton(compact) : (phone.idlePrimary?.(compact) ?? sendButton(compact)))
@@ -1241,8 +1303,9 @@ export function Composer({
               key={`${a.path}-${i}`}
               attachment={a}
               disabled={busy}
-              onOpen={() => previewAttachment(attachments, i, removeAttachment, project)}
-              onRemove={() => setPaths(attachmentPaths.filter((_, j) => j !== i))}
+              index={i}
+              onOpen={chipHandlers.open}
+              onRemove={chipHandlers.remove}
             />
           ))}
           {pending.map((p) => <PendingAttachmentChip key={p.key} pending={p} />)}
@@ -1283,7 +1346,7 @@ export function Composer({
         style={{ right: rail.right.paperclip, bottom: railBottom }}
         className={`icon-focus-outline absolute flex ${RAIL_MARK_SQUARE} items-center justify-center text-muted transition-[color,background-color] enabled:hover:bg-hover-strong enabled:hover:text-fg disabled:opacity-50`}
       >
-        {uploading ? <Loader2 {...PAPERCLIP_GLYPH} className="animate-spin" /> : <Paperclip {...PAPERCLIP_GLYPH} />}
+        {uploading ? GLYPH.paperclipUploading : GLYPH.paperclip}
       </button>
       {micShown && (
         <button
@@ -1322,11 +1385,11 @@ export function Composer({
           }`}
         >
           {dictation.state === "installing" || dictation.state === "starting" ? (
-            <Loader2 {...MIC_GLYPH} className="animate-spin" />
+            GLYPH.micStarting
           ) : dictation.state === "listening" && dictation.stream ? (
             <DictationLevel stream={dictation.stream} />
           ) : (
-            <Mic {...MIC_GLYPH} />
+            GLYPH.mic
           )}
         </button>
       )}
@@ -1341,9 +1404,9 @@ export function Composer({
           right={rail.right.send}
           bottom={railBottom}
           onMode={send.onMode}
-          onSend={submit}
-          onSendAndNext={surface === "chatComposer" && paneEnabled() ? () => sendAndNext(armed && !busy && !uploading, submit) : undefined}
-          onMenuClosed={() => taRef.current?.focus({ preventScroll: true })}
+          onSend={sendHandlers.onSend}
+          onSendAndNext={surface === "chatComposer" && paneEnabled() ? sendHandlers.onSendAndNext : undefined}
+          onMenuClosed={sendHandlers.onMenuClosed}
         />
       ) : (
       <button
@@ -1366,7 +1429,7 @@ export function Composer({
             : "bg-panel-2 text-muted"
         }`}
       >
-        {busy ? <Loader2 size={14} strokeWidth={2.5} className="animate-spin" /> : <ArrowUp size={14} strokeWidth={2.5} />}
+        {busy ? GLYPH.sendBusy : GLYPH.send}
       </button>
       )}
     </div>
@@ -1386,19 +1449,23 @@ export function Composer({
 // The × removes just this path from the draft. A mouse finds it on hover; a finger has no hover, so on a
 // touch screen it is always drawn and its hit area grows past the 16px dot (`after:` inset) to a ~32px
 // square. Until 2026-12-03 it was hover-only everywhere, which left a phone no way to drop a wrong pick.
-function AttachmentChip({
+// A memo: the box renders on every keystroke, and a tile is drawn again only when it or its place moves.
+const AttachmentChip = memo(function AttachmentChip({
   attachment,
+  index,
   disabled,
   large,
   onOpen,
   onRemove,
 }: {
   attachment: { path: string; kind: "image" | "file" }
+  /** Its place in the draft's list, which the two handlers act on. */
+  index: number
   disabled?: boolean
   /** The phone's new-thread page, which has the room: 64px rather than 44px. */
   large?: boolean
-  onOpen: () => void
-  onRemove: () => void
+  onOpen: (index: number) => void
+  onRemove: (index: number) => void
 }) {
   const project = useProjectScope()
   const base = basename(attachment.path)
@@ -1412,7 +1479,7 @@ function AttachmentChip({
     <div data-attachment-chip className={`group/att relative ${tile}`} title={base} {...localFileDragProps(attachment.path)}>
       <button
         type="button"
-        onClick={onOpen}
+        onClick={() => onOpen(index)}
         aria-label={`Preview ${base}`}
         className={`block ${tile} rounded-md outline-none focus-visible:ring-1 focus-visible:ring-focus-ink-60 [-webkit-tap-highlight-color:transparent]`}
       >
@@ -1433,7 +1500,7 @@ function AttachmentChip({
       </button>
       <button
         type="button"
-        onClick={onRemove}
+        onClick={() => onRemove(index)}
         disabled={disabled}
         title={`Remove ${base}`}
         aria-label={`Remove ${base}`}
@@ -1443,7 +1510,7 @@ function AttachmentChip({
       </button>
     </div>
   )
-}
+})
 
 const tileSize = (large?: boolean) => (large ? "h-16 w-16" : "h-11 w-11")
 

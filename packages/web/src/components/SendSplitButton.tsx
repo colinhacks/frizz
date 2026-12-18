@@ -1,5 +1,5 @@
 import * as RadixMenu from "@radix-ui/react-dropdown-menu"
-import { Fragment } from "react"
+import { Fragment, memo } from "react"
 import { Check, ChevronDown, Loader2 } from "lucide-react"
 import { SEND_SOLO_WIDTH, SEND_SPLIT_CARET_WIDTH, SEND_SPLIT_LABEL_WIDTH, SEND_SPLIT_SEAM_WIDTH, sendSplitWidth } from "../lib/iconRhythm.ts"
 import { OPAQUE_PORTAL_SURFACE_CLASS } from "../lib/overlaySurface.ts"
@@ -58,7 +58,9 @@ const ROWS: readonly { mode: SendMode; name: string; says: string }[] = [
 ]
 const ROW_NAME: Record<SendMode, string> = { steer: "Send as steer", queue: "Send to queue" }
 
-export function SendSplitButton({
+// A memo: the prompt box renders on every keystroke, and this is drawn again only when what it shows moves
+// (Composer passes it handlers of one identity).
+export const SendSplitButton = memo(function SendSplitButton({
   armed,
   busy,
   mode,
@@ -212,4 +214,4 @@ export function SendSplitButton({
       </>}
     </span>
   )
-}
+})
