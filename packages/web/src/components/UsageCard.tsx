@@ -178,6 +178,11 @@ export function UsageCard({ phone, lead, activeModel, reading, rechecking }: {
   )
 }
 
+// The logo's 18px slot and the 3px it keeps past the head's 5px gap: the name starts 26px in, and so does
+// the line under it (the phone's account address), so the two read as one label beside the logo.
+const LOGO_SLOT = "w-[18px] mr-[3px]"
+const UNDER_NAME = "pl-[26px]"
+
 function BlockHead({ provider, plan, subtitle, email, inactive, fetching, scale }: {
   provider: UsageProvider
   plan?: string
@@ -189,13 +194,13 @@ function BlockHead({ provider, plan, subtitle, email, inactive, fetching, scale 
 }) {
   return (
     <div className={`flex items-center justify-between gap-2 ${scale.head}`} title={email}>
-      <span className="inline-flex min-w-0 items-baseline gap-2">
+      <span className="inline-flex min-w-0 items-baseline gap-[5px]">
         {/* THE LOGO LEADS THE NAME, as the icon leads every other Settings row. The logos are 16 to 18px wide,
-            so each is centered in one 18px slot and the names still share a left edge.
+            so each is centered in one 18px slot (LOGO_SLOT) and the names still share a left edge.
             ON THE NAME'S CAP BAND, at either scale (2026-12-01): the slot is exactly that band, one cap tall on
             the baseline, and the logo is centered on it. It overhangs the slot rather than filling it, so a
             logo taller than the desktop's 17px line never makes the header taller. */}
-        <span className={`relative h-[1cap] w-[18px] shrink-0 ${inactive ? "opacity-65" : ""}`}>
+        <span className={`relative h-[1cap] ${LOGO_SLOT} shrink-0 ${inactive ? "opacity-65" : ""}`}>
           <ProviderLogo provider={provider} className="absolute left-1/2 top-1/2 -translate-1/2" />
         </span>
         <span className={`truncate font-medium ${inactive ? "text-fg/65" : "text-fg"}`}>{USAGE_LABEL[provider]}</span>
@@ -296,7 +301,7 @@ function LimitsBlock({ provider, phone, quota, checkedAt, signedIn, email, inact
       <BlockHead provider={provider} plan={plan} subtitle={scoped?.subtitle} email={signedIn !== "signed-out" ? email : undefined} inactive={inactive} fetching={fetching} scale={scale} />
       {/* Phone Settings has no hover tooltip, so the signed-in account stays visible there; desktop carries
           it on the header's title to keep the hover popover scannable. An account list says it with its tick. */}
-      {phone && email && signedIn !== "signed-out" && !accounts && <div data-quota-account="" className={`truncate text-muted select-text ${scale.note}`} title={email}>{email}</div>}
+      {phone && email && signedIn !== "signed-out" && !accounts && <div data-quota-account="" className={`truncate text-muted select-text ${UNDER_NAME} ${scale.note}`} title={email}>{email}</div>}
       <div className="mt-2">{body}</div>
     </div>
   )
