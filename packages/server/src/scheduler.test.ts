@@ -14,6 +14,7 @@ import { workerRouteUnverifiable } from "./backend/network-block.ts"
 import { applyRecord, newTailState, type Tailer, type SessionTelemetry, type FenceView, type TurnState, type BgShellView } from "./tailer.ts"
 import { GITHUB_RUN_STATUS_SETTING, readGithubRunStatusBook } from "./awaiting.ts"
 import { createAccountHelper } from "./account-helper.ts"
+import { createAntigravityBackend } from "./backend/antigravity-transcript.ts"
 
 // ---- pure helpers ----
 
@@ -2249,6 +2250,46 @@ function helperFor(h: Harness, handover: Record<string, unknown>) {
 const SWITCHED = { outcome: "switched", active: { id: "b", label: "b@example.com" } }
 const REFUSED = { outcome: "none", refusals: [{ id: "b", label: "b@example.com", reason: "weekly 97%" }] }
 const weeklyFault = (at: string) => ({ window: "weekly" as const, at })
+
+test("account helper: a late Gemini limit on the old profile wakes once on the selected account, not on a standby", async () => {
+  const h = limitHarness()
+  const at = iso(h.clock.ms - 1000)
+  const backend = createAntigravityBackend({ stateDir: "/fixture" })
+  const helper = createAccountHelper({
+    readConfig: () => ({ command: ["accounts-helper"] }),
+    now: () => h.clock.ms,
+    log: () => {},
+    run: async (_command, request) => {
+      if (request.op === "describe") return { protocol: 1, name: "accounts-helper", providers: ["antigravity"], ops: ["accounts", "profile", "handover"] }
+      if (request.op === "profile") return { appDataDir: "selected" }
+      if (request.op === "accounts") return { active: "selected", accounts: ["selected", "other"].map((id) => ({ id, label: id, state: "ok", windows: [] })) }
+      throw new Error("No rotation was requested")
+    },
+  })
+  for (const slug of ["selected", "old"]) {
+    h.storage.upsertSession(row(slug, { backend: "antigravity" }))
+    h.storage.setBackend(slug, "antigravity")
+    const state = newTailState(slug, "sid-" + slug, "/fixture")
+    const warning = "⚠ Individual quota reached. Example notification. Resets in 3h20m10s."
+    backend.foldLine(state, JSON.stringify({ kind: "acp-session", at, ...(slug === "selected" ? { accountDir: slug } : {}) }))
+    backend.foldLine(state, JSON.stringify({ kind: "turn-end", at, finalText: "Example: " + warning, successful: true }))
+    assert.equal(state.limitFault, undefined)
+    backend.foldLine(state, JSON.stringify(slug === "old"
+      ? { kind: "turn-end", at, finalText: warning, successful: true }
+      : { kind: "provider-error", at, error: { message: warning } }))
+    const tele = limitTele(state.limitFault)
+    assert.equal(tele.limitFault?.resetAt, iso(Date.parse(at) + 12_010_000))
+    h.tele.set(slug, tele)
+  }
+  const s = h.make({ accountHandover: helper })
+  await s.tick()
+  await helper.idle()
+  await s.tick()
+  await helper.idle()
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["old"])
+  h.storage.close()
+})
 
 test("account helper: a walled-off thread asks for a handover, and resumes on the switch without a reset", async () => {
   const h = limitHarness()

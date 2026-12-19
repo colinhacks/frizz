@@ -7,6 +7,8 @@ import type { NetworkBlockFault } from "./network-block.ts"
 // typed data — which window, when it happened, and the provider's stated reset clock in structured
 // form. The raw error text never leaves the fold, matching the authFault discipline.
 export interface LimitFault {
+  /** Native Antigravity profile that hit this limit, not an email or a credential. */
+  antigravityProfile?: string
   window: LimitWindow
   at: string // ISO8601 of the limit record — when the agent got cut off
   resetClock?: { hour: number; minute: number; timeZone: string }
@@ -199,6 +201,8 @@ export interface QuestionSighting {
 }
 
 export interface FoldState {
+  /** Latest Antigravity session header, including the default for older sessions. */
+  antigravityProfile?: string
   turn: TurnState // in-flight while a turn runs; idle once it brackets closed
   sawRecords: boolean // any substantive record folded yet (a fresh/booting session guard)
   model?: string // latest concrete backend-observed model

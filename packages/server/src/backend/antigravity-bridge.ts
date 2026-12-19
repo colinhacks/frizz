@@ -18,7 +18,7 @@ import {
   contentText, parseSessionUpdate,
   type AcpConfigOption, type AcpInitializeResult as AcpInitializeResultType, type AcpRequestPermissionResult, type AcpToolCallUpdate,
 } from "./acp-types.ts"
-import { antigravityToolCalls, antigravityTranscriptPath } from "./antigravity-transcript.ts"
+import { antigravityLimit, antigravityToolCalls, antigravityTranscriptPath } from "./antigravity-transcript.ts"
 import {
   ANTIGRAVITY_BYPASS_FLAG, ANTIGRAVITY_COMMAND, ANTIGRAVITY_LABEL, AntigravityElicitationParams, AntigravityUsage,
   antigravityAnswerLabels, antigravityCommandLine, antigravityLaunchArgs, antigravityOption, antigravityPermissionParams, antigravityQuestionAnswer,
@@ -1250,8 +1250,9 @@ export class AntigravityBridge {
     this.flushThought(live)
     const finalText = this.flushText(live, true)
     const at = this.now()
-    const delivered = turn.handoff && outcome.successful
-    live.writer.append({ kind: "turn-end", at, ...(finalText !== undefined ? { finalText } : {}), successful: outcome.successful, ...(delivered ? { accountHandoff: true } : {}) })
+    const successful = outcome.successful && !(finalText && antigravityLimit(finalText, at))
+    const delivered = turn.handoff && successful
+    live.writer.append({ kind: "turn-end", at, ...(finalText !== undefined ? { finalText } : {}), successful, ...(delivered ? { accountHandoff: true } : {}) })
     if (delivered) live.handoff = undefined
     if (outcome.note) live.writer.append({ kind: "acp-note", at, text: outcome.note })
     this.retireCards(live, "turn-ended")

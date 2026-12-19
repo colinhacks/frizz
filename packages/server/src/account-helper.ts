@@ -161,7 +161,7 @@ export interface AccountSwitch {
   reset?: string
 }
 
-type FaultWall = Pick<LimitFault, "window" | "at" | "resetClock" | "model">
+type FaultWall = Pick<LimitFault, "window" | "at" | "resetClock" | "model" | "antigravityProfile">
 export type HandoverFault = FaultWall
 
 // WHICH ACCOUNT A FAULT CAME FROM. Frizz cannot see it, and a process signed in before a switch can hit
@@ -236,7 +236,7 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
   const listing = new Map<HelperProvider, Promise<AccountList | undefined>>()
   const switches = new Map<HelperProvider, AccountSwitch>()
   const switchTimes = new Map<HelperProvider, number[]>()
-  const refused = new Map<HelperProvider, number>()
+  const refused = new Map<string, number>()
   const inflight = new Map<HelperProvider, Promise<void>>()
 
   const configKey = (config: AccountHelperConfig) => JSON.stringify(config.command)
@@ -342,6 +342,7 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
     const faultAtMs = Date.parse(fault.at)
     const last = switches.get(provider)
     if (!last || !Number.isFinite(faultAtMs)) return undefined
+    if (provider === "antigravity" && fault.antigravityProfile === last.active.id) return undefined
     if (last.atMs > faultAtMs) return last
     if (provider === "antigravity") return undefined
     if (wallOf(fault) !== last.wall) return undefined
@@ -354,7 +355,9 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
     if (!Number.isFinite(Date.parse(fault.at))) return false
     if (inflight.has(provider)) return true
     const t = now()
-    const refusedAt = refused.get(provider)
+    // A refusal for the selected profile must not delay an older profile's waiting threads.
+    const key = provider === "antigravity" && fault.antigravityProfile ? `${provider}:${fault.antigravityProfile}` : provider
+    const refusedAt = refused.get(key)
     if (refusedAt !== undefined && t - refusedAt < NONE_COOLDOWN_MS) return false
     const recent = (switchTimes.get(provider) ?? []).filter((at) => t - at < 3600_000)
     switchTimes.set(provider, recent)
@@ -364,34 +367,49 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
       const serves = await serving(provider, "handover")
       if (!serves) {
         // Nothing to ask, which is an answer: hold off like a refusal, so the scheduler stops waiting on it.
-        refused.set(provider, now())
+        refused.set(key, now())
         return
       }
       const reason = { kind: "limit", window: fault.window, at: fault.at, ...(fault.model ? { model: fault.model } : {}) }
-      const parsed = HandoverAnswer.safeParse(await call(serves.config, { op: "handover", provider, reason }))
+      // An old agy process can hit its limit AFTER the operator selected another profile.
+      // Compare the actual profiles, not the order of those two timestamps. A standby with
+      // room is never enough: both the launch selection and the active pool entry must agree.
+      let answer: unknown
+      if (provider === "antigravity" && fault.antigravityProfile && serves.info.ops.includes("profile") && serves.info.ops.includes("accounts")) {
+        const profile = AntigravityProfile.parse(await call(serves.config, { op: "profile", provider }))
+        const id = profile.appDataDir ?? "default"
+        const pool = AccountsAnswer.parse(await call(serves.config, { op: "accounts", provider }))
+        const selected = pool.accounts.find((a) => a.id === id && a.id === pool.active && a.state === "ok")
+        answer = selected && id !== fault.antigravityProfile
+          ? { outcome: "switched", active: { id, label: selected.label } }
+          : { outcome: "none" }
+      } else {
+        answer = await call(serves.config, { op: "handover", provider, reason })
+      }
+      const parsed = HandoverAnswer.safeParse(answer)
       if (!parsed.success) {
         log(`handover ${provider}: the answer does not match the protocol`)
-        refused.set(provider, now())
+        refused.set(key, now())
         return
       }
       if (parsed.data.outcome === "none") {
         const why = parsed.data.refusals.map((r) => `${r.label}: ${r.reason}`).join("; ")
         log(`handover ${provider}: no account can take over${why ? ` (${why})` : ""}`)
-        refused.set(provider, now())
+        refused.set(key, now())
         return
       }
       const reset = resetOf(fault)
       const change: AccountSwitch = { atMs: now(), active: parsed.data.active, wall: wallOf(fault), ...(reset ? { reset } : {}) }
       switches.set(provider, change)
       switchTimes.set(provider, [...(switchTimes.get(provider) ?? []), change.atMs])
-      refused.delete(provider)
+      refused.delete(key)
       lists.delete(provider)
       log(`handover ${provider}: switched to ${change.active.label} after a ${fault.window} limit at ${fault.at}`)
       await deps.onSwitch?.(provider, change)
     })()
       .catch((error) => {
         log(`handover ${provider}: ${message(error)}`)
-        refused.set(provider, now())
+        refused.set(key, now())
       })
       .finally(() => {
         inflight.delete(provider)

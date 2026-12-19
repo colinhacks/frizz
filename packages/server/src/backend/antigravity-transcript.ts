@@ -5,7 +5,7 @@ import { applyEvent } from "../tailer.ts"
 import { parseAcpLine, parseAcpRecord, projectAcpTranscript, type AcpUserRecordProjector, type WrittenTranscriptDialect } from "./acp-transcript.ts"
 import { antigravityToolShape } from "./antigravity-types.ts"
 import { frizzToolDialect, type OpencodeToolCardBuilder } from "./opencode-transcript.ts"
-import type { AgentBackend, BuiltCommand, FoldState, ResumeOpts, SpawnOpts } from "./types.ts"
+import type { AgentBackend, BuiltCommand, FoldState, LimitFault, ResumeOpts, SpawnOpts } from "./types.ts"
 
 // An Antigravity thread's transcript: a file FRIZZ writes at `<stateDir>/antigravity/<frizz session
 // id>.jsonl`, because `agy acp` streams `session/update` notifications and keeps its history to itself.
@@ -20,6 +20,24 @@ export function antigravityTranscriptPath(stateDir: string, sessionId: string): 
   return join(stateDir, ANTIGRAVITY_TRANSCRIPT_DIR, `${sessionId}.jsonl`)
 }
 
+// agy can end a turn with a warning instead of failing the ACP request. Only its standalone
+// warning counts as a limit in ordinary text; a mention in a response or a tool result does not.
+export function antigravityLimit(text: string, at: string, providerError = false): LimitFault | undefined {
+  const start = Date.parse(at)
+  if (!Number.isFinite(start)) return undefined
+  const warning = /^⚠\uFE0F?\s+individual quota reached\b[^\n]*?\bresets in\s+([\d dhms]+)\.?$/i.exec(text.trim())
+  if (!warning && !(providerError && /\b(?:quota[_ ](?:exhausted|exceeded)|(?:reached|exhausted) your (?:usage limit|quota)|(?:individual quota|quota limit) reached)\b/i.test(text))) return undefined
+  const fault: LimitFault = { window: "unknown", at }
+  const duration = warning?.[1] ?? /\bresets in\s+([\d dhms]+)/i.exec(text)?.[1]
+  const parts = duration?.trim().match(/^(?:(\d+)d\s*)?(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+)s)?$/i)
+  if (parts) {
+    const seconds = Number(parts[1] ?? 0) * 86400 + Number(parts[2] ?? 0) * 3600 + Number(parts[3] ?? 0) * 60 + Number(parts[4] ?? 0)
+    const reset = new Date(start + seconds * 1000)
+    if (seconds > 0 && seconds <= 31 * 86400 && Number.isFinite(reset.getTime())) fault.resetAt = reset.toISOString()
+  }
+  return fault
+}
+
 export function createAntigravityBackend(opts: { stateDir: string }): AgentBackend {
   return {
     kind: "antigravity",
@@ -31,6 +49,7 @@ export function createAntigravityBackend(opts: { stateDir: string }): AgentBacke
       const rec = parseAcpRecord(line)
       if (!rec) return
       if (rec.kind === "acp-session") {
+        state.antigravityProfile = rec.accountDir ?? "default"
         if (rec.model) { state.model = rec.model; state.profileAt = rec.at; state.profileRevision = (state.profileRevision ?? 0) + 1 }
         return
       }
@@ -38,13 +57,10 @@ export function createAntigravityBackend(opts: { stateDir: string }): AgentBacke
       const messageId = (rec as { messageId?: unknown }).messageId
       for (const ev of parseAcpLine(line)) {
         applyEvent(state, ev.kind === "assistant-text" ? { ...ev, streamed: typeof messageId === "string" ? { messageId } : {} } : ev)
-        // ACP also returns internal errors for prompts held on a card. Only an
-        // explicit quota failure from the provider belongs to the account helper.
-        if (ev.kind === "provider-error" && !ev.error.retrying && ev.at &&
-          Number.isFinite(Date.parse(ev.at)) &&
-          /\b(?:quota[_ ](?:exhausted|exceeded)|(?:reached|exhausted) your (?:usage limit|quota)|quota limit reached)\b/i.test(ev.error.message)) {
-          state.limitFault = { window: "unknown", at: ev.at }
-        }
+        const fault = ev.kind === "provider-error" && !ev.error.retrying && ev.at
+          ? antigravityLimit(ev.error.message, ev.at, true)
+          : ev.kind === "turn-end" && ev.finalText && ev.at ? antigravityLimit(ev.finalText, ev.at) : undefined
+        if (fault) state.limitFault = { ...fault, antigravityProfile: state.antigravityProfile ?? "default" }
       }
     },
   }
