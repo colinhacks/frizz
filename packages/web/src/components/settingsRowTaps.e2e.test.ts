@@ -76,6 +76,16 @@ for (const [surface, viewport] of [
       assert.equal(await press(), first)
       assert.deepEqual(found.robbed, [], "no target covers part of its neighbor")
       assert.deepEqual(found.palette, [], "no gap between or beside the palette's tiles is dead")
+
+      // Blocked notifications draw a 22px copy button beside an address: its target is a finger's, to the card's edge.
+      await page.goto(`${baseUrl}/settings-formatting-fixture.html`, { waitUntil: "networkidle0" })
+      const copy = await (await page.waitForSelector('button[aria-label="Copy address"]'))!.evaluate((button) => {
+        button.scrollIntoView({ block: "center", behavior: "instant" })
+        const box = button.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2
+        const reach = (dx: number, dy: number) => { let n = 0; while (n < 60 && button.contains(document.elementFromPoint(x + dx * (n + 1), y + dy * (n + 1)))) n++; return n }
+        return { width: reach(-1, 0) + reach(1, 0) + 1, height: reach(0, -1) + reach(0, 1) + 1 }
+      })
+      assert.ok(copy.width >= 41 && copy.height >= 43, `the copy button's target is ${copy.width} by ${copy.height}`)
     } finally {
       await browser.close()
     }

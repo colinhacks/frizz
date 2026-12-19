@@ -877,10 +877,13 @@ const BarTab = memo(function BarTab({ tab, label, icon: Icon, active, badge, onS
 // permanent yellow disc would out-shout every ask in the list, and the accent means exactly one thing in this
 // product. The app's primary-button fill, as the slot's pill was. 56px, 16px clear of the bar and of the
 // screen's right edge; the list pads its foot by FAB_CLEARANCE so its last row's right-hand reading scrolls
-// out from under it.
+// out from under it. Its TARGET is bigger than the disc: down to the bar, out to the screen's edge, and
+// FAB_HALO_PX on the two sides that face the list, so a thumb that just misses the + does not open the thread
+// in the gap around it.
 const FAB_PX = 56
 const FAB_GAP_PX = 16
-const FAB_CLEARANCE = FAB_PX + FAB_GAP_PX
+const FAB_HALO_PX = 8
+const FAB_CLEARANCE = FAB_PX + FAB_GAP_PX + FAB_HALO_PX
 
 /**
  * THE LISTS, EACH THE SAME ARRAY UNTIL ITS ROWS MOVE. Every delta re-cuts every list from the whole board, so
@@ -1449,6 +1452,7 @@ export function MobileBoard() {
         style={{ WebkitTouchCallout: "none", WebkitUserSelect: "none", userSelect: "none", right: FAB_GAP_PX, bottom: `calc(${BAR_PX + FAB_GAP_PX}px + env(safe-area-inset-bottom))`, width: FAB_PX, height: FAB_PX }}
         className={`button-outline fixed ${Z_CHROME} flex items-center justify-center rounded-full bg-fg text-bg shadow-[0_6px_18px_rgb(0_0_0/0.22)] active:brightness-90`}
       >
+        <span aria-hidden className="absolute" style={{ inset: `${-FAB_HALO_PX}px ${-FAB_GAP_PX}px ${-FAB_GAP_PX}px ${-FAB_HALO_PX}px` }} />
         <Plus size={26} strokeWidth={2.2} />
       </button>
 

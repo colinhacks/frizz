@@ -205,6 +205,15 @@ test("the phone board's four tabs, its ‹, its Pinned shelf, Show and its +", {
     assert.ok((await rows()).some((r) => r.list === "pinned" && !isAsk(r.id)), "Show narrows the Queue, not the shelf")
 
     // THE + opens the new-thread page.
+    // The + keeps the gap around it: a thumb that lands short of the bar, past the disc's side or just above
+    // it starts a thread rather than opening the one under the gap.
+    const plusMisses = await page.$eval("[data-mobile-new-thread]", (button) => {
+      const box = button.getBoundingClientRect(), bar = document.querySelector("[data-mobile-bottom-bar]")!.getBoundingClientRect()
+      const out: string[] = []
+      for (let y = box.top - 7; y < bar.top - 1; y++) for (let x = box.left - 7; x < innerWidth - 1; x++) if (!button.contains(document.elementFromPoint(x, y))) out.push(`${x},${y}`)
+      return out
+    })
+    assert.deepEqual(plusMisses, [], "the gap around the + is the +'s")
     await page.tap("[data-mobile-new-thread]")
     await page.waitForSelector("[data-phone-new-thread] textarea", { visible: true, timeout: 10_000 })
 
