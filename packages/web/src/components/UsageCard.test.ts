@@ -88,8 +88,10 @@ test("desktop UsageCard puts each harness's mark before its name, shows compact 
     ),
   )
   // The mark leads the harness name, and plan chips hold short names.
-  assert.ok(html.indexOf('aria-label="Antigravity"') < html.indexOf(">Antigravity<"), "Antigravity's mark precedes its name")
-  assert.ok(html.indexOf('aria-label="Claude Code"') < html.indexOf(">Claude<"), "Claude's mark precedes its name")
+  for (const [mark, name] of [["Antigravity", "Antigravity"], ["Claude Code", "Claude"]]) {
+    const at = html.indexOf(`aria-label="${mark}"`)
+    assert.ok(at >= 0 && at < html.indexOf(`>${name}<`), `${name}'s mark is drawn, before its name`)
+  }
   assert.match(html, /data-quota-plan=""[^>]*>Ultra</)
   assert.match(html, /data-quota-plan=""[^>]*>Max</)
   assert.doesNotMatch(html, /Claude and GPT/i, "Antigravity's third-party pool is omitted on a Gemini chat")
