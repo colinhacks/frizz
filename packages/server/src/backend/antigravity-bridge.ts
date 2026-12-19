@@ -1,10 +1,12 @@
 import { spawn as spawnProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { ANTIGRAVITY_INSTALL_URL, type AntigravityModel, type AntigravityModels, type PermissionMode, type ProviderQuota } from "@frizz/shared"
+import type { AccountHelper } from "../account-helper.ts"
 import type { InteractionSessionScope, InteractionStore } from "../interaction-store.ts"
 import { log } from "../logging.ts"
 import { frizzGithubWorkerEnv } from "../github-credential.ts"
 import { leaseRuntime } from "../runtime-lease.ts"
+import { antigravityHistory } from "./antigravity-handoff.ts"
 import { antigravityCommand, antigravityProvisionable, ensureAntigravityBin, resolveAntigravityBin } from "./antigravity-runtime.ts"
 import { buildAcpPermissionInteraction } from "./acp-bridge.ts"
 import { daemonAcpHost, directAcpHost, liveAcpDaemonRecord, stopAcpDaemon, type AcpHost } from "./acp-host.ts"
@@ -44,8 +46,8 @@ import type { HibernationBlock } from "../thread-hibernation.ts"
 //     waiting on a card, and learns the rest from the transcript and the daemon's record: which calls
 //     are already written, and which flag the agent was launched with.
 //   - THE CONTRACT IS A SYSTEM PROMPT. `session/new` takes `_meta.antigravity.systemPrompt.append`, and
-//     the session keeps it across `session/resume` and `/compact`. Nothing is prepended to a prompt and
-//     nothing is re-sent, where acp-bridge.ts has to do both.
+//     the session keeps it across `session/resume` and `/compact`. Only a change of account needs a
+//     conversation handoff, as ordinary prompt text, never part of this contract.
 //   - PROFILE. Model, thinking level and mode are session config options the agent does NOT keep across
 //     a reopen, so every open applies all three. Bypass is not a mode but a launch flag
 //     (`--dangerously-skip-permissions`): it is the only setting that takes the agent's shell out of
@@ -66,7 +68,7 @@ export interface AntigravityBridgeOptions {
    *  resolved at each open; with neither, the first open fetches one. A test that names a bin fetches nothing. */
   bin?: () => string | undefined
   /** A native app-data profile selected by the machine's account helper. */
-  accountDir?: (() => Promise<string | undefined>) | undefined
+  accountDir?: AccountHelper["antigravityProfile"]
   /** Test seam: a plain child per open, no daemon, no reattach (wrapped as `directAcpHost`). */
   spawn?: AcpSpawn
   host?: AcpHost
@@ -182,6 +184,8 @@ interface Turn {
   heard: boolean
   /** A prompt of this turn was `/compact` and has not returned yet. */
   compacting: boolean
+  /** A prompt in this turn carried the previous profile's conversation. */
+  handoff?: boolean
   /** A usage reading has closed a model step and no tool call has started since: on a turn the agent
    *  started, silence from here on means the turn is over. */
   stepOver: boolean
@@ -216,6 +220,8 @@ interface Live {
   /** Launched with `--dangerously-skip-permissions`. */
   bypass: boolean
   accountDir: string | undefined
+  handoff?: string | undefined
+  reattachConfig?: Promise<void>
   /** The profile last asked for, so a restart for a bypass change can reopen on it. */
   wanted: AntigravityProfile
   model?: string
@@ -273,6 +279,7 @@ const DEFAULT_QUIET_MS = 2_000
 const DEFAULT_IDLE_MS = 5 * 60_000
 const SETTLED_KEPT = 400
 const WAKE_TEXT = "Antigravity carried on by itself: a background task, a sub-agent or a schedule reported back."
+const UNCONFIRMED_ACCOUNT = "Cannot confirm the Antigravity account for this conversation. Check the account helper and try again."
 
 function clip(text: string, max: number): string { return text.length > max ? `${text.slice(0, max - 1)}…` : text }
 
@@ -419,13 +426,16 @@ export class AntigravityBridge {
     const bin = await this.prepare()
     await this.sessionEnded(sessionId)
     const bypass = input.permissionMode === "bypassPermissions"
-    const accountDir = await this.options.accountDir?.()
+    const writer = new AcpTranscriptWriter(antigravityTranscriptPath(this.options.stateDir, sessionId))
+    const history = input.agySessionId ? await antigravityHistory(writer.path) : undefined
+    const pendingHandoff = history?.pending ? history.context() : undefined
+    const selection = await this.options.accountDir?.(history?.header.accountDir)
+    const accountDir = selection ?? undefined
     const launch = this.profileLaunch(accountDir, antigravityLaunchArgs(input.permissionMode), this.workerEnv(slug))
     const attachment = await this.host()({ stateDir: this.options.stateDir, threadSlug: slug, sessionId, command: bin, cwd, ...launch })
     // The daemon outlives this server and runs `agy` out of the copy's directory, so it leases it: a newer
     // copy's sweep leaves this one while the agent lives. Nothing for an `agy` on PATH.
     leaseRuntime(bin, "antigravity-agent", attachment.daemonPid)
-    const writer = new AcpTranscriptWriter(antigravityTranscriptPath(this.options.stateDir, sessionId))
     // Read BEFORE this open writes anything: a turn the previous runtime left open in the file.
     const turnLeftOpen = acpTurnOpen(writer.path)
     let live: Live | undefined
@@ -470,17 +480,27 @@ export class AntigravityBridge {
     }
     const current = live
     void conn.exited.then(() => this.onExit(current))
+    const attachedId = attachment.reattached ? attachment.hello.acpSessionId : undefined
 
     // REATTACHED to an agent that outlived a Frizz restart: the session is open (the daemon reports its
     // id) and prompts may still be running. Adopt every one of them as the live turn. With none in
     // flight but a turn left open in the file, the agent finished (or is still working by itself) while
     // nobody listened: the replayed frames land in that turn, and the quiet rule closes it.
-    if (attachment.reattached && attachment.hello.acpSessionId) {
-      live.agySessionId = attachment.hello.acpSessionId
+    if (attachedId) {
+      live.agySessionId = attachedId
       // The flag the RUNNING agent was launched with. The thread's mode may have moved to or from Bypass
       // while it worked, and that move is still owed a restart: the mode alone would say it was made.
       if (attachment.launchArgs) live.bypass = attachment.launchArgs.includes(ANTIGRAVITY_BYPASS_FLAG)
-      if (attachment.launchArgs) live.accountDir = attachment.launchArgs.find((arg) => arg.startsWith("--app_data_dir="))?.split("=")[1]
+      live.accountDir = attachment.launchArgs
+        ? attachment.launchArgs.find((arg) => arg.startsWith("--app_data_dir="))?.split("=")[1]
+        : history?.header.accountDir
+      if (history?.header.acpSessionId === attachedId) {
+        // The first profile-aware build stored the directory on the daemon alone. Record it
+        // before stopping that daemon, or a switch back to the default looks like a native resume.
+        if (!history.header.accountDir && live.accountDir) {
+          writer.append({ ...history.header, at: this.now(), accountDir: live.accountDir })
+        } else if (history.header.accountDir === live.accountDir) live.handoff = pendingHandoff
+      }
       if (live.bypass !== bypass) live.restartOwed = true
       if (this.closed) return this.refuseClosed(live)
       writer.append({ kind: "acp-note", at: this.now(), text: `Reattached to the running ${ANTIGRAVITY_LABEL} session after a Frizz restart.` })
@@ -496,6 +516,7 @@ export class AntigravityBridge {
       let turn: Turn | undefined
       if (prompts.length) {
         turn = this.newTurn(live, false)
+        turn.handoff = !!live.handoff
         // A prompt in flight whose turn the file does not hold open: give it one, so its ending has a start.
         if (!turnLeftOpen) writer.append({ kind: "turn-start", at: turn.startedAt })
         for (const prompt of prompts) {
@@ -521,7 +542,7 @@ export class AntigravityBridge {
       if (turn && live.turn === turn && turn.autonomous && turn.stepOver) this.armQuiet(live, turn)
       // The agent kept its options, and the thread's may have changed while it ran unattended. Not
       // waited for: a busy agent may take its time to answer, and nothing here depends on the answer.
-      void this.applyProfile(current, input).then((problems) => { for (const problem of problems) this.diagnostic(slug, "protocol", problem) }, () => {})
+      live.reattachConfig = this.applyProfile(current, input).then((problems) => { for (const problem of problems) this.diagnostic(slug, "protocol", problem) }, () => {})
       return { live, resumed: "reattached" }
     }
     ready()
@@ -530,7 +551,13 @@ export class AntigravityBridge {
 
     const authError = (err: AcpRemoteError): Error => new Error(`${authHint(this.command())}(${err.error.message})`)
     let resumed: "resumed" | "fresh" = "fresh"
-    if (input.agySessionId && init.agentCapabilities?.sessionCapabilities?.resume !== undefined) {
+    // Do not even try another profile's native session id. In particular, an unavailable helper
+    // cannot authorize replaying a named profile's conversation into the default account.
+    const switching = !!input.agySessionId && history?.header.accountDir !== accountDir
+    if (switching && (selection === undefined || !history)) return fail(new Error(UNCONFIRMED_ACCOUNT))
+    try { live.handoff = pendingHandoff ?? (switching ? history?.context() : undefined) } catch (err) { return fail(err) }
+    const sameSession = !switching && (!history || history.header.acpSessionId === input.agySessionId)
+    if (sameSession && input.agySessionId && init.agentCapabilities?.sessionCapabilities?.resume !== undefined) {
       try {
         // `session/resume`, not `session/load`: Frizz holds the transcript, and a load replays all of it.
         const result = AcpSetConfigOptionResult.parse(await conn.request("session/resume", { sessionId: input.agySessionId, cwd, mcpServers: [] }))
@@ -559,8 +586,12 @@ export class AntigravityBridge {
     // The thread's profile, applied before the header so the header records what is in effect.
     const problems = await this.applyProfile(live, input)
     if (resumed === "fresh") {
-      writer.append({ kind: "acp-session", at: this.now(), agent: { id: "antigravity", name: ANTIGRAVITY_LABEL, ...(init.agentInfo?.version ? { version: init.agentInfo.version } : {}) }, acpSessionId: live.agySessionId, cwd, ...(live.model ? { model: live.model } : {}) })
-      if (input.agySessionId) writer.append({ kind: "acp-note", at: this.now(), text: `Resumed with a fresh ${ANTIGRAVITY_LABEL} session: the previous one (${input.agySessionId}) could not be resumed, so the agent no longer has the earlier conversation.` })
+      writer.append({
+        kind: "acp-session", at: this.now(), agent: { id: "antigravity", name: ANTIGRAVITY_LABEL, ...(init.agentInfo?.version ? { version: init.agentInfo.version } : {}) },
+        acpSessionId: live.agySessionId, cwd, ...(live.model ? { model: live.model } : {}),
+        ...(accountDir ? { accountDir } : {}), ...(live.handoff ? { accountHandoff: true } : {}),
+      })
+      if (input.agySessionId && !live.handoff) writer.append({ kind: "acp-note", at: this.now(), text: `Resumed with a fresh ${ANTIGRAVITY_LABEL} session: the previous one (${input.agySessionId}) could not be resumed, so the agent no longer has the earlier conversation.` })
     }
     for (const problem of problems) writer.append({ kind: "acp-note", at: this.now(), text: problem })
     if (this.closed) return this.refuseClosed(live)
@@ -684,23 +715,28 @@ export class AntigravityBridge {
       if (this.closed) throw new Error("Antigravity bridge is closed")
       live = this.sessions.get(input.sessionId)
     }
-    const pinned = input.agySessionId ?? live?.agySessionId ?? null
-    // Never tear down a live turn or a permission card to change accounts.
-    if (live && !live.turn && !live.cards.size && this.options.accountDir) {
-      const dir = await this.options.accountDir()
-      if (this.sessions.get(input.sessionId) === live && live.accountDir !== dir &&
-        !this.hibernationHold(input.threadSlug, input.sessionId, pinned)) {
+    let resumed: AntigravityFollowUpResult["resumed"] = "live"
+    if (!live || live.exited || live.conn.closed) {
+      const opened = await this.openOnce({ ...input, agySessionId: input.agySessionId ?? live?.agySessionId ?? null })
+      live = opened.live
+      resumed = opened.resumed === "reattached" ? "live" : opened.resumed
+    }
+    // A daemon found by this very follow-up may still be running the previous profile. Check it
+    // before sending even the first message, but never tear down a turn, a card or background work.
+    if (resumed === "live" && !live.turn && !live.cards.size && this.options.accountDir) {
+      const selection = await this.options.accountDir(live.accountDir)
+      if (live.accountDir && selection === undefined) throw new Error(UNCONFIRMED_ACCOUNT)
+      if (live.accountDir !== (selection ?? undefined)) {
+        await live.reattachConfig
+        if (this.sessions.get(input.sessionId) !== live || this.hibernationHold(input.threadSlug, input.sessionId, live.agySessionId)) {
+          throw new Error("The previous Antigravity account still has work in progress. Try again when it is idle.")
+        }
         live.restartOwed = true
       }
     }
-    // The launch flag is stale and nothing is running: this is the moment to restart on the right one.
-    if (live && live.restartOwed && !live.turn) {
+    if (live.restartOwed && !live.turn) {
       await this.endSession(input.threadSlug, input.sessionId)
-      live = undefined
-    }
-    let resumed: AntigravityFollowUpResult["resumed"] = "live"
-    if (!live || live.exited || live.conn.closed) {
-      const opened = await this.openOnce({ ...input, agySessionId: pinned })
+      const opened = await this.openOnce({ ...input, agySessionId: live.agySessionId })
       live = opened.live
       resumed = opened.resumed === "reattached" ? "live" : opened.resumed
     }
@@ -927,7 +963,7 @@ export class AntigravityBridge {
   private modelProbe: Promise<AntigravityModels> | undefined
   private cachedAccountDir: string | undefined
   private async probeAccount() {
-    const dir = await this.options.accountDir?.()
+    const dir = (await this.options.accountDir?.()) ?? undefined
     if (dir !== this.cachedAccountDir) {
       this.cachedAccountDir = dir
       this.modelProbe = this.modelCache = this.modelFailure = undefined
@@ -1136,13 +1172,18 @@ export class AntigravityBridge {
     turn.outstanding++
     const compact = /^\/compact(?:\s|$)/.test(sendText.trimStart())
     if (compact) turn.compacting = true
+    // Keep the original prompt in Frizz and in the card retry queue. Slash commands must still
+    // start with a slash; the next conversational prompt will carry the handoff instead.
+    const handoff = !!live.handoff && !turn.handoff && !/^\/\w+(?:\s|$)/.test(sendText.trimStart())
+    const text = handoff ? live.handoff + sendText : sendText
+    if (handoff) turn.handoff = true
     this.options.onStatusChange?.()
-    void this.awaitPrompt(live, turn, live.conn.requestOpenEnded("session/prompt", { sessionId: live.agySessionId, prompt: [{ type: "text", text: sendText }] }), compact, { text: sendText, cardsRaised: live.cardsRaised })
+    void this.awaitPrompt(live, turn, live.conn.requestOpenEnded("session/prompt", { sessionId: live.agySessionId, prompt: [{ type: "text", text }] }), compact, { text: sendText, cardsRaised: live.cardsRaised, handoff })
   }
 
   /** Wait for one `session/prompt`. Only the LAST one in flight ends the turn: an earlier one returns
    *  the moment a later one steers it, with the work still going. */
-  private async awaitPrompt(live: Live, turn: Turn, response: Promise<unknown>, compact: boolean, sent?: { text: string; cardsRaised: number }): Promise<void> {
+  private async awaitPrompt(live: Live, turn: Turn, response: Promise<unknown>, compact: boolean, sent?: { text: string; cardsRaised: number; handoff: boolean }): Promise<void> {
     let raw: unknown
     let failure: unknown
     try { raw = await response } catch (err) { failure = err ?? new Error("prompt failed") }
@@ -1154,6 +1195,7 @@ export class AntigravityBridge {
       return
     }
     if (live.turn !== turn) return // already ended (a stop, the agent's exit)
+    if (sent?.handoff && failure) turn.handoff = false
     // Refused because the agent was waiting on a card after all: one it raised after these words were sent,
     // and before they reached it. They wait for that card like any others, instead of failing, and go out
     // at once if it has closed already. -32603 is also agy's code for any internal failure, so a card that
@@ -1208,7 +1250,9 @@ export class AntigravityBridge {
     this.flushThought(live)
     const finalText = this.flushText(live, true)
     const at = this.now()
-    live.writer.append({ kind: "turn-end", at, ...(finalText !== undefined ? { finalText } : {}), successful: outcome.successful })
+    const delivered = turn.handoff && outcome.successful
+    live.writer.append({ kind: "turn-end", at, ...(finalText !== undefined ? { finalText } : {}), successful: outcome.successful, ...(delivered ? { accountHandoff: true } : {}) })
+    if (delivered) live.handoff = undefined
     if (outcome.note) live.writer.append({ kind: "acp-note", at, text: outcome.note })
     this.retireCards(live, "turn-ended")
     live.turn = undefined

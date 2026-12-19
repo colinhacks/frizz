@@ -190,8 +190,8 @@ export interface AccountHelper {
   claudeReserve(): Promise<"held" | "clear" | "unknown">
   /** The helper's accounts for this provider, or undefined when there are none to show. Never throws. */
   accounts(provider: HelperProvider): Promise<AccountList | undefined>
-  /** Read fresh at launch; a manual switch must not wait out the gauge's cache. */
-  antigravityProfile?(): Promise<string | undefined>
+  /** Read fresh at launch. null selects the default profile; undefined is no helper, not a switch. */
+  antigravityProfile?(previous?: string): Promise<string | null | undefined>
   /**
    * The switch that answers this fault, if one does: a switch made after the fault, or one that answered
    * the same wall. A thread whose process was still signed in as the old account can hit that account's
@@ -402,12 +402,18 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
 
   return {
     configured: () => !!readConfig(),
-    async antigravityProfile() {
+    async antigravityProfile(previous) {
       const serves = await serving("antigravity", "profile")
       if (!serves) return undefined
       const answer = AntigravityProfile.safeParse(await call(serves.config, { op: "profile", provider: "antigravity" }))
       if (!answer.success) throw new Error("Account helper returned an invalid Antigravity profile")
-      return answer.data.appDataDir ?? undefined
+      // The default directory is also what an empty pool reports. Before handing a named
+      // profile's conversation to it, confirm the selection without the gauge's minute-old cache.
+      if (previous && answer.data.appDataDir === null) {
+        const pool = AccountsAnswer.parse(await call(serves.config, { op: "accounts", provider: "antigravity" }))
+        if (pool.active !== "default" || !pool.accounts.some((a) => a.id === pool.active)) return undefined
+      }
+      return answer.data.appDataDir
     },
     claudeReserve,
     accounts,

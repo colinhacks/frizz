@@ -25,6 +25,7 @@ interface Rig { bridge: AntigravityBridge; stateDir: string; store: InteractionS
 
 interface RigOptions {
   mode?: string; daemon?: boolean; stateDir?: string; installed?: boolean; quietMs?: number; idleMs?: number; cancelWaitMs?: number; contract?: string
+  accountDir?: () => Promise<string | null | undefined>
   /** The store in a file under the state directory, as the server's is: a second rig on the same
    *  directory reads what the first one journaled. */
   persistentStore?: boolean
@@ -40,6 +41,7 @@ function rig(opts: RigOptions = {}): Rig {
   r.bridge = createAntigravityBridge({
     projectId: "proj-1",
     stateDir,
+    accountDir: opts.accountDir,
     interactions: store,
     env: { ...process.env, FAKE_AGY_MODE: opts.mode ?? "", FAKE_AGY_LOG: log, FAKE_AGY_USAGE_FAIL: join(stateDir, "usage-fails") },
     bin: () => (opts.installed === false ? undefined : "/fake/bin/agy"),
@@ -522,6 +524,57 @@ test("antigravity-bridge: a hibernation waits out a turn, a card, a running back
       add({ kind: "turn-end", successful: true })
       assert.equal(hold(), "agent-schedule")
     } finally { await teardown(quiet) }
+  } finally { await teardown(r) }
+})
+
+test("antigravity-bridge: switching profiles carries only conversation, once, including on the first follow-up after a restart", async () => {
+  let profile: string | null | undefined = null
+  const options = { daemon: true, accountDir: async () => profile }
+  let r = rig(options)
+  try {
+    const input = { ...base, cwd: r.stateDir }
+    const first = await r.bridge.spawnDispatch({ ...input, prompt: "orientation\nECHO progress", userText: "opening task" })
+    await untilIdle(r)
+    const path = antigravityTranscriptPath(r.stateDir, "s1")
+    for (const record of [
+      { kind: "reasoning", text: "private thought" },
+      { kind: "tool-result", id: "t", text: "tool output" },
+      { kind: "user-message", synthetic: true, text: "synthetic wake" },
+      { kind: "assistant-text", text: "report; Authorization: Bearer fixture-value" },
+    ]) appendFileSync(path, JSON.stringify({ ...record, at: new Date().toISOString() }) + "\n")
+    const prompt = () => sent(r, "session/prompt").at(-1).params.prompt[0].text
+    profile = "example-profile"
+    const next = await r.bridge.followUp({ ...input, agySessionId: first.agySessionId, text: "ECHO next" })
+    await untilIdle(r)
+    assert.equal(next.resumed, "fresh")
+    assert.notEqual(next.agySessionId, first.agySessionId)
+    assert.equal(sent(r, "session/resume").length, 0)
+    assert.match(prompt(), /opening task.*ECHO progress.*report.*ECHO next$/s)
+    assert.doesNotMatch(prompt(), /orientation|private thought|tool output|synthetic wake|fixture-value/)
+    assert.equal(readFileSync(path, "utf8").split("opening task").length, 2)
+    assert.deepEqual(sent(r, "session/new").at(-1).params._meta, { antigravity: { systemPrompt: { append: "THE CONTRACT" } } })
+
+    await r.bridge.endSession("t1", "s1")
+    profile = undefined
+    await assert.rejects(r.bridge.followUp({ ...input, agySessionId: next.agySessionId, text: "not delivered" }), /confirm the Antigravity account/)
+    profile = "example-profile"
+    const same = await r.bridge.followUp({ ...input, agySessionId: next.agySessionId, text: "ECHO same" })
+    await untilIdle(r)
+    assert.equal(same.resumed, "resumed")
+    assert.equal(prompt(), "ECHO same")
+
+    await r.bridge.shutdown()
+    // Simulate an older writer: only the running daemon knows its profile.
+    const legacy = records(r).map((record) => JSON.stringify(record, (key, value) =>
+      key === "accountDir" || key === "accountHandoff" ? undefined : value))
+    writeFileSync(path, legacy.join("\n") + "\n")
+    profile = null
+    r = rig({ ...options, stateDir: r.stateDir })
+    const back = await r.bridge.followUp({ ...input, agySessionId: same.agySessionId, text: "ECHO back" })
+    await untilIdle(r)
+    assert.equal(back.resumed, "fresh")
+    assert.match(prompt(), /ECHO same.*ECHO back$/s)
+    assert.doesNotMatch(prompt(), /not delivered/)
   } finally { await teardown(r) }
 })
 

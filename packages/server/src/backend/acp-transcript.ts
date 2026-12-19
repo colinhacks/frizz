@@ -18,11 +18,12 @@ import { createLineFramer, isWholeJsonLine, type LineHandler } from "../line-fol
 // rest/turn detection, the queue's rest time, the preview and the delivery ledger all work without a
 // third fold, and `projectAcpTranscript` below turns the same file into the drawer's messages.
 //
-// Three extra fields ride on a record and are stripped before `applyEvent`: `messageId` on a streamed
+// Extra fields ride on a record and are stripped before `applyEvent`: `messageId` on a streamed
 // text block (so several partial flushes of one agent message render as one bubble), `acp` on a
 // tool call (its ACP `kind`, `title` and `locations`, which the drawer shows and the fold ignores), and
 // `step` on a text block or tool call whose writer knows the model step it came from (OpenCode's
-// bridge does, ACP's does not), so the drawer gives each step a message of its own.
+// bridge does, ACP's does not), so the drawer gives each step a message of its own. Antigravity also
+// marks the `turn-end` that acknowledged an account handoff.
 
 //
 // OpenCode's native backend writes the same kind of file for the same reason (opencode-transcript.ts):
@@ -39,6 +40,10 @@ export interface AcpSessionHeader {
   acpSessionId: string
   cwd: string
   model?: string
+  /** Antigravity's opaque profile name. Absent on the default profile, including legacy sessions. */
+  accountDir?: string
+  /** A new profile needs context until a turn carrying it succeeds. */
+  accountHandoff?: true
 }
 
 export interface AcpNote { kind: "acp-note"; at: string; text: string }
@@ -64,7 +69,7 @@ export type AcpRecord =
   | AcpContractRecord
   | AcpToolInputRecord
   | AcpPlanRecord
-  | (NormalizedEvent & { messageId?: string; step?: string; acp?: { kind?: string; title?: string; locations?: string[]; input?: unknown } })
+  | (NormalizedEvent & { messageId?: string; step?: string; accountHandoff?: true; acp?: { kind?: string; title?: string; locations?: string[]; input?: unknown } })
 
 const EVENT_KINDS: ReadonlySet<string> = new Set([
   "turn-start", "turn-end", "provider-error", "assistant-text", "user-message", "tool-call", "tool-result",
@@ -90,7 +95,7 @@ export function parseAcpRecord(line: string): AcpRecord | undefined {
 export function parseAcpLine(line: string): NormalizedEvent[] {
   const rec = parseAcpRecord(line)
   if (!rec || rec.kind === "acp-session" || rec.kind === "acp-note" || rec.kind === "acp-contract" || rec.kind === "acp-tool-input" || rec.kind === "acp-plan" || rec.kind.startsWith("opencode-")) return []
-  const { messageId: _m, step: _s, acp: _a, ...ev } = rec as NormalizedEvent & { messageId?: string; step?: string; acp?: unknown }
+  const { messageId: _m, step: _s, acp: _a, accountHandoff: _h, ...ev } = rec as NormalizedEvent & { messageId?: string; step?: string; acp?: unknown; accountHandoff?: true }
   return [ev as NormalizedEvent]
 }
 
