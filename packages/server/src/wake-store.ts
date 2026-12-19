@@ -78,6 +78,9 @@ export const WAKE_QUIET_EXEMPT_HINT_PREFIXES = [
   // A thread watch running out, its thread gone, or a one-shot watch firing ends its park the same way
   // (SOURCE 20); an armed watch's pass wakes merge.
   "threadwatch-expired:", "threadwatch-gone:", "threadwatch-once:",
+  // A message from another thread that a usage limit held (scheduler holdThreadMessage): unheld, it would
+  // have gone at once, so once the limit comes down it does not wait out a window on top.
+  "threadmsg:",
 ] as const
 
 export function isQuietWindowExempt(hintKey: string): boolean {

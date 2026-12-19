@@ -6683,8 +6683,9 @@ export const SteerThreadResult = z.object({
   project: z.string().optional(),
   // What the target was doing when the message arrived: `running` ⇒ it reads it at its next tool
   // boundary; `resting` ⇒ the message started its next turn; `reopened` ⇒ it was marked done and this
-  // message put it back on the board.
-  delivery: z.enum(["running", "resting", "reopened"]),
+  // message put it back on the board; `held` ⇒ a usage limit stopped it (or the account it runs on is spent),
+  // so the message waits and reaches it with the turn that resumes it (server scheduler.ts THE WALL HOLD).
+  delivery: z.enum(["running", "resting", "reopened", "held"]),
   // Questions the TARGET asked the sender (`frizzctl ask-thread`) that the sender still owes it. A steer never
   // settles one, so the receipt names them: a worker that answers by habit with `steer` is told the question
   // is still open while it can still do something about it.
@@ -8992,6 +8993,16 @@ export function parseThreadMessage(text: string): (ThreadMessageSender & { body:
   const askKind = ThreadMessageAskKind.safeParse(attributes.get("ask-kind"))
   const ask = askId && askKind.success ? { id: askId, kind: askKind.data } : undefined
   return { slug, title: attributes.get("from-title") || slug, ...(project ? { project } : {}), body, ...(ask ? { ask } : {}) }
+}
+
+/** A message from another thread as the chat draws it: its body, and the sender as a transcript message's
+ *  `sessionPeer`. One mapping for the server's projection of a lone message and the chat's part of a merged
+ *  wake, so the two draw the same line. */
+export function threadMessagePeer(text: string): { body: string; peer: NonNullable<TranscriptMessage["sessionPeer"]> } | undefined {
+  const fromThread = parseThreadMessage(text)
+  if (!fromThread) return undefined
+  const { slug, title, project, ask } = fromThread
+  return { body: fromThread.body, peer: { name: title, thread: { ...(project ? { project } : {}), slug, title }, ...(ask ? { ask: ask.kind } : {}) } }
 }
 
 /** Does this user record carry only messages from other threads? The runtime can join several deliveries

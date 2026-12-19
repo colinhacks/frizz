@@ -308,6 +308,34 @@ test("a message from a thread in a tighter mode says so to the receiver: same ha
 // target steers back, on either board (child-threads.ts awaitedThreads). Both halves are recorded by the
 // routers themselves, so this pins them across the real seam: the sender's project records the steer, and
 // the reply, delivered by the sender's own router, ends it there.
+test("a steer or a question to a thread a usage limit holds is queued by its own project, and the receipt says so", async (t) => {
+  const home = homeSandbox(t)
+  const frizz = tenant(home, FRIZZ, "frizz")
+  const nub = tenant(home, NUB, "nub")
+  t.after(serve(frizz, nub))
+  frizz.thread("audit-the-relay", "Audit the relay")
+  nub.thread("bump-the-sdk", "Bump the SDK")
+  const held: Array<{ slug: string; sessionId: string; id: string; message: string; sender: string }> = []
+  ;(nub.ctx as { scheduler?: unknown }).scheduler = {
+    holdThreadMessage: (input: (typeof held)[number]) => { held.push(input); return "its session usage limit has not come down" },
+  }
+
+  const receipt = await frizz.router.steerThread.handler({ input: { from: "audit-the-relay", to: "bump-the-sdk", message: "The relay needs 0.3.311." } })
+  assert.deepEqual(receipt, { slug: "bump-the-sdk", title: "Bump the SDK", delivery: "held", project: "nub" })
+  assert.equal(nub.sent.length, 0, "nothing reached the stopped thread's runtime")
+  assert.equal(held.length, 1)
+  assert.equal(held[0].sessionId, "sid-bump-the-sdk")
+  assert.equal(held[0].sender, "frizz/audit-the-relay")
+  assert.equal(parseThreadMessage(held[0].message)?.body, "The relay needs 0.3.311.")
+  const inbox = await nub.router.ownInbox.handler({ input: { slug: "bump-the-sdk" } })
+  assert.deepEqual(inbox.items.map((i) => [i.id, i.acceptedAt !== null]), [[held[0].id, true]], "its inbox keeps it, accepted")
+
+  const asked = await frizz.router.askThread.handler({ input: { from: "audit-the-relay", to: "bump-the-sdk", question: "Which version ships?" } })
+  assert.equal(asked.delivery, "held")
+  assert.equal(held.length, 2)
+  assert.equal(parseThreadMessage(held[1].message)?.ask?.id, asked.id)
+})
+
 test("a steer is recorded as a wait on its reply, and the reply across projects ends it", async (t) => {
   const home = homeSandbox(t)
   const frizz = tenant(home, FRIZZ, "frizz")

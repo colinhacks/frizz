@@ -1411,6 +1411,19 @@ export function createRouter(ctx: AppContext) {
     const label = sent.ask ? `${sent.ask.kind} ${sent.ask.id}: ` : ""
     const preview = tighter ? "Sender has tighter permissions; open for details" : deliverableInputText(sent.message).trim().replace(/\s+/g, " ").slice(0, 120)
     const peer = { id, sender: [sent.from.project, sent.from.slug].filter(Boolean).join("/"), preview: label + preview }
+    // BEHIND A USAGE LIMIT (scheduler.ts THE WALL HOLD): queued to ride the thread's recovery instead of
+    // restarting it into another refusal. Its inbox keeps it now, accepted, as a delivery would: the server
+    // holds it durably and sends it, under this inbox id.
+    const deliverable = deliverableInputText(message)
+    const held = delivery === "resting"
+      ? ctx.scheduler?.holdThreadMessage?.({ slug: target.slug, sessionId: target.session_id, id, message: deliverable, sender: peer.sender })
+      : undefined
+    if (held) {
+      recordInboxMessage(ctx.storage, target, { ...peer, message: deliverable, receivedAt: Date.now() })
+      finishInboxDelivery(ctx.storage, target, id, true)
+      ctx.storage.recordThreadSteerReply({ slug: target.slug, fromProject: sent.from.project ?? projectSlugOf(ctx.project.id), fromSlug: sent.from.slug, atMs: Date.now() })
+      return { slug: target.slug, title: threadTitleOf(target), delivery: "held" }
+    }
     // Marked before the send, whose reply can rest before the send returns (refileDoneAfterPeerReply).
     if (delivery === "reopened") reopenedByPeer.add(target.slug)
     try {

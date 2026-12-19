@@ -531,6 +531,10 @@ function isLimitFenceId(fenceId: string): boolean {
 // unsent and uncounted, and rides the recovery resume as a companion (adoptCompanions), so the thread
 // reads everything it missed in the one turn the recovery starts.
 //
+// A MESSAGE FROM ANOTHER THREAD (`frizzctl steer`, `ask-thread`) is held the same way: it reaches the
+// receiving project's router rather than the outbox, so the router asks holdThreadMessage first, and a held
+// one becomes a wake like the rest (28 of those 402 limit records answered one).
+//
 // What it does not hold: an ANSWER, which is the human speaking (they may know something Frizz does not),
 // and the limit wake, which is the recovery. And a fault Frizz has stopped waiting on holds nothing: one
 // past its write-off (limitFaultIsStale), or one whose recovery wake exists, whether it is out carrying the
@@ -1183,6 +1187,15 @@ function isShellFenceId(fenceId: string): boolean {
   return fenceId.startsWith(`${SHELL_FENCE_PREFIX}:`)
 }
 
+// A MESSAGE FROM ANOTHER THREAD that a usage limit held (holdThreadMessage), keyed by its inbox id.
+const THREAD_MESSAGE_FENCE_PREFIX = "threadmsg"
+function threadMessageFenceId(inboxId: string): string {
+  return `${THREAD_MESSAGE_FENCE_PREFIX}:${inboxId}`
+}
+function isThreadMessageFenceId(fenceId: string): boolean {
+  return fenceId.startsWith(`${THREAD_MESSAGE_FENCE_PREFIX}:`)
+}
+
 /** The delivery namespace of an INTERRUPT that ended background sub-agents (SOURCE 10). Keyed on the
  *  interrupt's own instant: one interrupt, one note, however many children it took with it. The router
  *  enqueues it (followUp `interrupt` / deliverQueuedNow) once the tailer has confirmed the children are
@@ -1777,6 +1790,22 @@ export interface Scheduler {
    *  worker with why, as any other end of a monitor does. False when no armed monitor of this thread has
    *  the id. */
   stopMonitorByHuman?(slug: string, id: string): Promise<boolean>
+  /** A message another thread sent (`frizzctl steer`, `ask-thread`) to a resting thread a usage limit holds
+   *  (THE WALL HOLD): queued as a wake that rides the thread's recovery, instead of restarting it into
+   *  another refusal. Returns why it waits, or undefined when nothing holds the thread (or this scheduler
+   *  is not running to send it later), and the caller delivers the message as usual. */
+  holdThreadMessage?(input: HeldThreadMessage): string | undefined
+}
+
+/** One message from another thread, as the receiving project's router formatted it for its worker. */
+export interface HeldThreadMessage {
+  slug: string
+  sessionId: string
+  /** Its inbox id, which also keys the wake: the same message held twice is one wake. */
+  id: string
+  message: string
+  /** The sending thread, `project/slug` when it is on another project. */
+  sender: string
 }
 
 /** What registration learned in its window (Scheduler.startMonitor). */
@@ -2014,6 +2043,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     // the delivery against the thread's CURRENT fence and superseded every wake for a bare rest: queued
     // on every tick, delivered never.)
     if (isShellFenceId(item.fenceId)) {
+      return tele.turn === "idle" ? "current-idle" : "current-busy"
+    }
+    // A held message from another thread was sent; nothing this thread writes unsends it.
+    if (isThreadMessageFenceId(item.fenceId)) {
       return tele.turn === "idle" ? "current-idle" : "current-busy"
     }
     // The interrupt note is the same shape: sub-agents that ended have ended, whatever the thread says next.
@@ -2767,6 +2800,30 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     return wallHoldFor(row, nowMs)
   }
   const wallHoldsLogged = new Set<string>()
+
+  // A message from another thread reaches the router, not the outbox, so the router asks here first. Held,
+  // it becomes an ordinary wake: released every LIMIT_WALL_RECHECK_MS while the wall stands, adopted by the
+  // recovery, and durable across a restart. Only while this scheduler runs, since nothing else would send it.
+  function holdThreadMessage(input: HeldThreadMessage): string | undefined {
+    if (!timer || stopped) return undefined
+    const row = deps.storage.getSession(input.slug)
+    if (!row || row.session_id !== input.sessionId) return undefined
+    const wall = wallHoldFor(row, now())
+    if (!wall) return undefined
+    const fenceId = threadMessageFenceId(input.id)
+    const item = outbox.enqueue({
+      id: wakeDeliveryId(input.slug, input.sessionId, fenceId),
+      slug: input.slug,
+      sessionId: input.sessionId,
+      fenceId,
+      hintKey: `${THREAD_MESSAGE_FENCE_PREFIX}:`,
+      message: input.message,
+      reason: `a message from another thread (${input.sender})`,
+    }, now()).delivery
+    wallHoldsLogged.add(item.id)
+    log(`waker: holding ${input.slug} — ${item.reason}: ${wall}`)
+    return wall
+  }
 
   // ---- The dropped-report repair pass --------------------------------------------------------------
   // `turn === "idle"` is not a courtesy here, it is the CORRECTNESS condition. The runtime hands a
@@ -7107,5 +7164,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     startMonitor,
     releaseMonitor,
     stopMonitorByHuman,
+    holdThreadMessage,
   }
 }

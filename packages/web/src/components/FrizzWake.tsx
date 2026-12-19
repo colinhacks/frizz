@@ -30,13 +30,14 @@
 // accent ref, the corner glyph) with no hierarchy between them.
 import { Fragment, useId, useRef, useState, type ReactNode } from "react"
 import { AlarmClock, Bell, Bot, Eye, Github, Globe, Hourglass, MessageCircleOff, Power, Radio, RefreshCw, TerminalSquare } from "lucide-react"
-import { isGithubWakeBacklog, isInjectedNoise, isWorkerOnlyWake, parseBoardWatchWake, type BoardWatchWake, parseThreadWatchWake, type ThreadWatchWake, parseCommandWatchWake, parseMonitorWake, type MonitorWake, parseGithubWakeSteer, parseInterruptEndedWake, isNetworkResumeWake, isRestartResumeWake, parseLimitAccountSwitchWake, parseLimitModelSwitchWake, parseLimitResumeWake, parseMergedWake, parseOwnWatchExpiredWake, parseParkWake, parsePrWatchExpiredWake, parsePrWatchGoneWake, parsePrWatchStateWake, parsePrWatchWake, parseQuestionsCancelledWake, parseRunWatchWake, type RunWatchWake, parseRecurringPrompt, parseShellDoneWake, parseTimerWake, safeGithubWakeUrl, stripWakeTrailer, type CommandWatchWake, type GithubWakeSteer, type InterruptEndedSubAgent, type LimitWindow, type MergedWakePart, type ParkWake, type PrWatchStateWake, type PrWatchWake, type ShellDoneWake, type TimerWake } from "@frizz/shared"
+import { isGithubWakeBacklog, isInjectedNoise, isWorkerOnlyWake, parseBoardWatchWake, type BoardWatchWake, parseThreadWatchWake, type ThreadWatchWake, parseCommandWatchWake, parseMonitorWake, type MonitorWake, parseGithubWakeSteer, parseInterruptEndedWake, isNetworkResumeWake, isRestartResumeWake, parseLimitAccountSwitchWake, parseLimitModelSwitchWake, parseLimitResumeWake, parseMergedWake, parseOwnWatchExpiredWake, parseParkWake, parsePrWatchExpiredWake, parsePrWatchGoneWake, parsePrWatchStateWake, parsePrWatchWake, parseQuestionsCancelledWake, parseRunWatchWake, type RunWatchWake, parseRecurringPrompt, parseShellDoneWake, parseTimerWake, safeGithubWakeUrl, stripWakeTrailer, threadMessagePeer, type CommandWatchWake, type GithubWakeSteer, type InterruptEndedSubAgent, type LimitWindow, type MergedWakePart, type ParkWake, type PrWatchStateWake, type PrWatchWake, type ShellDoneWake, type TimerWake } from "@frizz/shared"
 import { commandWatchName } from "./AwaitingBackgroundCard.tsx"
 import { useMermaidIslands } from "./CodexRichOutput.tsx"
 import { TranscriptCard } from "./TranscriptCard.tsx"
 import { RecurringPromptLine } from "./RecurringPromptLine.tsx"
 import { VSpace } from "./rhythm.tsx"
-import { DividerHint, DividerQuotedTitle, WAKE_DIVIDER_NARROW_ONLY, WAKE_DIVIDER_WIDE_ONLY, WakeDivider } from "./WakeDivider.tsx"
+import { DIVIDER_LINK, DividerHint, DividerQuotedTitle, WAKE_DIVIDER_NARROW_ONLY, WAKE_DIVIDER_WIDE_ONLY, WakeDivider } from "./WakeDivider.tsx"
+import { SessionMessageLine } from "./SessionMessageLine.tsx"
 import { Fold } from "./ui/Fold.tsx"
 import { projectHref } from "../lib/base-path.ts"
 import { threadLinkHref } from "./AppLink.tsx"
@@ -45,12 +46,6 @@ import { runRefUrl } from "../lib/runWatch.ts"
 import { wakeCardTitle } from "../lib/githubWakeCard.ts"
 import { useMarkdownHtml } from "../lib/useMarkdown.ts"
 import { useInnerHtml } from "../lib/innerHtml.ts"
-
-// The divider's own link language. It is NOT the accent `CARD_LINK` the cards use: a divider is quiet
-// transcript punctuation, and an accent-gold link inside one shouts louder than the event does. This is
-// the same muted underline the sub-agent divider's drill-in title wears, so every divider's link reads
-// the same way.
-export const DIVIDER_LINK = "rounded-sm underline decoration-muted/30 underline-offset-2 outline-none transition-colors hover:text-fg hover:decoration-fg/60 focus-visible:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60"
 
 // ---- THE ROW LIST IS GONE (2026-08-13) -----------------------------------------------------------
 // A burst used to hang one row per item under the divider — actor, kind, age, each its own permalink.
@@ -235,11 +230,20 @@ function MergedWake({ parts, sourceId, at }: { parts: MergedWakePart[]; sourceId
         <Fragment key={i}>
           {i > 0 && <VSpace />}
           {/* Only the FIRST part takes the sourceId — two rendered nodes must never claim one id. */}
-          <FrizzWake text={body} sourceId={i === 0 ? sourceId : undefined} at={at} />
+          <MergedWakePart body={body} sourceId={i === 0 ? sourceId : undefined} at={at} />
         </Fragment>
       ))}
     </div>
   )
+}
+
+// One part of a merged delivery. A message from another thread rides one when a usage limit held it
+// (server scheduler.ts THE WALL HOLD), and it draws as the same line it draws arriving alone: the server
+// projects a lone one to `sessionPeer` (transcript.ts userProjection), through the same threadMessagePeer.
+function MergedWakePart({ body, sourceId, at }: { body: string; sourceId?: string; at?: string }) {
+  const fromThread = threadMessagePeer(body)
+  if (fromThread) return <SessionMessageLine peer={fromThread.peer} text={fromThread.body} sourceId={sourceId} at={at} />
+  return <FrizzWake text={body} sourceId={sourceId} at={at} />
 }
 
 // A wake no structured parser matches can still carry Markdown — a list, a link, a fenced block.

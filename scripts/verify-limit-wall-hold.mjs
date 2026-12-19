@@ -8,6 +8,8 @@
 // arms two timers and rests normally: the account's wall is the only thing between it and a refusal. The
 // stack serves FRIZZ_QUOTA_FIXTURE=claude-5h-full, the reading a spent 5-hour window gives.
 //
+// B also sends A a message with `frizzctl steer` while A is stopped, which A's project queues behind the limit.
+//
 // What it reports, per thread: the processes the worker started (`launch` lines), the turns the wall
 // refused, and the messages that reached the transcript. With the hold, A takes ONE more message after its
 // stop, the recovery, carrying all three timers, and B takes its two timers only after the stated reset;
@@ -58,7 +60,9 @@ async function dispatch(dir, name, turns) {
 }
 
 const A = await dispatch(dirA, "A", [{ name: "work", tools: [timer(20, "Event one for A"), timer(60, "Event two for A"), timer(100, "Event three for A")], limit: limitText }])
-const B = await dispatch(dirB, "B", [{ name: "rest", tools: [timer(30, "Event one for B"), timer(80, "Event two for B")], text: DONE }])
+// B also messages A across projects once A has stopped: `frizzctl steer`, which reaches A's project's router.
+const steerA = `sleep 15 && printf 'A note from B for A.' | frizzctl steer limit-wall-a --project ${projectOf(dirA).id} --message-file -`
+const B = await dispatch(dirB, "B", [{ name: "rest", tools: [timer(30, "Event one for B"), timer(80, "Event two for B"), steerA], text: DONE }])
 console.log(`wall until ${reset.toISOString()} (“${limitText}”); A=${A.slug} B=${B.slug}`)
 
 const logOf = (w) => existsSync(`${w.file}.process.log`) ? readFileSync(`${w.file}.process.log`, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []
@@ -93,6 +97,8 @@ for (const w of [A, B]) {
 }
 if (flags["expect-hold"]) {
   const afterStop = startsOf(A).slice(1)
-  check("A: its recovery is its first message after the stop, and carries all three events", afterStop.length >= 1 && /interrupted you has reset/.test(afterStop[0].text) && ["one", "two", "three"].every((n) => afterStop[0].text.includes(`Event ${n} for A`)))
+  check("A: its recovery is its first message after the stop, and carries all three events and B's message", afterStop.length >= 1 && /interrupted you has reset/.test(afterStop[0].text) && ["one", "two", "three"].every((n) => afterStop[0].text.includes(`Event ${n} for A`)) && afterStop[0].text.includes("A note from B for A."))
+  const receipt = readFileSync(B.transcript, "utf8").includes("Queued for «Limit wall A»")
+  check("B: its steer's receipt says the message was queued behind A's limit", receipt)
 }
 process.exit(failures ? 1 : 0)

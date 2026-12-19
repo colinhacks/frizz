@@ -30,7 +30,7 @@ import { useId, useLayoutEffect, useRef, useState, type MouseEvent } from "react
 import { ChevronRight, MessagesSquare } from "lucide-react"
 import type { TranscriptMessage } from "@frizz/shared"
 import { useMermaidIslands } from "./CodexRichOutput.tsx"
-import { DIVIDER_LINK } from "./FrizzWake.tsx"
+import { DIVIDER_LINK } from "./WakeDivider.tsx"
 import { WAKE_DIVIDER_GLYPH, WAKE_DIVIDER_WIDE_ONLY, WakeDivider, WakeDividerLabel } from "./WakeDivider.tsx"
 import { displayTitle } from "../groups.ts"
 import { outerPath, projectHref } from "../lib/base-path.ts"

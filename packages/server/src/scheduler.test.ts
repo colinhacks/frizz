@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { networkResumeSteer, restartResumeSteer, wakeDeliveryToken, type QuotaSnapshot } from "@frizz/shared"
+import { formatThreadMessage, networkResumeSteer, restartResumeSteer, wakeDeliveryToken, type QuotaSnapshot } from "@frizz/shared"
 import { NETWORK_BLOCK_MAX_BOUNCES } from "./backend/network-block.ts"
 import { createStorage, type Storage, type SessionRow } from "./storage.ts"
 import { ANSWER_REOFFER_BACKOFF_MS, createLimitWallBook, createRestartPacer, createScheduler, LIMIT_WALL_HOLD, enqueueInterruptEndedWake, parsePrRef, ghPrViewArgs, evalRollup, parseGithubReviewActivities, isBotGithubActor, MID_TURN_HOLD_MAX_MS, type GithubReviewActivity, type PrRef, type PrStatus } from "./scheduler.ts"
@@ -2386,6 +2386,37 @@ test("wall hold: the account's wall fails open — no reading, a passed reset, o
     armTimer(h, "resting", h.clock.ms - 1_000)
     await s.tick()
     assert.ok(h.resumes.some((r) => r.slug === "resting"), kind)
+    h.storage.close()
+  }
+})
+
+test("wall hold: a message from another thread to a stopped thread is queued, and rides the recovery", async () => {
+  const h = limitHarness()
+  h.storage.upsertSession(row("a"))
+  h.storage.upsertSession(row("b"))
+  h.tele.set("a", limitTele(sessionFault()))
+  h.tele.set("b", tele())
+  const s = h.make({ readQuota: unreadable })
+  const message = formatThreadMessage({ slug: "sender", title: "Bump the SDK" }, "The relay needs 0.3.311.")
+  const input = { slug: "a", sessionId: row("a").session_id, id: randomUUID(), message, sender: "sender" }
+  assert.equal(s.holdThreadMessage?.(input), undefined, "a scheduler that is not running would never send it")
+  s.start()
+  try {
+    assert.match(s.holdThreadMessage?.(input) ?? "", /session usage limit/)
+    assert.equal(s.holdThreadMessage?.({ ...input, slug: "b", sessionId: row("b").session_id }), undefined, "nothing holds b")
+    assert.equal(s.holdThreadMessage?.({ ...input, sessionId: "an-older-session" }), undefined)
+    for (let t = 0; t < 10; t++) {
+      h.clock.ms += 60_000
+      await s.tick()
+    }
+    assert.equal(h.resumes.length, 0)
+    h.clock.ms = SESSION_RESET_MS + 61_000
+    await s.tick()
+    assert.equal(h.resumes.length, 1)
+    assert.match(h.resumes[0].message, /session usage limit that interrupted you has reset/)
+    assert.match(h.resumes[0].message, /The relay needs 0\.3\.311\./)
+  } finally {
+    await s.stop()
     h.storage.close()
   }
 })
