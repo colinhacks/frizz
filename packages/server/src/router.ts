@@ -2129,7 +2129,7 @@ export function createRouter(ctx: AppContext) {
         if (!bridge) throw new Error("The Antigravity bridge is unavailable; cannot deliver this follow-up")
         const result = await bridge.followUp({
           threadSlug: input.slug, sessionId: row.session_id, cwd: ctx.project.dir, agySessionId: row.agent_session_id ?? null,
-          ...antigravityProfileOf(row), text: messageForWorker, ...(input.deliveryId ? { deliveryId: input.deliveryId } : {}),
+          ...antigravityProfileOf(row), text: messageForWorker, human: !fromThread, ...(input.deliveryId ? { deliveryId: input.deliveryId } : {}),
         })
         if (result.agySessionId !== row.agent_session_id) ctx.storage.setAgentSession(input.slug, result.agySessionId)
         if (row.exited === 1) ctx.storage.setExitedIfCurrent(input.slug, row.session_id, row.runtime_generation ?? 0, false)
@@ -5175,7 +5175,7 @@ export function createRouter(ctx: AppContext) {
           // system prompt (the contract) through it.
           const bridge = ctx.antigravityBridge
           if (!bridge) throw new Error("The Antigravity bridge is unavailable; cannot compact this thread")
-          const result = await bridge.followUp({ threadSlug: input.slug, sessionId: row.session_id, cwd: ctx.project.dir, agySessionId: row.agent_session_id ?? null, ...antigravityProfileOf(row), text: "/compact" })
+          const result = await bridge.followUp({ threadSlug: input.slug, sessionId: row.session_id, cwd: ctx.project.dir, agySessionId: row.agent_session_id ?? null, ...antigravityProfileOf(row), text: "/compact", human: true })
           if (result.agySessionId !== row.agent_session_id) ctx.storage.setAgentSession(input.slug, result.agySessionId)
           if (row.exited === 1) ctx.storage.setExitedIfCurrent(input.slug, row.session_id, row.runtime_generation ?? 0, false)
           ctx.board.refresh()

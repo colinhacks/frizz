@@ -1,7 +1,8 @@
-import { spawn as spawnProcess } from "node:child_process"
+import { execFileSync, spawn as spawnProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { ANTIGRAVITY_INSTALL_URL, type AntigravityModel, type AntigravityModels, type PermissionMode, type ProviderQuota } from "@frizz/shared"
 import type { AccountHelper } from "../account-helper.ts"
+import { redactToolPayload } from "../credential-redaction.ts"
 import type { InteractionSessionScope, InteractionStore } from "../interaction-store.ts"
 import { log } from "../logging.ts"
 import { frizzGithubWorkerEnv } from "../github-credential.ts"
@@ -18,7 +19,7 @@ import {
   contentText, parseSessionUpdate,
   type AcpConfigOption, type AcpInitializeResult as AcpInitializeResultType, type AcpRequestPermissionResult, type AcpToolCallUpdate,
 } from "./acp-types.ts"
-import { antigravityLimit, antigravityToolCalls, antigravityTranscriptPath } from "./antigravity-transcript.ts"
+import { antigravityLimit, antigravityToolCalls, antigravityTranscriptPath, type AntigravityKnownCalls } from "./antigravity-transcript.ts"
 import {
   ANTIGRAVITY_BYPASS_FLAG, ANTIGRAVITY_COMMAND, ANTIGRAVITY_LABEL, AntigravityElicitationParams, AntigravityUsage,
   antigravityAnswerLabels, antigravityCommandLine, antigravityLaunchArgs, antigravityOption, antigravityPermissionParams, antigravityQuestionAnswer,
@@ -96,6 +97,12 @@ export interface AntigravityBridgeOptions {
   cancelWaitMs?: number
   /** Test seam: runs `agy -p "/usage" --output-format json` and resolves with what it printed. */
   runUsage?: (input: AntigravityUsageRun) => Promise<string>
+  /** Whether the `agy` process `pid` currently owns any live child process. `undefined` when unknown
+   *  (e.g. Windows or probe error), which fails closed for hibernation. Default: POSIX `pgrep -P`. */
+  hasLiveChildren?: (pid: number) => boolean | undefined
+  /** Authoritative check for live Antigravity sub-agents (from `antigravity-subagents.ts` in the
+   *  tailer). `undefined` when telemetry is not ready yet (falls back to the 24h transcript window). */
+  liveSubAgents?: (threadSlug: string, sessionId: string) => boolean | undefined
 }
 
 export interface AntigravityUsageRun { command: string; args: readonly string[]; cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number }
@@ -139,7 +146,13 @@ export interface AntigravitySpawnDispatchInput extends AntigravityOpenInput {
 export interface AntigravityFollowUpInput extends AntigravityOpenInput {
   text: string
   deliveryId?: string
+  /** True when the operator explicitly sent this message (composer, Retry, `/compact`). Mirrors
+   *  Claude's `freshProcess` override: an explicit human follow-up is never refused over an idle
+   *  thread's background work when switching Antigravity profiles. */
+  human?: boolean
 }
+
+type InternalOpenInput = AntigravityOpenInput & { retiredWork?: readonly string[] }
 
 export interface AntigravitySessionInfo {
   agySessionId: string
@@ -199,6 +212,8 @@ interface ToolMeta {
   name: string
   done: boolean
   background?: boolean
+  at?: string
+  command?: string
   /** The turn the call was made in. A turn the agent started is not over while one of its own
    *  foreground calls is still running, however quiet the agent is meanwhile. */
   turn?: Turn
@@ -221,6 +236,8 @@ interface Live {
   nonce: string
   /** Launched with `--dangerously-skip-permissions`. */
   bypass: boolean
+  /** OS pid of the running `agy` process, when known (from daemon record or direct child). */
+  childPid?: number
   accountDir: string | undefined
   handoff?: string | undefined
   reattachConfig?: Promise<void>
@@ -277,6 +294,12 @@ const DEFAULT_CANCEL_WAIT_MS = 15_000
 // reported in-turn would never hibernate (13 of 105 transcripts on 2026-12-09). The longest dispatching
 // turn on record ran 2h12m; a child silent for a day is gone or long done.
 const SUB_AGENT_HOLD_MS = 24 * 60 * 60_000
+// Grace after a background command or sub-agent dispatch before OS child-process or native-tracker
+// liveness can clear it: avoids racing process fork or the tailer's first fold.
+const BG_SHELL_LIVENESS_GRACE_MS = 10_000
+const SUB_AGENT_TRACKER_GRACE_MS = 10_000
+const CHILD_PROBE_CACHE_MS = 5_000
+const MAX_RETIRED_WORK_COMMANDS = 3
 const DEFAULT_QUIET_MS = 2_000
 const DEFAULT_IDLE_MS = 5 * 60_000
 const SETTLED_KEPT = 400
@@ -284,6 +307,25 @@ const WAKE_TEXT = "Antigravity carried on by itself: a background task, a sub-ag
 const UNCONFIRMED_ACCOUNT = "Cannot confirm the Antigravity account for this conversation. Check the account helper and try again."
 
 function clip(text: string, max: number): string { return text.length > max ? `${text.slice(0, max - 1)}…` : text }
+
+function pidAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true } catch (err) { return (err as NodeJS.ErrnoException).code === "EPERM" }
+}
+
+/** Whether `pid` currently owns any direct OS child process on POSIX. Returns `undefined` when
+ *  liveness cannot be proved (Windows, `pgrep` missing/timed out), so hibernation fails closed. */
+function probeProcessHasChildren(pid: number): boolean | undefined {
+  if (process.platform === "win32" || !Number.isInteger(pid) || pid <= 0) return undefined
+  if (!pidAlive(pid)) return false
+  try {
+    execFileSync("pgrep", ["-P", String(pid)], { stdio: ["ignore", "pipe", "ignore"], timeout: 500 })
+    return true
+  } catch (err) {
+    const status = (err as { status?: unknown }).status
+    if (status === 1) return false
+    return undefined
+  }
+}
 
 /** A tool call's own name. `agy` sends it beside the protocol's fields, on every frame of the call. */
 function toolName(tc: AcpToolCallUpdate): string | undefined {
@@ -326,6 +368,7 @@ export class AntigravityBridge {
   private readonly opening = new Map<string, Promise<{ live: Live; resumed: "resumed" | "fresh" | "reattached" }>>()
   private readonly ending = new Map<string, Promise<void>>()
   private readonly stopping = new Map<string, Promise<void>>()
+  private readonly childProbeCache = new Map<number, { at: number; value: boolean | undefined }>()
   private readonly unsubscribe: (() => void) | undefined
   private closed = false
 
@@ -423,14 +466,14 @@ export class AntigravityBridge {
 
   /** Spawn (or reattach to) the agent, initialize, and resume or create the session, then put the
    *  thread's profile on it. Throws an actionable error on any failure and leaves nothing behind. */
-  private async open(input: AntigravityOpenInput): Promise<{ live: Live; resumed: "resumed" | "fresh" | "reattached" }> {
+  private async open(input: InternalOpenInput): Promise<{ live: Live; resumed: "resumed" | "fresh" | "reattached" }> {
     const { threadSlug: slug, sessionId, cwd } = input
     const bin = await this.prepare()
     await this.sessionEnded(sessionId)
     const bypass = input.permissionMode === "bypassPermissions"
     const writer = new AcpTranscriptWriter(antigravityTranscriptPath(this.options.stateDir, sessionId))
     const history = input.agySessionId ? await antigravityHistory(writer.path) : undefined
-    const pendingHandoff = history?.pending ? history.context() : undefined
+    const pendingHandoff = history?.pending ? history.context(input.retiredWork) : undefined
     const selection = await this.options.accountDir?.(history?.header.accountDir)
     const accountDir = selection ?? undefined
     const launch = this.profileLaunch(accountDir, antigravityLaunchArgs(input.permissionMode), this.workerEnv(slug))
@@ -475,8 +518,11 @@ export class AntigravityBridge {
         clientInfo: { name: "frizz", version: "0" },
       }))
     } catch (err) { return fail(err instanceof Error ? new Error(`${ANTIGRAVITY_LABEL} did not complete the ACP handshake: ${err.message}`) : err) }
+    const childPid = typeof attachment.process.pid === "number" && Number.isInteger(attachment.process.pid) && attachment.process.pid > 0
+      ? attachment.process.pid
+      : undefined
     live = {
-      slug, sessionId, cwd, conn, init, agySessionId: "", writer, nonce: randomUUID().slice(0, 8), bypass, accountDir,
+      slug, sessionId, cwd, conn, init, agySessionId: "", writer, nonce: randomUUID().slice(0, 8), bypass, ...(childPid ? { childPid } : {}), accountDir,
       wanted: { modelId: input.modelId ?? null, effort: input.effort ?? null, permissionMode: input.permissionMode ?? null },
       messageSeq: 0, cards: new Map(), held: [], requeued: 0, cardsRaised: 0, tools: new Map(), commands: [], settled: [], answers: new Map(), exited: false, detaching: false, ending: false, restartOwed: false, configuring: 0,
     }
@@ -511,7 +557,7 @@ export class AntigravityBridge {
       }
       // The calls the file already holds. One still running gets its result where it was written, not
       // a second row; a closing frame the daemon replays for one that has its result is a repeat.
-      const calls = antigravityToolCalls(writer.path)
+      const calls = antigravityToolCalls(writer.path, (this.options.now?.() ?? new Date()).getTime())
       live.settled = calls.settled.slice(-SETTLED_KEPT)
       this.sessions.set(sessionId, live)
       const prompts = attachment.hello.outstanding.filter((o) => o.method === "session/prompt")
@@ -537,7 +583,16 @@ export class AntigravityBridge {
       const message = turn && turnLeftOpen ? acpOpenMessage(writer.path) : undefined
       if (turn && message) { turn.messageText = message.text; if (message.messageId !== undefined) turn.messageId = message.messageId }
       for (const call of calls.open) {
-        live.tools.set(call.id, { name: call.name, done: false, ...(call.background ? { background: true } : {}), ...(turn && call.inOpenTurn ? { turn } : {}) })
+        // Foreground calls from turns that already ended cannot still be running; keeping them would
+        // hold hibernation and switches on a phantom `foreground-tool` forever.
+        if (!call.background && !(turn && call.inOpenTurn)) continue
+        live.tools.set(call.id, {
+          name: call.name, done: false,
+          ...(call.background ? { background: true } : {}),
+          ...(call.at ? { at: call.at } : {}),
+          ...(call.command ? { command: call.command } : {}),
+          ...(turn && call.inOpenTurn ? { turn } : {}),
+        })
       }
       this.options.onStatusChange?.()
       ready()
@@ -557,7 +612,7 @@ export class AntigravityBridge {
     // cannot authorize replaying a named profile's conversation into the default account.
     const switching = !!input.agySessionId && history?.header.accountDir !== accountDir
     if (switching && (selection === undefined || !history)) return fail(new Error(UNCONFIRMED_ACCOUNT))
-    try { live.handoff = pendingHandoff ?? (switching ? history?.context() : undefined) } catch (err) { return fail(err) }
+    try { live.handoff = pendingHandoff ?? (switching ? history?.context(input.retiredWork) : undefined) } catch (err) { return fail(err) }
     const sameSession = !switching && (!history || history.header.acpSessionId === input.agySessionId)
     if (sameSession && input.agySessionId && init.agentCapabilities?.sessionCapabilities?.resume !== undefined) {
       try {
@@ -588,12 +643,15 @@ export class AntigravityBridge {
     // The thread's profile, applied before the header so the header records what is in effect.
     const problems = await this.applyProfile(live, input)
     if (resumed === "fresh") {
+      const retiredWork = live.handoff && input.retiredWork?.length ? [...input.retiredWork] : undefined
       writer.append({
         kind: "acp-session", at: this.now(), agent: { id: "antigravity", name: ANTIGRAVITY_LABEL, ...(init.agentInfo?.version ? { version: init.agentInfo.version } : {}) },
         acpSessionId: live.agySessionId, cwd, ...(live.model ? { model: live.model } : {}),
         ...(accountDir ? { accountDir } : {}), ...(live.handoff ? { accountHandoff: true } : {}),
+        ...(retiredWork ? { retiredWork } : {}),
       })
       if (input.agySessionId && !live.handoff) writer.append({ kind: "acp-note", at: this.now(), text: `Resumed with a fresh ${ANTIGRAVITY_LABEL} session: the previous one (${input.agySessionId}) could not be resumed, so the agent no longer has the earlier conversation.` })
+      if (retiredWork?.length) writer.append({ kind: "acp-note", at: this.now(), text: `Switched ${ANTIGRAVITY_LABEL} profile; retired the previous session (${retiredWork.join("; ")}).` })
     }
     for (const problem of problems) writer.append({ kind: "acp-note", at: this.now(), text: problem })
     if (this.closed) return this.refuseClosed(live)
@@ -616,7 +674,7 @@ export class AntigravityBridge {
     writer.append({ kind: "acp-note", at, text: `The ${ANTIGRAVITY_LABEL} agent stopped while this turn was running.` })
   }
 
-  private openOnce(input: AntigravityOpenInput): Promise<{ live: Live; resumed: "resumed" | "fresh" | "reattached" }> {
+  private openOnce(input: InternalOpenInput): Promise<{ live: Live; resumed: "resumed" | "fresh" | "reattached" }> {
     const inflight = this.opening.get(input.sessionId)
     if (inflight) return inflight
     const opening = this.open(input).finally(() => { if (this.opening.get(input.sessionId) === opening) this.opening.delete(input.sessionId) })
@@ -723,24 +781,33 @@ export class AntigravityBridge {
       live = opened.live
       resumed = opened.resumed === "reattached" ? "live" : opened.resumed
     }
+    let retiredWork: string[] | undefined
     // A daemon found by this very follow-up may still be running the previous profile. Check it
-    // before sending even the first message, but never tear down a turn, a card or background work.
+    // before sending even the first message, but never tear down an active turn, card, or held input.
     if (resumed === "live" && !live.turn && !live.cards.size && this.options.accountDir) {
       const selection = await this.options.accountDir(live.accountDir)
       if (live.accountDir && selection === undefined) throw new Error(UNCONFIRMED_ACCOUNT)
       if (live.accountDir !== (selection ?? undefined)) {
         await live.reattachConfig
         if (this.sessions.get(input.sessionId) !== live) throw new AntigravitySwitchBlocked({ reason: "attachment-changed" })
-        const hold = this.accountSwitchHold(input.threadSlug, input.sessionId)
+        const hold = this.accountSwitchHold(input.threadSlug, input.sessionId, { human: input.human })
         if (hold) throw new AntigravitySwitchBlocked(hold)
+        retiredWork = this.retiredWorkSummary(live)
         live.restartOwed = true
       }
     }
     if (live.restartOwed && !live.turn) {
+      const previousId = live.agySessionId
       await this.endSession(input.threadSlug, input.sessionId)
-      const opened = await this.openOnce({ ...input, agySessionId: live.agySessionId })
-      live = opened.live
-      resumed = opened.resumed === "reattached" ? "live" : opened.resumed
+      const concurrent = this.sessions.get(input.sessionId)
+      if (concurrent && !concurrent.exited && !concurrent.conn.closed) {
+        live = concurrent
+        resumed = "live"
+      } else {
+        const opened = await this.openOnce({ ...input, agySessionId: previousId, ...(retiredWork?.length ? { retiredWork } : {}) })
+        live = opened.live
+        resumed = opened.resumed === "reattached" ? "live" : opened.resumed
+      }
     }
     const steered = live.turn !== undefined
     this.sendPrompt(live, input.text, input.text)
@@ -878,45 +945,128 @@ export class AntigravityBridge {
    * which the next input resumes; without it, a reopen would start a fresh session with no history.
    */
   hibernationHold(threadSlug: string, sessionId: string, resumeHandle: string | null | undefined): HibernationBlock | undefined {
-    const reason = this.retirementHold(threadSlug, sessionId, resumeHandle)?.reason
-    switch (reason) {
-      case "attachment-changed": return "not-attached"
-      case "resume-unsupported": return "no-resume-handle"
-      case "session-transition": case "configuring": case "foreground-tool": return "turn-in-flight"
-      default: return reason
+    const base = this.inFlightHold(threadSlug, sessionId)
+    if (base) {
+      switch (base.reason) {
+        case "session-transition": case "configuring": return "turn-in-flight"
+        default: return base.reason
+      }
     }
+    const live = this.sessions.get(sessionId)!
+    if (!resumeHandle || resumeHandle !== live.agySessionId) return "no-resume-handle"
+    if (live.init.agentCapabilities?.sessionCapabilities?.resume === undefined) return "no-resume-handle"
+    const nowMs = (this.options.now?.() ?? new Date()).getTime()
+    const calls = antigravityToolCalls(live.writer.path, nowMs)
+    if (this.liveBackgroundShells(live, calls, nowMs).length > 0) return "background-shells"
+    if (calls.scheduled) return "agent-schedule"
+    if (this.subAgentHold(live, calls, nowMs)) return "sub-agents"
+    return undefined
   }
 
-  /** What would keep the current agent from switching. Reading a thread must not open a session
-   *  or run the account helper. A cold thread has no attached agent to retire. */
-  accountSwitchHold(threadSlug: string, sessionId: string): AntigravitySwitchHold | undefined {
+  /** What would keep the current agent from switching to another Antigravity profile. Reading a
+   *  thread must not open a session or run the account helper. A cold thread has no attached agent
+   *  to retire.
+   *
+   *  Unlike hibernation (unsolicited RAM cleanup), an account switch only happens because the
+   *  operator explicitly selected another profile:
+   *   - never requires `session/resume` (switches open `session/new` with conversation handoff);
+   *   - never blocks on `background-shells` (`IsDaemon` dev servers/watchers) or `agent-schedule`
+   *     (mirrors Codex `ensureCurrentAuth`, which accepts retiring idle background commands on an
+   *     explicit account change and carries a handoff note naming what was retired);
+   *   - on an explicit human follow-up (`human: true`), never blocks on `sub-agents` either
+   *     (mirrors Claude's `freshProcess` operator override); unattended wakes still wait out a live
+   *     sub-agent. */
+  accountSwitchHold(threadSlug: string, sessionId: string, opts: { human?: boolean } = {}): AntigravitySwitchHold | undefined {
     const live = this.sessions.get(sessionId)
-    return live && this.retirementHold(threadSlug, sessionId, live.agySessionId)
+    if (!live) return undefined
+    const base = this.inFlightHold(threadSlug, sessionId)
+    if (base) return base
+    if (opts.human) return undefined
+    const nowMs = (this.options.now?.() ?? new Date()).getTime()
+    const calls = antigravityToolCalls(live.writer.path, nowMs)
+    return this.subAgentHold(live, calls, nowMs)
   }
 
-  private retirementHold(threadSlug: string, sessionId: string, resumeHandle: string | null | undefined): AntigravitySwitchHold | undefined {
+  private inFlightHold(threadSlug: string, sessionId: string): { reason: "not-attached" | "session-transition" | "awaiting-a-human" | "turn-in-flight" | "undelivered-input" | "configuring" } | undefined {
     if (this.closed) return { reason: "not-attached" }
     if (this.opening.has(sessionId) || this.ending.has(sessionId) || this.stopping.has(sessionId)) return { reason: "session-transition" }
     const live = this.sessions.get(sessionId)
     if (!live || live.slug !== threadSlug || live.exited || live.conn.closed || live.ending) return { reason: "not-attached" }
-    if (!resumeHandle || resumeHandle !== live.agySessionId) return { reason: "no-resume-handle" }
-    if (live.init.agentCapabilities?.sessionCapabilities?.resume === undefined) return { reason: "resume-unsupported" }
     if (live.cards.size > 0) return { reason: "awaiting-a-human" }
     if (live.turn) return { reason: "turn-in-flight" }
     if (live.held.length > 0) return { reason: "undelivered-input" }
     if (live.configuring > 0) return { reason: "configuring" }
-    for (const tool of live.tools.values()) if (!tool.done) return { reason: tool.background ? "background-shells" : "foreground-tool" }
-    const calls = antigravityToolCalls(live.writer.path)
-    if (calls.open.some((call) => call.background)) return { reason: "background-shells" }
-    if (calls.scheduled) return { reason: "agent-schedule" }
-    if (calls.unreportedSubAgentAt !== null) {
-      const at = Date.parse(calls.unreportedSubAgentAt)
-      const nowMs = (this.options.now?.() ?? new Date()).getTime()
-      const until = new Date(at + SUB_AGENT_HOLD_MS)
-      if (!Number.isFinite(until.getTime())) return { reason: "sub-agents" }
-      if (nowMs < until.getTime()) return { reason: "sub-agents", retryAt: until.toISOString() }
-    }
     return undefined
+  }
+
+  private probeLiveChildren(pid: number, nowMs: number): boolean | undefined {
+    const cached = this.childProbeCache.get(pid)
+    if (cached && nowMs - cached.at < CHILD_PROBE_CACHE_MS) return cached.value
+    const value = probeProcessHasChildren(pid)
+    this.childProbeCache.delete(pid)
+    this.childProbeCache.set(pid, { at: nowMs, value })
+    if (this.childProbeCache.size > 256) {
+      const oldest = this.childProbeCache.keys().next().value
+      if (oldest !== undefined) this.childProbeCache.delete(oldest)
+    }
+    return value
+  }
+
+  private liveBackgroundShells(live: Live, calls: AntigravityKnownCalls, nowMs: number): Array<{ id: string; at?: string; command?: string }> {
+    const byId = new Map<string, { id: string; at?: string; command?: string }>()
+    for (const [id, tool] of live.tools) {
+      if (!tool.done && tool.background) byId.set(id, { id, ...(tool.at ? { at: tool.at } : {}), ...(tool.command ? { command: tool.command } : {}) })
+    }
+    for (const call of calls.open) {
+      if (!call.background) continue
+      const existing = byId.get(call.id)
+      byId.set(call.id, {
+        id: call.id,
+        ...(existing?.at ?? call.at ? { at: existing?.at ?? call.at } : {}),
+        ...(existing?.command ?? call.command ? { command: existing?.command ?? call.command } : {}),
+      })
+    }
+    const entries = [...byId.values()]
+    if (entries.length === 0 || !live.childPid) return entries
+    if (this.options.hasLiveChildren) {
+      return this.options.hasLiveChildren(live.childPid) === false ? [] : entries
+    }
+    // Wait out a brief launch grace before declaring a freshly recorded command dead via OS probe,
+    // so a process mid-fork is never misclassified.
+    const allPastGrace = entries.every((entry) => {
+      if (!entry.at) return false
+      const atMs = Date.parse(entry.at)
+      return Number.isFinite(atMs) && nowMs - atMs >= BG_SHELL_LIVENESS_GRACE_MS
+    })
+    if (allPastGrace && this.probeLiveChildren(live.childPid, nowMs) === false) return []
+    return entries
+  }
+
+  private subAgentHold(live: Live, calls: AntigravityKnownCalls, nowMs: number): AntigravitySwitchHold | undefined {
+    const tracked = this.options.liveSubAgents?.(live.slug, live.sessionId)
+    if (tracked === true) return { reason: "sub-agents" }
+    if (calls.unreportedSubAgentAt === null) return undefined
+    const at = Date.parse(calls.unreportedSubAgentAt)
+    if (tracked === false && Number.isFinite(at) && nowMs - at >= SUB_AGENT_TRACKER_GRACE_MS) return undefined
+    const until = new Date(at + SUB_AGENT_HOLD_MS)
+    if (!Number.isFinite(until.getTime())) return { reason: "sub-agents" }
+    if (nowMs < until.getTime()) return { reason: "sub-agents", retryAt: until.toISOString() }
+    return undefined
+  }
+
+  private retiredWorkSummary(live: Live): string[] {
+    const nowMs = (this.options.now?.() ?? new Date()).getTime()
+    const calls = antigravityToolCalls(live.writer.path, nowMs)
+    const items: string[] = []
+    const bg = this.liveBackgroundShells(live, calls, nowMs)
+    for (const entry of bg.slice(0, MAX_RETIRED_WORK_COMMANDS)) {
+      const cmd = entry.command ? clip(redactToolPayload(entry.command).replace(/\s+/g, " ").trim(), 160) : ""
+      items.push(cmd ? `background command: ${cmd}` : "background command")
+    }
+    if (bg.length > MAX_RETIRED_WORK_COMMANDS) items.push(`${bg.length - MAX_RETIRED_WORK_COMMANDS} more background command(s)`)
+    if (calls.scheduled) items.push("in-process schedule")
+    if (this.subAgentHold(live, calls, nowMs)) items.push("in-process sub-agent")
+    return items
   }
 
   /** Hibernate: stop the agent of a session `hibernationHold` cleared, keeping the thread as it is. The
@@ -1277,6 +1427,11 @@ export class AntigravityBridge {
     if (delivered) live.handoff = undefined
     if (outcome.note) live.writer.append({ kind: "acp-note", at, text: outcome.note })
     this.retireCards(live, "turn-ended")
+    // Foreground tools cannot outlive their turn: drop any that never emitted a closing frame so
+    // an aborted or quota-stopped turn never holds hibernation or switches on a phantom tool.
+    for (const [id, meta] of live.tools) {
+      if (!meta.background) live.tools.delete(id)
+    }
     live.turn = undefined
     turn.finish()
     this.options.onStatusChange?.()
@@ -1451,9 +1606,15 @@ export class AntigravityBridge {
           // Text before a tool call is commentary, not the answer.
           this.nextMessage(live, turn)
           const shaped = antigravityToolShape(toolName(update) ?? update.title ?? update.kind ?? "tool", update.rawInput)
-          meta = { name: shaped.name, done: false, turn, ...(shaped.input.run_in_background === true ? { background: true } : {}) }
+          const at = this.now()
+          const command = typeof shaped.input.command === "string" && shaped.input.command.trim() ? shaped.input.command.trim() : undefined
+          meta = {
+            name: shaped.name, done: false, turn, at,
+            ...(shaped.input.run_in_background === true ? { background: true } : {}),
+            ...(command ? { command } : {}),
+          }
           live.tools.set(update.toolCallId, meta)
-          live.writer.append({ kind: "tool-call", at: this.now(), id: update.toolCallId, name: shaped.name, input: shaped.input })
+          live.writer.append({ kind: "tool-call", at, id: update.toolCallId, name: shaped.name, input: shaped.input })
         }
         // A background call that reports back has not, by that alone, put the agent back to work.
         this.touchAutonomous(live, turn, settles && meta.background ? "other" : "tool")
