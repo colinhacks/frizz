@@ -30,13 +30,14 @@
 // the on-disk record file.
 import { spawn } from "node:child_process"
 import { createServer } from "node:net"
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, unlinkSync } from "node:fs"
 import { dirname } from "node:path"
 import { StringDecoder } from "node:string_decoder"
 import { createRelay } from "./daemon-relay.ts"
 import { sweepStaleSockets } from "./stale-socket-sweep.ts"
 import { socketPathOwnership } from "./socket-ownership.ts"
 import { selfProcessStart } from "./daemon-identity.ts"
+import { writeDaemonRecord } from "./daemon-record.ts"
 
 interface DaemonConfig {
   threadSlug: string
@@ -147,7 +148,7 @@ function main(): void {
   // a socket close; the breadcrumb, keyed by generation, is the only record of the real cause.
   const writeExitBreadcrumb = (reason: string, detail?: string): void => {
     try {
-      writeFileSync(`${config.recordPath}.exit`, JSON.stringify({
+      writeDaemonRecord(`${config.recordPath}.exit`, JSON.stringify({
         threadSlug: config.threadSlug,
         sessionId: config.sessionId,
         generation: config.generation,
@@ -269,7 +270,7 @@ function main(): void {
 
   const processStart = selfProcessStart()
   const writeRecord = (): void => {
-    writeFileSync(config.recordPath, JSON.stringify({
+    writeDaemonRecord(config.recordPath, JSON.stringify({
       threadSlug: config.threadSlug,
       sessionId: config.sessionId,
       generation: config.generation,

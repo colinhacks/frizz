@@ -3,12 +3,13 @@
 // codex-app-server-host.ts (fork/record/adopt), keyed per Claude session id (one broker per thread).
 import { spawn } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
-import { accessSync, constants as fsConstants, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs"
+import { accessSync, constants as fsConstants, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync } from "node:fs"
 import { delimiter, dirname, isAbsolute, join } from "node:path"
 import { resolveDetachedDaemonEntry } from "../detached-daemons.ts"
 import type { BrokerRecord, ClaudeBrokerConfig } from "./claude-agent-broker.ts"
 import { claudeBrokerDiagnosticLogPath, describeClaudeBrokerExit, readClaudeBrokerExit } from "./claude-broker-diagnostics.ts"
 import { daemonMayBeSignalled, daemonPidVerdict, type DaemonClaim, type DaemonIdentityDeps } from "./daemon-identity.ts"
+import { writeDaemonRecord } from "./daemon-record.ts"
 import { endDaemonTree, type EndDaemonTreeDeps } from "./daemon-tree.ts"
 import { frizzIpcPath } from "./ipc-path.ts"
 import type { WorkerMcpServers } from "./project-mcp-servers.ts"
@@ -230,7 +231,7 @@ export function markBrokerRetired(stateDir: string, sessionId: string, reason: B
   try {
     const path = claudeBrokerRetirementPath(stateDir, sessionId)
     mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, JSON.stringify(mark))
+    writeDaemonRecord(path, JSON.stringify(mark))
   } catch { /* forensics degrade, never throw */ }
 }
 
@@ -276,7 +277,7 @@ export function lastKnownBrokerDaemon(stateDir: string, sessionId: string): Brok
 
 /** Remember who this record named, then let it be deleted. Best-effort: forensics never block a teardown. */
 function rememberBrokerIdentity(recordPath: string, record: BrokerRecord): void {
-  try { writeFileSync(brokerLastKnownPath(recordPath), JSON.stringify(record)) } catch {}
+  try { writeDaemonRecord(brokerLastKnownPath(recordPath), JSON.stringify(record)) } catch {}
 }
 
 /** What a record claims about its daemon's process, for daemon-identity.ts. */
