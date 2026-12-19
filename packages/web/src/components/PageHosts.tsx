@@ -3,6 +3,7 @@ import { LightboxHost } from "./lazySurfaces.tsx"
 import { Toaster } from "./Toaster.tsx"
 import { useKeyboardPanGuard } from "../lib/touchPanGuard.ts"
 import { useEdgeSwipePassThrough } from "../lib/edgeSwipe.ts"
+import { useTapsSurviveDrift } from "../lib/tapDrift.ts"
 import { useSharedDraftWrites } from "../api/sharedDraftSync.ts"
 
 // THE HOSTS EVERY PAGE MOUNTS, in one place. The router has two shells — the layout around the grid and
@@ -19,6 +20,9 @@ export function PageHosts() {
   // A drag in from the screen's edge is the browser's Back, and a phone surface's scroll lock must not
   // cancel it (lib/edgeSwipe). Passive window capture listeners.
   useEdgeSwipePassThrough()
+  // A tap whose finger drifts a pixel or two is still a tap: Safari drops one whose move a scroll lock
+  // cancels (lib/tapDrift). Passive window capture listeners, the same.
+  useTapsSurviveDrift()
   // Drafts are shared between devices, written only where the session may write them (api/sharedDraftSync).
   useSharedDraftWrites()
   return (
