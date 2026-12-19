@@ -15,7 +15,8 @@ ContextStartupError,
   type ContextStartupPhase,
 } from "./context.ts"
 import { createApp, type AppOptions } from "./app.ts"
-import { compress, negotiateEncoding, shouldCompress, type ContentEncoding } from "./compression.ts"
+import { compress, compressMax, etagMatches, negotiateEncoding, shouldCompress, type ContentEncoding } from "./compression.ts"
+import { STABLE_UPDATE_STABILIZE_MS } from "./dev-supervisor.ts"
 import { accountLogins } from "./backend/account-login.ts"
 import { createAppSocketServer, makeTranscriptReader } from "./app-socket.ts"
 import { catchUpTranscriptFold } from "./transcript.ts"
@@ -561,36 +562,165 @@ const STATIC_CACHE_REVALIDATE = "no-cache"
  * variable being the client's accept-encoding, median cold FCP was 260 ms with brotli and 280 ms with
  * `identity`. Decompressing 1.3 MB costs the browser less than reading it off a loopback socket does.
  *
- * Cached because brotli q4 over a ~1.3 MB entry chunk is tens of milliseconds that would otherwise be
- * paid on every cold load. The key space is bounded by the files in one dist directory, and the byte
- * budget bounds a long-lived server that has served several promoted artifacts.
+ * Cached because even brotli q4 over a ~1.6 MB entry chunk is tens of milliseconds that would otherwise
+ * be paid on every cold load. Each file is cached twice over its life: first the quick copy, made in
+ * the request that first asks (compression.ts `compress`), then the smallest copy (`compressMax`,
+ * brotli q11: the entry chunk 501 KB -> 412 KB), made in the background and swapped in when it is done.
+ * No request waits for the second: one that arrives first is answered with the first. Both carry the
+ * file's weak validator (`staticFileEtag`), as every encoding of it does. The key space is bounded by
+ * the files in one dist directory, and the byte budget bounds a long-lived server that has served
+ * several promoted artifacts.
  */
-const staticEncodedCache = new Map<string, Uint8Array>()
+const staticEncodedCache = new Map<string, { body: Uint8Array; max: boolean }>()
 const STATIC_ENCODED_CACHE_MAX_BYTES = 32 * 1024 * 1024
 let staticEncodedCacheBytes = 0
+/** Keys whose smallest copy is queued or being made, so a file is compressed at q11 once. */
+const staticMaxQueued = new Set<string>()
+/**
+ * One file at a time, so the background work holds one thread of libuv's pool of four and one core,
+ * never all of them while the server is booting and answering its first loads.
+ */
+let staticMaxQueue: Promise<void> = Promise.resolve()
 
-function encodedStatic(key: string, encoding: ContentEncoding, raw: Uint8Array): Uint8Array {
-  const hit = staticEncodedCache.get(key)
-  if (hit) return hit
-  const out = compress(raw, encoding)
-  if (staticEncodedCacheBytes + out.byteLength > STATIC_ENCODED_CACHE_MAX_BYTES) {
+type StaticMaxHold = {
+  readonly promise: Promise<void>
+  cancelled: boolean
+  release: () => void
+}
+let staticMaxHold: StaticMaxHold | null = null
+
+/**
+ * Hold background q11/level-9 static compression until a freshly started server is past its
+ * supervisor stability window (`STABLE_UPDATE_STABILIZE_MS`).
+ *
+ * Node's `process.exit()` waits for in-flight libuv threadpool work to finish before the OS process
+ * actually exits: a ~2 s brotli q11 job started at boot holds a crashed update candidate alive past
+ * the 1 s `STABLE_UPDATE_STABILIZE_MS` window, so the supervisor commits the broken release instead
+ * of rolling back (caught by `verify-server-updates.mjs` on 2026-12-18). Holding `queueStaticMax`
+ * until the candidate has cleared that window keeps early requests fast (q4) and lets any early
+ * crash exit in milliseconds.
+ */
+export function holdStaticCompression(): { release: () => void; cancel: () => void } {
+  let resolveHold!: () => void
+  const promise = new Promise<void>((resolve) => { resolveHold = resolve })
+  const hold: StaticMaxHold = {
+    promise,
+    cancelled: false,
+    release: () => {
+      if (staticMaxHold === hold) staticMaxHold = null
+      resolveHold()
+    },
+  }
+  staticMaxHold = hold
+  return {
+    release: hold.release,
+    cancel: () => {
+      hold.cancelled = true
+      hold.release()
+    },
+  }
+}
+
+function cacheEncodedStatic(key: string, body: Uint8Array, max: boolean): void {
+  const previous = staticEncodedCache.get(key)
+  if (previous) {
+    staticEncodedCacheBytes -= previous.body.byteLength
+    staticEncodedCache.delete(key)
+  }
+  if (staticEncodedCacheBytes + body.byteLength > STATIC_ENCODED_CACHE_MAX_BYTES) {
     staticEncodedCache.clear()
     staticEncodedCacheBytes = 0
   }
-  staticEncodedCache.set(key, out)
-  staticEncodedCacheBytes += out.byteLength
+  staticEncodedCache.set(key, { body, max })
+  staticEncodedCacheBytes += body.byteLength
+}
+
+function queueStaticMax(key: string, encoding: ContentEncoding, raw: Uint8Array): void {
+  if (staticMaxQueued.has(key) || staticEncodedCache.get(key)?.max) return
+  staticMaxQueued.add(key)
+  const hold = staticMaxHold
+  staticMaxQueue = staticMaxQueue.then(async () => {
+    if (hold) {
+      await hold.promise
+      if (hold.cancelled) {
+        staticMaxQueued.delete(key)
+        return
+      }
+    }
+    try {
+      cacheEncodedStatic(key, await compressMax(raw, encoding), true)
+      // Unmarked once cached, so a copy the byte budget later evicts is made again on its next request.
+      staticMaxQueued.delete(key)
+    } catch {
+      // The quick copy stays, and stays correct. Leaving the key marked keeps a file q11 fails on from
+      // being retried on every request.
+    }
+  })
+}
+
+function staticEncodedKey(encoding: ContentEncoding, file: string, etag: string): string {
+  return `${encoding}:${file}:${etag}`
+}
+
+function encodedStatic(key: string, encoding: ContentEncoding, raw: Uint8Array): Uint8Array {
+  const hit = staticEncodedCache.get(key)
+  if (!hit?.max) queueStaticMax(key, encoding, raw)
+  if (hit) return hit.body
+  const out = compress(raw, encoding)
+  cacheEncodedStatic(key, out, false)
   return out
 }
 
-/** Does the client already hold this exact representation? */
+/** Settles once every smallest copy queued so far is cached (or has failed). For tests. */
+export function staticCompressionSettled(): Promise<void> {
+  return staticMaxQueue
+}
+
+/**
+ * A built file's validator: WEAK, over the file's size and mtime. One file goes out in several sets of
+ * bytes, br and gzip and identity, and br at q4 before q11, and a strong tag may name one set of bytes
+ * only (RFC 9110 §8.8.3). A weak tag says "the same content", which is what a 304 needs; this handler
+ * answers no Range, the one thing that needs a strong tag. Strong until 2026-12-18, so a browser can
+ * still hold `"…"` for a file; `staticIsFresh` compares weakly and answers that with a 304 too.
+ */
+function staticFileEtag(stats: { size: number; mtimeMs: number }): string {
+  return `W/"${stats.size.toString(16)}-${Math.trunc(stats.mtimeMs).toString(16)}"`
+}
+
+/**
+ * Start the smallest brotli copy of what a cold load fetches first: the files the shell names (the
+ * entry chunk, its stylesheet, its preloads), so the copy is usually ready before a browser asks.
+ * Everything else, the lazy chunks a page may never load, is compressed when it is first requested.
+ * Brotli only: every browser that reaches Frizz over https or localhost asks for it, and gzip's best
+ * level saves too little over its quick one to be worth starting before anyone asks.
+ */
+export function warmStaticCompression(distDir: string): void {
+  let shell: string
+  try {
+    shell = readFileSync(join(distDir, "index.html"), "utf8")
+  } catch {
+    return
+  }
+  const named = new Set<string>()
+  for (const match of shell.matchAll(/\s(?:src|href)="\/(assets\/[^"?#]+)"/g)) named.add(match[1]!)
+  for (const rel of named) {
+    const file = join(distDir, rel)
+    if (!file.startsWith(join(distDir, "assets") + sep)) continue
+    try {
+      const stats = statSync(file)
+      const type = MIME[extname(file)] ?? "application/octet-stream"
+      if (!shouldCompress(new Headers({ "content-type": type }), stats.size)) continue
+      queueStaticMax(staticEncodedKey("br", file, staticFileEtag(stats)), "br", readFileSync(file))
+    } catch {
+      // A file the shell names and the build did not write is the request's 404 to report, not this.
+    }
+  }
+}
+
+/** Does the client already hold this file's content? Weak comparison, as If-None-Match takes. */
 function staticIsFresh(req: IncomingMessage, etag: string, mtimeMs: number): boolean {
   const ifNoneMatch = req.headers["if-none-match"]
-  if (ifNoneMatch) {
-    return ifNoneMatch.split(",").some((candidate) => {
-      const tag = candidate.trim()
-      return tag === "*" || tag.replace(/^W\//, "") === etag
-    })
-  }
+  if (ifNoneMatch) return etagMatches(Array.isArray(ifNoneMatch) ? ifNoneMatch.join(",") : ifNoneMatch, etag)
   const ifModifiedSince = req.headers["if-modified-since"]
   if (!ifModifiedSince) return false
   const since = Date.parse(ifModifiedSince)
@@ -626,15 +756,25 @@ export function serveStatic(distDir: string, req: IncomingMessage, res: ServerRe
   let file = join(distDir, rel === "/" ? "index.html" : rel)
   // Separator-aware: `web-dist-private` starts with `web-dist` and is still outside it.
   if (!file.startsWith(distDir + sep)) file = join(distDir, "index.html")
-  if (!existsSync(file)) file = join(distDir, "index.html") // SPA fallback
+  const assetsDir = join(distDir, "assets") + sep
+  if (!existsSync(file)) {
+    // A built file that is not here is a 404, never the SPA shell. Only a page running an EARLIER build
+    // asks for one, and the shell answered as its chunk failed as "'text/html' is not a valid JavaScript
+    // MIME type" (2026-12-18), which the page could not tell from a broken build. `no-store`, so the
+    // miss is not kept either: the page asks again after it reloads (web lib/staleBundle.ts).
+    if (file.startsWith(assetsDir)) {
+      res.writeHead(404, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" })
+      res.end("not found")
+      return
+    }
+    file = join(distDir, "index.html") // SPA fallback
+  }
   try {
     const stats = statSync(file)
-    // The policy follows the file we RESOLVED, never the URL that was asked for. A request for a
-    // hashed asset that no longer exists lands on the SPA fallback above, and answering that with
-    // `immutable` would pin the app shell forever under an /assets/ URL — the stale-build bug, with
-    // no way out but a manual cache clear.
-    const cacheControl = file.startsWith(join(distDir, "assets") + sep) ? STATIC_CACHE_IMMUTABLE : STATIC_CACHE_REVALIDATE
-    const etag = `"${stats.size.toString(16)}-${Math.trunc(stats.mtimeMs).toString(16)}"`
+    // The policy follows the file we RESOLVED, never the URL that was asked for, so nothing but a built
+    // file under assets/ is ever sent `immutable`.
+    const cacheControl = file.startsWith(assetsDir) ? STATIC_CACHE_IMMUTABLE : STATIC_CACHE_REVALIDATE
+    const etag = staticFileEtag(stats)
     const headers: Record<string, string> = {
       "content-type": MIME[extname(file)] ?? "application/octet-stream",
       "x-content-type-options": "nosniff",
@@ -660,7 +800,7 @@ export function serveStatic(distDir: string, req: IncomingMessage, res: ServerRe
     const accept = req.headers["accept-encoding"]
     const encoding = negotiateEncoding(Array.isArray(accept) ? accept.join(",") : accept)
     if (encoding && shouldCompress(new Headers({ "content-type": headers["content-type"]! }), body.byteLength)) {
-      body = encodedStatic(`${encoding}:${file}:${etag}`, encoding, body)
+      body = encodedStatic(staticEncodedKey(encoding, file, etag), encoding, body)
       headers["content-encoding"] = encoding
     }
     headers["content-length"] = String(body.byteLength)
@@ -936,6 +1076,16 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
   let removeSignalHandlers = () => {}
   let ownerStopHandler = opts.requestOwnerStop
   let ownerStopPending = false
+  let staticWarmTimer: ReturnType<typeof setTimeout> | null = null
+  let staticHold: ReturnType<typeof holdStaticCompression> | null = null
+  const cancelStaticWarm = () => {
+    if (staticWarmTimer) {
+      clearTimeout(staticWarmTimer)
+      staticWarmTimer = null
+    }
+    staticHold?.cancel()
+    staticHold = null
+  }
 
   const diagnostic = (event: ShutdownDiagnostic) => {
     diagnostics.push(event)
@@ -955,6 +1105,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
 
   const stopHttp = (): Promise<void> => {
     accepting = false
+    cancelStaticWarm()
     for (const controller of requestControllers) controller.abort()
     if (httpClose) return httpClose
     const server = httpServer
@@ -1157,6 +1308,8 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
     // fences the PROJECT against another server that has it open as one of many, which is refused here
     // as a boot failure that names that server.
     await phase("launch ownership", () => claimServing(project, true))
+    const webRoot = resolve(import.meta.dirname, "..", "..", "web")
+    const distDir = opts.webDistDir ? resolve(opts.webDistDir) : join(webRoot, "dist")
     // The executables every backend below will run. First boot on a machine downloads the pins (a few
     // hundred MB, once per pin), and the launcher's readout follows it through bootProgress; after
     // that the phase is a marker read. An explicit executable skips it; a failure falls back to PATH
@@ -1296,8 +1449,6 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
     }
 
     statusPath = serverLockPathFor(ctx.project)
-    const webRoot = resolve(import.meta.dirname, "..", "..", "web")
-    const distDir = opts.webDistDir ? resolve(opts.webDistDir) : join(webRoot, "dist")
     startupPhase = "Vite"
     if (opts.dev) {
       try {
@@ -1350,6 +1501,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
       return built ? { surfaces: built, url: split.rest } : undefined
     }
 
+    if (!opts.dev) staticHold = holdStaticCompression()
     accepting = true
     httpServer = await phase("HTTP server", () => runtime.createHttpServer(answerThrows((req, res) => {
       if (!accepting) {
@@ -1608,6 +1760,19 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
     // The port is listening and /health answers: the launcher no longer needs the progress signal.
     bootProgress.done()
 
+    // Start background q11 static compression only after the supervisor's stability window has passed:
+    // a ~2 s brotli q11 job on libuv's thread pool holds `process.exit()` open long enough to defeat
+    // `STABLE_UPDATE_STABILIZE_MS` if a newly updated server crashes right after `frizz-ready`.
+    if (!opts.dev && accepting) {
+      staticWarmTimer = setTimeout(() => {
+        staticWarmTimer = null
+        staticHold?.release()
+        staticHold = null
+        if (accepting) warmStaticCompression(distDir)
+      }, STABLE_UPDATE_STABILIZE_MS + 500)
+      staticWarmTimer.unref()
+    }
+
     // From here on, a change to the project list reaches every tab on every open project's stream —
     // the tab that made it is the only one that would otherwise re-read the list.
     stopProjectAnnouncements = announceProjectListChanges({
@@ -1633,6 +1798,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
     return { httpServer, ctx, port, close: beginClose, shutdownFence }
   } catch (startupError) {
     accepting = false
+    cancelStaticWarm()
     bootProgress.done()
     let cleanupError: unknown
     let reportedStartupError = startupError

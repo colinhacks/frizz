@@ -7,11 +7,11 @@ import type { ThreadView } from "@frizz/shared"
 import { TooltipProvider } from "./Tooltip.tsx"
 
 // CHILD THREADS ON THE RAIL, over the REAL <Sidebar/>: a child is no row of its own (shared
-// drawnUnderParent), and is drawn as an indented child row under its parent, after the parent's
+// isChildThread), and is drawn as an indented child row under its parent, after the parent's
 // sub-agents (SubAgentRows → ChildThreadRows) — but only while it has something going on of its own
 // (lib/childThreads railChildThread). A child resting on a handoff to its parent drops off the rail. A
-// child at a hard gate is the exception the human must answer: it rows in the queue AND stays listed
-// under its parent.
+// child at a hard gate stays there too (2026-12-19): its row wears the "!" (ChildAttentionMark), and its
+// parent is what the queue rows for it (ThreadView.queuedByChild).
 
 const base = {
   kind: "session",
@@ -63,12 +63,24 @@ test("a child is drawn under its parent and nowhere else on the rail", async () 
   assert.match(html, /Running[\s\S]*?>1</)
 })
 
-test("a child at a hard gate queues on its own row and stays listed under its parent", async () => {
+test("a child at a hard gate stays under its parent, wearing the attention mark, and rows nowhere else", async () => {
   const gated = { ...base, id: "approve-push", title: "Approve the push", parentSlug: "ship-the-port", runtime: "perm-prompt", needsYou: true } as ThreadView
-  const html = await rail([parent, gated])
-  assert.match(html, /data-sidebar-item="approve-push"/, "it rows in the queue")
-  assert.match(html, /aria-label="Open child thread: Approve the push"/, "and under its parent")
-  assert.match(html, />needs you</)
+  const limited = { ...base, id: "port-docs", title: "Port the docs", parentSlug: "ship-the-port", needsYou: true, limitPause: { window: "session", autoResume: true } } as unknown as ThreadView
+  const queuedParent = { ...parent, runtime: "turn-idle", needsYou: true, queuedByChild: true } as ThreadView
+  const html = await rail([queuedParent, gated, limited, working])
+  assert.doesNotMatch(html, /data-sidebar-item="approve-push"/, "no row of its own")
+  assert.doesNotMatch(html, /data-sidebar-item="port-docs"/, "no row of its own")
+  assert.match(html, /data-sidebar-item="ship-the-port"/)
+  const under = html.slice(html.indexOf('data-sidebar-item="ship-the-port"'))
+  const row = (label: string) => {
+    const at = under.indexOf(`aria-label="Open child thread: ${label}"`)
+    assert.ok(at >= 0, `${label} is drawn under its parent`)
+    // The row's wrapper opens on the closest data-subagent-parent before its label.
+    return under.slice(under.lastIndexOf("data-subagent-parent", at), under.indexOf("</a>", at))
+  }
+  assert.match(row("Approve the push"), /data-child-attention/, "a permission prompt wears the mark")
+  assert.match(row("Port the docs"), /data-child-attention/, "a usage-limit stop wears the mark")
+  assert.doesNotMatch(row("Fix the CI matrix"), /data-child-attention/, "a working child does not")
 })
 
 test("a resting child stays under its parent only while it crashed or waits on something of its own", async () => {

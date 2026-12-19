@@ -14,6 +14,8 @@ import { workerRouteUnverifiable } from "./backend/network-block.ts"
 import { applyRecord, newTailState, type Tailer, type SessionTelemetry, type FenceView, type TurnState, type BgShellView } from "./tailer.ts"
 import { GITHUB_RUN_STATUS_SETTING, readGithubRunStatusBook } from "./awaiting.ts"
 import { createAccountHelper } from "./account-helper.ts"
+import { createAntigravityBackend } from "./backend/antigravity-transcript.ts"
+import { AntigravitySwitchBlocked, LEGACY_SWITCH_REFUSAL } from "./backend/antigravity-switch.ts"
 
 // ---- pure helpers ----
 
@@ -2249,6 +2251,99 @@ function helperFor(h: Harness, handover: Record<string, unknown>) {
 const SWITCHED = { outcome: "switched", active: { id: "b", label: "b@example.com" } }
 const REFUSED = { outcome: "none", refusals: [{ id: "b", label: "b@example.com", reason: "weekly 97%" }] }
 const weeklyFault = (at: string) => ({ window: "weekly" as const, at })
+
+test("account helper: a late Gemini limit on the old profile wakes once on the selected account, not on a standby", async () => {
+  const h = limitHarness()
+  const at = iso(h.clock.ms - 1000)
+  const backend = createAntigravityBackend({ stateDir: "/fixture" })
+  const helper = createAccountHelper({
+    readConfig: () => ({ command: ["accounts-helper"] }),
+    now: () => h.clock.ms,
+    log: () => {},
+    run: async (_command, request) => {
+      if (request.op === "describe") return { protocol: 1, name: "accounts-helper", providers: ["antigravity"], ops: ["accounts", "profile", "handover"] }
+      if (request.op === "profile") return { appDataDir: "selected" }
+      if (request.op === "accounts") return { active: "selected", accounts: ["selected", "other"].map((id) => ({ id, label: id, state: "ok", windows: [] })) }
+      throw new Error("No rotation was requested")
+    },
+  })
+  for (const slug of ["selected", "old"]) {
+    h.storage.upsertSession(row(slug, { backend: "antigravity" }))
+    h.storage.setBackend(slug, "antigravity")
+    const state = newTailState(slug, "sid-" + slug, "/fixture")
+    const warning = "⚠ Individual quota reached. Example notification. Resets in 3h20m10s."
+    backend.foldLine(state, JSON.stringify({ kind: "acp-session", at, ...(slug === "selected" ? { accountDir: slug } : {}) }))
+    backend.foldLine(state, JSON.stringify({ kind: "turn-end", at, finalText: "Example: " + warning, successful: true }))
+    assert.equal(state.limitFault, undefined)
+    backend.foldLine(state, JSON.stringify(slug === "old"
+      ? { kind: "turn-end", at, finalText: warning, successful: true }
+      : { kind: "provider-error", at, error: { message: warning } }))
+    const tele = limitTele(state.limitFault)
+    assert.equal(tele.limitFault?.resetAt, iso(Date.parse(at) + 12_010_000))
+    h.tele.set(slug, tele)
+  }
+  const s = h.make({ accountHandover: helper })
+  await s.tick()
+  await helper.idle()
+  await s.tick()
+  await helper.idle()
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["old"])
+  h.storage.close()
+})
+
+test("Gemini: a switch veto spends no attempts, and the same wake lands once when safe", async () => {
+  const h = limitHarness()
+  const store = createWakeDeliveryStore(h.storage.scope)
+  h.storage.upsertSession(row("held", { backend: "antigravity" }))
+  h.storage.setBackend("held", "antigravity")
+  h.tele.set("held", limitTele(weeklyFault(SESSION_FAULT_AT)))
+  const accountHandover = { switchedSince: () => ({ atMs: h.clock.ms }), requestHandover: () => false }
+  const s = h.make({ accountHandover, maxDeliveryAttempts: 1,
+    resume: () => { throw new AntigravitySwitchBlocked({ reason: "background-shells" }) },
+  })
+  for (let i = 0; i < 8; i++) {
+    await s.tick()
+    assert.equal(store.list()[0].attempts, 0)
+    assert.equal(store.list()[0].state, "pending")
+    h.clock.ms += 60_000
+  }
+  const restarted = h.make({ accountHandover })
+  await restarted.tick()
+  await restarted.tick()
+  assert.deepEqual(h.resumes.map((r) => r.deliveryId), [store.list()[0].id])
+  assert.equal(store.list()[0].state, "delivered")
+  h.storage.close()
+})
+
+test("Gemini: recover only a current, unconfirmed quota resume exhausted by the old pre-send guard", async () => {
+  const h = limitHarness()
+  const store = createWakeDeliveryStore(h.storage.scope)
+  const accountHandover = { switchedSince: () => ({ atMs: h.clock.ms }), requestHandover: () => false }
+  for (const slug of ["held", "other", "confirmed", "moved", "stopped"]) {
+    h.storage.upsertSession(row(slug, { backend: "antigravity" }))
+    h.storage.setBackend(slug, "antigravity")
+    h.tele.set(slug, limitTele(weeklyFault(SESSION_FAULT_AT)))
+  }
+  const old = h.make({ accountHandover, maxDeliveryAttempts: 1, retryBaseMs: 10, deliveryLeaseMs: 100,
+    resume: (slug) => { throw new Error(slug === "other" ? "connection dropped" : LEGACY_SWITCH_REFUSAL) },
+  })
+  await old.tick()
+  h.clock.ms += 60_000
+  await old.tick()
+  const items = store.list()
+  assert.equal(items.length, 5)
+  assert.ok(items.every((item) => item.state === "exhausted"))
+  h.storage.setExited("stopped", true)
+  h.tele.get("confirmed")!.wakeTokens = [items.find((d) => d.slug === "confirmed")!.id]
+  h.tele.set("moved", limitTele(undefined))
+  const s = h.make({ accountHandover })
+  await s.tick()
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.deliveryId), [items.find((d) => d.slug === "held")!.id])
+  assert.equal(store.list().length, items.length)
+  h.storage.close()
+})
 
 test("account helper: a walled-off thread asks for a handover, and resumes on the switch without a reset", async () => {
   const h = limitHarness()

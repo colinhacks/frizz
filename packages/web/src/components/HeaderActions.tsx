@@ -1,4 +1,4 @@
-import { useState, type ComponentType } from "react"
+import { memo, useState, type ComponentType } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { ChevronsDownUp, ChevronsUpDown, FileText, GitFork, Loader2, RotateCcw } from "lucide-react"
 import type { ThreadView } from "@frizz/shared"
@@ -13,6 +13,7 @@ import { CollapseThreadLink } from "./CollapseThreadLink.tsx"
 import { offersFork } from "../lib/forkDividers.ts"
 import { forkFromBox } from "../lib/forkBox.ts"
 import { LabelPickerButton } from "./ThreadLabels.tsx"
+import { sameFields, sameProps } from "../lib/sameWhileEqual.ts"
 
 // The retry message + follow-up now live in lib/retrySession so the sidebar's hover-revealed Retry
 // shares this exact recovery path. Re-exported for existing importers.
@@ -33,19 +34,25 @@ export { STALLED_RETRY_MESSAGE } from "../lib/retrySession.ts"
 //     component's surfaces.
 //   • SESSION (foreign): read-only. Only the doc/open NAVIGATION affordances — no kill/archive.
 //   • LEGACY (kind !== "session"): the vestigial Mark-as split button, exactly as before.
-export function HeaderActions({
-  thread,
-  expand,
-  collapse,
-  onDoc,
-  onDone,
-  onCollapse,
-  collapsed,
-  doneBusy,
-  onStatusMutate,
-  onStatusApplied,
-  onStatusFailed,
-}: {
+//
+// THE STRIP RENDERS ONLY WHEN WHAT IT DRAWS CHANGES (2026-12-18). Its header re-renders on every board delta
+// to the thread, several a second while it runs, and the strip took each one: a tooltip per icon and the
+// label picker's popover, every time. Of the thread, the strip and the controls in it read the fields in
+// HEADER_ACTIONS_FIELDS (its labels for the label picker, its runtime and backend for Restart worker and
+// Fork). A control here that starts to read another field adds it to the list. The header holds the
+// callbacks it hands the strip (lib/heldCallback.ts useHeldCallback).
+//
+// WHETHER IT OFFERS RETRY (groups.ts offersRetry) reads much of the thread and the CLOCK as well: a snooze over
+// is a park no longer, so a session the snooze hid offers Retry again the moment its deadline passes. Worked out
+// inside the comparison, both snapshots read the same clock after the deadline and agreed, and Retry stayed
+// hidden until some field the strip draws happened to change (2026-12-18). So HeaderActions works it out at
+// every render of its header and hands the answer to the memoized strip (HeaderActionStrip) as `retry`, which
+// the memo compares. It stays this component's own reading and never its caller's, so no surface can hand the
+// strip a Retry of its own (HeaderActions.retry.test.ts, 2026-07-23). Anything the strip draws from the clock
+// comes in this way.
+const HEADER_ACTIONS_FIELDS = ["id", "kind", "foreign", "backend", "runtime", "labels"] as const
+const sameDrawnThread = sameFields<ThreadView>(HEADER_ACTIONS_FIELDS)
+type HeaderActionsProps = {
   thread: ThreadView
   expand?: boolean // queue cards and the drawer → the fullscreen door (ExpandThreadLink)
   collapse?: boolean // the /full page → the same door, closing (CollapseThreadLink). Never both.
@@ -59,7 +66,25 @@ export function HeaderActions({
   onStatusMutate?: () => void
   onStatusApplied?: () => void
   onStatusFailed?: () => void
-}) {
+}
+export function HeaderActions(props: HeaderActionsProps) {
+  return <HeaderActionStrip {...props} retry={offersRetry(props.thread)} />
+}
+type HeaderActionStripProps = HeaderActionsProps & { retry: boolean }
+const HeaderActionStrip = memo(function HeaderActionStrip({
+  thread,
+  retry,
+  expand,
+  collapse,
+  onDoc,
+  onDone,
+  onCollapse,
+  collapsed,
+  doneBusy,
+  onStatusMutate,
+  onStatusApplied,
+  onStatusFailed,
+}: HeaderActionStripProps) {
   const isSession = thread.kind === "session"
 
   return (
@@ -99,7 +124,7 @@ export function HeaderActions({
         // the lifecycle verbs' job (snooze, mark as done — ThreadLifecycleActions, after this). offersRetry already excludes foreign (read-only)
         // sessions, and — the point of the 2026-07-23 fix — archived and done-fenced ones, which are at
         // rest on purpose and must not advertise a recovery verb their rail row does not also mark.
-        offersRetry(thread) ? <RetryButton slug={thread.id} /> : null
+        retry ? <RetryButton slug={thread.id} /> : null
       ) : (
         <div className="ml-1">
           <MarkAsButton
@@ -114,7 +139,20 @@ export function HeaderActions({
       )}
     </div>
   )
-}
+}, sameProps<HeaderActionStripProps>({
+  thread: sameDrawnThread,
+  retry: Object.is,
+  expand: Object.is,
+  collapse: Object.is,
+  onDoc: Object.is,
+  onDone: Object.is,
+  onCollapse: Object.is,
+  collapsed: Object.is,
+  doneBusy: Object.is,
+  onStatusMutate: Object.is,
+  onStatusApplied: Object.is,
+  onStatusFailed: Object.is,
+}))
 
 // Retry uses the same authoritative recovery path as any other follow-up (see lib/retrySession).
 function RetryButton({ slug }: { slug: string }) {

@@ -13,6 +13,8 @@ import type { Settings } from "@frizz/shared"
 // @ts-expect-error — the worker plugin is plain .mjs shipped loose beside the server; it has no types.
 import { CLI } from "../../../cc-worker/lib/frizz-tools.mjs"
 import { createBoard } from "./board.ts"
+import { createAntigravityBridge } from "./backend/antigravity-bridge.ts"
+import { spawnAcpChild } from "./backend/acp-rpc.ts"
 import { Bus, Emitter } from "./bus.ts"
 import type { AppContext } from "./context.ts"
 import type { Project } from "./project.ts"
@@ -233,6 +235,32 @@ async function world(t: { after: (fn: () => void) => void }, home: string, n: nu
 /** A child thread's slug or title in what a command printed: it acted on the child, or refused to with
  *  the child's own name. */
 const namesChild = (said: string) => said.includes(CHILD) || said.includes(CHILD_TITLE)
+
+test("frizzctl thread reports the owning project's live Antigravity switch veto without probing the account", async (t) => {
+  const { acme, zeta, run } = await world(t, homeSandbox(t), 80)
+  acme.storage.setBackend(CHILD, "antigravity")
+  const fake = fileURLToPath(new URL("./backend/antigravity.fixtures/fake-agy.mjs", import.meta.url))
+  let probes = 0
+  const bridge = createAntigravityBridge({
+    projectId: acme.id, stateDir: acme.project.stateDir,
+    env: { ...process.env, FAKE_AGY_MODE: "no-resume-capability" },
+    bin: () => "/fake/bin/agy",
+    spawn: (o) => spawnAcpChild({ ...o, command: process.execPath, args: [fake, ...o.args] }),
+    accountDir: async () => { probes++; return null },
+  })
+  acme.ctx.antigravityBridge = bridge
+  try {
+    await bridge.spawnDispatch({ threadSlug: CHILD, sessionId: CHILD_SESSION, cwd: acme.project.dir, prompt: "go", userText: "go" })
+    const before = probes
+    await acme.board.rebuild()
+    const args = ["thread", CHILD, "--project", acme.project.name]
+    const read = await run(zeta, STRANGER, [...args, "--json"])
+    assert.equal(read.code, 0, read.stderr)
+    assert.deepEqual(JSON.parse(read.stdout).antigravitySwitchHold, { reason: "resume-unsupported" })
+    assert.match((await run(zeta, STRANGER, args)).stdout, /resume-unsupported/)
+    assert.equal(probes, before)
+  } finally { await bridge.shutdown() }
+})
 
 test("a child thread is read whole and found by its name, though the board draws it only under its parent", async (t) => {
   const { acme, zeta, run } = await world(t, homeSandbox(t), 0)

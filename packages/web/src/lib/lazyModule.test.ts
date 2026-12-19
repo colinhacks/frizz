@@ -60,3 +60,21 @@ test("callers that arrive while a load is failing share its one retry", async ()
   assert.equal(await second, await first)
   assert.equal(state.asked, 2)
 })
+
+test("a load that fails while the page reloads onto a newer build never settles, so no error is drawn", async () => {
+  const { state, load, wait } = flaky(2)
+  const get = lazyModule(load, { wait, reloading: async () => true })
+  let settled = false
+  void get().then(() => { settled = true }, () => { settled = true })
+  for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(settled, false)
+  assert.equal(state.asked, 2)
+})
+
+test("a load that fails with no reload coming is handed to its callers", async () => {
+  const { load, wait } = flaky(2)
+  let asked = 0
+  const get = lazyModule(load, { wait, reloading: async () => { asked++; return false } })
+  await assert.rejects(get(), /load 2 failed/)
+  assert.equal(asked, 1)
+})

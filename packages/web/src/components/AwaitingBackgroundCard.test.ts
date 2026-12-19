@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { AgentRow, AwaitingBackgroundCard, AwaitingWaitTable, BgShellRow, ChildThreadRow, WORKER_PARK_EXPLAINER, awaitingBackgroundKind, awaitingBackgroundSubject, hasAwaitingWaitRows, restingOnSteps, showsRestingCard } from "./AwaitingBackgroundCard.tsx"
+import { AgentRow, AwaitingBackgroundCard, AwaitingWaitTable, BgShellRow, ChildThreadRow, childThreadRowView, WORKER_PARK_EXPLAINER, awaitingBackgroundKind, awaitingBackgroundSubject, hasAwaitingWaitRows, restingOnSteps, showsRestingCard } from "./AwaitingBackgroundCard.tsx"
 import { CHILD_STALE_DOT_CLASS, CHILD_STALE_SHELL_TITLE, CHILD_STALE_TITLE } from "../lib/childOps.ts"
 import { commandWatchName } from "./AwaitingBackgroundCard.tsx"
 import type { ThreadView } from "@frizz/shared"
@@ -625,7 +625,7 @@ test("a child the fence names gets a row at rest, and reads waiting while it res
   assert.equal(hasAwaitingWaitRows(parent!, { hints: [{ kind: "thread", value: "child-pr" }], childThreads: [waitingChild] }), true)
   assert.equal(hasAwaitingWaitRows(parent!, { hints: [], childThreads: [waitingChild] }), false, "an unnamed resting child is not what the park waits on")
   assert.equal(hasAwaitingWaitRows(parent!, { hints: [], childThreads: [child({ runtime: "running" })] }), true, "a working child is rowed named or not")
-  const row = (c: ThreadView) => renderToStaticMarkup(createElement(ChildThreadRow, { child: c, now: Date.now() })).replace(/<[^>]+>/g, " ")
+  const row = (c: ThreadView) => renderToStaticMarkup(createElement(ChildThreadRow, { ...childThreadRowView(c), now: Date.now() })).replace(/<[^>]+>/g, " ")
   assert.match(row(waitingChild), /Shepherd the PR\s+waiting/)
   assert.match(row(child({ handoffToParent: true })), /Shepherd the PR\s+rested/)
 })

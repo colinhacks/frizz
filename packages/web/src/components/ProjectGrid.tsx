@@ -32,6 +32,7 @@ import { Menu, MenuContent, MenuTrigger } from "./ui/Menu.tsx"
 import { ProjectMenuItems, useProjectActions } from "./ProjectActions.tsx"
 import { ProjectSquare, projectSquareLabel, railCountsLabel } from "./ProjectRail.tsx"
 import { CountBadge } from "./CountBadge.tsx"
+import { joinSharedLap } from "../lib/sharedLap.ts"
 import { Tooltip } from "./Tooltip.tsx"
 import { SettingsDrawer } from "./SettingsDrawer.tsx"
 import { PhoneSettingsButton } from "./PhoneSettingsButton.tsx"
@@ -84,7 +85,7 @@ const TILE_PX = 112
  * shadow to get its fractions (629d4f76 has it). The wrapper sizes to the face, so the ring follows a
  * two-digit badge into a pill without measuring anything.
  */
-function TileBadge({ queued, running }: { queued: number; running: number }) {
+export function TileBadge({ queued, running }: { queued: number; running: number }) {
   const count = queued + running
   return (
     <span
@@ -92,7 +93,12 @@ function TileBadge({ queued, running }: { queued: number; running: number }) {
       data-home-tile-running={running || undefined}
       className="pointer-events-none absolute -bottom-1.5 -right-1.5 flex"
     >
-      {running ? <span aria-hidden className="frizz-tile-badge-ring absolute -inset-1 rounded-full text-accent-fill" /> : null}
+      {running ? (
+        <span aria-hidden className="frizz-tile-badge-ring absolute -inset-1 rounded-full text-accent-fill">
+          {/* In step with every other spinner on the page (lib/sharedLap.ts). */}
+          <span ref={joinSharedLap} className="frizz-tile-badge-lap" />
+        </span>
+      ) : null}
       <CountBadge count={count} size="tile" label={railCountsLabel(queued, running)} className="relative ring-2 ring-bg" />
     </span>
   )

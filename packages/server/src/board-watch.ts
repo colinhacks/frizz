@@ -1,4 +1,4 @@
-import { boardQueuedThread, boardWatchExpiredWakeMessage, boardWatchWakeMessage, displayTitle, drawnUnderParent, type BoardChange, type ThreadView, type WatchEventClass } from "@frizz/shared"
+import { boardQueuedThread, boardWatchExpiredWakeMessage, boardWatchWakeMessage, displayTitle, isChildThread, type BoardChange, type ThreadView, type WatchEventClass } from "@frizz/shared"
 
 export { boardWatchExpiredWakeMessage, boardWatchWakeMessage, type BoardChange }
 
@@ -92,7 +92,7 @@ export function boardWatchedViews(
   opts: { archived?: boolean; label?: string | null } = {},
 ): ThreadView[] {
   return views.filter((t) =>
-    t.kind === "session" && t.foreign !== true && t.id !== watcher && !drawnUnderParent(t) &&
+    t.kind === "session" && t.foreign !== true && t.id !== watcher && !isChildThread(t) &&
     (opts.archived || t.state !== "archived") &&
     (!opts.label || (t.labels ?? []).includes(opts.label)),
   )

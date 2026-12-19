@@ -22,6 +22,7 @@ import { ChildThreadRows } from "./ChildThreadRows.tsx"
 import { visibleChildOps } from "../lib/childOps.ts"
 import { railChildThread } from "../lib/childThreads.ts"
 import { childOpDismisser } from "../lib/dismissChildOp.ts"
+import { heldCallback, heldKey } from "../lib/heldCallback.ts"
 import { MarkAsButton } from "./MarkAsButton.tsx"
 import { DispatchForm } from "./NewThreadModal.tsx"
 import { StatusRow } from "./StatusRow.tsx"
@@ -1379,7 +1380,7 @@ function childOpTitle(s: { label: string; subagentType?: string }): string {
 // see lib/childOps.ts, which lists all three surfaces' divergent policies in one place).
 //
 // The thread's CHILD THREADS follow its sub-agents here (ChildThreadRows): a child is no row of its own on
-// the board (shared drawnUnderParent), so under its parent is where the rail draws it. Read untracked
+// the board, in any state (shared isChildThread), so under its parent is where the rail draws it. Read untracked
 // (hooks.ts useChildThreads), so a row re-renders only when one of ITS children changes. Like a sub-agent,
 // a child rows here only while it has something going on of its own (lib/childThreads railChildThread):
 // one resting on a handoff to its parent drops off the rail and stays on the parent's own surfaces.
@@ -1406,7 +1407,7 @@ export const SubAgentRows = memo(function SubAgentRows({ parent, subAgents }: { 
           depth={s.depth}
           startedAt={s.startedAt}
           parentSlug={parent}
-          onOpen={() => pushSubAgentDrawer(parent, s.id, { label: s.label, subagentType: s.subagentType, startedAt: s.startedAt })}
+          onOpen={heldCallback(heldKey("open-agent", parent, s.id), () => pushSubAgentDrawer(parent, s.id, { label: s.label, subagentType: s.subagentType, startedAt: s.startedAt }))}
           // The same dismiss × the queue card and the ops strip carry (maintainer 2026-07-30): the rail
           // is where a phantom child is most often SEEN, so it is where retiring one has to be possible.
           onDismiss={childOpDismisser(parent, s)}

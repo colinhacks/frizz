@@ -5,7 +5,7 @@ import { subscribe, useSnapshot } from "valtio"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
 import { AlarmClock, AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, ChevronsUpDown, FileText, Globe, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, WifiOff, type LucideIcon, type LucideProps } from "lucide-react"
-import { awaitingFenceTitle, githubReadingStale, RETRY_FOLLOW_UP, runAt, stepsReportOf } from "@frizz/shared"
+import { awaitingFenceTitle, displayTitle, githubReadingStale, RETRY_FOLLOW_UP, runAt, stepsReportOf } from "@frizz/shared"
 import type { AskQuestion, AwaitingHint, BgShellView, PendingAsk, ProviderError, RegisteredQuestionView, SubAgentView, ThreadView as ThreadViewData, TranscriptEdit, TranscriptMessage, TranscriptTodo, TranscriptToolCall } from "@frizz/shared"
 import { store, threadBySlug, pushDrawer, pushSubAgentDrawer, pushBackgroundShellDrawer, showToast } from "../store.ts"
 import { useBackgroundShellLines, usePendingInteractions, useProjectDir, useThreadSnapshot, useTranscript, type ChatMessage, type TranscriptData } from "../hooks.ts"
@@ -119,6 +119,7 @@ import { runCounterDanger, runCounterLabel, runRefUrl, runStatusLine, runWatchNa
 import { useNowMs } from "../lib/liveClock.ts"
 import { CHILD_OPEN_TITLE, CHILD_RESTED_DOT_CLASS, CHILD_RESTED_TITLE, CHILD_STALE_DOT_CLASS, CHILD_STALE_SHELL_TITLE, CHILD_STALE_TITLE, checksCounterLabel, childOpSubtree, issueCounterLabel, monitorEventsLabel, shellLinesLabel, visibleChildOps, type TranscriptShellRecord } from "../lib/childOps.ts"
 import { childOpDismisser } from "../lib/dismissChildOp.ts"
+import { heldCallback, heldKey, useHeldCallback } from "../lib/heldCallback.ts"
 import { agentCompletionCall, subAgentCompletionOutcome } from "../lib/subAgentCompletion.ts"
 import { agentReading } from "../lib/agentReading.ts"
 import { awaitingProseBlock, carriesOwedSteps } from "../lib/awaitingPresentation.ts"
@@ -172,6 +173,7 @@ import { CodexDirectiveCard, MermaidDiagram } from "./CodexRichOutput.tsx"
 import { LightboxGallery } from "./Lightbox.tsx"
 import { lightboxEntryForPath } from "../lib/lightbox.ts"
 import { TranscriptSkeleton } from "./ThreadSkeleton.tsx"
+import { ShimmerText } from "./ShimmerText.tsx"
 import { HUMAN_RUN_STEP, META_CARD_STEP, PICTURE_STEP, STEP, USER_TAIL_EXTRA, VSpace } from "./rhythm.tsx"
 
 // Answer types moved to lib/questionBlocks.ts (shared by the thread view and the answering
@@ -645,7 +647,9 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
       {/* Floating-affordance layer, pinned to the bottom-right of the scroll VIEWPORT. It is a
           sibling of the scroller, so nothing here moves when the transcript scrolls; the layer
           itself is click-through and only its children take pointer events. A column, so the phone's
-          Comment bar (TranscriptOverlayContext) runs the width under "Jump to latest" when both show. */}
+          Comment bar (TranscriptOverlayContext) runs the width under "Jump to latest" when both show.
+          The bar's buttons reach their hit halos over this `p-4` and `gap-2` (TranscriptComments
+          PhoneCommentsLine), so a change to either moves those insets too. */}
       <div
         ref={setJumpOverlay}
         data-transcript-overlay
@@ -3246,6 +3250,17 @@ export function ThreadHeader({ slug, onStatusApplied, onClose, showReturnToQueue
   // (identical key), so opening the drawer adds no extra round-trip.
   const docQ = useQuery({ queryKey: ["threadBody", slug], queryFn: () => rpc.threadBody({ slug }) })
   const hasDoc = stripFrontmatter(docQ.data?.markdown ?? "").trim().length > 0
+  // THE CONTROLS BELOW ARE HANDED FUNCTIONS THAT HOLD STILL. This header re-renders on every board delta to
+  // the thread, several a second while it runs, and the title, the action strip and the lifecycle verbs are
+  // memoized to render only when what they draw changes (ThreadTitle, HeaderActions, SnoozeMenu,
+  // StateButton). A function written inline here is a new prop on every delta, and each of them took every
+  // delta again with it (2026-12-18).
+  const leave = onStatusApplied ?? pane?.exit.dismiss
+  const onDoc = useHeldCallback(hasDoc && thread ? () => pushDrawer("doc", thread.id) : undefined)
+  const onDone = useHeldCallback(() => markComplete.mutate(undefined, { onSuccess: leave }))!
+  const onApplied = useHeldCallback(onStatusApplied)
+  const onLeave = useHeldCallback(leave)
+  const onDismissCancel = useHeldCallback(pane?.exit.cancel)
   if (!thread) return null
   return (
     <header
@@ -3268,7 +3283,9 @@ export function ThreadHeader({ slug, onStatusApplied, onClose, showReturnToQueue
         <div className="min-w-0 flex-1 leading-tight">
           {/* The name and both rename verbs — click to type, hover for the Claude refresh — are the
               shared ThreadTitle. */}
-          <ThreadTitle thread={thread} />
+          {/* The name reads the clock as well as the thread, so it is worked out here at every render, not in
+              the title's memo (ThreadTitle.tsx). */}
+          <ThreadTitle thread={thread} title={displayTitle(thread)} />
           <ThreadHeaderFacts thread={thread} />
         </div>
       </div>
@@ -3292,15 +3309,15 @@ export function ThreadHeader({ slug, onStatusApplied, onClose, showReturnToQueue
             // page is already there. The drawer mounted its own after the whole strip until 2026-10-09, so
             // the icon sat on the other side of Retry here.
             expand={Boolean(onClose)}
-            onDoc={hasDoc ? () => pushDrawer("doc", thread.id) : undefined}
-            onDone={() => markComplete.mutate(undefined, { onSuccess: onStatusApplied ?? pane?.exit.dismiss })}
+            onDoc={onDoc}
+            onDone={onDone}
             doneBusy={markComplete.isPending}
-            onStatusApplied={onStatusApplied}
+            onStatusApplied={onApplied}
           />
           {/* Snooze leaves the drawer the way Mark as done does — both take the thread off the reader's
               plate, and the pane moves on at both (maintainer 2026-10-09). The snooze left the drawer
               open until then. */}
-          <ThreadLifecycleActions thread={thread} onArchived={onStatusApplied ?? pane?.exit.dismiss} onDismissCancel={pane?.exit.cancel} onSnoozed={onStatusApplied ?? pane?.exit.dismiss} />
+          <ThreadLifecycleActions thread={thread} onArchived={onLeave} onDismissCancel={onDismissCancel} onSnoozed={onLeave} />
         </div>
       </div>
     </header>
@@ -3561,7 +3578,7 @@ export interface CollapsedTool extends ListedLive {
   // files never merge; a plain tool call has no edits.
   edits?: TranscriptEdit[]
   // Every path a multi-file codex apply_patch named (TranscriptToolCall.files), carried so the run's
-  // digest counts each of them (lib/toolActivity editedFilesOf).
+  // digest counts each of them (@frizz/shared editedFilesOfCall).
   files?: string[]
   // Set for a multi-line / long Bash call: the raw command, rendered as its own code block. Like
   // edits, a command entry stands alone (never folds into a repeat count).
@@ -6367,7 +6384,7 @@ export function BackgroundOpsStrip({
           startedAt={s.startedAt}
           // The ops strip is where the full live reading belongs: the child's current step plus how far
           // it has got. All three are absent for a codex child, which just reads as it did before.
-          onOpen={s.id ? () => pushSubAgentDrawer(slug, s.id!, { label: s.label, subagentType: s.subagentType, startedAt: s.startedAt }) : undefined}
+          onOpen={s.id ? heldCallback(heldKey("open-agent", slug, s.id), () => pushSubAgentDrawer(slug, s.id!, { label: s.label, subagentType: s.subagentType, startedAt: s.startedAt })) : undefined}
           onDismiss={childOpDismisser(slug, s)}
         />
       ))}
@@ -6388,7 +6405,7 @@ export function BackgroundOpsStrip({
           // here: the row still stops, and it renders non-interactive rather than opening a drawer
           // that could only report "unavailable".
           // A Claude Code Monitor (`s.monitor`) opens the same drawer onto the events it delivered.
-          onOpen={s.id && !s.outputUnavailable ? () => pushBackgroundShellDrawer(slug, s.id!, { label: s.label, startedAt: s.startedAt, monitor: s.monitor }) : undefined}
+          onOpen={s.id && !s.outputUnavailable ? heldCallback(heldKey("open-shell", slug, s.id), () => pushBackgroundShellDrawer(slug, s.id!, { label: s.label, startedAt: s.startedAt, monitor: s.monitor })) : undefined}
           onDismiss={childOpDismisser(slug, s, "SHELL")}
           // Overriding the row's default open-tooltip only when there IS a watcher: an unwatched shell
           // keeps exactly the row it has always had, so the marker is the exception rather than a new
@@ -6422,7 +6439,7 @@ export function BackgroundOpsStrip({
           counterTitle={w.subject === "issue"
             ? (w.issue ? `${w.target} — ${issueStatusLine(w.issue)}` : undefined)
             : (w.github ? `${w.target} — ${watchStatusLine(w.github)}` : undefined)}
-          onOpen={() => window.open(githubRefUrl(w.target, w.subject === "issue" ? "issue" : "pull") ?? `https://github.com/${w.target.replace("#", w.subject === "issue" ? "/issues/" : "/pull/")}`, "_blank", "noreferrer,noopener")}
+          onOpen={heldCallback(heldKey("open-watch", w.target, w.subject), () => window.open(githubRefUrl(w.target, w.subject === "issue" ? "issue" : "pull") ?? `https://github.com/${w.target.replace("#", w.subject === "issue" ? "/issues/" : "/pull/")}`, "_blank", "noreferrer,noopener"))}
           // The issue's or PR's own card on hover, as a `#123` in the transcript opens it. Only for a ref
           // that IS `owner/repo#N`: a worker writes the target by hand, and the card has nothing to show
           // for anything else. QueueOpsSummary asks for the cards before a panel opens.
@@ -6440,10 +6457,10 @@ export function BackgroundOpsStrip({
           counter={runCounterLabel(w)}
           counterTone={runCounterDanger(w.run) ? "danger" : undefined}
           counterTitle={runStatusLine(w)}
-          onOpen={() => {
+          onOpen={heldCallback(heldKey("open-run", w.target), () => {
             const url = w.run?.url ?? runRefUrl(w.target)
             if (url) window.open(url, "_blank", "noreferrer,noopener")
-          }}
+          })}
         />
       ))}
       <ThreadLinks links={links} panel={density === "panel"} />
@@ -6878,7 +6895,7 @@ export function WorkingIndicator({ since, startedAt, activityLabel, run }: { sin
           this group and the text inside it is what lets the label truncate instead of shoving the clock
           off the row. */}
       <span className="flex min-w-0 items-baseline gap-1.5">
-        <span className="min-w-0 truncate shimmer-text">{activityLabel ?? thinkingToolActivityLabel(total)}</span>
+        <ShimmerText className="min-w-0 truncate" text={activityLabel ?? thinkingToolActivityLabel(total)} />
         {/* Only when there is a run to open. The glyph places ITSELF off the text baseline — see
             transcriptMetaChevronClass — so this row needs no alignment of its own. */}
         {expandable && (

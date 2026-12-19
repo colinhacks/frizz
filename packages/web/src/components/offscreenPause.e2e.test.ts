@@ -74,6 +74,17 @@ test("a live dot or spinner out of view is paused, and runs again once scrolled 
     states = await eventually(page, (s) => ALL("running")(s["panel-below"]) && ALL("running")(s["in-view"]))
     assert.ok(ALL("running")(states["panel-below"]), `scrolled into its panel: ${states["panel-below"]}`)
     assert.ok(ALL("running")(states["in-view"]), `back in view: ${states["in-view"]}`)
+
+    // A pause holds a spinner's lap where it stopped; back in view, each is put back on the page's clock, so
+    // the two in view now, both paused and resumed on the way, turn in step again (lib/sharedLap.ts).
+    const laps = await page.evaluate(() =>
+      document.getAnimations()
+        .filter((a) => (a as Animation & { animationName?: string }).animationName === "frizz-box-spinner-lap" && a.playState === "running")
+        .map((a) => Number(a.currentTime ?? 0) % 1100),
+    )
+    assert.equal(laps.length, 2)
+    const spread = (at: number) => Math.min(Math.abs(at - laps[0]), 1100 - Math.abs(at - laps[0]))
+    assert.ok(laps.every((at) => spread(at) <= 1), `the spinners' laps after their pauses: ${laps.map(Math.round).join(", ")}ms`)
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

@@ -48,7 +48,12 @@ export const AccountHelperConfig = z.object({
 })
 export type AccountHelperConfig = z.infer<typeof AccountHelperConfig>
 
-export type HelperProvider = "claude" | "codex"
+export type HelperProvider = "claude" | "codex" | "antigravity"
+
+// Only a directory name, never an executable, arbitrary path, environment, or credential.
+const AntigravityProfile = z.object({
+  appDataDir: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,95}$/i).nullable(),
+}).strict()
 
 const Describe = z.object({
   protocol: z.literal(ACCOUNT_HELPER_PROTOCOL),
@@ -156,7 +161,7 @@ export interface AccountSwitch {
   reset?: string
 }
 
-type FaultWall = Pick<LimitFault, "window" | "at" | "resetClock" | "model">
+type FaultWall = Pick<LimitFault, "window" | "at" | "resetClock" | "model" | "antigravityProfile">
 export type HandoverFault = FaultWall
 
 // WHICH ACCOUNT A FAULT CAME FROM. Frizz cannot see it, and a process signed in before a switch can hit
@@ -179,8 +184,14 @@ function resetOf(fault: FaultWall): string | undefined {
 const SWITCH_GRACE_MS = 10 * 60_000
 
 export interface AccountHelper {
+  /** Only wire the Claude worker hooks on machines with an account helper. */
+  configured(): boolean
+  /** No credentials or account identities cross the worker socket. */
+  claudeReserve(): Promise<"held" | "clear" | "unknown">
   /** The helper's accounts for this provider, or undefined when there are none to show. Never throws. */
   accounts(provider: HelperProvider): Promise<AccountList | undefined>
+  /** Read fresh at launch. null selects the default profile; undefined is no helper, not a switch. */
+  antigravityProfile?(previous?: string): Promise<string | null | undefined>
   /**
    * The switch that answers this fault, if one does: a switch made after the fault, or one that answered
    * the same wall. A thread whose process was still signed in as the old account can hit that account's
@@ -225,7 +236,7 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
   const listing = new Map<HelperProvider, Promise<AccountList | undefined>>()
   const switches = new Map<HelperProvider, AccountSwitch>()
   const switchTimes = new Map<HelperProvider, number[]>()
-  const refused = new Map<HelperProvider, number>()
+  const refused = new Map<string, number>()
   const inflight = new Map<HelperProvider, Promise<void>>()
 
   const configKey = (config: AccountHelperConfig) => JSON.stringify(config.command)
@@ -264,7 +275,7 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
     return { config, info }
   }
 
-  async function accounts(provider: HelperProvider): Promise<AccountList | undefined> {
+  async function accounts(provider: HelperProvider, waitForRefresh = false): Promise<AccountList | undefined> {
     const config = readConfig()
     if (!config) return undefined
     const key = configKey(config)
@@ -274,7 +285,7 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
     // Past its minute, the held answer is still the one to show: the refresh runs behind it, so only a
     // cold first read ever waits on the helper.
     const pending = listing.get(provider)
-    if (pending) return current ? current.value : pending
+    if (pending) return current && !waitForRefresh ? current.value : pending
     const next = (async () => {
       let value: AccountList | undefined
       try {
@@ -293,14 +304,47 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
       listing.delete(provider)
     })
     listing.set(provider, next)
-    return current ? current.value : next
+    return current && !waitForRefresh ? current.value : next
+  }
+
+  // A newly forked daemon has no previous decision of its own. Keep the last
+  // confirmed hold through a helper outage, but never across a known reset.
+  let reserve: { key: string; resetMs?: number } | undefined
+
+  // The gauge can show a cached answer while the refresh runs. A worker spending
+  // quota needs the refresh itself. Only the active account can release it: a
+  // standby with room isn't signed in until the helper publishes the switch.
+  async function claudeReserve(): Promise<"held" | "clear" | "unknown"> {
+    const config = readConfig()
+    if (!config) {
+      reserve = undefined
+      return "clear"
+    }
+    const key = configKey(config)
+    const list = await accounts("claude", true)
+    const active = list?.accounts.find((a) => a.id === list.active)
+    if (!active || active.state === "error" || active.state === "needs-login") {
+      if (reserve?.key !== key) return "unknown"
+      return reserve.resetMs !== undefined && reserve.resetMs <= now() ? "clear" : "held"
+    }
+    const week = active.windows.find((w) => w.key === "weekly")
+    const resetMs = week?.resetsAt === undefined ? undefined : week.resetsAt * 1000
+    if ((resetMs === undefined || resetMs > now()) &&
+      (active.state === "reserved" || (active.state === "spent" && week && week.usedPercent >= 100))) {
+      reserve = { key, resetMs }
+      return "held"
+    }
+    reserve = undefined
+    return "clear"
   }
 
   function switchedSince(provider: HelperProvider, fault: FaultWall): AccountSwitch | undefined {
     const faultAtMs = Date.parse(fault.at)
     const last = switches.get(provider)
     if (!last || !Number.isFinite(faultAtMs)) return undefined
+    if (provider === "antigravity" && fault.antigravityProfile === last.active.id) return undefined
     if (last.atMs > faultAtMs) return last
+    if (provider === "antigravity") return undefined
     if (wallOf(fault) !== last.wall) return undefined
     const reset = resetOf(fault)
     if (reset !== undefined && last.reset !== undefined) return reset === last.reset ? last : undefined
@@ -311,7 +355,9 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
     if (!Number.isFinite(Date.parse(fault.at))) return false
     if (inflight.has(provider)) return true
     const t = now()
-    const refusedAt = refused.get(provider)
+    // A refusal for the selected profile must not delay an older profile's waiting threads.
+    const key = provider === "antigravity" && fault.antigravityProfile ? `${provider}:${fault.antigravityProfile}` : provider
+    const refusedAt = refused.get(key)
     if (refusedAt !== undefined && t - refusedAt < NONE_COOLDOWN_MS) return false
     const recent = (switchTimes.get(provider) ?? []).filter((at) => t - at < 3600_000)
     switchTimes.set(provider, recent)
@@ -321,34 +367,49 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
       const serves = await serving(provider, "handover")
       if (!serves) {
         // Nothing to ask, which is an answer: hold off like a refusal, so the scheduler stops waiting on it.
-        refused.set(provider, now())
+        refused.set(key, now())
         return
       }
       const reason = { kind: "limit", window: fault.window, at: fault.at, ...(fault.model ? { model: fault.model } : {}) }
-      const parsed = HandoverAnswer.safeParse(await call(serves.config, { op: "handover", provider, reason }))
+      // An old agy process can hit its limit AFTER the operator selected another profile.
+      // Compare the actual profiles, not the order of those two timestamps. A standby with
+      // room is never enough: both the launch selection and the active pool entry must agree.
+      let answer: unknown
+      if (provider === "antigravity" && fault.antigravityProfile && serves.info.ops.includes("profile") && serves.info.ops.includes("accounts")) {
+        const profile = AntigravityProfile.parse(await call(serves.config, { op: "profile", provider }))
+        const id = profile.appDataDir ?? "default"
+        const pool = AccountsAnswer.parse(await call(serves.config, { op: "accounts", provider }))
+        const selected = pool.accounts.find((a) => a.id === id && a.id === pool.active && a.state === "ok")
+        answer = selected && id !== fault.antigravityProfile
+          ? { outcome: "switched", active: { id, label: selected.label } }
+          : { outcome: "none" }
+      } else {
+        answer = await call(serves.config, { op: "handover", provider, reason })
+      }
+      const parsed = HandoverAnswer.safeParse(answer)
       if (!parsed.success) {
         log(`handover ${provider}: the answer does not match the protocol`)
-        refused.set(provider, now())
+        refused.set(key, now())
         return
       }
       if (parsed.data.outcome === "none") {
         const why = parsed.data.refusals.map((r) => `${r.label}: ${r.reason}`).join("; ")
         log(`handover ${provider}: no account can take over${why ? ` (${why})` : ""}`)
-        refused.set(provider, now())
+        refused.set(key, now())
         return
       }
       const reset = resetOf(fault)
       const change: AccountSwitch = { atMs: now(), active: parsed.data.active, wall: wallOf(fault), ...(reset ? { reset } : {}) }
       switches.set(provider, change)
       switchTimes.set(provider, [...(switchTimes.get(provider) ?? []), change.atMs])
-      refused.delete(provider)
+      refused.delete(key)
       lists.delete(provider)
       log(`handover ${provider}: switched to ${change.active.label} after a ${fault.window} limit at ${fault.at}`)
       await deps.onSwitch?.(provider, change)
     })()
       .catch((error) => {
         log(`handover ${provider}: ${message(error)}`)
-        refused.set(provider, now())
+        refused.set(key, now())
       })
       .finally(() => {
         inflight.delete(provider)
@@ -358,6 +419,21 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
   }
 
   return {
+    configured: () => !!readConfig(),
+    async antigravityProfile(previous) {
+      const serves = await serving("antigravity", "profile")
+      if (!serves) return undefined
+      const answer = AntigravityProfile.safeParse(await call(serves.config, { op: "profile", provider: "antigravity" }))
+      if (!answer.success) throw new Error("Account helper returned an invalid Antigravity profile")
+      // The default directory is also what an empty pool reports. Before handing a named
+      // profile's conversation to it, confirm the selection without the gauge's minute-old cache.
+      if (previous && answer.data.appDataDir === null) {
+        const pool = AccountsAnswer.parse(await call(serves.config, { op: "accounts", provider: "antigravity" }))
+        if (pool.active !== "default" || !pool.accounts.some((a) => a.id === pool.active)) return undefined
+      }
+      return answer.data.appDataDir
+    },
+    claudeReserve,
     accounts,
     switchedSince,
     requestHandover,
@@ -388,7 +464,7 @@ export function accountHelper(home: string): AccountHelper {
         // moved (forgetClaudeQuota says why). Dropped before the listeners, because the scheduler they
         // kick reads the quota at once.
         if (provider === "claude") await forgetClaudeQuota()
-        else forgetCodexQuota()
+        else if (provider === "codex") forgetCodexQuota()
         for (const listener of switchListeners.get(home) ?? []) listener(provider, change)
       },
     })

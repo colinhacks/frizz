@@ -36,9 +36,9 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
     await page.goto(`${baseUrl}/console`, { waitUntil: "networkidle2" })
     await page.waitForSelector(`[data-composer-box] ${CHIP}`)
 
-    // On the text's first line, at its left edge, inside the line's band: the textarea indents its first line
-    // past the chip, so the placeholder starts beside it rather than under it. The status row above keeps only
-    // the house at its left end, and the box stands as tall as a project's.
+    // On the text's first line, centered on it, in the box's top-left corner at the model chip's inset and height:
+    // the textarea indents its first line past the chip, so the placeholder starts beside it rather
+    // than under it. The status row above keeps only the house at its left end, and the box stands as tall as a project's.
     const place = await page.evaluate((chip) => {
       const box = document.querySelector("[data-composer-box]")!
       const row = document.querySelector("[data-status-row]")!
@@ -48,21 +48,25 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
       const button = document.querySelector(chip)!
       const c = button.getBoundingClientRect()
       const lineTop = t.top + parseFloat(style.paddingTop)
-      const lineBottom = lineTop + parseFloat(style.lineHeight)
+      const lineMiddle = lineTop + parseFloat(style.lineHeight) / 2
       const textLeft = t.left + parseFloat(style.paddingLeft)
+      const b = box.getBoundingClientRect()
+      const model = box.querySelector("[data-prompt-control-group]")!.getBoundingClientRect()
       return {
         rowLeads: row.firstElementChild!.matches('a[aria-label="Projects"]') && row.firstElementChild!.getAttribute("href") === "/?home=projects",
         rowHasChip: row.querySelector(chip) !== null,
         inBox: box.contains(button),
-        onFirstLine: c.top >= lineTop - 1 && c.bottom <= lineBottom + 1,
-        onTextEdge: Math.abs(c.left - textLeft) < 0.5,
+        centeredOnFirstLine: Math.abs((c.top + c.bottom) / 2 - lineMiddle) < 1,
+        onModelEdge: Math.abs(c.left - model.left) < 0.5,
+        cornerInset: Math.abs(c.left - b.left - (c.top - b.top)) < 0.5 && Math.abs(c.top - b.top - (b.bottom - model.bottom)) < 0.5,
+        modelHeight: Math.abs(c.height - model.height) < 0.5,
         indentClearsChip: Math.abs(textLeft + parseFloat(style.textIndent) - (Math.ceil(c.width) + 6 + c.left)) < 0.5,
         // The chevron by name: the chip's square is an svg too when the picked project is Home.
         chevrons: button.querySelectorAll("svg.lucide-chevron-down").length,
         height: box.getBoundingClientRect().height,
       }
     }, CHIP)
-    assert.deepEqual(place, { rowLeads: true, rowHasChip: false, inBox: true, onFirstLine: true, onTextEdge: true, indentClearsChip: true, chevrons: 1, height: 129 })
+    assert.deepEqual(place, { rowLeads: true, rowHasChip: false, inBox: true, centeredOnFirstLine: true, onModelEdge: true, cornerInset: true, modelHeight: true, indentClearsChip: true, chevrons: 1, height: 129 })
 
     const shown = () => page.$eval(CHIP, (el) => el.getAttribute("data-console-project-chip")!)
     const start = await shown()
@@ -152,7 +156,8 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
     assert.equal(await page.evaluate((chip) => {
       const text = document.querySelector('[role="dialog"] [data-composer-box] textarea')!
       const own = document.querySelector(`[role="dialog"] ${chip}`)!.getBoundingClientRect()
-      return parseFloat(getComputedStyle(text).textIndent) > own.width && own.top < text.getBoundingClientRect().top + parseFloat(getComputedStyle(text).lineHeight) + 10
+      const textLeft = text.getBoundingClientRect().left + parseFloat(getComputedStyle(text).paddingLeft)
+      return textLeft + parseFloat(getComputedStyle(text).textIndent) > own.right && own.top < text.getBoundingClientRect().top + parseFloat(getComputedStyle(text).lineHeight) + 10
     }, CHIP), true)
 
     assert.deepEqual(errors, [])

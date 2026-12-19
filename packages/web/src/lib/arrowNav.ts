@@ -1,4 +1,4 @@
-import { drawnUnderParent } from "@frizz/shared"
+import { isChildThread } from "@frizz/shared"
 import { consoleThreadKey, openThread, showQuestionsInPane, store } from "../store.ts"
 import { openInPlace } from "./router.ts"
 import { keyProject, threadKey } from "./threadKey.ts"
@@ -362,7 +362,7 @@ function cancelLanding(): void {
 /** The sidebar row id representing `slug`: `slug` itself, or its parent when drawn under it as a child. */
 function sidebarSlugFor(slug: string): string {
   const t = store.board?.threads.find((x) => x.id === slug)
-  if (!t?.parentSlug || !drawnUnderParent(t)) return slug
+  if (!t?.parentSlug || !isChildThread(t)) return slug
   const project = keyProject(slug)
   return project ? threadKey(project, t.parentSlug) : t.parentSlug
 }

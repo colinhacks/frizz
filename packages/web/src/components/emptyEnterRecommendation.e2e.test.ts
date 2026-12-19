@@ -8,6 +8,8 @@ import test from "node:test"
 // RecommendedActionHandle): the done card's Mark as done files the thread, the awaiting card's Snooze parks
 // it until activity. Shift+Enter stays a newline. A dismissal that brings up the next thread puts the caret
 // in its prompt box too (lib/threadPane advanceFrom; maintainer 2026-12-09), so a queue of finished threads empties one Enter at a time.
+// Enter presses the same button with the focus in the transcript, or nowhere, while the box is empty
+// (2026-12-18, lib/sendNowKey); words waiting in the box, or a focused control, keep it from pressing.
 //
 // Real server, real tailer, real board; the workers are simulated by the transcripts the seeds write:
 //   nub scripts/adhoc-stack.mjs --port=<port> > /tmp/stack.log 2>&1 &      # its json line names `home`
@@ -15,7 +17,7 @@ import test from "node:test"
 const baseUrl = process.env.FRIZZ_EMPTY_ENTER_E2E_URL?.replace(/\/$/, "")
 const home = process.env.FRIZZ_EMPTY_ENTER_E2E_HOME
 
-type BoardThread = { id: string; state?: string; bgSnoozed?: boolean; runtime?: string; needsYou?: boolean; awaitingBackground?: boolean }
+type BoardThread = { id: string; sessionId?: string; state?: string; bgSnoozed?: boolean; runtime?: string; needsYou?: boolean; awaitingBackground?: boolean }
 
 test("a clicked thread focuses its prompt box, and Enter there presses Mark as done or Snooze", { skip: !baseUrl || !home, timeout: 400_000 }, async () => {
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
@@ -123,6 +125,51 @@ test("a clicked thread focuses its prompt box, and Enter there presses Mark as d
     await page.focus("[data-thread-chat-footer] textarea")
     await page.keyboard.press("Enter")
     await until("timer-park snoozed until activity", (threads) => find(threads, "timer-park")?.bgSnoozed === true)
+
+    // FROM THE TRANSCRIPT. A click on the conversation takes the focus off the box.
+    const focusTag = () => page.evaluate(() => document.activeElement?.matches("[data-drawer-transcript-scroll]") ? "transcript" : document.activeElement === document.body ? "page" : document.activeElement?.tagName ?? "none")
+    const clickTranscript = async () => {
+      await page.click("[data-drawer-transcript-scroll]", { offset: { x: 4, y: 200 } })
+      assert.equal(await focusTag(), "transcript", "a click in the transcript focuses it")
+    }
+    const reopen = async (slug: string) => {
+      await api.mutate("setThreadState", { slug, state: "open" })
+      await until(`${slug} reopened`, (threads) => find(threads, slug)?.state !== "archived")
+      await open(slug, "[data-thread-chat-footer] textarea")
+      await page.waitForFunction(() => document.querySelectorAll("button[aria-label='Mark as done']").length >= 2, { timeout: 10_000 })
+    }
+    await reopen(firstDone)
+    // Words waiting in the box are not answered with a Mark as done.
+    await page.keyboard.type("one more thing")
+    await clickTranscript()
+    await page.keyboard.press("Enter")
+    await new Promise((r) => setTimeout(r, 1000))
+    assert.notEqual(find(await board(), firstDone)?.state, "archived", "Enter over a draft filed nothing")
+    assert.equal(await page.$eval("[data-thread-chat-footer] textarea", (el) => (el as HTMLTextAreaElement).value), "one more thing", "and the draft is still there")
+    await page.click("[data-thread-chat-footer] textarea", { count: 3 })
+    await page.keyboard.press("Backspace")
+    // A focused control's Enter is its own.
+    await page.focus("[data-thread-surface] [data-thread-chat-footer] button")
+    await page.keyboard.press("Enter")
+    await new Promise((r) => setTimeout(r, 1000))
+    assert.notEqual(find(await board(), firstDone)?.state, "archived", "Enter on a focused button filed nothing")
+    await page.keyboard.press("Escape")
+    await clickTranscript()
+    await page.keyboard.press("Enter")
+    await until(`${firstDone} filed as done from its transcript`, (threads) => find(threads, firstDone)?.state === "archived")
+    // With nothing focused at all.
+    await reopen(secondDone)
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur())
+    assert.equal(await focusTag(), "page")
+    await page.keyboard.press("Enter")
+    await until(`${secondDone} filed as done with nothing focused`, (threads) => find(threads, secondDone)?.state === "archived")
+    // The awaiting card's Snooze.
+    await api.mutate("setThreadSnooze", { slug: "timer-park", sessionId: find(await board(), "timer-park")!.sessionId!, until: null })
+    await until("timer-park back in the queue", (threads) => find(threads, "timer-park")?.bgSnoozed !== true)
+    await open("timer-park", "[data-awaiting-snooze] button")
+    await clickTranscript()
+    await page.keyboard.press("Enter")
+    await until("timer-park snoozed from its transcript", (threads) => find(threads, "timer-park")?.bgSnoozed === true)
 
     assert.deepEqual(errors, [], "no page errors")
   } finally {

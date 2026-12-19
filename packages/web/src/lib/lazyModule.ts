@@ -16,24 +16,38 @@
 //
 // A phone is WebKit or Chrome on Android. In Chrome nothing short of a reload brings the module back,
 // and this file does not pretend otherwise: the retry there fails at once, with the same error.
+//
+// A load can also fail because the module is GONE: the page runs a build the server no longer serves
+// (lib/staleBundle.ts), and no retry of any browser brings it back. So before a failure is handed to
+// its callers, the page asks whether it is a build behind, and if it is reloads, and the callers wait
+// on the reload rather than drawing an error it is about to replace.
+
+import { reloadIfStaleBundle } from "./staleBundle.ts"
 
 export type LazyModuleOptions = {
   /** The pause before the one retry. */
   retryAfterMs?: number
   /** The pause itself; a test passes its own. */
   wait?: (ms: number) => Promise<void>
+  /** Whether a reload is under way that makes the failure moot (lib/staleBundle.ts); a test passes its own. */
+  reloading?: () => Promise<boolean>
 }
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 /** `load` run on the first call and its result kept; a load that fails twice is forgotten. */
-export function lazyModule<T>(load: () => Promise<T>, { retryAfterMs = 800, wait = pause }: LazyModuleOptions = {}): () => Promise<T> {
+export function lazyModule<T>(
+  load: () => Promise<T>,
+  { retryAfterMs = 800, wait = pause, reloading = () => reloadIfStaleBundle("a module failed to load") }: LazyModuleOptions = {},
+): () => Promise<T> {
   let held: Promise<T> | undefined
   return () => {
     held ??= load()
       .catch(() => wait(retryAfterMs).then(load))
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
         held = undefined
+        // The page is about to be replaced: never settle, so the caller keeps its placeholder until then.
+        if (await reloading()) return new Promise<T>(() => {})
         throw error
       })
     return held

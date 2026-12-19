@@ -1,4 +1,6 @@
+import { memo } from "react"
 import type { ThreadView } from "@frizz/shared"
+import { sameFields, sameProps } from "../lib/sameWhileEqual.ts"
 import { useThreadRename } from "../hooks/useThreadRename.ts"
 import { AiRenameButton } from "./AiRenameButton.tsx"
 
@@ -14,8 +16,24 @@ import { AiRenameButton } from "./AiRenameButton.tsx"
 //
 // Foreign rows and legacy docs have no registry row to rename, so the name is plain text there; the
 // refresh mark makes its own call (AiRenameButton) and hides while the editor is open.
-export function ThreadTitle({ thread, className = "" }: { thread: ThreadView; className?: string }) {
-  const rename = useThreadRename<HTMLInputElement>(thread)
+//
+// IT RENDERS ONLY WHEN WHAT IT DRAWS CHANGES (2026-12-18): its header re-renders on every board delta to a
+// running thread, several a second, and the title and its refresh mark's tooltip took each one. It reads the
+// fields in THREAD_TITLE_FIELDS (whether it can be renamed, and how, lib/threadTitle.ts aiRenameAvailability)
+// and the name it shows, `title`, which its parent works out as it renders (shared displayTitle). The name
+// reads the CLOCK as well as the thread: a new thread's startup placeholder gives way to a fallback name
+// after a grace, with no field changing. Worked out inside the comparison, both snapshots read the same
+// clock after the grace and agreed, and the placeholder stood until some other field changed. A name being
+// renamed is read from its own store (lib/pendingRename.ts), which re-renders it without the thread.
+const THREAD_TITLE_FIELDS = ["id", "kind", "foreign", "backend", "claudeRuntime", "runtime"] as const
+type ThreadTitleProps = {
+  thread: ThreadView
+  // displayTitle(thread), worked out by the caller as it renders (see above).
+  title: string
+  className?: string
+}
+export const ThreadTitle = memo(function ThreadTitle({ thread, title, className = "" }: ThreadTitleProps) {
+  const rename = useThreadRename<HTMLInputElement>(thread, title)
   const { shown } = rename
   // `group/thread-title` is the refresh mark's hover zone. `min-w-0 shrink` on the name rather than
   // `flex-1`, so a short title does not push the mark to the far side of the row — and so a short
@@ -50,4 +68,8 @@ export function ThreadTitle({ thread, className = "" }: { thread: ThreadView; cl
       <AiRenameButton thread={thread} hidden={rename.editing} />
     </div>
   )
-}
+}, sameProps<ThreadTitleProps>({
+  thread: sameFields(THREAD_TITLE_FIELDS),
+  title: Object.is,
+  className: Object.is,
+}))

@@ -41,7 +41,8 @@ const KEEPS_OWN_ENTER = [
   "[data-question-grid]", "[data-awaiting-steps]",
 ].join(", ")
 
-function keepsOwnEnter(target: EventTarget | null): boolean {
+/** Does this element answer Enter itself? A container that merely holds the focus does not. */
+export function keepsOwnEnter(target: EventTarget | null): boolean {
   if (!(target instanceof Element) || target === document.body || target === document.documentElement) return false
   return target.closest(KEEPS_OWN_ENTER) !== null
 }

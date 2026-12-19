@@ -62,7 +62,7 @@ export function windowBoard(board: BoardSnapshot, n: number = DONE_WINDOW, most:
   const omit = new Set<string>()
   for (let i = cut; i < order.length; i++) omit.add(order[i]!.id)
   // A KEPT CHILD KEEPS ITS PARENT: an open child is drawn under the thread that started it, Done or not
-  // (shared drawnUnderParent), and a parent left out would leave it drawn nowhere. Up the chain, since a
+  // (shared isChildThread), and a parent left out would leave it drawn nowhere. Up the chain, since a
   // parent kept this way may be a child itself.
   const byId = new Map(board.threads.map((t) => [t.id, t]))
   for (const t of board.threads) {

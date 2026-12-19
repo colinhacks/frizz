@@ -91,7 +91,7 @@ import { adoptRuntimeDownload, deferRuntime } from "./runtime-deferral.ts"
 import { leaseRuntime, liveRuntimeLeases } from "./runtime-lease.ts"
 
 /** The Claude Agent SDK Frizz bundles. Must equal packages/claude-agent-sdk-runtime's dependency. */
-export const CLAUDE_AGENT_SDK_VERSION = "0.3.352"
+export const CLAUDE_AGENT_SDK_VERSION = "0.3.353"
 /** The Claude Code build that SDK was built against — its package.json `claudeCodeVersion`.
  *
  *  Keep this CURRENT when bumping, not merely matched: the first provisioned build (2.1.207, the SDK
@@ -99,12 +99,12 @@ export const CLAUDE_AGENT_SDK_VERSION = "0.3.352"
  *  2.1.207 does not support this model; version 2.1.251 or newer is required` — because a model's
  *  minimum CLI is enforced server-side. The pin makes Frizz's lag the worker's lag; a stale pin is a
  *  broken worker, not a conservative one. */
-export const CLAUDE_CODE_VERSION = "2.1.352"
+export const CLAUDE_CODE_VERSION = "2.1.353"
 /** The Codex build Frizz audited the app-server protocol against. One coordinate, owned there. */
 export const CODEX_VERSION = CODEX_APP_SERVER_SUPPORTED_VERSION
 /** The OpenCode 2 CLI Frizz fetches for a machine with no adequate `opencode` of its own. The releaser
  *  moves it (plans/runtime-pin-bumps.md § Moving the OpenCode pin), after the live probe passes on it. */
-export const OPENCODE_VERSION = "2.6.3"
+export const OPENCODE_VERSION = "2.6.4"
 
 /** The runtimes every boot resolves. */
 export type RuntimeBackend = "claude" | "codex"

@@ -533,6 +533,11 @@ const LocalThreadComposerBox = memo(function LocalThreadComposerBox({
   const recommendation = useRecommendedPresent(recommended)
   const asking = thread?.asking ?? false
   const onEmptyEnter = !phoneBar && recommendation && recommended && !asking ? () => void recommended.run() : undefined
+  // …and Enter anywhere else in the thread presses it too (lib/sendNowKey), while this box is as empty as the
+  // Composer asks its own Enter to find it. Read when the key lands, as a send reads the draft.
+  const enterFreeRef = useRef<() => boolean>(() => false)
+  enterFreeRef.current = () => !asking && staged === 0 && !controls.busy && !uploadingRef.current && draftStore.get(key).trim() === ""
+  useEffect(() => (phoneBar ? undefined : recommended?.gate(() => enterFreeRef.current())), [phoneBar, recommended])
 
   if (phoneBar) {
     return (

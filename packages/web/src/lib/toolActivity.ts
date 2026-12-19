@@ -1,4 +1,4 @@
-import type { TranscriptMessage, TranscriptPart, TranscriptToolCall } from "@frizz/shared"
+import { editedFilesOfCall, type FileWritingTool, type TranscriptMessage, type TranscriptPart, type TranscriptToolCall } from "@frizz/shared"
 import type { ChatMessage } from "../hooks.ts"
 import { activityText, type HidesAwaiting } from "./fenceBlocks.ts"
 import { localPathBase } from "./localPathBase.ts"
@@ -759,32 +759,14 @@ export function currentToolActivity<T extends Pick<TranscriptToolCall, "status">
   return { tool: tools[tools.length - 1], pending: false }
 }
 
-/** Tools whose whole job is to write a file — the ones the digest reports as "edited". */
-export const FILE_WRITING_TOOL_NAMES = new Set(["edit", "multiedit", "write", "apply patch"])
-
-/** The collapsed render shape merges consecutive edits to one file, so `edits` is the plural of `edit`. */
-export interface FileWritingTool {
-  name: string
-  detail?: string
-  edit?: { file: string }
-  edits?: { file: string }[]
-  /** Every path a multi-file codex apply_patch named (the server's TranscriptToolCall.files). */
-  files?: readonly string[]
-  status?: string
-}
-
 /**
- * How many DISTINCT files a settled run wrote.
+ * How many DISTINCT files a settled run wrote, by the rule every list of changed files reads
+ * (`editedFilesOfCall`, @frizz/shared): a turn's `Edited N files` row (lib/turnChanges) groups by the very
+ * names this counts, so the number on its row is always the number of rows under it (2026-12-08).
  *
- * Creation, deletion and modification all collapse to one "edited" reading — the digest is a one-line
- * recap, not a changelog, and splitting it three ways buys nothing (maintainer 2026-07-31). The path comes from the structured `edit` payload where there is one; a codex
- * apply_patch the server could not reconstruct (a `Delete File`, a multi-file hunk) still arrives named
- * Edit with the file as its `detail`, which is why the name check is the fallback rather than dead code.
- * A Bash `rm`/`mv` is deliberately not inspected — the digest counts file tools, not shell side effects.
- *
- * Nor is a call that FAILED or was CANCELLED: it wrote nothing, so "edited" would name a file the run never
- * changed. Until 2026-12-08 such a call counted (an Edit whose old string was not found, a Write the worker
- * was refused), which a turn's `Edited N files` row (lib/turnChanges) would have listed as changed.
+ * Creation, deletion and modification all collapse to one "edited" reading: the digest is a one-line
+ * recap, not a changelog, and splitting it three ways buys nothing (maintainer 2026-07-31). A Bash `rm`/`mv`
+ * is deliberately not inspected: the digest counts file tools, not shell side effects.
  *
  * Nor is a Bash WRITE, which is where this parts company with the fullscreen rail's own list: that one
  * does read redirects and in-place editors out of the command text (server/edited-files.ts), because it
@@ -794,39 +776,9 @@ export interface FileWritingTool {
  */
 export function editedFileCount(tools: readonly FileWritingTool[]): number {
   const files = new Set<string>()
-  for (const tool of tools) for (const file of editedFilesOf(tool)) files.add(file)
+  for (const tool of tools) for (const file of editedFilesOfCall(tool)) files.add(file)
   return files.size
 }
-
-/** The files ONE call wrote, by editedFileCount's rule, each named as that count keys it. Its own function
- *  so a turn's list of changed files (lib/turnChanges) groups by the very key the count counts, and the
- *  number on its row is always the number of rows under it (2026-12-08).
- *
- *  A failed or cancelled call names no file (see editedFileCount); a call with no status (an older
- *  transcript) or a pending one keeps counting, as it did. A multi-file codex
- *  apply_patch the server could not rebuild as one diff names its paths in `files`; its `detail` is only the
- *  first of them, the card's header. */
-export function editedFilesOf(tool: FileWritingTool): string[] {
-  if (tool.status === "failed" || tool.status === "cancelled") return []
-  const out: string[] = []
-  const add = (raw: string) => {
-    const file = raw.trim()
-    if (file && !UNRESOLVED_PLACEHOLDER.test(file) && !out.includes(file)) out.push(file)
-  }
-  for (const edit of tool.edits ?? (tool.edit ? [tool.edit] : [])) add(edit.file)
-  if (tool.edit || tool.edits?.length) return out
-  if (!FILE_WRITING_TOOL_NAMES.has(normalizedToolName(tool.name))) return out
-  if (tool.files?.length) tool.files.forEach(add)
-  else if (tool.detail) add(tool.detail)
-  return out
-}
-
-/**
- * A `${…}` left in a path is a codex exec-wrapper placeholder the server could not fill (a loop
- * variable, an expression), not a file the worker wrote. The rail (server/edited-files.ts) skips it by
- * the same test; the card keeps it, because the card shows what the script said.
- */
-const UNRESOLVED_PLACEHOLDER = /\$\{/
 
 export function settledToolActivityLabel(total: number, editedFiles = 0): string {
   const calls = `Ran ${total} tool ${total === 1 ? "call" : "calls"}`

@@ -3,6 +3,7 @@ import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState, ty
 import { Copy, ExternalLink, House, PanelLeftClose, PanelLeftOpen, Plus, Settings as SettingsIcon } from "lucide-react"
 import { Link, useLocation } from "react-router"
 import { CountBadge, countBadgeWidth } from "./CountBadge.tsx"
+import { LapStrip } from "./LapStrip.tsx"
 import { pauseWhileOffscreen } from "../lib/offscreenPause.ts"
 import { isGridAddress } from "../lib/router.ts"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
@@ -375,7 +376,7 @@ const BADGE_PX = 16
  * The count is the queue alone (see RailLink). With nothing queued and something running, a smaller ring
  * stands in the badge's place (LoneRing), so a project that is only working says so in either style.
  */
-function RailBadge({ queued, running, corner = false }: { queued: number; running: number; corner?: boolean }) {
+export function RailBadge({ queued, running, corner = false }: { queued: number; running: number; corner?: boolean }) {
   if (!queued && !running) return null
   const width = queued ? countBadgeWidth(queued, "rail") : BADGE_PX
   return (
@@ -422,21 +423,21 @@ function RunningRing({ width, moat }: { width: number; moat: boolean }) {
   const w = width + 2 * inset
   const h = BADGE_PX + 2 * inset
   const ring = { x: 0.875, y: 0.875, width: w - 1.75, height: h - 1.75, rx: (h - 1.75) / 2 }
+  // The segment laps as a strip under this box (LapStrip), so the compositor runs it; the box is its window.
   return (
-    <svg
+    <span
       ref={pauseWhileOffscreen}
       aria-hidden
       data-rail-running-ring
-      width={w}
-      height={h}
-      viewBox={`0 0 ${w} ${h}`}
-      className="absolute text-accent-fill"
-      style={{ left: -inset, top: -inset }}
+      className="absolute overflow-hidden text-accent-fill"
+      style={{ left: -inset, top: -inset, width: w, height: h }}
     >
-      {moat ? <rect x="0.25" y="0.25" width={w - 0.5} height={h - 0.5} rx={(h - 0.5) / 2} fill="var(--color-bg)" /> : null}
-      <rect {...ring} pathLength={50} fill="none" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.25" />
-      <rect {...ring} pathLength={50} fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeDasharray="11 39" className="frizz-box-spinner-lap" />
-    </svg>
+      <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="absolute left-0 top-0 block">
+        {moat ? <rect x="0.25" y="0.25" width={w - 0.5} height={h - 0.5} rx={(h - 0.5) / 2} fill="var(--color-bg)" /> : null}
+        <rect {...ring} pathLength={50} fill="none" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.25" />
+      </svg>
+      <LapStrip width={w} height={h} viewWidth={w} viewHeight={h} shape={{ x: ring.x, y: ring.y, width: ring.width, height: ring.height, r: ring.rx }} strokeWidth={1.25} />
+    </span>
   )
 }
 
@@ -458,19 +459,16 @@ function LoneRing({ moat }: { moat: boolean }) {
   const r = LONE_RING_PX / 2 - 0.625
   const centre = BADGE_PX / 2
   return (
-    <svg
-      ref={pauseWhileOffscreen}
-      aria-hidden
-      data-rail-running-ring
-      width={BADGE_PX}
-      height={BADGE_PX}
-      viewBox={`0 0 ${BADGE_PX} ${BADGE_PX}`}
-      className="absolute inset-0 text-accent-fill"
-    >
-      {moat ? <circle cx={centre} cy={centre} r={LONE_RING_PX / 2 + 1} fill="var(--color-bg)" /> : null}
-      <circle cx={centre} cy={centre} r={r} pathLength={50} fill="none" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.25" />
-      <circle cx={centre} cy={centre} r={r} pathLength={50} fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeDasharray="11 39" className="frizz-box-spinner-lap" />
-    </svg>
+    <span ref={pauseWhileOffscreen} aria-hidden data-rail-running-ring className="absolute inset-0 overflow-hidden text-accent-fill">
+      <svg width={BADGE_PX} height={BADGE_PX} viewBox={`0 0 ${BADGE_PX} ${BADGE_PX}`} className="absolute left-0 top-0 block">
+        {moat ? <circle cx={centre} cy={centre} r={LONE_RING_PX / 2 + 1} fill="var(--color-bg)" /> : null}
+        <circle cx={centre} cy={centre} r={r} pathLength={50} fill="none" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.25" />
+      </svg>
+      {/* A circle is a square with its corners rounded all the way. Its lap starts at twelve o'clock, where the
+          rings round a badge start theirs (as a <circle>'s dash it started at three, a quarter-lap ahead of
+          them), so a lone ring turns in step with the ring above it (lib/sharedLap.ts). */}
+      <LapStrip width={BADGE_PX} height={BADGE_PX} viewWidth={BADGE_PX} viewHeight={BADGE_PX} shape={{ x: centre - r, y: centre - r, width: 2 * r, height: 2 * r, r }} strokeWidth={1.25} />
+    </span>
   )
 }
 
@@ -851,11 +849,13 @@ function useRailCounts(currentSlug: string | undefined, projects: readonly Proje
 }
 
 /** The board on screen's own counts, or undefined while no board is loaded or no project is on screen. */
-function useLiveRailCounts(currentSlug: string | undefined): ProjectRailCounts | undefined {
+function useLiveRailCounts(currentSlug: string | undefined, drawn: boolean): ProjectRailCounts | undefined {
   // Plain snapshots (hooks.ts § The board's threads, read without tracking): three filters over every
   // thread, Done ones included, are three walks nothing needs recorded.
-  const board = useBoardLoaded()
-  const all = useBoardThreads()
+  // Both board reads take `drawn`: while the rail is hidden, neither a delta nor a board arriving or being
+  // cleared renders it (see ProjectRail below).
+  const board = useBoardLoaded(drawn)
+  const all = useBoardThreads(drawn)
   // THE SAME OVERLAYS THE SIDEBAR FOLDS IN (Sidebar.tsx), so the square's counts and the rows beside
   // it change on the same click: a just-sent steer leaves Queue for Running, a just-clicked Mark as done
   // leaves both. Read off the raw board instead, the badge kept the old count for the whole round-trip
@@ -878,11 +878,29 @@ const sameCounts = (a: ProjectRailCounts | undefined, b: ProjectRailCounts | und
  * a phone too, where the rail is mounted hidden. That kept the main thread busy enough to make typing in
  * the prompt box lag (dev build at 4x CPU throttle: idle main thread 35% busy, key events up to 144ms).
  * Reading here costs the three walks above per delta, and the column skips.
+ *
+ * AND WHILE THE RAIL IS NOT DRAWN IT TAKES NO DELTA AT ALL. RootLayout keeps it mounted where it is hidden (a
+ * phone, under 800px, the grid, a phone's thread page), so coming back to it rebuilds nothing, and until
+ * 2026-12-18 this wrapper still took every delta there: 12 renders in 15s on a phone's thread page with five
+ * workers running (dev build), three walks over every thread each, for a column nobody could see. Hidden, it
+ * subscribes to no board update: not a delta, and not a board arriving or being cleared (hooks.ts
+ * useBoardThreads and useBoardLoaded `drawn`). The render that shows it again is the one
+ * `useProjectRailShowing` flips, and that render reads the board as it is, so the squares come back with the
+ * current counts in the same commit that draws them. What a hidden rail still hears is not the board: the
+ * optimistic overlays below change on the reader's own click, and the column's project list and counts poll
+ * keep answering, so the counts are the poll's latest when the rail comes back.
+ *
+ * Not React's `<Activity mode="hidden">` (React 19.2), which is built for this but costs more than it saves
+ * here: it hides by unmounting every effect inside, which drops the counts poll's observer (on a phone's thread page
+ * the only one) and the squares' icon retries, so the rail would come back drawing whatever counts the poll last
+ * had before it asked again, the stale flash this must not have; and a hidden Activity still renders its
+ * subtree for a changed context, only later. The rail's `display` is the wrapper's already. What it needed was
+ * to stop listening, which is one argument to the read.
  */
 export function ProjectRail() {
   // From the router's location, so a move to another project re-renders this and the column with it.
   const current = projectSlug(useLocation().pathname)
-  return <RailColumn current={current} live={useLiveRailCounts(current)} />
+  return <RailColumn current={current} live={useLiveRailCounts(current, useProjectRailShowing())} />
 }
 
 const RailColumn = memo(function RailColumn({ current, live }: { current: string | undefined; live: ProjectRailCounts | undefined }) {

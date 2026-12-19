@@ -6,12 +6,12 @@ import {
   hasStandingQuestion,
   inActiveBand,
   isActivelyRunning,
+  isChildThread,
   isDeclaredAwaiting,
   isSnoozed,
   needsAction,
   restsOnOwedSteps,
   queuedThread,
-  drawnUnderParent,
   sectionOf,
   type AwaitingHint,
   type SectionKey,
@@ -207,9 +207,9 @@ export const SECTION_ORDER: readonly SectionKey[] = ["active", "snoozed", "inact
 // Shelf membership never depends on whether the thread also has a Queue row.
 //
 // A CHILD THREAD's pin is not honoured while the board draws it under its parent (shared
-// drawnUnderParent): the shelf is a band like any other, and a child is a row of none of them.
+// isChildThread): the shelf is a band like any other, and a child is a row of none of them.
 export function isPinned(t: ThreadView): boolean {
-  return t.kind === "session" && t.foreign !== true && typeof t.pinnedAt === "string" && !drawnUnderParent(t)
+  return t.kind === "session" && t.foreign !== true && typeof t.pinnedAt === "string" && !isChildThread(t)
 }
 
 /** A pin with no second row in Queue. Only these pins take their turn in shelf order. */

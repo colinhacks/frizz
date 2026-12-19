@@ -4095,6 +4095,7 @@ export interface TailerDeps {
   // session's discovery record and probes its pid. A fixture that omits it gets `() => true` when the
   // project has no stateDir, i.e. the pre-existing `exited`-only behavior.
   brokerDaemonAlive?: (sessionId: string) => boolean
+  waitingForReserve?: (slug: string, sessionId: string) => boolean
   sessionLogDir?: string // injectable transcript dir (tests); defaults to the Claude Code path
   // Injectable process registry (tests): every Claude session id a live process holds. Defaults to
   // reading `<config dir>/sessions/<pid>.json` (session-peer.ts liveClaudeSessionIds). It decides
@@ -4430,6 +4431,7 @@ export function createTailer(deps: TailerDeps): Tailer {
   // for fixtures.
   const paneDead = deps.paneDead ?? (() => true)
   const brokerDaemonAlive = deps.brokerDaemonAlive ?? defaultBrokerDaemonAlive(deps.project, now)
+  const waitingForReserve = (row: SessionRow) => isBrokerClaudeRow(row) && deps.waitingForReserve?.(row.slug, row.session_id) === true
   const logDir = deps.sessionLogDir ?? defaultLogDir(deps.project)
   const liveClaudeSessions = deps.liveClaudeSessions ?? (() => liveClaudeSessionIds())
   // Keyed on THIS project's state dir: the stall log is named for a thread slug alone, which is not
@@ -4459,6 +4461,7 @@ export function createTailer(deps: TailerDeps): Tailer {
   // without a runtime signal — every codex row, every non-broker claude row, every test fixture —
   // this is exactly `computeTurn(state, nowMs)`.
   function turnFor(row: SessionRow, state: TailState, nowMs: number): TurnState {
+    if (waitingForReserve(row)) return "in-flight"
     // A worker that died summarizing had no turn to cut off: the thread is at rest, as it was, and a wake
     // that was waiting behind the summary goes round again (scheduler reconcileOutbox).
     if (state.compacting && isBrokerClaudeRow(row) && !brokerDaemonAlive(row.session_id)) return computeTurn({ ...state, compacting: undefined }, nowMs)
@@ -5959,7 +5962,7 @@ export function createTailer(deps: TailerDeps): Tailer {
       },
       finish: () => {
         items = retireDeliveriesLostWithTheDaemon(row, items)
-        items = ageDeliveries(items, nowMs, state.lastUserAt)
+        items = ageDeliveries(items, nowMs, state.lastUserAt, waitingForReserve(row))
         if (items === before) return { changed: false, value: null }
         const value = serializeDeliveryLedger(items)
         deps.storage.setDeliveryLedger(row.slug, value)
@@ -6706,6 +6709,13 @@ export function createTailer(deps: TailerDeps): Tailer {
       state.stallLogged = false
       state.discoverMisses = 0
       state.nextDiscoverMs = 0
+      return true
+    }
+    // UserPromptSubmit can be waiting on weekly quota before the very first
+    // transcript byte. Give it the normal discovery grace once it resumes.
+    if (waitingForReserve(row)) {
+      state.noTranscript = false
+      state.nextDiscoverMs = nowMs + DISCOVERY_GRACE_MS
       return true
     }
     // Empty/missing but still within the grace window → an ordinary just-spawned session (spinner). Wait.

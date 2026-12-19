@@ -3,7 +3,7 @@ import { flushSync } from "react-dom"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSnapshot } from "valtio"
 import { AlarmClock, ChevronRight, Copy, ExternalLink, FileText, GitFork, ListTodo, Loader2, Pencil, Pin, PinOff, RefreshCw, RotateCcw, RotateCw, Tag } from "lucide-react"
-import { drawnUnderParent, SNOOZE_PROMPT_MAX, type ThreadLinkView, type ThreadView } from "@frizz/shared"
+import { isChildThread, SNOOZE_PROMPT_MAX, type ThreadLinkView, type ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast, store, threadBySlug } from "../store.ts"
 import type { BoardSnapshot } from "@frizz/shared"
@@ -158,7 +158,7 @@ function ActionsList({ thread, title, underHeader, setView, startRename, dismiss
   const owned = thread.kind === "session" && thread.foreign !== true
   const pinned = isPinned(thread)
   // A child thread drawn under its parent is a row of no band, so the shelf could never show it.
-  const pinnable = owned && !drawnUnderParent(thread)
+  const pinnable = owned && !isChildThread(thread)
   const snoozedUntil = futureSnoozedUntil(thread)
   const goalOn = thread.recurringPrompt?.stopHook === true || thread.recurringPrompt?.heartbeat === true || thread.recurringPrompt?.postCompaction === true
   const links = thread.links ?? []

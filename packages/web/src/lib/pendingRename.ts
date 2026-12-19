@@ -57,9 +57,11 @@ export function heldTitle(id: string): string | undefined {
   return pending[id]
 }
 
-/** The name to draw for `t`: the one a rename from this tab is waiting on, else the board's. */
-export function useShownTitle(t: ThreadView | undefined): string {
+/** The name to draw for `t`: the one a rename from this tab is waiting on, else the board's. A memoized
+ *  caller hands in the board's name as its parent worked it out (`resolved`): displayTitle reads the clock,
+ *  and a component a memo skipped would otherwise draw the name its last render read (ThreadTitle.tsx). */
+export function useShownTitle(t: ThreadView | undefined, resolved?: string): string {
   const held = useSnapshot(pending)[t?.id ?? ""]
   if (!t) return ""
-  return held ?? displayTitle(t)
+  return held ?? resolved ?? displayTitle(t)
 }

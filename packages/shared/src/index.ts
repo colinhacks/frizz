@@ -5071,9 +5071,14 @@ export const ThreadView = z.object({
   labels: z.array(z.string()).optional(),
   /** CHILD THREADS (Settings.childThreads): the thread that spawned this one with `frizzctl spawn-child`.
    *  Present only while that thread still exists. A child is never a row of its own on the board — not in
-   *  any band, the queue, a count or a badge — and is drawn under its parent instead, unless it stands at a
-   *  gate only the human can settle (drawnUnderParent). */
+   *  any band, the queue, a count or a badge — and is drawn under its parent instead, whatever its state
+   *  (isChildThread). A child held on the human queues its PARENT (`queuedByChild`). */
   parentSlug: z.string().optional(),
+  /** CHILD THREADS: this thread is in the queue only because a child of its is held on the human (shared
+   *  childHeldOnHuman) — its own rest asks nothing. The server sets `needsYou` with it (board.ts
+   *  liftParentsOfHeldChildren), so the queue, the bands and every count take the parent's row for the
+   *  child's gate, and the child's row under it carries the attention mark. */
+  queuedByChild: z.literal(true).optional(),
   /** FORKS (2026-12-04): this thread started as a copy of another's conversation. `slug` is that thread,
    *  present only while it still exists; `at` is the rest divider (its sourceId in THAT thread's
    *  transcript) it was forked after; `cutAt` is when that turn ended, so every message of this thread at
@@ -5081,7 +5086,8 @@ export const ThreadView = z.object({
   forkedFrom: z.object({ slug: z.string().optional(), at: z.string(), cutAt: z.string() }).strict().optional(),
   /** This child's rest is one that would have put it in the human's queue, so its handoff goes to its
    *  PARENT instead (board.ts deriveChildHandoff; the scheduler delivers it once per rest). A permission
-   *  prompt, a secret request and a usage-limit stop are not handoffs: they still queue for the human. */
+   *  prompt, a secret request and a usage-limit stop are not handoffs: they hold the child on the human
+   *  (`needsYou`, childHeldOnHuman), and its parent queues for it. */
   handoffToParent: z.literal(true).optional(),
   /** The instant of the rest `handoffToParent` describes (the tailer's lastAssistantAt), so the scheduler
    *  can tell a verdict about the rest it sees from one a cached board still carries about an older rest. */
@@ -5122,7 +5128,8 @@ export const ThreadView = z.object({
   lastFence: ThreadFence.optional(),
   // SERVER-DERIVED queue membership: explicit questions, checked/done handoffs, plus the process-level
   // blocks (perm-prompt / pendingAsk / crash) that a view can't clear. The client renders the
-  // queue off this bit alone for session threads (legacy rows keep needsAction()).
+  // queue off this bit alone for session threads (legacy rows keep needsAction()). On a CHILD THREAD it
+  // means the child is held on the human, never that it queues: its parent queues for it (queuedByChild).
   needsYou: z.boolean().optional(),
   // True only for the crash/stall branch (pane exited while the transcript still says in-flight).
   // Once every ordinary rest also queues, runtime=exited + needsYou is no longer enough for clients
@@ -5238,13 +5245,16 @@ export type ThreadView = z.infer<typeof ThreadView>
  * is the terminal the human is already sitting in). The web's sidebar and queue read it through
  * groups.ts `queued`; the server counts it per project for the rail's badges — and a badge that
  * disagreed with the rail it sits beside would be worse than no badge.
+ *
+ * A CHILD THREAD never queues: it is no row of the board's (isChildThread), so a card for it would be a
+ * card with no row. Its parent queues for it instead (ThreadView.queuedByChild).
  */
-export function queuedThread(t: Pick<ThreadView, "kind" | "foreign" | "needsYou" | "state">): boolean {
-  return t.kind === "session" && t.foreign !== true && t.needsYou === true && t.state !== "archived"
+export function queuedThread(t: Pick<ThreadView, "kind" | "foreign" | "needsYou" | "state" | "parentSlug">): boolean {
+  return t.kind === "session" && t.foreign !== true && t.needsYou === true && t.state !== "archived" && !isChildThread(t)
 }
 
 /** Pins always queue asks and failures. Plain reports join them only with the machine opt-in. */
-export function boardQueuedThread(t: Pick<ThreadView, "kind" | "foreign" | "needsYou" | "state" | "plainReport" | "pinnedAt" | "queuePinnedThreads">): boolean {
+export function boardQueuedThread(t: Pick<ThreadView, "kind" | "foreign" | "needsYou" | "state" | "parentSlug" | "plainReport" | "pinnedAt" | "queuePinnedThreads">): boolean {
   return queuedThread(t) && (t.queuePinnedThreads || !t.plainReport || typeof t.pinnedAt !== "string")
 }
 
@@ -5253,29 +5263,37 @@ export function boardQueuedThread(t: Pick<ThreadView, "kind" | "foreign" | "need
 // reports to that parent, not to the human, so the board draws it UNDER ITS PARENT — beside the parent's
 // sub-agents, on the rail and in the ops over its prompt box — and nowhere else.
 //
-// ONE GATE FOR EVERY BAND, and it lives at the bottom of them: `sectionAt` answers null for a child the
-// board does not row, so the sidebar's sections, the rail's counts (here and on the server), the phone
-// board, the Console and `frizzctl threads` all drop it without each remembering to. The pins
-// (web groups.ts isPinned) and the settled partition (web lib/boardPartition.ts) ask the same predicate,
-// because both run ahead of `sectionAt`.
+// ONE GATE FOR EVERY BAND, and it lives at the bottom of them: `sectionAt` answers null for a child, so
+// the sidebar's sections, the rail's counts (here and on the server), the phone board, the Console and
+// `frizzctl threads` all drop it without each remembering to. The queue (queuedThread), the pins (web
+// groups.ts isPinned) and the settled partition (web lib/boardPartition.ts) ask the same predicate,
+// because each runs ahead of `sectionAt`.
 //
-// THE ONE EXCEPTION is a child at a gate no thread can settle: a permission prompt, a native ask, a
-// secret question or a usage-limit stop. The server leaves `needsYou` set for exactly those
-// (board.ts deriveChildHandoff), and such a child queues as a card of its own — the human has to answer
-// it, and a card is where answering happens. Every other rest is its parent's to read.
+// NO EXCEPTION, WHATEVER THE CHILD'S STATE (maintainer 2026-12-19). A child at a gate no thread can settle
+// — a permission prompt, a native ask, a secret question, a usage-limit stop — used to come out from
+// under its parent as a queue card of its own, and a fleet of children hitting one usage limit together
+// filled the queue and the Console with rows that belonged under one orchestrator. Such a child is HELD
+// ON THE HUMAN (childHeldOnHuman: the server leaves `needsYou` set for exactly those rests, board.ts
+// deriveChildHandoff), its row under its parent wears the attention mark, and the PARENT is what queues
+// for it (ThreadView.queuedByChild), so the gate still reaches the queue without a row of its own. A
+// second predicate that let the child's state decide its nesting is what this replaced: every reader
+// that asked it agreed with the others only while each remembered the exception.
 //
 // Rendering never reads Settings.childThreads: the setting gates spawning, and a child spawned while it
 // was on is still a child after it is turned off.
 
-/** The thread was started by another thread on its board, which still exists (ThreadView.parentSlug). */
+/** The thread was started by another thread on its board, which still exists (ThreadView.parentSlug).
+ *  Such a thread is drawn under that parent and nowhere else, in every state. */
 export function isChildThread(t: Pick<ThreadView, "parentSlug">): boolean {
   return typeof t.parentSlug === "string" && t.parentSlug.length > 0
 }
 
-/** A child the board draws only under its parent: every child except one queued for the human at a hard
- *  gate. An archived child is never queued, so it is drawn under its parent too — never in Done. */
-export function drawnUnderParent(t: Pick<ThreadView, "parentSlug" | "needsYou" | "state">): boolean {
-  return isChildThread(t) && !(t.needsYou === true && t.state !== "archived")
+/** A child waiting at a gate only the human can settle — a permission prompt, a native ask, a secret
+ *  question, a usage-limit stop (board.ts deriveChildHandoff leaves `needsYou` set for exactly those). Its
+ *  row under its parent wears the attention mark, and its parent queues for it. An archived child holds
+ *  nothing. */
+export function childHeldOnHuman(t: Pick<ThreadView, "parentSlug" | "needsYou" | "state">): boolean {
+  return isChildThread(t) && t.needsYou === true && t.state !== "archived"
 }
 
 // ── THE SIDEBAR'S BANDS ────────────────────────────────────────────────────────────────────────────
@@ -5495,9 +5513,9 @@ export function sectionAt(t: ThreadView, nowMs: number): SectionKey | null {
   // needs-you/awaiting distinction renders as the row INDICATOR and the queue cards, not as sections.
   // Legacy (.frizz-file) rows are HIDDEN entirely (null; not even a shelf). Foreign never rows.
   if (t.kind !== "session") return null
-  // A CHILD THREAD is drawn under its parent, never in a band of its own — unless the human must answer
-  // it (drawnUnderParent). Ahead of the Done rule, so an archived child does not fill the Done band.
-  if (drawnUnderParent(t)) return null
+  // A CHILD THREAD is drawn under its parent, never in a band of its own, in any state (isChildThread).
+  // Ahead of the Done rule, so an archived child does not fill the Done band.
+  if (isChildThread(t)) return null
   return ownSectionAt(t, nowMs)
 }
 
@@ -5883,8 +5901,8 @@ export function needsAction(t: ThreadView): boolean {
  */
 export function boardAskThread(t: ThreadView): boolean {
   if (t.kind === "session" && t.foreign === true) return false
-  // The pin branch below reads no section, so a pinned child is excluded here (drawnUnderParent).
-  if (drawnUnderParent(t)) return false
+  // The pin branch below reads no section, so a pinned child is excluded here (isChildThread).
+  if (isChildThread(t)) return false
   const pinned = t.kind === "session" && typeof t.pinnedAt === "string"
   return (pinned || sectionOf(t) === "active") && needsAction(t)
 }
@@ -7198,6 +7216,16 @@ function bandOfSection(t: ThreadView, section: SectionKey | null): ThreadBand | 
   return null
 }
 
+/** One open CHILD THREAD as its parent's listing and `frizzctl thread` name it. `needsYou` marks a child
+ *  held on the human (childHeldOnHuman), the one its parent is queued for. */
+export const ChildThreadListing = z.object({
+  slug: ThreadSlug,
+  title: z.string(),
+  runtime: RuntimeState,
+  needsYou: z.literal(true).optional(),
+}).strict()
+export type ChildThreadListing = z.infer<typeof ChildThreadListing>
+
 export const ThreadListing = z.object({
   slug: ThreadSlug,
   /** The title the sidebar shows (displayTitle). */
@@ -7224,10 +7252,13 @@ export const ThreadListing = z.object({
   /** Background shells still running. */
   shells: z.number().int(),
   /** CHILD THREADS it started (`frizzctl spawn-child`) that are still open. A child is never a row of its
-   *  own here, as on the board (drawnUnderParent), so this is how another thread finds one to steer. */
-  children: z.array(z.object({ slug: ThreadSlug, title: z.string(), runtime: RuntimeState }).strict()).optional(),
-  /** The thread that started this one with `frizzctl spawn-child`, while the board draws it under that
-   *  parent rather than as a row of its own. Its `band` is then where its own state would put it. */
+   *  own here, as on the board (isChildThread), so this is how another thread finds one to steer. */
+  children: z.array(ChildThreadListing).optional(),
+  /** In the queue only for a child thread held on the human (ThreadView.queuedByChild): its own rest asks
+   *  nothing, and `children` marks which child it is queued for. */
+  queuedByChild: z.literal(true).optional(),
+  /** The thread that started this one with `frizzctl spawn-child`, which the board draws it under, in
+   *  every state. Its `band` is where its own state would put it. */
   parent: z.object({ slug: ThreadSlug, title: z.string() }).strict().optional(),
   /** What its armed watches are on: `owner/repo#N` for a PR or issue, the prompt for a timer, the
    *  command for a command watch. */
@@ -7417,8 +7448,21 @@ export const ThreadReadingQuestion = z.object({
 }).strict()
 export type ThreadReadingQuestion = z.infer<typeof ThreadReadingQuestion>
 
+/** A live attachment's veto on retiring it for a profile switch. Never include tool arguments,
+ *  account names, paths or native session ids in a cross-project reading. */
+export const AntigravitySwitchHold = z.object({
+  reason: z.enum([
+    "attachment-changed", "not-attached", "session-transition", "no-resume-handle", "resume-unsupported",
+    "turn-in-flight", "awaiting-a-human", "undelivered-input", "configuring", "foreground-tool",
+    "background-shells", "agent-schedule", "sub-agents",
+  ]),
+  retryAt: z.string().optional(),
+}).strict()
+export type AntigravitySwitchHold = z.infer<typeof AntigravitySwitchHold>
+
 export const ThreadReading = z.object({
   project: z.object({ slug: z.string(), id: z.string(), name: z.string() }).strict(),
+  antigravitySwitchHold: AntigravitySwitchHold.optional(),
   /** The row `frizzctl threads` lists for it: band, runtime, title, pin, what it waits on. */
   thread: ThreadListing,
   /** A queued handoff only has a card if it passes the board’s pin policy. */
@@ -7428,13 +7472,17 @@ export const ThreadReading = z.object({
     plainReport: z.boolean(),
     /** A rest out of the queue: `working` (its own work runs) or `watching` (it waits outside the thread). */
     waitStatus: z.enum(["working", "watching"]).optional(),
+    /** Queued only because a child of its is held on the human (ThreadView.queuedByChild). */
+    byChild: z.literal(true).optional(),
+    /** A child thread held on the human (childHeldOnHuman): under its parent, which queues for it. */
+    heldOnHuman: z.literal(true).optional(),
   }).strict(),
   /** What it has out, by the ids its own fences name them by. */
   registrations: z.object({
     subAgents: z.array(z.object({ id: z.string().optional(), label: z.string(), since: z.string() }).strict()),
     shells: z.array(z.object({ id: z.string().optional(), label: z.string(), since: z.string() }).strict()),
     watches: z.array(z.object({ id: z.string(), kind: z.string(), target: z.string() }).strict()),
-    children: z.array(z.object({ slug: z.string(), title: z.string(), runtime: RuntimeState }).strict()),
+    children: z.array(ChildThreadListing),
     links: z.array(z.object({ id: z.string(), label: z.string(), target: z.string() }).strict()),
   }).strict(),
   /** Every open question, with the card's whole spec. */
@@ -9720,6 +9768,7 @@ export * from "./wire-patch.ts"
 export * from "./assistant-text.ts"
 export * from "./fence-head.ts"
 export * from "./drainable-worker.ts"
+export * from "./edited-files.ts"
 export * from "./interactions.ts"
 export * from "./launch-prefix.ts"
 export * from "./link-schemes.ts"

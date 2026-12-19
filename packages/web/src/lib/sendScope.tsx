@@ -62,8 +62,14 @@ export class ComposerSendHandle {
 // can only ever press a button the reader can see, through that button's own path: the pin question, the
 // session confirmation and the queue's exit all come with it. Whoever claimed last holds it, and a release
 // clears it only for its own claim, so a card unmounting after its successor mounted takes nothing away.
+//
+// ENTER PRESSES IT FROM ANYWHERE IN THE THREAD, not only from the box (2026-12-18): a click into the
+// transcript takes the focus there, and Enter did nothing until the box was clicked again. The surface's own
+// key handler presses it (lib/sendNowKey), and asks the box first (`gate`), since what stops it is the box's
+// to know: words, staged answers or comments waiting to be sent, and a question still open.
 export class RecommendedActionHandle {
   private action: (() => void) | null = null
+  private free: (() => boolean) | null = null
   private listeners = createListeners()
   claim(action: () => void): () => void {
     this.action = action
@@ -74,11 +80,21 @@ export class RecommendedActionHandle {
       this.listeners.notify()
     }
   }
+  /** Called by the prompt box on mount: is a plain Enter free to press it right now? */
+  gate(free: () => boolean): () => void {
+    this.free = free
+    return () => { if (this.free === free) this.free = null }
+  }
   /** Press it. False when no card draws one. */
   run(): boolean {
     if (!this.action) return false
     this.action()
     return true
+  }
+  /** Press it for an Enter that landed outside the prompt box. False when the box has something of its own
+   *  to send, or there is no box to ask (a phone's bar, a read-and-answer session). */
+  runFromSurface(): boolean {
+    return this.free?.() === true && this.run()
   }
   present = (): boolean => this.action !== null
   subscribe = (listener: () => void): (() => void) => this.listeners.subscribe(listener)
@@ -103,7 +119,7 @@ export function useRecommendedPresent(handle: RecommendedActionHandle | undefine
 
 export interface SendScope {
   composer: ComposerSendHandle
-  /** The rest's recommended verb (Mark as done, Snooze), which Enter in an empty prompt box presses. */
+  /** The rest's recommended verb (Mark as done, Snooze), which Enter presses while the prompt box is empty. */
   recommended: RecommendedActionHandle
   /** The prompt box's send for the to-do list (AwaitingSteps) and the phone's answer sheet
    *  (RegisteredAnswerSheet), registered on EVERY surface, the phone bar's included. On the desktop it is
