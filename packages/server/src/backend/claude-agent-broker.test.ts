@@ -11,6 +11,7 @@ import net from "node:net"
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { runClaudeBroker } from "./claude-agent-broker.ts"
+import { createClaudeReserve } from "./claude-reserve.ts"
 import { frizzIpcPath } from "./ipc-path.ts"
 import { connectClaudeBroker, type ClaudeBrokerClient } from "./claude-broker-client.ts"
 import { CLAUDE_INPUT_DROP_DIAGNOSTIC_PREFIX, type ClaudeDiagnostic, type ClaudePermissionRequest, type ClaudeQueryEvent } from "./claude-agent-sdk-protocol.ts"
@@ -19,6 +20,38 @@ import { observedQuotaPath } from "./claude-quota-observed.ts"
 import { resetFrizzRoots } from "../frizz-paths.ts"
 
 const fakeCli = fileURLToPath(new URL("./claude-agent-sdk.fixtures/fake-claude-cli.mjs", import.meta.url))
+
+test("a reserve survives detach and late answers; cancelling one parallel waiter leaves the other paused", async () => {
+  const sent: number[] = []
+  const changes: boolean[] = []
+  let attached = true
+  const gate = createClaudeReserve((id) => { sent.push(id); return attached }, (waiting) => changes.push(waiting))
+  const a = new AbortController(), b = new AbortController(), c = new AbortController()
+  const first = gate.wait(a.signal), second = gate.wait(b.signal)
+  const cancelled = gate.wait(c.signal)
+  c.abort()
+  await cancelled
+  assert.deepEqual(changes, [])
+  assert.deepEqual(sent, [1])
+  gate.answer(1, "held")
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  a.abort()
+  await first
+  assert.deepEqual(changes, [true])
+  attached = false
+  assert.equal(await gate.check(), true)
+  attached = true
+  const next = gate.check()
+  gate.answer(1, "clear")
+  gate.answer(3, "unknown")
+  assert.equal(await next, true)
+  b.abort()
+  await second
+  assert.deepEqual(changes, [true, false])
+  const fresh = gate.check()
+  gate.answer(4, "clear")
+  assert.equal(await fresh, false)
+})
 
 // Short endpoint name (macOS unix sockets cap at ~104 bytes); frizzIpcPath spells it as a unix socket
 // on POSIX and a named pipe on Windows, which has no filesystem sockets at all — binding one there

@@ -12,6 +12,7 @@
 //                  | {t:"mcp-status", requestId} | {t:"mcp-reconnect", requestId, name}
 //   broker -> frizz:  {t:"hello", sessionId, generation} | {t:"event", event} | {t:"permission-request", requestId, request} | {t:"diagnostic", diagnostic}
 //                  | {t:"permission-withdrawn", requestId}   (a request frizz was shown that nothing can answer any more)
+//                  | {t:"reserve-check", requestId} (server replies with reserve-result) | {t:"reserve-wait", waiting}
 //                  | {t:"input-result", requestId, error?}   (only for an input that carried a requestId)
 //                  | {t:"cancel-result", requestId, cancelled, error?} | {t:"stop-result", requestId, error?}
 //                  | {t:"reload-result", requestId, reloaded?, error?} | {t:"rename-result", requestId, title?, error?} | {t:"skills-result", requestId, skills?, error?}
@@ -41,6 +42,7 @@ import { frizzRoots } from "../frizz-paths.ts"
 import { BROKER_DISALLOWED_TOOLS, claudeCompactionWindowOf } from "./types.ts"
 import { socketPathOwnership } from "./socket-ownership.ts"
 import { createRelay } from "./daemon-relay.ts"
+import { createClaudeReserve } from "./claude-reserve.ts"
 import { selfProcessStart } from "./daemon-identity.ts"
 import { createClaudeBrokerDiagnosticWriter, createClaudeBrokerExitWriter, type ClaudeBrokerExitReason } from "./claude-broker-diagnostics.ts"
 import { claudeClosureFingerprint, claudePluginSyncEnabled, createClaudePluginSync } from "./claude-plugin-sync.ts"
@@ -83,6 +85,7 @@ export interface ClaudeBrokerConfig {
   mcpServers?: WorkerMcpServers
   allowedTools?: string[]
   workerEnv?: Record<string, string>
+  checkReserve?: boolean
   /** The operator's launch prefix for Claude, already split into words: the CLI starts as
    *  `<prefix…> <claude> …`. Fixed at fork like everything else here. Absent ⇒ the SDK's own spawn. */
   launchPrefix?: string[]
@@ -256,7 +259,17 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
     mounts: mountLazily(launchDefinitions, options.lazyMcpHost, lazyMcpContext),
     adopted: false,
   }
+  const reserve = config.checkReserve ? createClaudeReserve(
+    (requestId) => relay.sendIfAttached(JSON.stringify({ t: "reserve-check", requestId })),
+    (held) => {
+      relay.sendIfAttached(JSON.stringify({ t: "reserve-wait", waiting: held }))
+      const diagnostic = { kind: "stderr" as const, message: held ? "Claude paused at the account reserve" : "Claude reserve wait ended", truncated: false }
+      writeDiagnostic?.(diagnostic)
+      relay.sendIfAttached(JSON.stringify({ t: "diagnostic", diagnostic }))
+    },
+  ) : undefined
   const handle = factory.start({
+    waitForReserve: reserve?.wait,
     cwd: config.cwd,
     session: config.fork
       ? { kind: "fork", sessionId: config.sessionId, from: config.fork.from, ...(config.fork.at ? { at: config.fork.at } : {}) }
@@ -366,6 +379,12 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
   // a transcript that already carries its title, and a follow-up must never rename the thread.
   // Deliberately not awaited by the caller (a title must never delay the turn) but tracked here so a
   // failure is a diagnostic rather than an unhandled rejection.
+  // Both the first title and an explicit rename make a separate model
+  // request outside the turn's hooks. Decline rather than queue a stale title.
+  const generateTitle = async (text: string) => {
+    if (reserve && (await reserve.check() || closed)) return undefined
+    return handle.generateSessionTitle(text)
+  }
   let titleSeeded = config.resume === true
   const seedSessionTitle = (message: ClaudeInputMessage): void => {
     if (titleSeeded) return
@@ -376,7 +395,7 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
     const text = typeof message?.text === "string" ? message.text.trim() : ""
     if (!text) return
     titleSeeded = true
-    void handle.generateSessionTitle(text).catch((error: unknown) => {
+    void generateTitle(text).catch((error: unknown) => {
       writeDiagnostic?.({ kind: "stderr", message: `session-title request failed: ${error instanceof Error ? error.message : String(error)}`, truncated: false })
     })
   }
@@ -489,7 +508,7 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
     clearTimeout(idleTimer)
     // The hello, every permission request still open, then the events it missed, in order.
     relay.attach(sock, [
-      JSON.stringify({ t: "hello", sessionId: handle.sessionId, generation }),
+      JSON.stringify({ t: "hello", sessionId: handle.sessionId, generation, reserveWait: reserve?.waiting() }),
       ...[...pendingPermissions].map(([requestId, entry]) => { entry.shown = true; return JSON.stringify({ t: "permission-request", requestId, request: entry.request }) }),
     ])
     let buf = ""
@@ -559,6 +578,7 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
           else forward()
           seedSessionTitle(message)
         }
+        else if (msg.t === "reserve-result" && sock === relay.attached()) reserve?.answer(msg.requestId, msg.state)
         else if (msg.t === "permission") { const e = pendingPermissions.get(msg.requestId as string); if (e) { pendingPermissions.delete(msg.requestId as string); e.resolve(msg.decision as ClaudePermissionDecision) } }
         else if (msg.t === "interrupt") {
           // `sendNow` (an object, optionally naming the message) asks the runtime to push a waiting
@@ -598,7 +618,7 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
           // title, so a silent drop would read as a wedged daemon rather than a failed rename.
           const requestId = msg.requestId as string
           const description = typeof msg.description === "string" ? msg.description : ""
-          void handle.generateSessionTitle(description).then(
+          void generateTitle(description).then(
             (title) => write(sock, { t: "rename-result", requestId, title }),
             (error: unknown) => write(sock, { t: "rename-result", requestId, error: error instanceof Error ? error.message : String(error) }),
           )

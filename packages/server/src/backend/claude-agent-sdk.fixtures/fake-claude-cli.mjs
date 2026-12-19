@@ -35,6 +35,7 @@ const permissionRequest = {
 }
 
 let initializeCount = 0
+let reserveHooks
 let systemInitSent = false
 let elicitationStep = 0
 let permissionResponses = 0
@@ -135,6 +136,7 @@ function handleHostControl(message) {
   const request = message.request ?? {}
   record({ kind: "host-control", requestId: message.request_id, subtype: request.subtype, mode: request.mode, sendNow: request.send_now, messageUuid: request.message_uuid })
   if (request.subtype === "initialize") {
+    if (scenario === "reserve") reserveHooks = request.hooks
     initializeCount += 1
     const pending = (scenario === "redelivery" || scenario === "conflicting-redelivery") && initializeCount > 1
       ? { pending_permission_requests: [scenario === "conflicting-redelivery"
@@ -300,10 +302,33 @@ function handleHostControl(message) {
   respondError(message.request_id, `unsupported fake control subtype ${String(request.subtype)}`)
 }
 
+function checkpoint(event) {
+  const callback = reserveHooks?.[event]?.[0]?.hookCallbackIds?.[0]
+  if (!callback) return emitResult("missing checkpoint")
+  send({
+    type: "control_request", request_id: event,
+    request: { subtype: "hook_callback", callback_id: callback, input: {
+      hook_event_name: event, session_id: sessionId, cwd: process.cwd(), transcript_path: "sample.jsonl",
+      ...(event === "UserPromptSubmit" ? { prompt: "sample" } : { tool_calls: [] }),
+    } },
+  })
+}
+
 function handleHostResponse(message) {
   const response = message.response ?? {}
   const requestId = response.request_id
   record({ kind: "host-response", requestId, response })
+  if (scenario === "reserve") {
+    if (response.subtype !== "success") return emitResult("checkpoint failed")
+    if (requestId === "UserPromptSubmit") {
+      emitAssistant("first response")
+      checkpoint("PostToolBatch")
+    } else if (requestId === "PostToolBatch") {
+      emitAssistant("second response")
+      emitResult("complete")
+    }
+    return
+  }
   if (requestId === "permission-request-1") {
     permissionResponses += 1
     // The CLI already took this request back; whatever the host says now answers nothing.
@@ -345,6 +370,7 @@ function handleHostResponse(message) {
 
 function handleUserMessage(message) {
   userInputCount += 1
+  if (scenario === "reserve") return checkpoint("UserPromptSubmit")
   // `parent_tool_use_id` is captured because it is not decoration: null routes the message to this
   // session's main thread, a `toolu_…` routes it INTO that running sub-agent's own conversation. The
   // adapter is the only thing that decides which, so the wire frame is where it has to be asserted.

@@ -11,6 +11,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import Database from "../sqlite.ts"
 import { createInteractionStore } from "../interaction-store.ts"
+import { createAccountHelper } from "../account-helper.ts"
 import { createClaudeAgentBrokerBridge } from "./claude-agent-broker-bridge.ts"
 import { CLAUDE_AUTO_UNAVAILABLE_NOTE, CLAUDE_PERMISSION_LAPSED_MESSAGE } from "./claude-permission-interactions.ts"
 import { claudeBrokerRecordPath, claudeBrokerRetirementPath, killBroker, liveBrokerRecords, markBrokerRetired, readBrokerRecord, takeBrokerRetirement } from "./claude-broker-host.ts"
@@ -50,6 +51,68 @@ async function rmEventually(dir: string, ms = 3_000): Promise<void> {
     }
   }
 }
+
+test("a reserve holds a new prompt and the next tool batch in the same broker session", { timeout: 40_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cbrk-reserve-"))
+  const exe = join(dir, "fake-claude--reserve.mjs")
+  copyFileSync(fakeCli, exe); chmodSync(exe, 0o700)
+  const sessionId = randomUUID()
+  const slug = "reserve"
+  let now = Date.now()
+  let reads = 0
+  const helper = createAccountHelper({
+    readConfig: () => ({ command: ["fixture"] }),
+    now: () => now,
+    run: async (_, request) => {
+      if (request.op === "describe") return { protocol: 1, name: "pool", providers: ["claude"], ops: ["accounts"] }
+      const held = ++reads % 2 === 1
+      return { active: "a", accounts: [{ id: "a", label: "work", state: held ? "reserved" : "ok", windows: [] }] }
+    },
+  })
+  const progress: boolean[] = []
+  let responses = 0
+  let finish!: () => void
+  const done = new Promise<void>((resolve) => { finish = resolve })
+  const bridge = createClaudeAgentBrokerBridge({
+    stateDir: dir, executablePath: exe, accountHelper: helper,
+    env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", CLAUDE_CONFIG_DIR: join(dir, "config") },
+    onDiagnostic: (_slug, _sid, d) => {
+      if (d.kind !== "stderr") return
+      const held = bridge.waitingForReserve(slug, sessionId)
+      if (held === (progress.at(-1) ?? false)) return
+      progress.push(held)
+      // Expire the helper cache at both ends of the hold, before the CLI
+      // can submit the next check (which may race the assistant event).
+      now += 61_000
+    },
+    onEvent: (_slug, _sid, event) => {
+      if (event.kind === "assistant") responses++
+      if (event.kind === "result") finish()
+    },
+  })
+  try {
+    await bridge.spawnDispatch({ threadSlug: slug, sessionId, cwd: dir, prompt: "sample", permissionMode: "default" })
+    await done
+    assert.equal(bridge.waitingForReserve(slug, sessionId), false)
+    assert.deepEqual(progress, [true, false, true, false])
+    assert.equal(responses, 2)
+    assert.equal(reads, 4)
+    now += 61_000
+    assert.equal(await bridge.renameSession({ threadSlug: slug, sessionId, description: "renamed" }), undefined)
+    assert.equal(reads, 5)
+    // Skipping the first title must not turn the next prompt into a new title.
+    now += 61_000
+    const followUpDone = new Promise<void>((resolve) => { finish = resolve })
+    await bridge.followUp({ threadSlug: slug, sessionId, cwd: dir, text: "another prompt" })
+    await followUpDone
+    assert.equal(reads, 6)
+    assert.ok(!readFileSync(join(dir, "capture.jsonl"), "utf8").includes("session-title"))
+  } finally {
+    bridge.releaseSession(slug, sessionId, "session-deleted")
+    bridge.close()
+    await rmEventually(dir)
+  }
+})
 
 async function runCase(decisionId: string, expectBehavior: "allow" | "deny") {
   const dir = mkdtempSync(join(tmpdir(), "cbrk-perm-"))

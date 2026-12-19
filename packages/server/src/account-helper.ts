@@ -179,6 +179,10 @@ function resetOf(fault: FaultWall): string | undefined {
 const SWITCH_GRACE_MS = 10 * 60_000
 
 export interface AccountHelper {
+  /** Only wire the Claude worker hooks on machines with an account helper. */
+  configured(): boolean
+  /** No credentials or account identities cross the worker socket. */
+  claudeReserve(): Promise<"held" | "clear" | "unknown">
   /** The helper's accounts for this provider, or undefined when there are none to show. Never throws. */
   accounts(provider: HelperProvider): Promise<AccountList | undefined>
   /**
@@ -264,7 +268,7 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
     return { config, info }
   }
 
-  async function accounts(provider: HelperProvider): Promise<AccountList | undefined> {
+  async function accounts(provider: HelperProvider, waitForRefresh = false): Promise<AccountList | undefined> {
     const config = readConfig()
     if (!config) return undefined
     const key = configKey(config)
@@ -274,7 +278,7 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
     // Past its minute, the held answer is still the one to show: the refresh runs behind it, so only a
     // cold first read ever waits on the helper.
     const pending = listing.get(provider)
-    if (pending) return current ? current.value : pending
+    if (pending) return current && !waitForRefresh ? current.value : pending
     const next = (async () => {
       let value: AccountList | undefined
       try {
@@ -293,7 +297,38 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
       listing.delete(provider)
     })
     listing.set(provider, next)
-    return current ? current.value : next
+    return current && !waitForRefresh ? current.value : next
+  }
+
+  // A newly forked daemon has no previous decision of its own. Keep the last
+  // confirmed hold through a helper outage, but never across a known reset.
+  let reserve: { key: string; resetMs?: number } | undefined
+
+  // The gauge can show a cached answer while the refresh runs. A worker spending
+  // quota needs the refresh itself. Only the active account can release it: a
+  // standby with room isn't signed in until the helper publishes the switch.
+  async function claudeReserve(): Promise<"held" | "clear" | "unknown"> {
+    const config = readConfig()
+    if (!config) {
+      reserve = undefined
+      return "clear"
+    }
+    const key = configKey(config)
+    const list = await accounts("claude", true)
+    const active = list?.accounts.find((a) => a.id === list.active)
+    if (!active || active.state === "error" || active.state === "needs-login") {
+      if (reserve?.key !== key) return "unknown"
+      return reserve.resetMs !== undefined && reserve.resetMs <= now() ? "clear" : "held"
+    }
+    const week = active.windows.find((w) => w.key === "weekly")
+    const resetMs = week?.resetsAt === undefined ? undefined : week.resetsAt * 1000
+    if ((resetMs === undefined || resetMs > now()) &&
+      (active.state === "reserved" || (active.state === "spent" && week && week.usedPercent >= 100))) {
+      reserve = { key, resetMs }
+      return "held"
+    }
+    reserve = undefined
+    return "clear"
   }
 
   function switchedSince(provider: HelperProvider, fault: FaultWall): AccountSwitch | undefined {
@@ -358,6 +393,8 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
   }
 
   return {
+    configured: () => !!readConfig(),
+    claudeReserve,
     accounts,
     switchedSince,
     requestHandover,

@@ -3981,6 +3981,34 @@ test("tailer: a transcript stranded in a SIBLING log dir (the project was rename
   assert.equal(h.events.length, before, "a recovered transcript replays as a SILENT prime — no historical notify")
 })
 
+test("tailer: a broker waiting before the first model call has not stalled or lost its queued input", () => {
+  const h = harness()
+  h.storage.upsertSession(row())
+  h.storage.setBackend("t", "claude")
+  h.storage.setClaudeRuntime("t", "broker")
+  const at = "2026-07-01T00:00:01.000Z"
+  h.storage.setDeliveryLedger("t", JSON.stringify([
+    { id: "first", text: "sample", state: "enqueued", at, updatedAt: at },
+  ]))
+  let paused = true
+  const t = makeTailer(h, {
+    brokerDaemonAlive: () => true,
+    waitingForReserve: (slug, id) => paused && slug === "t" && id === "sid",
+  })
+  h.clock.ms = PAST_GRACE + 2 * 60 * 60_000
+  t.tick()
+  assert.equal(t.get("t")?.noTranscript, false)
+  assert.equal(t.get("t")?.turn, "in-flight")
+  assert.ok(h.storage.getSession("t")?.delivery_ledger)
+  paused = false
+  h.clock.ms += 1000
+  t.tick()
+  assert.equal(t.get("t")?.noTranscript, false)
+  h.clock.ms += 61_000
+  t.tick()
+  assert.equal(t.get("t")?.noTranscript, true, "a genuine boot failure still surfaces")
+})
+
 test("tailer: a genuinely missing transcript still degrades — the sibling sweep is a recovery, not a mask", () => {
   const h = harness()
   const slug = "really-a-boot-failure"
