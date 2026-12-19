@@ -116,7 +116,7 @@ const MIRRORED = [
 ] as const
 
 /** Where the caret is drawn, in client coordinates: an invisible copy of the box's text up to it, laid out as the box lays it out. */
-function caretBox(box: TextBox): CaretBox | null {
+export function caretBox(box: TextBox): CaretBox | null {
   const at = box.selectionStart
   if (at === null) return null
   const style = getComputedStyle(box)

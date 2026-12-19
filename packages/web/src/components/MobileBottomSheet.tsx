@@ -4,6 +4,7 @@ import { createPortal } from "react-dom"
 import { ChevronLeft } from "lucide-react"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
 import { useKeyboardInset, useUndoKeyboardPan } from "../lib/keyboardInset.ts"
+import { caretBox } from "../lib/touchPanGuard.ts"
 import { keepMovedFocus, usePageCrossing, useSheetDrag, useSheetPhase } from "../lib/sheetMotion.tsx"
 import { Z_MODAL } from "../lib/layers.ts"
 
@@ -155,13 +156,20 @@ export function SheetKeyboardFooter({ children, dataAttr }: { children: ReactNod
   useLayoutEffect(() => { sheetRef.current = sheetOf(ref.current) }, [slot])
   useUndoKeyboardPan(sheetRef, true)
   // The spacer shortens the scroller from the bottom, so on a sheet taller than what is left the field it was
-  // opened for can end up under the buttons. Scrolled back into the scroller, by only as much as it is hidden.
+  // opened for can end up under the buttons. Scrolled back into the scroller, by only as much as it is hidden. A
+  // field taller than the scroller cannot all be shown, so there it is the caret's line that stays in view.
   useLayoutEffect(() => {
     const field = document.activeElement
     const scroller = sheetRef.current?.querySelector("[data-scroll-view]")
     if (inset === 0 || !field || !scroller?.contains(field)) return
-    const hidden = field.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom
-    if (hidden > 0) scroller.scrollTop += hidden
+    const view = scroller.getBoundingClientRect()
+    const box = field.getBoundingClientRect()
+    const caret = box.height > view.height && field instanceof HTMLTextAreaElement ? caretBox(field) : null
+    // The caret is shorter than its line by the leading, half of it on each side.
+    const leading = caret ? Math.max(0, parseFloat(getComputedStyle(field).lineHeight) - caret.height) / 2 || 0 : 0
+    const [top, bottom] = caret ? [caret.top - leading, caret.top + caret.height + leading] : [box.top, box.bottom]
+    if (bottom > view.bottom) scroller.scrollTop += bottom - view.bottom
+    else if (caret && top < view.top) scroller.scrollTop -= view.top - top
   }, [inset])
   const dataProps = dataAttr ? { [dataAttr]: "" } : {}
   const footer = (

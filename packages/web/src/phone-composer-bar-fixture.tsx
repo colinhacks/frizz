@@ -103,6 +103,7 @@ function tailFollow(el: HTMLDivElement | null) {
 
 const over = new URL(location.href).searchParams.get("over")
 const ROWS = Number(new URL(location.href).searchParams.get("rows") ?? 1)
+const FIELD_ROWS = Number(new URL(location.href).searchParams.get("fieldRows") ?? 3)
 const LIST_AT = Number(new URL(location.href).searchParams.get("listAt") ?? 0)
 // The buttons drawn inside the sheet's body, under the field, as the comment sheet draws them (TranscriptComments).
 const INNER_FOOTER = new URL(location.href).searchParams.has("inner")
@@ -129,7 +130,7 @@ function OverList() {
         >
           <div className="px-[18px]">
             {Array.from({ length: ROWS }, (_, i) => <p key={i} className="mb-3">Line {i + 1} of what is commented on.</p>)}
-            <textarea aria-label="Comment" rows={3} placeholder="Comment…" className="w-full rounded-[12px] border border-border bg-bg p-3 text-[16px]" />
+            <textarea aria-label="Comment" rows={FIELD_ROWS} placeholder="Comment…" className="w-full rounded-[12px] border border-border bg-bg p-3 text-[16px]" />
           </div>
           {INNER_FOOTER && footer}
         </MobileBottomSheet>

@@ -56,3 +56,42 @@ for (const { layer, query, screen, visible } of cases) {
     }
   })
 }
+
+// A field taller than what the keyboard leaves cannot all be shown, so it is the line being written that has to be.
+test("the keyboard leaves the caret's line in view in a sheet's field taller than the space above it", { skip: !baseUrl, timeout: 90_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  try {
+    const page = await browser.newPage()
+    await page.setViewport({ width: 390, height: 664, deviceScaleFactor: 1, isMobile: true, hasTouch: true })
+    await page.evaluateOnNewDocument(() => {
+      const w = window as unknown as { keyboard: boolean }
+      const height = Object.getOwnPropertyDescriptor(VisualViewport.prototype, "height")!
+      Object.defineProperty(VisualViewport.prototype, "height", { configurable: true, get() { return w.keyboard ? 310 : height.get!.call(this) } })
+    })
+    for (const line of ["first", "last"] as const) {
+      await page.goto(`${baseUrl}/phone-composer-bar-fixture.html?over=sheet&inner&rows=4&fieldRows=8`, { waitUntil: "networkidle0" })
+      await page.waitForSelector("[role=dialog] textarea")
+      await page.waitForFunction(() => document.getAnimations().length === 0)
+      const at = await page.evaluate(async (line) => {
+        const field = document.querySelector<HTMLTextAreaElement>("[role=dialog] textarea")!
+        field.value = Array.from({ length: 8 }, (_, i) => `line ${i + 1}`).join("\n")
+        const caret = line === "first" ? 0 : field.value.length
+        field.setSelectionRange(caret, caret)
+        field.focus({ preventScroll: true })
+        ;(window as unknown as { keyboard: boolean }).keyboard = true
+        window.visualViewport!.dispatchEvent(new Event("resize"))
+        await new Promise((resolve) => setTimeout(resolve, 500))
+        const view = document.querySelector("[role=dialog] [data-scroll-view]")!.getBoundingClientRect()
+        const box = field.getBoundingClientRect()
+        return { view: [view.top, view.bottom], box: [box.top, box.bottom], line: parseFloat(getComputedStyle(field).lineHeight) }
+      }, line)
+      const pad = 13 // the field's padding and border
+      const top = line === "first" ? at.box[0]! + pad : at.box[1]! - pad - at.line
+      assert.ok(at.box[1]! - at.box[0]! > at.view[1]! - at.view[0]!, `control: the field is taller than the space: ${JSON.stringify(at)}`)
+      assert.ok(top >= at.view[0]! - 1 && top + at.line <= at.view[1]! + 1, `the ${line} line is in view: ${JSON.stringify(at)}`)
+    }
+  } finally {
+    await browser.close()
+  }
+})
