@@ -85,6 +85,29 @@ test("with the keyboard up, the phone's new-thread page cancels a drag that can 
 
     // The phone's own text gestures, each of which a cancelled touchmove breaks on an iPhone.
     assert.equal(cancelled(await drag(0, -120, undefined, 400)), false, "a long press, then a drag: the loupe moving the caret")
+    // A finger that moves at once but slowly is panning, not holding. Its first pixels never reach the guard's
+    // own listener (lib/tapDrift), and Chrome sends none of a real drag's, so these moves are dispatched by hand.
+    const slow = await page.evaluate(async (sel) => {
+      const target = document.querySelector(sel)!
+      const r = target.getBoundingClientRect()
+      const [x, y] = [r.left + r.width / 2, r.top + r.height / 2]
+      const fire = (type: string, dy: number) => {
+        const touch = new Touch({ identifier: 1, target, clientX: x, clientY: y + dy })
+        const held = type === "touchend" ? [] : [touch]
+        const event = new TouchEvent(type, { bubbles: true, cancelable: true, composed: true, touches: held, targetTouches: held, changedTouches: [touch] })
+        target.dispatchEvent(event)
+        return event.defaultPrevented
+      }
+      const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+      fire("touchstart", 0)
+      await wait(50)
+      fire("touchmove", -3)
+      await wait(300)
+      const moves = [fire("touchmove", -20), fire("touchmove", -60)]
+      fire("touchend", -60)
+      return moves
+    }, prompt)
+    assert.deepEqual(slow, [true, true], "a slow pan is still a pan")
     await select(0, 3)
     assert.equal(cancelled(await drag(0, -120)), false, "a drag with a range selected may be on a handle")
     await select(0, 0)

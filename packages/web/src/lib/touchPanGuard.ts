@@ -26,7 +26,7 @@ import { KEYBOARD_MIN_PX } from "./keyboardInset.ts"
 // A scroller that can take the drag still scrolls, and its own end is held by `overscroll-behavior:
 // contain`, since iOS stops letting a touchmove be cancelled once a native scroll is under way. A zoomed
 // page, a second finger and a page with the keyboard down are left alone. The decision is made once, at
-// a drag's first move, so a gesture is never cancelled halfway through.
+// the first move of a drag that reaches it, so a gesture is never cancelled halfway through.
 
 export interface ScrollBox {
   overflowX: string
@@ -179,7 +179,7 @@ function scrollerTakes(target: EventTarget | null, dx: number, dy: number): bool
 /** Mounted once, by PageHosts. Listens only while a text box has the focus. */
 export function useKeyboardPanGuard(): void {
   useEffect(() => {
-    let drag: { x: number; y: number; at: number; rangeSelected: boolean; onCaret: boolean; cancel: boolean | null } | null = null
+    let drag: { x: number; y: number; at: number; movedAt: number | null; rangeSelected: boolean; onCaret: boolean; cancel: boolean | null } | null = null
     const onStart = (event: TouchEvent) => {
       drag = null
       const touch = event.touches.length === 1 ? event.touches[0] : undefined
@@ -190,10 +190,17 @@ export function useKeyboardPanGuard(): void {
         x: touch.clientX,
         y: touch.clientY,
         at: event.timeStamp,
+        movedAt: null,
         rangeSelected: rangeSelected(box),
         onCaret: caret !== null && touchesCaret(caret, touch.clientX, touch.clientY),
         cancel: null,
       }
+    }
+    // When the finger first moved. A drag's first pixels never reach onMove (lib/tapDrift, lib/edgeSwipe stop
+    // them at the window), so a hold timed there read a slow pan as a long press and let it through.
+    const onFirstMove = (event: TouchEvent) => {
+      const touch = event.touches[0]
+      if (drag && touch && drag.movedAt === null && (touch.clientX !== drag.x || touch.clientY !== drag.y)) drag.movedAt = event.timeStamp
     }
     const onMove = (event: TouchEvent) => {
       const touch = event.touches.length === 1 ? event.touches[0] : undefined
@@ -206,16 +213,18 @@ export function useKeyboardPanGuard(): void {
         const dx = drag.x - touch.clientX
         const dy = drag.y - touch.clientY
         if (!dx && !dy) return
-        drag.cancel = !mayBeTextGesture({ ...drag, heldMs: event.timeStamp - drag.at }) && !scrollerTakes(event.target, dx, dy)
+        drag.cancel = !mayBeTextGesture({ ...drag, heldMs: (drag.movedAt ?? event.timeStamp) - drag.at }) && !scrollerTakes(event.target, dx, dy)
       }
       if (drag.cancel && event.cancelable) event.preventDefault()
     }
     const arm = () => {
       document.addEventListener("touchstart", onStart, { passive: true })
+      window.addEventListener("touchmove", onFirstMove, { capture: true, passive: true })
       document.addEventListener("touchmove", onMove, { passive: false })
     }
     const disarm = () => {
       document.removeEventListener("touchstart", onStart)
+      window.removeEventListener("touchmove", onFirstMove, true)
       document.removeEventListener("touchmove", onMove)
       drag = null
     }
