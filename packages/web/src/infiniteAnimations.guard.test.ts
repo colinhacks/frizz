@@ -79,12 +79,15 @@ function keyframes(): Map<string, Set<string>> {
   return found
 }
 
+/** A translation, whole: the `translate` property's value, or a function with its arguments, parentheses nested up to three deep. */
+const TRANSLATION = /\btranslate\s*:[^;}]*|\btranslate(?:X|Y|3d)?\((?:[^()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*\)/g
+
 /** The keyframes that move something by a percentage, which is a percentage of its own size. */
 function percentMoves(): Set<string> {
   const names = new Set<string>()
   for (const { text } of stylesheets) {
     for (const [, name, body] of text.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)/g)) {
-      if (/\btranslate(?:X|Y|3d)?\([^)]*[1-9]\d*%|\btranslate\s*:[^;}]*[1-9]\d*%/.test(body)) names.add(name)
+      if ([...body.matchAll(TRANSLATION)].some(([move]) => /[1-9]\d*%/.test(move))) names.add(name)
     }
   }
   return names
@@ -165,14 +168,17 @@ test("the scan catches what it is for", () => {
     @keyframes slide { from { transform: translateX(0); } to { transform: translateX(120%); } }
     .e { animation: nudge 1s linear infinite; }
     @keyframes nudge { to { transform: translateX(12px) scale(150%); } }
+    .f { animation: nested 1s linear infinite; }
+    @keyframes nested { to { transform: translateX(calc(var(--gutter, 12px) + 50%)); } }
   `
   stylesheets.push({ file: "probe.css", text: css })
   try {
     const frames = keyframes()
     const uses = infiniteUses(new Set(frames.keys())).filter((use) => use.where.startsWith("probe.css"))
-    assert.deepEqual(uses.map((use) => use.name).sort(), ["lap", "nudge", "slide", "sweep", "turn"], "the one-shot fade is not infinite")
+    assert.deepEqual(uses.map((use) => use.name).sort(), ["lap", "nested", "nudge", "slide", "sweep", "turn"], "the one-shot fade is not infinite")
     assert.deepEqual([...frames.get("turn")!], ["--angle"])
     assert.ok(percentMoves().has("slide") && !uses.find((use) => use.name === "slide")!.stepped, "a smooth slide by a percentage")
+    assert.ok(percentMoves().has("nested"), "a percentage after a nested function")
     assert.ok(!percentMoves().has("nudge"), "a scale's percentage is not a distance")
   } finally {
     stylesheets.pop()
