@@ -208,5 +208,9 @@ test("the built-in Home project cannot be forgotten or directory-renamed, and ne
   assert.equal(projectIconStatus(withCustom, Date.now(), home), "icon")
   assert.equal(resolveProjectIcon(entry.id, () => { scanned++; return undefined }, { home }), custom)
   assert.equal(scanned, 0)
+
+  // Its file gone, the house is drawn at once: nothing else would be found.
+  rmSync(custom)
+  assert.equal(projectIconStatus(withCustom, Date.now(), home), "none")
   assert.equal(existsSync(join(home, ".frizz")), false)
 })
