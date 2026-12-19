@@ -14,7 +14,7 @@ import {
   antigravityQuery, authQuery, lastUsedIn, mergeUse, opencodeQuery, quotaQuery, rememberUse, usageProviderOf, usageProviders,
   USAGE_LABEL, type UsageProvider,
 } from "../lib/usage.ts"
-import { ProviderMark } from "./ProviderMark.tsx"
+import { ProviderLogo } from "./ProviderMark.tsx"
 
 // THE USAGE CARD: what each provider the user works with has left, one block per provider. The phone's
 // Settings draws it as its Usage group and the desktop's usage gauge opens it as its panel, so the two read the
@@ -189,13 +189,14 @@ function BlockHead({ provider, plan, subtitle, email, inactive, fetching, scale 
 }) {
   return (
     <div className={`flex items-center justify-between gap-2 ${scale.head}`} title={email}>
-      <span className="inline-flex min-w-0 items-baseline gap-[5px]">
-        {/* THE MARK LEADS THE NAME, as the icon leads every other Settings row. The marks are 10 and 11px
-            wide, so each is centered in one 11px slot and the names still share a left edge.
-            ON THE NAME'S CAP BAND, at either scale (2026-12-01): the box's bottom sits on the baseline and
-            lifts by half its own height less half a cap, resolved per font and size. */}
-        <span className={`flex w-[11px] shrink-0 justify-center self-baseline translate-y-[calc(50%_-_0.5cap)] [&>span]:translate-y-0 ${inactive ? "opacity-65" : ""}`}>
-          <ProviderMark backend={provider} />
+      <span className="inline-flex min-w-0 items-baseline gap-2">
+        {/* THE LOGO LEADS THE NAME, as the icon leads every other Settings row. The logos are 16 to 18px wide,
+            so each is centered in one 18px slot and the names still share a left edge.
+            ON THE NAME'S CAP BAND, at either scale (2026-12-01): the slot is exactly that band, one cap tall on
+            the baseline, and the logo is centered on it. It overhangs the slot rather than filling it, so a
+            logo taller than the desktop's 17px line never makes the header taller. */}
+        <span className={`relative h-[1cap] w-[18px] shrink-0 ${inactive ? "opacity-65" : ""}`}>
+          <ProviderLogo provider={provider} className="absolute left-1/2 top-1/2 -translate-1/2" />
         </span>
         <span className={`truncate font-medium ${inactive ? "text-fg/65" : "text-fg"}`}>{USAGE_LABEL[provider]}</span>
         {subtitle && <span className={`min-w-0 truncate text-muted ${scale.sub}`}>· {subtitle}</span>}

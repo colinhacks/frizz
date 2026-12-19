@@ -129,6 +129,10 @@
   --frizz-user-bubble: #d5d7da;
   --frizz-user-bubble-fg: #0d0e10;
   --frizz-live: #4ac97e;
+  /* OpenCode's own logo inks (https://opencode.ai/brand), one pair per appearance. No preset restates them:
+     their guide asks that the logo not be recolored. */
+  --brand-opencode: #eeeeee;
+  --brand-opencode-shade: rgb(238 238 238 / 0.28);
   /* THREAD LABELS (web lib/threadLabels.ts): each label's hue is its name's; the theme sets how bright its
      dot is, how strong a pill's fill, and how light its words. */
   --frizz-label-dot-l: 0.72;
@@ -353,6 +357,8 @@
   --frizz-user-bubble: #f4f4f4;
   --frizz-user-bubble-fg: #292929;
   --frizz-live: #1a7f37;
+  --brand-opencode: #1f1f1f;
+  --brand-opencode-shade: rgb(31 31 31 / 0.2);
   --frizz-label-dot-l: 0.64;
   --frizz-label-fill-a: 0.14;
   --frizz-label-ink-l: 0.42;
@@ -544,6 +550,8 @@
     --frizz-user-bubble: #f4f4f4;
     --frizz-user-bubble-fg: #292929;
     --frizz-live: #1a7f37;
+    --brand-opencode: #1f1f1f;
+    --brand-opencode-shade: rgb(31 31 31 / 0.2);
     --frizz-label-dot-l: 0.64;
     --frizz-label-fill-a: 0.14;
     --frizz-label-ink-l: 0.42;

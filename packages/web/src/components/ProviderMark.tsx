@@ -1,6 +1,7 @@
 import type { HTMLAttributes, ReactElement } from "react"
 import { Plug } from "lucide-react"
-import { PROVIDER_MARK_GEOMETRY, providerMarkFor, type ProviderMarkKey } from "./providerMark.ts"
+import { PROVIDER_LOGO_GEOMETRY, PROVIDER_MARK_GEOMETRY, providerMarkFor, type ProviderMarkKey } from "./providerMark.ts"
+import type { UsageProviderKey } from "../lib/usageKept.ts"
 
 type ProviderMarkProps = Pick<HTMLAttributes<HTMLSpanElement>, "className"> & {
   backend: string | null | undefined
@@ -22,6 +23,16 @@ export function ProviderMark({ backend, model, className }: ProviderMarkProps) {
       className={`inline-flex shrink-0 text-muted-65 ${PROVIDER_MARK_GEOMETRY[provider.key]} ${className ?? ""}`}
     >
       {MARKS[provider.key]()}
+    </span>
+  )
+}
+
+/** A provider's logo at the size that stands beside its name, in the name's own ink. It carries the
+ *  provider's label, as ProviderMark does. */
+export function ProviderLogo({ provider, className }: { provider: UsageProviderKey; className?: string }) {
+  return (
+    <span role="img" aria-label={providerMarkFor(provider)?.label} className={`inline-flex shrink-0 text-fg ${PROVIDER_LOGO_GEOMETRY[provider]} ${className ?? ""}`}>
+      {provider === "opencode" ? <OpenCodeLogo /> : MARKS[provider]()}
     </span>
   )
 }
@@ -77,6 +88,18 @@ function OpenCodeMark() {
     // https://github.com/simple-icons/simple-icons/blob/develop/icons/opencode.svg
     <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" className="size-full" fill="currentColor">
       <path d="M22 24H2V0h20zM17 4.8H7v14.4h10z" />
+    </svg>
+  )
+}
+
+function OpenCodeLogo() {
+  return (
+    // OpenCode's own two-tone logo, from https://opencode.ai/brand/files/opencode-logo-transparent-dark.svg and its
+    // light twin, in the inks those files carry (theme.css --brand-opencode). The mark above is the one-ink
+    // silhouette for sizes too small for the inner shade.
+    <svg aria-hidden="true" focusable="false" viewBox="0 0 240 300" className="size-full">
+      <path d="M180 240H60V120H180V240Z" className="fill-(--brand-opencode-shade)" />
+      <path d="M180 60H60V240H180V60ZM240 300H0V0H240V300Z" className="fill-(--brand-opencode)" />
     </svg>
   )
 }
