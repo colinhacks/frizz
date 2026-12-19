@@ -2,7 +2,7 @@ import * as RadixDialog from "@radix-ui/react-dialog"
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { ChevronLeft } from "lucide-react"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
-import { useKeyboardInset } from "../lib/keyboardInset.ts"
+import { useKeyboardInset, useUndoKeyboardPan } from "../lib/keyboardInset.ts"
 import { keepMovedFocus, usePageCrossing, useSheetDrag, useSheetPhase } from "../lib/sheetMotion.tsx"
 import { Z_MODAL } from "../lib/layers.ts"
 
@@ -131,6 +131,20 @@ export function SheetKeyboardFooter({ children, dataAttr }: { children: ReactNod
     }
   }, [])
   const inset = useKeyboardInset(ref, typing)
+  // The inset lifts the buttons, so iOS's pan to reveal the field is undone as the composer's is; left alone it
+  // slid the sheet and its scrim up off the list behind, which showed between the sheet and the keyboard.
+  const sheetRef = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => { sheetRef.current = ref.current?.parentElement ?? null }, [])
+  useUndoKeyboardPan(sheetRef, true)
+  // The spacer shortens the scroller from the bottom, so on a sheet taller than what is left the field it was
+  // opened for can end up under the buttons. Scrolled back into the scroller, by only as much as it is hidden.
+  useLayoutEffect(() => {
+    const field = document.activeElement
+    const scroller = sheetRef.current?.querySelector("[data-scroll-view]")
+    if (inset === 0 || !field || !scroller?.contains(field)) return
+    const hidden = field.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom
+    if (hidden > 0) scroller.scrollTop += hidden
+  }, [inset])
   const dataProps = dataAttr ? { [dataAttr]: "" } : {}
   return (
     <div ref={ref} {...dataProps} className="shrink-0">

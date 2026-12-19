@@ -1,7 +1,9 @@
-import { useState } from "react"
+import * as RadixDialog from "@radix-ui/react-dialog"
+import { useEffect, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { Composer } from "./components/Composer.tsx"
+import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_SOLID, SheetKeyboardFooter } from "./components/MobileBottomSheet.tsx"
 import { PhoneProfileSelector } from "./components/MobileModelSheet.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
 import { initFont } from "./lib/font.ts"
@@ -99,10 +101,53 @@ function tailFollow(el: HTMLDivElement | null) {
   new ResizeObserver(() => { if (atEnd) el.scrollTop = el.scrollHeight }).observe(el)
 }
 
+const over = new URL(location.href).searchParams.get("over")
+const ROWS = Number(new URL(location.href).searchParams.get("rows") ?? 1)
+const LIST_AT = Number(new URL(location.href).searchParams.get("listAt") ?? 0)
+
+function OverList() {
+  // The layer opens once the list stands where the reader left it, as a tap on one of its rows would open it.
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    window.scrollTo(0, LIST_AT)
+    setOpen(true)
+  }, [])
+  return (
+    <>
+      <main className="bg-bg text-fg">
+        {Array.from({ length: 60 }, (_, i) => <p key={i} className="border-b border-border px-4 py-4">Thread {i + 1} in the list behind</p>)}
+      </main>
+      {open && (over === "sheet" ? (
+        <MobileBottomSheet
+          title="Comment"
+          scrollKey="comment"
+          onRequestClose={() => false}
+          footer={<SheetKeyboardFooter><button type="button" className={`${SHEET_BUTTON} ${SHEET_BUTTON_SOLID} flex-1`}>Add comment</button></SheetKeyboardFooter>}
+        >
+          <div className="px-[18px]">
+            {Array.from({ length: ROWS }, (_, i) => <p key={i} className="mb-3">Line {i + 1} of what is commented on.</p>)}
+            <textarea aria-label="Comment" rows={3} placeholder="Comment…" className="w-full rounded-[12px] border border-border bg-bg p-3 text-[16px]" />
+          </div>
+        </MobileBottomSheet>
+      ) : (
+        <RadixDialog.Root open modal>
+          <RadixDialog.Portal>
+            <RadixDialog.Overlay className="fixed inset-0 bg-black/40" />
+            <RadixDialog.Content aria-describedby={undefined} onOpenAutoFocus={(event) => event.preventDefault()}>
+              <RadixDialog.Title className="sr-only">Fix the flaky upload</RadixDialog.Title>
+              <Bar />
+            </RadixDialog.Content>
+          </RadixDialog.Portal>
+        </RadixDialog.Root>
+      ))}
+    </>
+  )
+}
+
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <TooltipProvider>
-      <Bar />
+      {over ? <OverList /> : <Bar />}
     </TooltipProvider>
   </QueryClientProvider>,
 )
