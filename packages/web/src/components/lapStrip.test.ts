@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
 import { LAP_FRAMES, lapSegment, lapStripPath, type LapShape } from "./LapStrip.tsx"
+import { SHIMMER_FRAMES } from "./ShimmerText.tsx"
 
 // The strip is the lap the dash drew, frame by frame: these pin that each frame starts where the dash stood
 // at that instant, is as long as the dash, follows the shape's lines and corners, and that the stylesheet
@@ -13,10 +14,12 @@ const subpaths = (d: string) => d.split("M").filter(Boolean)
 const start = (d: string) => subpaths(d)[0].split(/[LA]/)[0].trim().split(" ").map(Number)
 const end = (d: string) => d.trim().split(/\s+/).slice(-2).map(Number)
 
-test("the stylesheet steps through exactly the strip's frames", () => {
+test("the stylesheet steps through exactly each strip's frames", () => {
   const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8")
   const steps = css.match(/\.frizz-box-spinner-lap \{\s*animation: frizz-box-spinner-lap [\d.]+s steps\((\d+)\) infinite;/)?.[1]
   assert.equal(Number(steps), LAP_FRAMES)
+  // The working shimmer's strip is lines of text (ShimmerText.tsx): a wrong count draws the label off its line.
+  assert.equal(Number(css.match(/animation: shimmer-strip [\d.]+s steps\((\d+)\)/)?.[1]), SHIMMER_FRAMES)
 })
 
 test("frame 0 is the dash at offset 50: from the top edge's left end, along the top, into the corner", () => {
