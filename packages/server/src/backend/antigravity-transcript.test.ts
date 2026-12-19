@@ -31,15 +31,65 @@ test("antigravity-transcript: the calls a file holds are those with a result and
     assert.deepEqual(antigravityToolCalls(f.path), {
       settled: ["done-1"],
       open: [
-        { id: "daemon-1", name: "Bash", background: true, inOpenTurn: false },
-        { id: "abandoned-1", name: "Bash", background: false, inOpenTurn: false },
-        { id: "running-1", name: "Read", background: false, inOpenTurn: true },
+        { id: "daemon-1", name: "Bash", background: true, at: "t", command: "sleep 600", inOpenTurn: false },
+        { id: "abandoned-1", name: "Bash", background: false, at: "t", command: "never settled", inOpenTurn: false },
+        { id: "running-1", name: "Read", background: false, at: "t", inOpenTurn: true },
       ],
       scheduled: false,
       unreportedSubAgentAt: null,
     })
     assert.deepEqual(antigravityToolCalls(join(tmpdir(), "no-such-transcript.jsonl")), { settled: [], open: [], scheduled: false, unreportedSubAgentAt: null })
   } finally { f.cleanup() }
+})
+
+test("antigravity-transcript: one-shot schedules expire or settle on wake, failed schedules do not latch, and killed crons clear", () => {
+  const t0 = Date.parse("2026-12-19T10:00:00.000Z")
+  const iso = (ms: number) => new Date(ms).toISOString()
+
+  // One-shot timer: active before DurationSeconds + grace, expired after, and cleared early by a synthetic wake.
+  const oneShot = file([
+    { kind: "acp-session", acpSessionId: "s1" },
+    { kind: "tool-call", id: "sch-1", name: "schedule", at: iso(t0), input: { DurationSeconds: 120, Prompt: "check" } },
+    { kind: "tool-result", id: "sch-1", at: iso(t0 + 100), text: "scheduled" },
+  ])
+  const wokenShot = file([
+    { kind: "acp-session", acpSessionId: "s1" },
+    { kind: "tool-call", id: "sch-1", name: "schedule", at: iso(t0), input: { DurationSeconds: 600, Prompt: "check" } },
+    { kind: "tool-result", id: "sch-1", at: iso(t0 + 100), text: "scheduled" },
+    { kind: "user-message", at: iso(t0 + 60_000), text: "Antigravity carried on by itself", synthetic: true },
+    { kind: "turn-start", at: iso(t0 + 60_000) },
+    { kind: "turn-end", at: iso(t0 + 61_000), successful: true },
+  ])
+  const failed = file([
+    { kind: "acp-session", acpSessionId: "s1" },
+    { kind: "tool-call", id: "sch-bad", name: "schedule", at: iso(t0), input: { CronExpression: "*/5 * * * *" } },
+    { kind: "tool-result", id: "sch-bad", at: iso(t0 + 100), failed: true, text: "denied" },
+  ])
+  const killedCron = file([
+    { kind: "acp-session", acpSessionId: "s1" },
+    { kind: "tool-call", id: "cron-1", name: "schedule", at: iso(t0), input: { CronExpression: "*/5 * * * *" } },
+    { kind: "tool-result", id: "cron-1", at: iso(t0 + 100), text: "task_id: sch_abc123" },
+    { kind: "user-message", at: iso(t0 + 300_000), text: "Antigravity carried on by itself", synthetic: true },
+    { kind: "turn-start", at: iso(t0 + 300_000) },
+    { kind: "turn-end", at: iso(t0 + 301_000), successful: true },
+  ])
+  const killedCronDone = file([
+    { kind: "acp-session", acpSessionId: "s1" },
+    { kind: "tool-call", id: "cron-1", name: "schedule", at: iso(t0), input: { CronExpression: "*/5 * * * *" } },
+    { kind: "tool-result", id: "cron-1", at: iso(t0 + 100), text: "task_id: sch_abc123" },
+    { kind: "tool-call", id: "kill-1", name: "manage_task", at: iso(t0 + 400_000), input: { Action: "kill", TaskId: "sch_abc123" } },
+    { kind: "tool-result", id: "kill-1", at: iso(t0 + 400_100), text: "killed" },
+  ])
+  try {
+    assert.equal(antigravityToolCalls(oneShot.path, t0 + 60_000).scheduled, true)
+    assert.equal(antigravityToolCalls(oneShot.path, t0 + 181_000).scheduled, false)
+    assert.equal(antigravityToolCalls(wokenShot.path, t0 + 70_000).scheduled, false)
+    assert.equal(antigravityToolCalls(failed.path, t0 + 1_000).scheduled, false)
+    assert.equal(antigravityToolCalls(killedCron.path, t0 + 500_000).scheduled, true, "recurring cron survives a synthetic wake")
+    assert.equal(antigravityToolCalls(killedCronDone.path, t0 + 500_000).scheduled, false, "killing the cron clears it")
+  } finally {
+    oneShot.cleanup(); wokenShot.cleanup(); failed.cleanup(); killedCron.cleanup(); killedCronDone.cleanup()
+  }
 })
 
 test("antigravity-transcript: an old agent's holds survive a header update but not a new native session", () => {

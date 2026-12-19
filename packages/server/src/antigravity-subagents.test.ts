@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import {
+  antigravityHomeForProfile,
   antigravityNativeTranscriptPath,
   createAntigravitySubAgentTracker,
   formatAntigravitySubAgentCell,
@@ -363,4 +364,31 @@ test("antigravity-subagents: tailer integration surfaces live sub-agent, context
       storage.close()
     }
   })
+})
+
+test("antigravity-subagents: resolves native brain paths under named accountDir profiles", () => {
+  assert.equal(
+    antigravityHomeForProfile("took-11111111-2222-3333-4444-555555555555", "/Users/me"),
+    "/Users/me/.gemini/took-11111111-2222-3333-4444-555555555555",
+  )
+  assert.equal(
+    antigravityHomeForProfile("../escape", "/Users/me"),
+    antigravityHomeForProfile(undefined, "/Users/me"),
+  )
+  const watchedPaths: string[] = []
+  const tracker = createAntigravitySubAgentTracker({
+    sink: { setLive: () => {}, retire: () => {} },
+    readAppended: (p) => { watchedPaths.push(p); return undefined },
+  })
+  tracker.onLine(JSON.stringify({
+    kind: "acp-session",
+    at: "2026-12-19T12:00:00Z",
+    agent: { id: "antigravity" },
+    acpSessionId: "cid-profile-1",
+    cwd: "/repo",
+    accountDir: "took-11111111-2222-3333-4444-555555555555",
+  }))
+  tracker.poll(Date.now())
+  assert.equal(watchedPaths.length, 1)
+  assert.match(watchedPaths[0]!, /\.gemini\/took-11111111-2222-3333-4444-555555555555\/brain\/cid-profile-1\/\.system_generated\/logs\/transcript\.jsonl$/)
 })

@@ -70,8 +70,8 @@ export interface AntigravityKnownCalls {
   /** Calls that have their result, oldest first. */
   settled: string[]
   /** Calls with no result yet. `inOpenTurn`: made in the turn the file leaves open. */
-  open: Array<{ id: string; name: string; background: boolean; inOpenTurn: boolean }>
-  /** The agent armed a `schedule` of its own: a timer inside the `agy` process, which ends with it. */
+  open: Array<{ id: string; name: string; background: boolean; inOpenTurn: boolean; at?: string; command?: string }>
+  /** The agent holds an active `schedule` of its own: a timer inside the `agy` process, which ends with it. */
   scheduled: boolean
   /** When the newest sub-agent dispatch (or message to one) was made, if no turn the agent started by
    *  itself, which is where a report lands, has begun since; otherwise null. */
@@ -88,18 +88,28 @@ export interface AntigravityKnownCalls {
 // the one reading this file cannot tell apart. `send_message` wakes a child that already exists, so it
 // counts as a dispatch.
 const SUB_AGENT_TOOLS = new Set(["Agent", "send_message", "SendMessage"])
+// Grace past a one-shot `schedule` timer's `DurationSeconds` before treating it as expired when no
+// synthetic wake arrived (e.g. cancelled early by TimerCondition or dropped while detached).
+const ONE_SHOT_SCHEDULE_GRACE_MS = 60_000
+
+interface TrackedSchedule {
+  recurring: boolean
+  expiresAtMs: number | null
+  taskId?: string
+}
 
 /** The tool calls a transcript already holds. A bridge reattaching to a running agent starts from
  *  these: a call that spans the restart is settled where it was written, and a closing frame the daemon
  *  replays for a call that has its result is not a new call. */
-export function antigravityToolCalls(path: string): AntigravityKnownCalls {
+export function antigravityToolCalls(path: string, nowMs = Date.now()): AntigravityKnownCalls {
   let text: string
   try { text = readFileSync(path, "utf8") } catch { return { settled: [], open: [], scheduled: false, unreportedSubAgentAt: null } }
   const settled: string[] = []
-  const open = new Map<string, { id: string; name: string; background: boolean; turn: number }>()
+  const open = new Map<string, { id: string; name: string; background: boolean; turn: number; at?: string; command?: string }>()
+  const pendingSchedules = new Map<string, TrackedSchedule>()
+  const armedSchedules = new Map<string, TrackedSchedule>()
   let turn = 0
   let turnOpen = false
-  let scheduled = false
   let subAgentAt: string | null = null
   let woken = false
   let nativeSession: string | undefined
@@ -113,7 +123,8 @@ export function antigravityToolCalls(path: string): AntigravityKnownCalls {
       if (nativeSession && nativeSession !== rec.acpSessionId) {
         settled.length = 0
         open.clear()
-        scheduled = false
+        pendingSchedules.clear()
+        armedSchedules.clear()
         subAgentAt = null
         woken = turnOpen = false
       }
@@ -122,16 +133,64 @@ export function antigravityToolCalls(path: string): AntigravityKnownCalls {
     }
     // The bridge writes a synthetic user message right before the turn-start of a turn the agent began.
     if (rec.kind === "user-message") { woken = (rec as { synthetic?: unknown }).synthetic === true; continue }
-    if (rec.kind === "turn-start") { turn++; turnOpen = true; if (woken) subAgentAt = null; woken = false }
-    else if (rec.kind === "turn-end") turnOpen = false
-    else if (rec.kind === "tool-call") {
-      open.set(rec.id, { id: rec.id, name: rec.name, background: (rec.input as { run_in_background?: unknown } | null | undefined)?.run_in_background === true, turn })
-      if (rec.name === "schedule") scheduled = true
+    if (rec.kind === "turn-start") {
+      turn++
+      turnOpen = true
+      if (woken) {
+        subAgentAt = null
+        for (const [id, sched] of armedSchedules) if (!sched.recurring) armedSchedules.delete(id)
+      }
+      woken = false
+    } else if (rec.kind === "turn-end") {
+      turnOpen = false
+    } else if (rec.kind === "tool-call") {
+      const input = (rec.input && typeof rec.input === "object" && !Array.isArray(rec.input)) ? rec.input as Record<string, unknown> : {}
+      const command = typeof input.command === "string" && input.command.trim() ? input.command.trim() : undefined
+      const at = typeof rec.at === "string" && rec.at ? rec.at : undefined
+      open.set(rec.id, {
+        id: rec.id,
+        name: rec.name,
+        background: input.run_in_background === true,
+        turn,
+        ...(at ? { at } : {}),
+        ...(command ? { command } : {}),
+      })
+      if (rec.name === "schedule") {
+        const hasCron = typeof input.CronExpression === "string" && input.CronExpression.trim() !== ""
+        const durationSec = typeof input.DurationSeconds === "number" && Number.isFinite(input.DurationSeconds) && input.DurationSeconds > 0
+          ? input.DurationSeconds
+          : undefined
+        const atMs = at ? Date.parse(at) : Number.NaN
+        if (!hasCron && durationSec !== undefined && Number.isFinite(atMs)) {
+          pendingSchedules.set(rec.id, { recurring: false, expiresAtMs: atMs + durationSec * 1000 + ONE_SHOT_SCHEDULE_GRACE_MS })
+        } else {
+          pendingSchedules.set(rec.id, { recurring: true, expiresAtMs: null })
+        }
+      } else if (rec.name === "manage_task" && input.Action === "kill" && typeof input.TaskId === "string" && input.TaskId.trim()) {
+        const taskId = input.TaskId.trim()
+        for (const [id, sched] of armedSchedules) if (sched.taskId === taskId) armedSchedules.delete(id)
+      }
       // A dispatch with no readable time still holds: the bridge reads an unparseable instant as recent.
       if (SUB_AGENT_TOOLS.has(rec.name)) subAgentAt = rec.at ?? ""
+    } else if (rec.kind === "tool-result") {
+      open.delete(rec.id)
+      settled.push(rec.id)
+      const pending = pendingSchedules.get(rec.id)
+      if (pending) {
+        pendingSchedules.delete(rec.id)
+        const meta = rec as { failed?: unknown; cancelled?: unknown; text?: unknown }
+        if (meta.failed !== true && meta.cancelled !== true) {
+          const taskId = typeof meta.text === "string"
+            ? /(?:task[ _-]?id|schedule[ _-]?id|id)\s*[:=]\s*["`]?([A-Za-z0-9/_-]{4,})/i.exec(meta.text)?.[1]
+            : undefined
+          armedSchedules.set(rec.id, { ...pending, ...(taskId ? { taskId } : {}) })
+        }
+      }
     }
-    else if (rec.kind === "tool-result") { open.delete(rec.id); settled.push(rec.id) }
   }
+  const scheduled = [...pendingSchedules.values(), ...armedSchedules.values()].some(
+    (sched) => sched.recurring || sched.expiresAtMs === null || nowMs < sched.expiresAtMs,
+  )
   return {
     settled,
     open: [...open.values()].map(({ turn: madeIn, ...call }) => ({ ...call, inOpenTurn: turnOpen && madeIn === turn })),

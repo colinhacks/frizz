@@ -81,6 +81,13 @@ export function defaultAntigravityHome(): string {
   return process.env.ANTIGRAVITY_HOME?.trim() || join(homedir(), ".gemini", "antigravity-cli")
 }
 
+export function antigravityHomeForProfile(accountDir?: string, homeDir = homedir()): string {
+  if (accountDir && /^[a-z0-9][a-z0-9_-]{0,95}$/i.test(accountDir)) {
+    return join(homeDir, ".gemini", accountDir)
+  }
+  return defaultAntigravityHome()
+}
+
 export function antigravityNativeTranscriptPath(antigravityHome: string, conversationId: string): string {
   return join(antigravityHome, "brain", conversationId, ".system_generated", "logs", "transcript.jsonl")
 }
@@ -500,6 +507,7 @@ export function createAntigravityNativeLineProjector(
 
 interface ParentNativeState {
   acpSessionId: string
+  home: string
   path: string
   model?: string
   offset: number
@@ -550,13 +558,16 @@ function summarizeToolActivity(name: string, args: Record<string, unknown>): { a
 }
 
 export function createAntigravitySubAgentTracker(deps: AntigravitySubAgentDeps): AntigravitySubAgentTracker {
-  const antigravityHome = deps.antigravityHome ?? defaultAntigravityHome()
+  const defaultHome = deps.antigravityHome ?? defaultAntigravityHome()
+  const profileHome = (accountDir?: string): string =>
+    deps.antigravityHome ?? antigravityHomeForProfile(accountDir)
   const readAppended = deps.readAppended ?? defaultReadAppended
   const readHeadLine = deps.readHeadLine ?? defaultReadHeadLine
 
   const parents = new Map<string, ParentNativeState>()
   let currentAcpSessionId: string | undefined
   let currentSessionModel: string | undefined
+  let currentHome = defaultHome
   const slots = new Map<string, Slot>()
   const byConversationId = new Map<string, string>()
   // Native child spawns that appeared in the parent's native file before we saw their Frizz tool-call line.
@@ -625,19 +636,25 @@ export function createAntigravitySubAgentTracker(deps: AntigravitySubAgentDeps):
     }
   }
 
-  function ensureParent(acpSessionId: string, model?: string): ParentNativeState {
+  function ensureParent(acpSessionId: string, model?: string, accountDir?: string): ParentNativeState {
+    const home = profileHome(accountDir)
     let parent = parents.get(acpSessionId)
     if (!parent) {
       parent = {
         acpSessionId,
-        path: antigravityNativeTranscriptPath(antigravityHome, acpSessionId),
+        home,
+        path: antigravityNativeTranscriptPath(home, acpSessionId),
         model,
         offset: 0,
         partial: "",
       }
       parents.set(acpSessionId, parent)
-    } else if (model) {
-      parent.model = model
+    } else {
+      if (model) parent.model = model
+      if (accountDir && parent.home !== home && parent.offset === 0) {
+        parent.home = home
+        parent.path = antigravityNativeTranscriptPath(home, acpSessionId)
+      }
     }
     return parent
   }
@@ -698,7 +715,7 @@ export function createAntigravitySubAgentTracker(deps: AntigravitySubAgentDeps):
         const created = parseCreatedSubAgent(rec.content)
         if (!created) continue
         if (byConversationId.has(created.conversationId)) continue
-        const outputFile = resolveChildOutputPath(antigravityHome, created.conversationId, created.logAbsoluteUri)
+        const outputFile = resolveChildOutputPath(parent.home, created.conversationId, created.logAbsoluteUri)
         const firstLine = readHeadLine(outputFile)
         const firstRec = firstLine ? parseNativeRecord(firstLine) : undefined
         const headBody = typeof firstRec?.content === "string" ? parseNativeSystemMessage(firstRec.content).body : undefined
@@ -877,7 +894,8 @@ export function createAntigravitySubAgentTracker(deps: AntigravitySubAgentDeps):
       if (rec.kind === "acp-session") {
         currentAcpSessionId = rec.acpSessionId
         if (rec.model) currentSessionModel = rec.model
-        ensureParent(rec.acpSessionId, rec.model)
+        currentHome = profileHome(rec.accountDir)
+        ensureParent(rec.acpSessionId, rec.model, rec.accountDir)
         return
       }
       if (rec.kind === "tool-call") {
@@ -959,7 +977,8 @@ export function createAntigravitySubAgentTracker(deps: AntigravitySubAgentDeps):
         if (typeof meta.text === "string" && meta.text) {
           const created = parseCreatedSubAgent(meta.text)
           if (created) {
-            const outputFile = resolveChildOutputPath(antigravityHome, created.conversationId, created.logAbsoluteUri)
+            const home = (slot.acpSessionId ? parents.get(slot.acpSessionId)?.home : undefined) ?? currentHome
+            const outputFile = resolveChildOutputPath(home, created.conversationId, created.logAbsoluteUri)
             bindSlot(slot, created.conversationId, outputFile)
           }
         }

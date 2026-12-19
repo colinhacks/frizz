@@ -1042,6 +1042,12 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     env: process.env,
     contractFor: (_slug, sessionId, profile) => antigravityWorkerContract(sessionId, project.dir, antigravityContractOptions(profile.permissionMode, getSettings(storage, home))),
     onStatusChange: () => board?.refresh(),
+    liveSubAgents: (slug, sessionId) => {
+      if (storage.getSession(slug)?.session_id !== sessionId) return undefined
+      const tele = resources.tailer?.get(slug)
+      if (!tele || tele.noTranscript) return undefined
+      return tele.subAgents.some((agent) => agent.state === "running")
+    },
     onSessionPinned: ({ threadSlug, sessionId, agySessionId }) => {
       if (storage.getSession(threadSlug)?.session_id === sessionId) storage.setAgentSession(threadSlug, agySessionId)
     },
