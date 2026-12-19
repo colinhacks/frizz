@@ -1087,7 +1087,10 @@ export const ChildThreadRow = memo(function ChildThreadRow({ id, title, state, s
   const mark = state === "running"
     ? <Spinner tone="border-accent" />
     : needsYou
-    ? <span className={`inline-flex size-3 items-center justify-center ${ON_CAP}`}><ChildAttentionMark /></span>
+    // ABSOLUTELY centered in the slot, never a flex child of it: a flex slot takes its baseline from the
+    // glyph, which ON_CAP then lifts a second time (1.81px low, measured 2026-12-19). An empty block takes
+    // its baseline from its own bottom edge, as the spinner's does.
+    ? <span className={`relative inline-block size-3 ${ON_CAP}`}><span className="absolute inset-0 flex items-center justify-center"><ChildAttentionMark /></span></span>
     : <span aria-hidden className={`inline-block size-3 p-[3px] ${ON_CAP}`}><span className={state === "stale" ? CHILD_STALE_DOT_CLASS : CHILD_RESTED_DOT_CLASS} /></span>
   const status = needsYou ? CHILD_THREAD_NEEDS_YOU : state === "running" ? elapsed : state === "stale" ? "stale" : waiting ? CHILD_THREAD_WAITING : "rested"
   return (
@@ -1318,7 +1321,7 @@ export { showsRestingCard }
  *  one that would draw if nothing outranked it. A thread snoozed on the clock draws the snooze card there
  *  instead, and the bar offered a second Snooze over it that would swap the wake time for "until activity"
  *  (colinhacks/frizz#165). The card itself only renders on that rung, so this changes nothing for it. */
-type RestSnoozeThread = RungThread & Pick<ThreadView, "kind" | "state" | "archived" | "waitStatus" | "humanTodos">
+type RestSnoozeThread = RungThread & Pick<ThreadView, "kind" | "state" | "archived" | "waitStatus" | "humanTodos" | "queuedByChild">
 
 export function restSnoozeSlot(thread: RestSnoozeThread | undefined): "snooze" | "parked" | null {
   if (!thread) return null
@@ -1326,6 +1329,9 @@ export function restSnoozeSlot(thread: RestSnoozeThread | undefined): "snooze" |
   // A rest that names steps, or carries the list an earlier one left owed (carriesOwedSteps), waits on the
   // reader, so it takes no Snooze: parking it would hide what the thread is queued on.
   if (awaitingSteps(hints).length > 0 || carriesOwedSteps(thread) || !restingCardWins(thread, false) || !threadLifecycleAvailability(thread).snooze) return null
+  // Nor a rest queued for a CHILD held on the human (ThreadView.queuedByChild), for the same reason: the
+  // child's gate is what the thread is queued on, and its new activity is the reader's own answer to it.
+  if (thread.queuedByChild) return null
   return thread.waitStatus === "watching" ? "parked" : "snooze"
 }
 

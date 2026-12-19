@@ -2480,7 +2480,9 @@ function threadFacts(t, nowMs) {
   else if (t.runtime === "exited" && t.band !== "done" && t.fence !== "done") facts.push("worker exited")
   if (t.fence === "done") facts.push("signed off done")
   // An awaiting fence on a QUEUED thread is a handoff (`needs_input`, `steps:`); elsewhere it is the park
-  // the band already states, and the watches above already name what it is parked on.
+  // the band already states, and the watches above already name what it is parked on. A thread queued only
+  // for a child held on the human handed nothing off: its child is why it is there.
+  else if (t.queuedByChild) facts.push("queued for a child thread that needs the human")
   else if (t.fence === "awaiting" && t.band === "rested") facts.push("handed off to the human")
   if (t.snoozedUntil) facts.push(`snoozed until ${t.snoozedUntil}`)
   const moved = t.band === "done"

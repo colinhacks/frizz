@@ -87,6 +87,7 @@ export function threadListing(t: ThreadView, nowMs: number, family: BoardFamily 
     shells: (t.bgShells ?? []).filter((s) => s.state === "running").length,
     watches: (t.watches ?? []).filter((w) => w.state === "armed" && w.kind !== "shell").map(watchLabel),
     ...(children.length ? { children: children.map(childListing) } : {}),
+    ...(t.queuedByChild ? { queuedByChild: true as const } : {}),
     ...(t.parentSlug ? { parent: { slug: t.parentSlug, title: parent ? displayTitle(parent) : t.parentSlug } } : {}),
     ...(t.limitPause ? { limited: true as const } : {}),
     ...(t.networkBlock ? { networkBlocked: true as const } : {}),

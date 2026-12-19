@@ -7252,6 +7252,9 @@ export const ThreadListing = z.object({
   /** CHILD THREADS it started (`frizzctl spawn-child`) that are still open. A child is never a row of its
    *  own here, as on the board (isChildThread), so this is how another thread finds one to steer. */
   children: z.array(ChildThreadListing).optional(),
+  /** In the queue only for a child thread held on the human (ThreadView.queuedByChild): its own rest asks
+   *  nothing, and `children` marks which child it is queued for. */
+  queuedByChild: z.literal(true).optional(),
   /** The thread that started this one with `frizzctl spawn-child`, which the board draws it under, in
    *  every state. Its `band` is where its own state would put it. */
   parent: z.object({ slug: ThreadSlug, title: z.string() }).strict().optional(),

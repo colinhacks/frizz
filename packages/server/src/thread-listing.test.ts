@@ -179,6 +179,7 @@ test("a child thread has no row of its own in any state: its open parent names i
     { slug: "child-on-a-prompt", title: "child-on-a-prompt", runtime: "perm-prompt", needsYou: true },
     { slug: "child-limited", title: "child-limited", runtime: "turn-idle", needsYou: true },
   ], "open children under isChildThread's rule, archived ones left out, the held ones marked")
+  assert.equal(listed.threads[0]?.queuedByChild, true, "and the parent says it is queued for them")
 
   // Still a thread, read or found by its own name: its band is where its own state puts it, and it says
   // whose it is — a child the human must answer included (until 2026-12-19 it rowed on its own and named
