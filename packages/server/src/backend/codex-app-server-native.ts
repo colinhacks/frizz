@@ -33,12 +33,13 @@ import { spawn } from "node:child_process"
 import { connect } from "node:net"
 import { Agent as HttpAgent } from "node:http"
 import { createHash, randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs"
 import { join } from "node:path"
 import { PassThrough, Writable, type Readable } from "node:stream"
 import { StringDecoder } from "node:string_decoder"
 import { WebSocket } from "ws"
 import { daemonMayBeSignalled, exactProcessStart, type DaemonIdentityDeps } from "./daemon-identity.ts"
+import { writeDaemonRecord } from "./daemon-record.ts"
 import { frizzIpcPath } from "./ipc-path.ts"
 import { codexAppServerArgv } from "./codex-mcp.ts"
 import type { CodexAppServerProcess } from "./codex-app-server.ts"
@@ -367,7 +368,7 @@ async function startListener(options: CodexAppServerHostOptions, launchPrefix: s
   }
   // Published BEFORE the socket is up: a runtime that dies during startup must still leave the next
   // one a way to find (and if need be reap) the listener it created.
-  writeFileSync(nativeRecordPath(stateDir, projectId), JSON.stringify(record))
+  writeDaemonRecord(nativeRecordPath(stateDir, projectId), JSON.stringify(record))
 
   const deadline = Date.now() + (options.timeoutMs ?? 30_000)
   for (;;) {

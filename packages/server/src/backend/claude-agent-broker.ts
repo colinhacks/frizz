@@ -27,7 +27,7 @@
 // exit, reachability self-collection). The recovered session-broker daemon's NAIVE unconditional
 // cleanup is exactly the corpse-deletes-successor bug this guards against.
 import net from "node:net"
-import { readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs"
+import { readFileSync, realpathSync, unlinkSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { randomUUID } from "node:crypto"
@@ -44,6 +44,7 @@ import { socketPathOwnership } from "./socket-ownership.ts"
 import { createRelay } from "./daemon-relay.ts"
 import { createClaudeReserve } from "./claude-reserve.ts"
 import { selfProcessStart } from "./daemon-identity.ts"
+import { writeDaemonRecord } from "./daemon-record.ts"
 import { createClaudeBrokerDiagnosticWriter, createClaudeBrokerExitWriter, type ClaudeBrokerExitReason } from "./claude-broker-diagnostics.ts"
 import { claudeClosureFingerprint, claudePluginSyncEnabled, createClaudePluginSync } from "./claude-plugin-sync.ts"
 import { recordObservedClaudeQuota } from "./claude-quota-observed.ts"
@@ -769,7 +770,7 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
     if (config.recordPath) {
       const processStart = selfProcessStart()
       const record: BrokerRecord = { daemonPid: process.pid, ...(processStart ? { processStart } : {}), socketPath: config.socketPath, sessionId: config.sessionId, generation, createdAt: new Date().toISOString(), capabilities: BROKER_CAPABILITIES, compactionWindow: claudeCompactionWindowOf(config.workerEnv) }
-      try { writeFileSync(config.recordPath, JSON.stringify(record), { mode: 0o600 }) } catch {}
+      try { writeDaemonRecord(config.recordPath, JSON.stringify(record), { mode: 0o600 }) } catch {}
     }
     armIdle()
   })
@@ -820,7 +821,7 @@ if (process.env.FRIZZ_CLAUDE_BROKER) {
     try {
       const text = readFileSync(config.recordPath, "utf8")
       if ((JSON.parse(text) as BrokerRecord).daemonPid !== process.pid) return
-      try { writeFileSync(`${config.recordPath}.last`, text) } catch {}
+      try { writeDaemonRecord(`${config.recordPath}.last`, text) } catch {}
       unlinkSync(config.recordPath)
     } catch { /* no record, or not ours to read: nothing to drop */ }
   }
