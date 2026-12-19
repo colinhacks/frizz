@@ -63,10 +63,17 @@ for (const [surface, viewport] of [
         const tiles = centered(palette.querySelector("[data-palette-picker]")!), card = palette.getBoundingClientRect()
         return { rows, ends, robbed, palette: misses(new DOMRect(card.left, tiles.top, card.width, card.bottom - tiles.top), palette, "[data-palette]") }
       })
-      for (const name of ["github", "changelog", "wrap-code"]) assert.ok(found.rows.some((r) => r.name === name), `${name} is a whole row`)
+      for (const name of ["github", "changelog", "wrap-code", "queue-order"]) assert.ok(found.rows.some((r) => r.name === name), `${name} is a whole row`)
       for (const name of ["github", "changelog", "wrap-code", "theme", "allow-notifications"]) assert.ok(found.ends.some((r) => r.name === name), `${name} has a control at its end`)
       assert.deepEqual(found.rows.filter((r) => r.misses.length > 0), [], "no point of a whole row is dead")
       assert.deepEqual(found.ends.filter((r) => r.misses.length > 0 || r.short), [], "the end of every row is its control's")
+      assert.ok(!found.rows.some((r) => r.name === "theme"), "three choices leave the row nothing sure to do")
+      // A press beside a two-choice row's segments moves to the other choice, there and back.
+      const order = async () => page.$eval('[data-setting="queue-order"] [data-segment][data-on]', (el) => el.textContent)
+      const first = await order()
+      const press = async () => { await page.$eval('[data-setting="queue-order"] [data-setting-press]', (el) => (el as HTMLElement).click()); return order() }
+      assert.notEqual(await press(), first)
+      assert.equal(await press(), first)
       assert.deepEqual(found.robbed, [], "no target covers part of its neighbor")
       assert.deepEqual(found.palette, [], "no gap between or beside the palette's tiles is dead")
     } finally {

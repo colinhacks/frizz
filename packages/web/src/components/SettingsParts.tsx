@@ -1,5 +1,6 @@
 import { ChevronRight } from "lucide-react"
 import type { ReactNode } from "react"
+import { SegmentedControl, type SegmentedOption } from "./ui/SegmentedControl.tsx"
 import { Switch } from "./ui/Switch.tsx"
 
 // THE PARTS EVERY SETTINGS ROW IS BUILT FROM, on the phone's sheet and in the desktop drawer alike
@@ -48,7 +49,8 @@ export function SettingsRow({
   tone?: "default" | "danger"
   /**
    * The whole row is the control's target: a press anywhere on it does what its control does. A switch's
-   * row toggles the switch, as the snooze row's tap anywhere opens its list (PhonePickerControl).
+   * row toggles the switch, as the snooze row's tap anywhere opens its list (PhonePickerControl) and a
+   * two-choice row's moves to the other choice (SettingsChoiceRow).
    */
   onPress?: () => void
   /** The whole row opens this page in a new tab, and its control still takes its own press. */
@@ -123,6 +125,32 @@ export function SettingsControlEnd({ phone, children }: { phone: boolean; childr
     <div data-row-end className={`-ml-2 -mr-[14px] flex shrink-0 items-center self-stretch pl-2 pr-[14px] ${phone ? "-my-2.5 py-2.5" : "-my-[11px] py-[11px]"}`}>
       {children}
     </div>
+  )
+}
+
+/**
+ * A few choices side by side, as a row. With exactly TWO of them a press anywhere on the row moves to the other,
+ * as a switch's row does (2026-12-19): the row then has one thing to do wherever it is pressed. With three or
+ * more it would have to guess, so only the segments take a press. A press on a segment picks that one.
+ */
+export function SettingsChoiceRow<V extends string>({ value, options, onChange, name, ...row }: {
+  value: V
+  options: readonly SegmentedOption<V>[]
+  onChange: (value: V) => void
+  /** The choice's accessible name, where the row's label alone does not say what it sets. */
+  name: string
+  label: ReactNode
+  description?: ReactNode
+  phone: boolean
+  setting: string
+}) {
+  const other = options.length === 2 ? options.find((o) => o.value !== value) : undefined
+  return (
+    <SettingsRow
+      {...row}
+      onPress={other ? () => onChange(other.value) : undefined}
+      control={<SegmentedControl size={row.phone ? "md" : "sm"} label={name} value={value} options={options} onChange={onChange} />}
+    />
   )
 }
 

@@ -24,8 +24,7 @@ import { RestartFailureNotice, updateNews, useUpdateCheck, useUpdateRestart } fr
 import { useTickingElapsed } from "./BootProgress.tsx"
 import { SignOutThisDeviceRow } from "./SignOutThisDeviceRow.tsx"
 import { GithubAccountRow } from "./GithubAccountField.tsx"
-import { PhonePickerControl, SettingsAction, SettingsControlEnd, SettingsGroup, SettingsRow, SettingsSwitch } from "./SettingsParts.tsx"
-import { SegmentedControl } from "./ui/SegmentedControl.tsx"
+import { PhonePickerControl, SettingsAction, SettingsChoiceRow, SettingsControlEnd, SettingsGroup, SettingsRow, SettingsSwitch } from "./SettingsParts.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
 import { Select } from "./ui/Select.tsx"
 import { PalettePicker } from "./PalettePicker.tsx"
@@ -411,7 +410,7 @@ export function SettingsBody({
       </SettingsGroup>
 
       <SettingsGroup label="Appearance" phone={phone}>
-        <SettingsRow phone={phone} setting="theme" label="Theme" control={<SegmentedControl size={phone ? "md" : "sm"} label="Theme" value={theme.preference} options={THEME_OPTIONS} onChange={setThemePreference} />} />
+        <SettingsChoiceRow phone={phone} setting="theme" label="Theme" name="Theme" value={theme.preference} options={THEME_OPTIONS} onChange={setThemePreference} />
         <SettingsRow phone={phone} setting="palette" label="Palette" description={SETTINGS_DESCRIPTION.palette} below={<PalettePicker touch={phone} />} />
         {/* DESKTOP ONLY: a phone's thread is narrower than the narrowest width, and a phone has no rail. */}
         {phone ? null : (
@@ -478,12 +477,15 @@ export function SettingsBody({
       </SettingsGroup>
 
       <SettingsGroup label="Queue" phone={phone}>
-        <SettingsRow
+        <SettingsChoiceRow
           phone={phone}
           setting="queue-order"
           label="Order"
           description={SETTINGS_DESCRIPTION.queueOrder}
-          control={<SegmentedControl size={phone ? "md" : "sm"} label="Queue order" value={queueOrder} options={ORDER_OPTIONS} onChange={(v) => (prefs.queueOrder = v)} />}
+          name="Queue order"
+          value={queueOrder}
+          options={ORDER_OPTIONS}
+          onChange={(v) => (prefs.queueOrder = v)}
         />
         <SettingsRow
           phone={phone}
@@ -496,12 +498,15 @@ export function SettingsBody({
         {/* PHONE ONLY: a filter on the phone board's Queue tab (MobileBoard). The desktop cue has no tab to
             filter, and steps through every waiting thread. */}
         {phone ? (
-          <SettingsRow
+          <SettingsChoiceRow
             phone
             setting="queue-show"
             label="Show"
             description={SETTINGS_DESCRIPTION.queueShow}
-            control={<SegmentedControl size="md" label="Queue shows" value={phoneQueueShow} options={QUEUE_SHOW_OPTIONS} onChange={(v) => (prefs.phoneQueueShow = v)} />}
+            name="Queue shows"
+            value={phoneQueueShow}
+            options={QUEUE_SHOW_OPTIONS}
+            onChange={(v) => (prefs.phoneQueueShow = v)}
           />
         ) : null}
         {/* PHONE ONLY: the length the board's swipe and the ⋯ sheet snooze for. The desktop asks for a
