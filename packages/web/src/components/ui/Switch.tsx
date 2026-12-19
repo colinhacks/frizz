@@ -32,10 +32,10 @@ const SIZES = {
   sm: { track: "h-[16px] w-[28px]", thumb: "size-[12px]", travel: "translate-x-[12px]", onCap: "translate-y-[calc(6px_-_0.5cap)]" },
   // The form size, for a switch beside a normal label.
   md: { track: "h-[20px] w-[34px]", thumb: "size-[16px]", travel: "translate-x-[14px]", onCap: "translate-y-[calc(8px_-_0.5cap)]" },
-  // The phone's touch size, iOS's own 51×31 (the Settings sheet). Its hit area reaches past the track by
-  // 6px a side and 10px above and below, so a thumb that lands near it still lands on it.
+  // The phone's touch size, iOS's own 51×31 (the Settings sheet). Its target is the end of the row it sits
+  // in (SettingsParts' SettingsControlEnd), so a thumb that lands near it still lands on it.
   lg: {
-    track: "relative h-[31px] w-[51px] after:absolute after:-inset-x-1.5 after:-inset-y-2.5 after:content-['']",
+    track: "h-[31px] w-[51px]",
     thumb: "size-[27px]",
     travel: "translate-x-[20px]",
     onCap: "translate-y-[calc(13.5px_-_0.5cap)]",
