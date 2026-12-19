@@ -2,7 +2,9 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import {
   classifyLimitRecord,
+  datedResetInstant,
   limitFaultResetKey,
+  limitResetAt,
   limitResumeNeedsFreshProcess,
   parseLimitResetClock,
   quotaWindowRecovered,
@@ -42,6 +44,34 @@ test("classify: the real weekly-limit record → weekly window", () => {
     "You've hit your weekly limit · resets 4pm (America/Los_Angeles)",
   )
   assert.deepEqual(got, { window: "weekly", resetClock: { hour: 16, minute: 0, timeZone: "America/Los_Angeles" } })
+})
+
+// Claude Code names the weekly reset's DATE (every weekly stop in the local corpus since 2026-12-02). The
+// date is what makes a weekly wall's end the provider's own word rather than the usage endpoint's.
+test("classify: a dated weekly record → weekly window and its reset date, resolved from the stop", () => {
+  const record = { isApiErrorMessage: true, error: "rate_limit", apiErrorStatus: 429 }
+  const got = classifyLimitRecord(record, "You've hit your weekly limit · resets Dec 20 at 4pm (America/Los_Angeles)")
+  assert.deepEqual(got, { window: "weekly", resetDate: { month: 12, day: 20, hour: 16, minute: 0, timeZone: "America/Los_Angeles" } })
+  // 4pm PST on Dec 20 is midnight UTC on the 21st.
+  assert.equal(limitResetAt(got!, Date.parse("2026-12-16T10:58:41.072Z")), "2026-12-21T00:00:00.000Z")
+  const midnight = classifyLimitRecord(record, "You've hit your weekly limit · resets Dec 7 at 12am (America/Los_Angeles)")
+  assert.equal(limitResetAt(midnight!, Date.parse("2026-12-02T19:44:57.208Z")), "2026-12-07T08:00:00.000Z")
+  // Constructed, not from the corpus: the same line with minutes, which the clock form also allows.
+  const minutes = classifyLimitRecord(record, "You've hit your weekly limit · resets Jan 3 at 9:30am (America/Los_Angeles)")
+  assert.deepEqual(minutes?.resetDate, { month: 1, day: 3, hour: 9, minute: 30, timeZone: "America/Los_Angeles" })
+})
+
+test("datedResetInstant: a December stop resetting in January is next year's, and a misread date resolves to nothing", () => {
+  const date = (month: number, day: number) => ({ month, day, hour: 16, minute: 0, timeZone: "America/Los_Angeles" })
+  assert.equal(new Date(datedResetInstant(date(1, 2), Date.parse("2026-12-29T20:00:00.000Z"))!).toISOString(), "2027-01-03T00:00:00.000Z")
+  // Before the stop, or further out than a week can stay closed: a misparse, never a wall that never ends.
+  assert.equal(datedResetInstant(date(12, 1), Date.parse("2026-12-16T10:00:00.000Z")), undefined)
+  assert.equal(datedResetInstant(date(12, 30), Date.parse("2026-12-16T10:00:00.000Z")), undefined)
+  // A wall whose reset is known needs no fresh process once it has passed.
+  const at = "2026-12-16T10:58:41.072Z"
+  const resetAt = "2026-12-21T00:00:00.000Z"
+  assert.equal(limitResumeNeedsFreshProcess({ window: "weekly", at, resetAt }, Date.parse(resetAt) - 1), true)
+  assert.equal(limitResumeNeedsFreshProcess({ window: "weekly", at, resetAt }, Date.parse(resetAt) + 1), false)
 })
 
 test("classify: the OTHER synthetic API errors in the corpus are NOT limits", () => {

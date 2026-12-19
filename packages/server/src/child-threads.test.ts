@@ -137,6 +137,41 @@ test("a child's done reaches its parent once, through the board's own verdict, a
   await scheduler.stop()
 })
 
+// A parent a usage limit stopped would be restarted by the handoff into another refusal (scheduler.ts THE
+// WALL HOLD). The rest waits unreported, and goes once the parent's wall is down.
+test("a child's handoff waits while its parent is stopped by a usage limit, then goes once", async (t) => {
+  const { storage, project } = sandbox(t)
+  storage.upsertSession(row("parent"))
+  storage.upsertSession(row("child"))
+  storage.setParentSlug("child", "parent")
+  const fault = { window: "session" as const, at: T1, resetClock: { hour: 12, minute: 0, timeZone: "UTC" } }
+  const map = new Map<string, SessionTelemetry>([
+    ["parent", tele({ lastUserAt: T0, lastAssistantAt: T1, limitFault: fault })],
+    ["child", tele({ lastUserAt: T0, lastAssistantAt: T1, lastFence: { kind: "done", body: "- Fixed the resolver.", hints: [] } })],
+  ])
+  const tailer = tailerOf(map)
+  const board: BoardManager = createBoard(project, storage, new Bus(), tailer, "boot")
+  const delivered: { to: string }[] = []
+  const scheduler = createScheduler({
+    storage, tailer, resume: () => {}, log: () => {}, wakeQuietWindowMs: 0,
+    now: () => Date.parse(T2),
+    boardThreads: async () => (await board.rebuild()).threads,
+    lastAssistantText: () => "Fixed the resolver.",
+    deliverToThread: async (sent) => void delivered.push(sent),
+  })
+  await scheduler.tick()
+  await scheduler.tick()
+  assert.equal(delivered.length, 0)
+  assert.equal(storage.getSession("child")!.child_reported_at, null, "the rest is still owed")
+  // The parent's recovery reached it: its next input cleared the fault.
+  map.set("parent", tele({ turn: "in-flight", lastUserAt: T2, lastAssistantAt: T1 }))
+  await scheduler.tick()
+  await scheduler.tick()
+  assert.equal(delivered.length, 1)
+  assert.equal(delivered[0]!.to, "parent")
+  await scheduler.stop()
+})
+
 test("a child held on the human stays under its parent, and its parent queues for it on the real board", async (t) => {
   const { storage, project } = sandbox(t)
   storage.upsertSession(row("parent"))

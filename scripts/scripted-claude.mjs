@@ -98,10 +98,17 @@
 //         "agents": [{ "description": "…", "ms": 4000, "steps": 2, "result": "…" }],   background sub-agents
 //         "shells": [{ "description": "…", "ms": 4000 }],                            and shells, launched first
 //         "text": "the final message, verbatim",
-//         "textFile": "/abs/rest.md" } ],        or the final message READ when it is written, so a tool
+//         "textFile": "/abs/rest.md",          or the final message READ when it is written, so a tool
 //                                            call earlier in the same turn can compose it (an id a
 //                                            command printed, named in the fence that rests on it)
-//     "otherwise": { "tools": [], "text": "…" } }      answers a message no entry takes
+//         "limit": "You've hit your 5-hour limit · resets 5:50pm (UTC)" } ],   the turn ends on a usage
+//                                            limit instead: the synthetic 429 record Claude Code writes
+//                                            (usage-limit.ts has the shape), with this text, and no message
+//     "otherwise": { "tools": [], "text": "…" },      answers a message no entry takes
+//     "wall": { "from": 1765000000000, "until": 1765000300000, "text": "You've hit your 5-hour limit · …" } }
+//                                            the account's usage limit: every turn started in [from, until)
+//                                            (epoch ms) ends on that limit record before any tool runs, and
+//                                            spends no entry, as a spent account refuses whatever it is sent
 //
 // Every incoming message that starts a turn (the dispatch prompt first, then each follow-up, wake, answer
 // or correction) is answered by the FIRST entry of `turns` that still has a use left and whose `on`/`onRe`
@@ -116,7 +123,10 @@
 // `is_error: true`. `"ms"` holds the call open that long after the command returns.
 //
 // Each choice is appended to `<file>.log` as one JSON line ({ at, turn, entry, name, message }), so a
-// verifier can say which entry answered which message. A session started again with `--resume` reads its
+// verifier can say which entry answered which message. Each start of the process ({ at, sessionId,
+// launch: "dispatch" | "resume" }) and each turn the `wall` refused ({ at, sessionId, turn, wall: true,
+// message }) go to `<file>.process.log` instead, so a verifier can count the processes a thread took and
+// the inputs a spent account refused. A session started again with `--resume` reads its
 // own transcript back, re-reads the file and replays those choices, so an entry is not spent twice.
 //
 // A message that arrives while a turn runs is a STEER, handled the way Claude Code 2.1.296 writes it:
@@ -197,12 +207,17 @@ function loadScript(file) {
       tools: (Array.isArray(raw.tools) ? raw.tools : []).map((t) => (typeof t === "string" ? { command: t } : t)).filter((t) => typeof t?.command === "string"),
       text: typeof raw.text === "string" && raw.text.trim() ? raw.text : "(a scripted turn with no text)",
       textFile: typeof raw.textFile === "string" ? raw.textFile : undefined,
+      limit: typeof raw.limit === "string" && raw.limit.trim() ? raw.limit : undefined,
       agents: Array.isArray(raw.agents) ? raw.agents.filter((a) => a && typeof a === "object") : [],
       shells: Array.isArray(raw.shells) ? raw.shells.filter((a) => a && typeof a === "object") : [],
       used: 0,
     })
+    const wall = parsed.wall && typeof parsed.wall === "object" && typeof parsed.wall.text === "string" && Number.isFinite(parsed.wall.until)
+      ? { from: Number.isFinite(parsed.wall.from) ? parsed.wall.from : 0, until: parsed.wall.until, text: parsed.wall.text }
+      : undefined
     script = {
       file,
+      wall,
       think: Number.isFinite(parsed.think) ? parsed.think : undefined,
       turns: (Array.isArray(parsed.turns) ? parsed.turns : []).map(entry),
       otherwise: parsed.otherwise && typeof parsed.otherwise === "object" ? entry(parsed.otherwise) : undefined,
@@ -576,8 +591,27 @@ async function runScriptedTurn(entry, kind) {
     send({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content, ...(failed ? { is_error: true } : {}) }] }, parent_tool_use_id: null, uuid: resultUuid, session_id: sessionId, isSynthetic: true })
     deliverAtToolBoundary()
   }
+  if (entry.limit) return finishOnLimit(entry.limit)
   const text = entry.textFile ? turnText(entry.textFile) : entry.text
   await finishTurn(`msg_scripted_${turnNumber}`, turnNumber === 1 && scriptFault ? `${scriptFault}\n\n${text}` : text, s)
+}
+
+/** The turn cut off by a usage limit: the one synthetic record Claude Code writes in its place, and no message. */
+async function finishOnLimit(text, wall = false) {
+  const uuid = randomUUID()
+  const message = { id: `msg_scripted_${turnNumber}_limit`, type: "message", role: "assistant", model: "<synthetic>", content: [{ type: "text", text }], stop_reason: "stop_sequence", stop_sequence: "", usage: { input_tokens: 0, output_tokens: 0 } }
+  send({ type: "assistant", message, parent_tool_use_id: null, uuid, session_id: sessionId, error: "rate_limit" })
+  // `scriptedWall` marks a turn the wall refused, which spent no entry, for a resume's replay below.
+  write({ type: "assistant", message, uuid, timestamp: now(), error: "rate_limit", apiErrorStatus: 429, isApiErrorMessage: true, ...(wall ? { scriptedWall: true } : {}) })
+  send({ type: "result", subtype: "success", duration_ms: 1, duration_api_ms: 1, is_error: true, num_turns: 1, result: text, stop_reason: "stop_sequence", total_cost_usd: 0, usage: {}, modelUsage: {}, permission_denials: [], uuid: randomUUID(), session_id: sessionId })
+  handOverQueued()
+}
+
+/** One line in the turn script's log per process, so a verifier can count the processes a thread took. */
+function logLaunch(kind) {
+  try {
+    if (script) appendFileSync(`${script.file}.process.log`, `${JSON.stringify({ at: now(), sessionId, launch: kind })}\n`)
+  } catch {}
 }
 
 /** A `textFile` turn's message, read now. A file that is missing or empty says so, as the message. */
@@ -591,6 +625,16 @@ function turnText(file) {
 
 /** Start the turn that answers `text`: the script's entry for it, or a generated one. */
 function startTurn(kind, text) {
+  const wall = script?.wall
+  if (wall && Date.now() >= wall.from && Date.now() < wall.until) {
+    running = true
+    turnNumber += 1
+    try {
+      appendFileSync(`${script.file}.process.log`, `${JSON.stringify({ at: now(), sessionId, turn: turnNumber, wall: true, message: text.slice(0, 160) })}\n`)
+    } catch {}
+    void sleep(200).then(() => finishOnLimit(wall.text, true))
+    return
+  }
   const entry = takeEntry(text)
   void (entry ? runScriptedTurn(entry, kind) : runTurn(kind))
 }
@@ -609,6 +653,7 @@ function handleUserMessage(message) {
   if (config === null) {
     config = parseScript(text)
     if (config.file) loadScript(config.file)
+    logLaunch("dispatch")
     const begin = () => {
       write({ type: "user", message: { role: "user", content: text }, uuid: randomUUID(), timestamp: now(), promptSource: "sdk" })
       send({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, uuid, session_id: sessionId })
@@ -677,17 +722,19 @@ if (optionValue("--resume") && existsSync(transcript)) {
     try { record = JSON.parse(line) } catch { continue }
     if (record.uuid) last = record.uuid
     // A compaction's records started no turn (runCompaction).
-    if (record.type === "user" && typeof record.message?.content === "string" && !record.isCompactSummary && !/^<(command-name|local-command-stdout)>/.test(record.message.content)) started.push(record.message.content)
+    if (record.type === "user" && typeof record.message?.content === "string" && !record.isCompactSummary && !/^<(command-name|local-command-stdout)>/.test(record.message.content)) started.push({ text: record.message.content, wall: false })
+    else if (record.scriptedWall && started.length) started[started.length - 1].wall = true
   }
-  const recovered = started.length ? parseScript(started[0]) : undefined
+  const recovered = started.length ? parseScript(started[0].text) : undefined
   if (recovered?.file) {
     config = recovered
     loadScript(recovered.file)
     parentUuid = last
-    for (const text of started) {
-      takeEntry(text, { log: false })
+    for (const { text, wall } of started) {
+      if (!wall) takeEntry(text, { log: false })
       turnNumber += 1
     }
+    logLaunch("resume")
   }
 }
 

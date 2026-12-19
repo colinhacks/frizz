@@ -16,7 +16,7 @@ import { AntigravitySwitchBlocked, LEGACY_SWITCH_REFUSAL } from "./backend/antig
 import { codexLimitFault, codexLimitRecovery } from "./backend/codex-usage-limit.ts"
 import { BOARD_WATCH_DEFAULT_EVENTS, BOARD_WATCH_URGENT_SETTLE_DEFAULT_MS, THREAD_WATCH_DEFAULT_EVENTS, displayTitle, storedWatchEvents, threadWatchExpiredWakeMessage, threadWatchGoneWakeMessage, threadWatchWakeMessage, type BoardChange, type ProviderError, type ThreadMessageSender, type ThreadView } from "@frizz/shared"
 import { NETWORK_PROBE_INTERVAL_MS, networkBlockAutoResumes, networkContinueNotBefore } from "./backend/network-block.ts"
-import { faultResetInstant, limitFaultIsStale, limitFaultResetKey, mayHaveLiveBackgroundWork, quotaWindowKeyFor, quotaWindowRecovered, scopedQuotaWindow, scopedQuotaWindowRecovered, textResetInstant } from "./backend/usage-limit.ts"
+import { faultResetInstant, limitFaultIsStale, limitFaultResetKey, mayHaveLiveBackgroundWork, quotaWindowKeyFor, quotaWindowRecovered, scopedQuotaWindow, scopedQuotaWindowRecovered } from "./backend/usage-limit.ts"
 import { claudeFallbackModel, claudeModelFromLimitName, claudeProfile, normalizeObservedThreadModel } from "./backend/thread-profiles.ts"
 import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS, type WakeDelivery } from "./wake-store.ts"
 import { awaitedThreads, childrenByParent, liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
@@ -519,6 +519,61 @@ function limitFenceId(fault: LimitFault): string {
 function isLimitFenceId(fenceId: string): boolean {
   return fenceId.startsWith(LIMIT_FENCE_PREFIX)
 }
+
+// ---- THE WALL HOLD ---------------------------------------------------------------------------------
+// A thread a usage limit stopped takes ONE automatic input while the wall stands: the resume above, once
+// the wall is credibly down (its stated reset, room on the account again, or a switch). Every other wake
+// waits behind it. Until 2026-12-19 none did: a PR's CI result, a monitor's line, a timer or a goal's beat
+// each restarted the stopped thread (a fault before its reset forks a fresh `claude`,
+// needsFreshProcessForLimit) into another 429. Across this machine's transcripts from 2026-12-01 to
+// 2026-12-19, 190 of 402 limit records answered a Frizz wake, 115 of them on a thread the same wall had
+// already stopped; one thread took 11 in one weekly window, all from a monitor. A held wake is handed back
+// unsent and uncounted, and rides the recovery resume as a companion (adoptCompanions), so the thread
+// reads everything it missed in the one turn the recovery starts.
+//
+// What it does not hold: an ANSWER, which is the human speaking (they may know something Frizz does not),
+// and the limit wake, which is the recovery. And a fault Frizz has stopped waiting on holds nothing: one
+// past its write-off (limitFaultIsStale), or one whose recovery wake exists, whether it is out carrying the
+// held wakes or ended without clearing the fault. That thread is back on ordinary delivery. Nor does a wall
+// Frizz cannot show still stands: only a stated reset still ahead, or a usage reading that shows the window
+// full (Codex: its live reading refusing), holds a thread's wakes. A fault with neither fails open, as
+// every wake did before. 484 of the 485 Claude stops in those transcripts name a reset (the other was a
+// model's cap, which names none); no Codex stop does.
+//
+// THE ACCOUNT'S WALL. A thread the limit has not stopped yet is behind it too when it shares the account:
+// its next request is refused like the others'. 75 of those 190 were a thread's FIRST bounce on a wall
+// other threads had already hit. So a resting Claude thread's wake also waits while some thread on this
+// server stands stopped on a window (a model's cap counts only for threads on that model) that no switch
+// has answered and whose stated reset has not passed, AND the usage reading of the account a fresh process
+// would sign in as still shows that window full and not rolled. All of it, so it fails open: no reading, a
+// switch since, or any room on the window, and the wake goes as before.
+export const LIMIT_WALL_HOLD = "held behind a usage limit until it comes down; not a delivery attempt"
+const LIMIT_WALL_RECHECK_MS = 60_000
+
+/** One live limit fault a scheduler reported: the thread it stopped, on which provider. */
+export interface ReportedLimitFault {
+  backend: "claude" | "codex" | "opencode" | "antigravity"
+  slug: string
+  fault: LimitFault
+}
+/** Every project's live limit faults, server-wide: a Claude account is the machine's, not a project's. */
+export interface LimitWallBook {
+  /** Replace what this owner (a project's scheduler) reported last. */
+  report(owner: string, faults: readonly ReportedLimitFault[]): void
+  faults(): readonly ReportedLimitFault[]
+}
+export function createLimitWallBook(): LimitWallBook {
+  const byOwner = new Map<string, readonly ReportedLimitFault[]>()
+  return {
+    report(owner, faults) {
+      if (faults.length === 0) byOwner.delete(owner)
+      else byOwner.set(owner, faults)
+    },
+    faults: () => [...byOwner.values()].flat(),
+  }
+}
+/** The one the server uses: shared by every project's scheduler, like the restart pacer. */
+export const sharedLimitWallBook = createLimitWallBook()
 
 // ---- THE NETWORK-BLOCK RESUME ----------------------------------------------------------------------
 // Anthropic refused the network a thread's request left from (backend/network-block.ts) — an unsupported
@@ -1650,6 +1705,10 @@ export interface SchedulerDeps {
   // The server-wide allowance for restart resumes (createRestartPacer), shared by every project's
   // scheduler. Absent in tests that do not exercise it, where only the per-tick limit applies.
   restartPacer?: RestartPacer
+  // Every project's live limit faults (createLimitWallBook), for the account's wall: one project's thread
+  // hitting the Claude limit means the next request from any project's thread on that account is refused.
+  // Absent, the scheduler keeps a book of its own project's faults.
+  limitWalls?: LimitWallBook
   // How long a sent wake waits for its transcript token before the runtime's survival alone confirms it.
   confirmGraceMs?: number
   // The per-thread quiet window (wake-store.ts WAKE_QUIET_WINDOW_MS): how long after a wake is handed
@@ -2342,11 +2401,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }
     }
 
-    // (1) Original-window reset. Text first — exact, local, free, covers the common 5-hour session case.
-    const textAt = c.fault.resetClock
-      ? textResetInstant({ window: c.fault.window, resetClock: c.fault.resetClock }, faultAtMs)
-      : undefined
-    if (textAt !== undefined) return nowMs >= textAt + LIMIT_RESUME_GRACE_MS
+    // (1) Original-window reset. The provider's own word first — exact, local, free: the 5-hour clock, and
+    // a weekly reset stated with its date (resetAt, usage-limit.ts parseLimitResetDate).
+    const statedAt = faultResetInstant(c.fault)
+    if (statedAt !== undefined) return nowMs >= statedAt + LIMIT_RESUME_GRACE_MS
     if (!provider || provider.status !== "ok") return undefined
     // A model-scoped fault rolls with its `weekly-<model>` scoped window — same identity-roll logic,
     // resolved by name instead of a static key.
@@ -2536,7 +2594,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   async function evalLimits(nowMs: number): Promise<void> {
     const candidates = limitCandidates(nowMs)
-    if (candidates.length === 0) return
+    limitWalls.report(deps.storage.projectId, candidates.map((c) => ({ backend: c.backend, slug: c.slug, fault: c.fault })))
+    // The account's wall (THE WALL HOLD) reads the usage snapshot whenever any project has a Claude thread
+    // stopped, so this project's resting threads know whether that wall still stands.
+    const accountWalled = limitWalls.faults().some((f) => f.backend === "claude")
+    if (candidates.length === 0 && !accountWalled) {
+      wallQuota = undefined
+      return
+    }
     // Read the quota-warmed usage snapshot. The account-availability trigger needs it for EVERY
     // candidate — a session limit included, now that a fresh sign-in or raised cap can free it before
     // its own clock — and the weekly window-roll check needs it too. This is a cached read (the server
@@ -2549,6 +2614,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         log(`waker: quota read failed while checking limit resumes: ${err instanceof Error ? err.message : String(err)}`)
       }
     }
+    wallQuota = quota
     for (const c of candidates) {
       const fenceId = limitFenceId(c.fault)
       const deliveryId = wakeDeliveryId(c.slug, c.sessionId, fenceId)
@@ -2621,6 +2687,86 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       checkpoint("after-enqueue", item)
     }
   }
+
+  // ---- The wall hold (see THE WALL HOLD at the top of the file) ---------------------------------------
+  const limitWalls = deps.limitWalls ?? createLimitWallBook()
+  // The usage snapshot evalLimits last read, while any Claude thread on the server stands stopped.
+  let wallQuota: QuotaSnapshot | undefined
+
+  // The thread's own wall: a live fault on its tail whose recovery Frizz has not sent yet, and that still
+  // credibly stands.
+  function ownWall(row: SessionRow, nowMs: number): LimitFault | undefined {
+    const tele = limitTelemetry(row)
+    const fault = tele?.limitFault
+    if (!fault || tele?.turn === "in-flight" || limitFaultIsStale(fault, nowMs)) return undefined
+    if (outbox.get(wakeDeliveryId(row.slug, row.session_id, limitFenceId(fault)))) return undefined
+    return wallStands(row.backend ?? "claude", fault, nowMs) ? fault : undefined
+  }
+
+  // Before its stated reset, or while a reading shows it: the Claude window still full, or Codex's live
+  // reading still refusing. A fault that states no reset (every Codex one, some Antigravity ones) with no
+  // reading to confirm it fails open, as before the hold: waiting on it could mean the week to its write-off.
+  function wallStands(backend: string, fault: LimitFault, nowMs: number): boolean {
+    const stated = faultResetInstant(fault)
+    if (stated !== undefined && nowMs < stated + LIMIT_RESUME_GRACE_MS) return true
+    if (backend === "claude") return claudeWindowFull(fault, nowMs)
+    if (backend === "codex") return codexLimitRecovery(fault, wallQuota?.codex, nowMs) === "blocked"
+    return false
+  }
+
+  // The usage reading of the Claude account a fresh process would sign in as shows this fault's window
+  // (a model's cap: its scoped window) full and not rolled.
+  function claudeWindowFull(f: LimitFault, nowMs: number): boolean {
+    const provider = wallQuota?.claude
+    if (provider?.status !== "ok") return false
+    const key = quotaWindowKeyFor(f.window)
+    const w = key
+      ? provider.windows.find((x) => x.key === key)
+      : f.window === "model" ? scopedQuotaWindow(provider.windows, f.model) : undefined
+    if (!w || typeof w.usedPercent !== "number" || w.usedPercent < 100) return false
+    return !(typeof w.resetsAt === "number" && w.resetsAt * 1000 <= nowMs)
+  }
+
+  // The account's wall, for a resting Claude thread the limit has not stopped itself.
+  function accountWall(row: SessionRow, nowMs: number): ReportedLimitFault | undefined {
+    if ((row.backend ?? "claude") !== "claude") return undefined
+    const tele = deps.tailer.get(row.slug)
+    if (!tele || tele.turn !== "idle" || tele.limitFault) return undefined
+    for (const r of limitWalls.faults()) {
+      if (r.backend !== "claude") continue
+      const f = r.fault
+      if (limitFaultIsStale(f, nowMs)) continue
+      if (f.window === "model") {
+        const capped = f.model ? claudeModelFromLimitName(f.model) : undefined
+        const mine = row.model?.trim() || (tele.model ? normalizeObservedThreadModel("claude", tele.model) : undefined)
+        if (!capped || capped !== mine) continue
+      }
+      if (deps.accountHandover?.switchedSince("claude", f)) continue
+      const stated = faultResetInstant(f)
+      if (stated !== undefined && nowMs >= stated + LIMIT_RESUME_GRACE_MS) continue
+      if (!claudeWindowFull(f, nowMs)) continue
+      return r
+    }
+    return undefined
+  }
+
+  // Why this thread's automatic input waits, or undefined when it may go.
+  function wallHoldFor(row: SessionRow | undefined, nowMs: number): string | undefined {
+    if (!row || row.state === "archived" || row.archived === 1) return undefined
+    const own = ownWall(row, nowMs)
+    if (own) return `its ${own.window} usage limit (hit ${own.at}) has not come down`
+    const shared = accountWall(row, nowMs)
+    if (shared) return `its account's ${shared.fault.window} usage limit is still full (${shared.slug} hit it ${shared.fault.at})`
+    return undefined
+  }
+
+  function limitWallHold(item: WakeDelivery, nowMs: number): string | undefined {
+    if (isLimitFenceId(item.fenceId) || isQuestionAnswerFenceId(item.fenceId)) return undefined
+    const row = deps.storage.getSession(item.slug)
+    if (!row || row.session_id !== item.sessionId) return undefined
+    return wallHoldFor(row, nowMs)
+  }
+  const wallHoldsLogged = new Set<string>()
 
   // ---- The dropped-report repair pass --------------------------------------------------------------
   // `turn === "idle"` is not a courtesy here, it is the CORRECTNESS condition. The runtime hands a
@@ -6386,6 +6532,17 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         settleSnooze(item)
         continue
       }
+      // BEHIND A USAGE LIMIT: handed back unsent and uncounted (THE WALL HOLD). The recovery resume adopts it.
+      const wall = limitWallHold(item, claimedAt)
+      if (wall) {
+        const releasedAt = now()
+        const released = outbox.release(item.id, deliveryOwner, releasedAt, releasedAt + LIMIT_WALL_RECHECK_MS, LIMIT_WALL_HOLD)
+        if (released && !wallHoldsLogged.has(item.id)) {
+          wallHoldsLogged.add(item.id)
+          log(`waker: holding ${item.slug} — ${item.reason}: ${wall}`)
+        }
+        continue
+      }
       let codexCapacity = true
       const row = deps.storage.getSession(item.slug)
       // An account switch is its own evidence of capacity: the reading this rechecks belongs to whichever
@@ -6602,6 +6759,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (open.has(row.slug)) continue
       const parent = deps.storage.getSession(view.parentSlug)
       if (!parent) continue
+      // A parent behind a usage limit hears its child when the wall comes down (THE WALL HOLD): delivering
+      // now would restart it into another refusal. The rest stays unreported, so a later tick sends it.
+      if (wallHoldFor(parent, now())) continue
       const done = registeredDoneFence(deps.storage.getThreadDone(row.slug), doneEndsAt(tele))
       let handoff: string
       if (done) handoff = deps.storage.getThreadDone(row.slug)!.body
@@ -6929,6 +7089,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       timer = null
       const draining = activeTick
       if (draining) await draining
+      // A stopped project reports no walls: what it reported last must not hold another project's wakes.
+      limitWalls.report(deps.storage.projectId, [])
       // A check in flight is killed, group and all, and its result discarded: the row stays armed with
       // its last recorded check, so the next server runs it again on the same cadence.
       for (const run of commandRuns.values()) run.abort.abort()

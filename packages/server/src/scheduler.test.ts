@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { networkResumeSteer, restartResumeSteer, wakeDeliveryToken, type QuotaSnapshot } from "@frizz/shared"
 import { NETWORK_BLOCK_MAX_BOUNCES } from "./backend/network-block.ts"
 import { createStorage, type Storage, type SessionRow } from "./storage.ts"
-import { ANSWER_REOFFER_BACKOFF_MS, createRestartPacer, createScheduler, enqueueInterruptEndedWake, parsePrRef, ghPrViewArgs, evalRollup, parseGithubReviewActivities, isBotGithubActor, MID_TURN_HOLD_MAX_MS, type GithubReviewActivity, type PrRef, type PrStatus } from "./scheduler.ts"
+import { ANSWER_REOFFER_BACKOFF_MS, createLimitWallBook, createRestartPacer, createScheduler, LIMIT_WALL_HOLD, enqueueInterruptEndedWake, parsePrRef, ghPrViewArgs, evalRollup, parseGithubReviewActivities, isBotGithubActor, MID_TURN_HOLD_MAX_MS, type GithubReviewActivity, type PrRef, type PrStatus } from "./scheduler.ts"
 import { createGithubReviewFetcher, type GithubReviewFetchResult } from "./github-review.ts"
 import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS } from "./wake-store.ts"
 import { workerRouteUnverifiable } from "./backend/network-block.ts"
@@ -2226,6 +2226,196 @@ test("limit: the early resume is spent ONCE per wall — bouncing off it does no
   h.clock.ms = SESSION_RESET_MS + 2 * 60_000
   await s.tick()
   assert.equal(h.resumes.length, 2, "past its stated reset the thread resumes on its own clock")
+  h.storage.close()
+})
+
+// ---- THE WALL HOLD: one automatic input per wall, and it is the recovery ----------------------------------
+// Every wake to a thread a usage limit stopped used to restart it into another 429 (a fault before its reset
+// forks a fresh process). These pin that the wakes wait, unsent and uncounted, and ride the one recovery.
+
+const quotaReading = (usedPercent: number, resetsAtMs: number, key = "5h"): QuotaSnapshot => ({
+  claude: { status: "ok", windows: [{ key, label: key, usedPercent, resetsAt: resetsAtMs / 1000 }] },
+  codex: { status: "unavailable", windows: [] },
+})
+const unreadable = async (): Promise<QuotaSnapshot> => ({ claude: { status: "unavailable", windows: [] }, codex: { status: "unavailable", windows: [] } })
+
+test("wall hold: a stopped thread's wakes wait for its recovery, spend no attempts, and ride it in one delivery", async () => {
+  const h = limitHarness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", limitTele(sessionFault()))
+  const s = h.make({ readQuota: unreadable })
+  armTimer(h, "a", h.clock.ms + 1_000, "CI finished on acme/app#7.")
+  armTimer(h, "a", h.clock.ms + 30 * 60_000, "A monitor printed a line.")
+  for (let t = 0; t < 120; t++) {
+    h.clock.ms += 60_000
+    await s.tick()
+  }
+  assert.equal(h.resumes.length, 0, "two hours behind the wall, and nothing restarted the thread")
+  const held = createWakeDeliveryStore(h.storage.scope).listOpen()
+  assert.equal(held.length, 2)
+  for (const d of held) {
+    assert.equal(d.state, "pending")
+    assert.equal(d.attempts, 0)
+    assert.equal(d.lastError, LIMIT_WALL_HOLD)
+  }
+  h.clock.ms = SESSION_RESET_MS + 61_000
+  await s.tick()
+  assert.equal(h.resumes.length, 1, "the recovery carries everything that waited")
+  assert.match(h.resumes[0].message, /session usage limit that interrupted you has reset/)
+  assert.match(h.resumes[0].message, /CI finished on acme\/app#7\./)
+  assert.match(h.resumes[0].message, /A monitor printed a line\./)
+  h.storage.close()
+})
+
+test("wall hold: an answer is the human speaking, and goes at once", async () => {
+  const h = limitHarness()
+  h.storage.upsertSession(row("a"))
+  askQ(h, "a", "qst_1", "Which store?")
+  h.tele.set("a", limitTele(sessionFault()))
+  const s = h.make({ readQuota: unreadable })
+  answerQ(h, "qst_1", "Which store?")
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  assert.equal(h.resumes[0].slug, "a")
+  h.storage.close()
+})
+
+test("wall hold: a fault Frizz has written off holds nothing", async () => {
+  const h = limitHarness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", limitTele(sessionFault()))
+  h.clock.ms = SESSION_RESET_MS + 37 * 3_600_000 // past the reset and the whole grace: no recovery will come
+  const s = h.make({ readQuota: unreadable })
+  armTimer(h, "a", h.clock.ms - 1_000)
+  await s.tick()
+  assert.equal(h.resumes.length, 1, "back on ordinary delivery")
+  h.storage.close()
+})
+
+test("wall hold: a Claude stop that names no reset holds only while the usage reading shows its window full", async () => {
+  for (const reading of ["full", "unreadable"] as const) {
+    const h = limitHarness()
+    h.storage.upsertSession(row("a"))
+    h.tele.set("a", limitTele({ window: "session", at: SESSION_FAULT_AT }))
+    const s = h.make({ readQuota: reading === "full" ? async () => quotaReading(100, SESSION_RESET_MS) : unreadable })
+    armTimer(h, "a", h.clock.ms + 1_000)
+    for (let t = 0; t < 3; t++) {
+      h.clock.ms += 60_000
+      await s.tick()
+    }
+    assert.equal(h.resumes.length, reading === "full" ? 0 : 1, reading)
+    h.storage.close()
+  }
+})
+
+test("wall hold: a Codex stop holds while its live reading refuses, and fails open with no reading", async () => {
+  const h = limitHarness()
+  h.storage.upsertSession(row("codex", { backend: "codex" }))
+  h.storage.setBackend("codex", "codex")
+  h.tele.set("codex", limitTele({ window: "unknown", at: iso(h.clock.ms), codex: "usage" }))
+  let readable = true
+  const s = h.make({
+    readQuota: async () => readable
+      ? { ...codexQuota(h), codex: { ...codexQuota(h).codex, windows: [{ key: "5h", label: "5h", usedPercent: 100, resetsAt: h.clock.ms / 1000 + 3600 }] } }
+      : unreadable(),
+  })
+  armTimer(h, "codex", h.clock.ms + 1_000)
+  for (let t = 0; t < 3; t++) {
+    h.clock.ms += 60_000
+    await s.tick()
+  }
+  assert.equal(h.resumes.length, 0, "the account still refuses")
+  readable = false
+  h.clock.ms += 61_000
+  await s.tick()
+  assert.equal(h.resumes.length, 1, "no reading to show the wall: delivered as before the hold")
+  h.storage.close()
+})
+
+test("wall hold: a weekly stop that names its reset date resumes at that date with no usage reading", async () => {
+  const h = limitHarness()
+  const at = iso(h.clock.ms - 1_000)
+  const resetAt = iso(h.clock.ms + 3 * 24 * 3_600_000)
+  h.storage.upsertSession(row("w"))
+  h.tele.set("w", limitTele({ window: "weekly", at, resetAt }))
+  const s = h.make({ readQuota: unreadable })
+  armTimer(h, "w", h.clock.ms + 60_000)
+  h.clock.ms = Date.parse(resetAt) - 60_000
+  await s.tick()
+  assert.equal(h.resumes.length, 0)
+  h.clock.ms = Date.parse(resetAt) + 61_000
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  assert.match(h.resumes[0].message, /weekly usage limit that interrupted you has reset/)
+  h.storage.close()
+})
+
+test("wall hold: a resting thread on the account waits while the account's reading still shows the window full", async () => {
+  const h = limitHarness()
+  h.storage.upsertSession(row("stopped"))
+  h.tele.set("stopped", limitTele(sessionFault()))
+  h.storage.upsertSession(row("resting"))
+  h.tele.set("resting", tele())
+  let used = 100
+  const s = h.make({ readQuota: async () => quotaReading(used, SESSION_RESET_MS) })
+  armTimer(h, "resting", h.clock.ms + 1_000)
+  for (let t = 0; t < 5; t++) {
+    h.clock.ms += 60_000
+    await s.tick()
+  }
+  assert.equal(h.resumes.length, 0, "its next request would be refused like the stopped thread's")
+  // Room on the window (a raised cap, a fresh sign-in): both go, the stopped thread on its one early resume.
+  used = 40
+  h.clock.ms += 61_000
+  await s.tick()
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug).sort(), ["resting", "stopped"])
+  h.storage.close()
+})
+
+test("wall hold: the account's wall fails open — no reading, a passed reset, or another model's cap holds nothing", async () => {
+  for (const kind of ["unreadable", "reset-passed", "other-model"] as const) {
+    const h = limitHarness()
+    h.storage.upsertSession(row("stopped", { model: "fable" }))
+    h.tele.set("stopped", limitTele(kind === "other-model" ? { window: "model", at: SESSION_FAULT_AT, model: "Fable 5" } : sessionFault()))
+    h.storage.upsertSession(row("resting", { model: "opus" }))
+    h.tele.set("resting", tele())
+    if (kind === "reset-passed") h.clock.ms = SESSION_RESET_MS + 61_000
+    const reading = kind === "other-model" ? quotaReading(100, SESSION_RESET_MS + 7 * 24 * 3_600_000, "weekly-fable") : quotaReading(100, SESSION_RESET_MS)
+    const s = h.make({ readQuota: kind === "unreadable" ? unreadable : async () => reading })
+    armTimer(h, "resting", h.clock.ms - 1_000)
+    await s.tick()
+    assert.ok(h.resumes.some((r) => r.slug === "resting"), kind)
+    h.storage.close()
+  }
+})
+
+test("wall hold: one project's stopped thread holds another project's resting thread on the shared account", async () => {
+  const book = createLimitWallBook()
+  const h = limitHarness()
+  h.storage.upsertSession(row("stopped"))
+  h.tele.set("stopped", limitTele(sessionFault()))
+  const reading = async () => quotaReading(100, SESSION_RESET_MS)
+  const first = h.make({ readQuota: reading, limitWalls: book })
+  await first.tick()
+
+  const other = createStorage(join(mkdtempSync(join(tmpdir(), "frizz-sched-")), "ui.db"), "q")
+  other.upsertSession(row("resting"))
+  other.armThreadTimer({ id: "tmr_q", slug: "resting", prompt: "Re-poll the rollout.", fireAtMs: h.clock.ms - 1_000, createdAtMs: h.clock.ms - 2_000 })
+  const resumed: string[] = []
+  const second = createScheduler({
+    storage: other, tailer: fakeTailer(new Map([["resting", tele()]])), resume: (slug) => void resumed.push(slug),
+    now: () => h.clock.ms, log: () => {}, wakeQuietWindowMs: 0, readQuota: reading, limitWalls: book,
+  })
+  await second.tick()
+  assert.deepEqual(resumed, [], "the wall belongs to the account, not to the project that hit it")
+  await first.stop()
+  await second.tick()
+  h.clock.ms += 61_000
+  await second.tick()
+  assert.deepEqual(resumed, ["resting"], "a stopped project's report holds nothing")
+  await second.stop()
+  other.close()
   h.storage.close()
 })
 

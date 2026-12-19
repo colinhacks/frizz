@@ -31,6 +31,9 @@ export interface LimitClassification {
   // Wall-clock reset as the provider stated it, kept structured (hour/minute/tz) rather than as raw
   // provider text — the same discipline authFault follows: only typed data leaves the fold.
   resetClock?: { hour: number; minute: number; timeZone: string }
+  // A reset the provider stated with its DATE ("resets Dec 20 at 4pm (America/Los_Angeles)"), which the
+  // fold resolves to the fault's `resetAt` (limitResetAt below).
+  resetDate?: { month: number; day: number; hour: number; minute: number; timeZone: string }
   // The provider's model name for a MODEL-scoped cap ("Fable 5" from "You've reached your Fable 5
   // limit"). Only typed data leaves the fold; the scheduler resolves it against the usage endpoint's
   // scoped weekly windows (scopedQuotaWindow below).
@@ -99,6 +102,50 @@ export function parseLimitResetClock(text: string): LimitClassification["resetCl
   return { hour, minute, timeZone }
 }
 
+// "You've hit your weekly limit · resets Dec 20 at 4pm (America/Los_Angeles)". Claude Code names the DATE
+// of a weekly reset: every weekly stop in this machine's transcripts since 2026-12-02 reads this way, where
+// earlier ones read "resets 4pm", a clock with no date. A date makes the provider's own reset exact, so a
+// weekly fault no longer depends on the usage endpoint alone to say when its wall comes down. (Without
+// it, a weekly stop with the endpoint unreadable had no stated reset at all, and only some unrelated wake
+// that happened to land after the reset ever brought the thread back.)
+const RESET_DATE_RE = /\bresets?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(([^)]+)\)/i
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+
+export function parseLimitResetDate(text: string): LimitClassification["resetDate"] | undefined {
+  const m = RESET_DATE_RE.exec(text)
+  if (!m) return undefined
+  const month = MONTHS.indexOf(m[1].toLowerCase()) + 1
+  const day = parseInt(m[2], 10)
+  let hour = parseInt(m[3], 10)
+  const minute = m[4] ? parseInt(m[4], 10) : 0
+  const timeZone = m[6].trim()
+  if (month < 1 || day < 1 || day > 31 || hour < 1 || hour > 12 || minute > 59 || !isValidTimeZone(timeZone)) return undefined
+  if (m[5].toLowerCase() === "pm" && hour !== 12) hour += 12
+  if (m[5].toLowerCase() === "am" && hour === 12) hour = 0
+  return { month, day, hour, minute, timeZone }
+}
+
+// The instant a dated reset names, anchored on the fault like textResetInstant: the date carries no year,
+// so it is the fault's year in that zone, or the next one for a stop in late December that resets in
+// January. A window never stays closed past a week, so a reading more than eight days out (or before the
+// stop) is a misparse and resolves to nothing rather than to a wall that never comes down.
+export function datedResetInstant(date: NonNullable<LimitClassification["resetDate"]>, faultAtMs: number): number | undefined {
+  if (!Number.isFinite(faultAtMs)) return undefined
+  const year = zonedPartsAt(faultAtMs, date.timeZone).y
+  for (const y of [year, year + 1]) {
+    const at = instantForZonedWallClock(y, date.month, date.day, date.hour, date.minute, date.timeZone)
+    if (!Number.isFinite(at) || at < faultAtMs - 60_000) continue
+    return at - faultAtMs <= 8 * 24 * 60 * 60_000 ? at : undefined
+  }
+  return undefined
+}
+
+/** The fault's absolute `resetAt` for a reset stated with its date, as the fold stores it. */
+export function limitResetAt(c: Pick<LimitClassification, "resetDate">, faultAtMs: number): string | undefined {
+  const at = c.resetDate ? datedResetInstant(c.resetDate, faultAtMs) : undefined
+  return at === undefined ? undefined : new Date(at).toISOString()
+}
+
 function isValidTimeZone(tz: string): boolean {
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: tz })
@@ -117,9 +164,10 @@ export function classifyLimitRecord(rec: LimitRecordLike, text: string | undefin
   if (rec.error !== "rate_limit") return undefined
   const body = text ?? ""
   const resetClock = parseLimitResetClock(body)
+  const resetDate = resetClock ? undefined : parseLimitResetDate(body)
   const window = windowFromText(body)
   const model = window === "model" ? modelFromText(body) : undefined
-  return { window, ...(resetClock ? { resetClock } : {}), ...(model ? { model } : {}) }
+  return { window, ...(resetClock ? { resetClock } : {}), ...(resetDate ? { resetDate } : {}), ...(model ? { model } : {}) }
 }
 
 // ---- Wall-clock → instant, in an arbitrary IANA zone ----------------------------------------------

@@ -37,7 +37,7 @@ import { createSessionPeerResolver, type SessionPeerThread } from "./session-pee
 import { auditLogPathForStateDir, fileAuditLog, type AuditLog } from "./audit.ts"
 import { createTailer, defaultLogDir, hookFailureLine, type Tailer } from "./tailer.ts"
 import { createDispatcher, acpWorkerContract, antigravityContractOptions, antigravityWorkerContract, opencodeWorkerContract, claudeContractOptions, claudeWorkerSystemPrompt, claudeCliConfig, codexWorkerThreadConfig, codexWorkerBaseInstructions, resolveFrizzCli, resolveFrizzMcp, workerPluginDir, coldResumePermission, settingsContract, type ContractSettings, type Dispatcher, type FrizzMcpTarget } from "./dispatch.ts"
-import { createScheduler, sharedRestartPacer, type Scheduler, probeIssueReadable, probePrReadable, type PrRef, type PrProbe } from "./scheduler.ts"
+import { createScheduler, sharedLimitWallBook, sharedRestartPacer, type Scheduler, probeIssueReadable, probePrReadable, type PrRef, type PrProbe } from "./scheduler.ts"
 import { probeRunReadable, type RunProbe, type RunRef } from "./github-run.ts"
 import {
 resumeThread,
@@ -1464,6 +1464,9 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     // off by the machine going down.
     machineBootedAtMs,
     restartPacer: sharedRestartPacer,
+    // Every project's live limit faults, so a Claude wall one project's thread hit holds the wakes of
+    // another project's resting threads on the same account (scheduler.ts THE WALL HOLD).
+    limitWalls: sharedLimitWallBook,
     // The only runtime that can answer is the broker: its daemon record is on disk while the daemon
     // lives and is unlinked when it dies (liveBrokerRecords checks the pid), so "did the process that
     // took this wake survive" is one directory read. Codex and any row whose session moved on answer
