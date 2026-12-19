@@ -611,11 +611,12 @@ export function deliverAntigravityWake(deps: {
   slug: string
   deliveryMessage: string
   deliveryId: string
+  human?: boolean
 }): Promise<void> {
-  const { bridge, storage, cwd, row, slug, deliveryMessage, deliveryId } = deps
+  const { bridge, storage, cwd, row, slug, deliveryMessage, deliveryId, human } = deps
   return bridge.followUp({
     threadSlug: slug, sessionId: row.session_id, cwd, agySessionId: row.agent_session_id ?? null,
-    ...antigravityProfileOf(row), text: deliveryMessage, deliveryId,
+    ...antigravityProfileOf(row), text: deliveryMessage, deliveryId, ...(human ? { human: true } : {}),
   }).then((r) => {
     if (r.agySessionId !== row.agent_session_id) storage.setAgentSession(slug, r.agySessionId)
     if (row.exited === 1) storage.setExitedIfCurrent(slug, row.session_id, row.runtime_generation ?? 0, false)
@@ -1526,7 +1527,10 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
       // Antigravity wake: a prompt, which joins a running turn or starts one. A fresh session id (the
       // agent could not resume the old one) is re-pinned so the next resume asks for the right one.
       if (row?.backend === "antigravity") {
-        return deliverAntigravityWake({ bridge: antigravityBridge, storage, cwd: project.dir, row, slug, deliveryMessage, deliveryId })
+        return deliverAntigravityWake({
+          bridge: antigravityBridge, storage, cwd: project.dir, row, slug, deliveryMessage, deliveryId,
+          ...(wake.answers ? { human: true } : {}),
+        })
       }
       // Broker Claude wake: no local process to inject into — deliver over the bridge (reconnect the
       // live daemon or cold-resume a dead one), exactly like the followUp RPC. Never reaches the legacy
