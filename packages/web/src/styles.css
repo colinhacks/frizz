@@ -3021,17 +3021,22 @@ html[data-code-wrap="off"] {
    otherwise-muted text. A deliberate continuous animation (like animate-spin), exempt from the 120ms
    micro-interaction default. Falls back to plain muted text under prefers-reduced-motion.
    Drawn by components/ShimmerText.tsx. Until 2026-12-18 it was one gradient clipped to the glyphs
-   (`background-clip: text`) whose `background-position` swept, which only the main thread can run: a style
-   pass and a repaint per frame for as long as a thread worked. Now the text is drawn twice: muted, and above
-   it a copy in the foreground ink seen through a soft-edged window (`.shimmer-text-glint`). The window
-   slides across and the copy inside slides back by the same amount, so the copy never moves and only the
-   window does: two transforms, which the compositor runs. It is the same picture: the window's mask rises
-   0 → 1 → 0 over 60% of the text's width, as the gradient went muted → fg → muted over 30% of its
-   200%-wide tile, and the band crosses once per 1.1s (the 2.2s sweep crossed a two-tile image), its peak
-   running from half a width before the text to half a width past it. The -0.825s delay starts it where the
-   gradient started, at the text's right edge.
-   ONE LINE, truncated, set here rather than by each caller: the copy is one line with an ellipsis, so text
-   that wrapped or clipped any other way would leave the highlight drawing a different line over it. */
+   (`background-clip: text`) whose `background-position` swept, a style pass and a repaint per frame for as
+   long as a thread worked. Now the text is drawn muted, and over it a FILM STRIP of its highlight: the same
+   line SHIMMER_FRAMES times, one under the other, each with the highlight a little further along. The strip
+   steps up one line at a time behind a one-line window, so nothing is redrawn and nothing moves sideways.
+   One gradient draws every line's highlight. The strip's background is twice the text's width, centered on
+   it, and `to top right` puts the gradient's middle on the diagonal from that box's top left to its bottom
+   right: half a width before the text on the first line, half a width past it on the last. Across a line
+   the box is half the gradient's length, so the 7.5% on either side of the middle is 30% of the text's
+   width. The -0.825s delay starts it with the highlight at the text's right edge.
+   ONE ANIMATION, AND NO DISTANCE THAT DEPENDS ON THE LABEL. For a day the highlight was a copy seen through
+   a window that slid right while the copy slid left to stay put, each by a percentage of the label's width.
+   Safari on iOS kept the old width for one of the two when the label changed under them, so the copy slid
+   about over the text, doubled (2026-12-19). The strip's height is the same whatever the label says.
+   ONE LINE, truncated, set here rather than by each caller: the strip's lines are each one line with an
+   ellipsis, so text that wrapped or clipped any other way would have the highlight drawing a different line
+   over it. */
 .shimmer-text {
   position: relative;
   color: var(--color-muted);
@@ -3043,27 +3048,24 @@ html[data-code-wrap="off"] {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000 30%, transparent 60%);
-  mask-image: linear-gradient(90deg, transparent, #000 30%, transparent 60%);
-  animation: shimmer-glint 1.1s linear -0.825s infinite;
+  overflow: hidden;
 }
 .shimmer-text-glint::before {
-  content: attr(data-text);
+  content: attr(data-frames);
   position: absolute;
-  inset: 0;
+  inset: 0 0 auto;
   overflow: hidden;
-  color: var(--color-fg);
-  white-space: nowrap;
+  white-space: pre;
   text-overflow: ellipsis;
-  animation: shimmer-glint-hold 1.1s linear -0.825s infinite;
+  color: transparent;
+  background: linear-gradient(to top right, transparent 42.5%, var(--color-fg) 50%, transparent 57.5%) 50% 0 / 200% 100% no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: shimmer-strip 1.1s steps(66) -0.825s infinite;
 }
-@keyframes shimmer-glint {
-  from { transform: translateX(-80%); }
-  to { transform: translateX(120%); }
-}
-@keyframes shimmer-glint-hold {
-  from { transform: translateX(80%); }
-  to { transform: translateX(-120%); }
+@keyframes shimmer-strip {
+  from { transform: translateY(0); }
+  to { transform: translateY(-100%); }
 }
 @media (prefers-reduced-motion: reduce) {
   .shimmer-text-glint { display: none; }
