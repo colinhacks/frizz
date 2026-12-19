@@ -8,12 +8,13 @@ export const SHIMMER_FRAMES = 66
  * (`data-frames`), not nodes, so the element's text, a screen reader and a selection all see the label once.
  */
 export function ShimmerText({ text, className = "" }: { text: string; className?: string }) {
-  // One line per frame: the strip keeps its line breaks (`white-space: pre`), so the label may hold none.
-  const line = `${text.replace(/\s+/g, " ").trim()}\n`
+  // Both layers draw this one string, so a space of any width lines up in the two. The strip keeps its line
+  // breaks (`white-space: pre`), so the label may hold none, nor the runs of spaces the text layer collapses.
+  const label = text.replace(/[ \t\n\v\f\r\u0085\u2028\u2029]+/g, " ").replace(/^ | $/g, "")
   return (
     <span className={`shimmer-text ${className}`}>
-      {text}
-      <span aria-hidden className="shimmer-text-glint" data-frames={line.repeat(SHIMMER_FRAMES)} />
+      {label}
+      <span aria-hidden className="shimmer-text-glint" data-frames={`${label}\n`.repeat(SHIMMER_FRAMES)} />
     </span>
   )
 }

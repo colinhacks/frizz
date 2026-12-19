@@ -84,7 +84,7 @@ function percentMoves(): Set<string> {
   const names = new Set<string>()
   for (const { text } of stylesheets) {
     for (const [, name, body] of text.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)/g)) {
-      if (/translate(?:X|Y|3d)?\s*(?:\(|:)[^;}]*[1-9]\d*%/.test(body)) names.add(name)
+      if (/\btranslate(?:X|Y|3d)?\([^)]*[1-9]\d*%|\btranslate\s*:[^;}]*[1-9]\d*%/.test(body)) names.add(name)
     }
   }
   return names
@@ -163,14 +163,17 @@ test("the scan catches what it is for", () => {
     @keyframes turn { to { --angle: 360deg; } }
     .d { animation: slide 1s linear infinite; }
     @keyframes slide { from { transform: translateX(0); } to { transform: translateX(120%); } }
+    .e { animation: nudge 1s linear infinite; }
+    @keyframes nudge { to { transform: translateX(12px) scale(150%); } }
   `
   stylesheets.push({ file: "probe.css", text: css })
   try {
     const frames = keyframes()
     const uses = infiniteUses(new Set(frames.keys())).filter((use) => use.where.startsWith("probe.css"))
-    assert.deepEqual(uses.map((use) => use.name).sort(), ["lap", "slide", "sweep", "turn"], "the one-shot fade is not infinite")
+    assert.deepEqual(uses.map((use) => use.name).sort(), ["lap", "nudge", "slide", "sweep", "turn"], "the one-shot fade is not infinite")
     assert.deepEqual([...frames.get("turn")!], ["--angle"])
     assert.ok(percentMoves().has("slide") && !uses.find((use) => use.name === "slide")!.stepped, "a smooth slide by a percentage")
+    assert.ok(!percentMoves().has("nudge"), "a scale's percentage is not a distance")
   } finally {
     stylesheets.pop()
   }
