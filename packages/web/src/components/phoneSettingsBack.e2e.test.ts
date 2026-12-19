@@ -74,6 +74,15 @@ test("Back steps out of the phone Settings sheet one page at a time, and its tap
       await tapOn('[data-changelog-row="server@0.15.69"]')
       await page.waitForSelector('[data-settings-changelog] [data-release="server@0.15.69"]')
     }
+    // The sheet's top corner on `side`, from its edge to the header's foot, every point the one button's.
+    const cornerMisses = (selector: string, side: "left" | "right") => page.$eval(selector, (button, side) => {
+      const sheet = button.closest("[data-settings-sheet]")!.getBoundingClientRect(), header = button.closest("header")!.getBoundingClientRect(), box = button.getBoundingClientRect()
+      const [from, to] = side === "left" ? [sheet.left, box.right] : [box.left, sheet.right]
+      const out: string[] = []
+      // The sheet's rounded corner is 14px, so its first rows are clipped there.
+      for (let y = sheet.top + 15; y < header.bottom - 1; y++) for (let x = from + 1; x < to - 1; x++) if (!button.contains(document.elementFromPoint(x, y))) out.push(`${x},${y}`)
+      return out
+    }, side)
     const back = async () => {
       await page.evaluate(() => history.back())
       await settle()
@@ -96,7 +105,9 @@ test("Back steps out of the phone Settings sheet one page at a time, and its tap
 
     // The ‹ buttons take their own entries off: after ‹ ‹ and Done, nothing is left to step through.
     await openSettings()
+    assert.deepEqual(await cornerMisses("[data-settings-done]", "right"), [], "the sheet's right corner is Done's")
     await openRelease()
+    assert.deepEqual(await cornerMisses("[data-settings-back]", "left"), [], "and its left corner is Back's")
     await tapOn("[data-settings-back]")
     await settle()
     await tapOn("[data-settings-back]")

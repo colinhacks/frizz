@@ -84,7 +84,12 @@ export function SettingsRow({
       // A row that is one target reads as one control: a long press holds it, and selects none of its text
       // (styles.css, `data-press-row`).
       data-press-row={whole ? "" : undefined}
-      className={`relative flex items-center ${phone ? "min-h-[52px] gap-3 px-[14px] py-2.5" : "min-h-[50px] gap-4 px-[14px] py-[11px]"}`}
+      // A WHOLE ROW'S TAPS GO TO ITS SURFACE OR ITS CONTROL, never to what is drawn between them. Anything in
+      // the label that paints above the surface took the tap and did nothing with it: the GitHub row's ↗ is
+      // moved by `translate`, which lifts it over the link, so a tap on the arrow that says "opens GitHub"
+      // opened nothing (2026-12-18). Everything but the surface lets the tap through, and the control takes
+      // back the end of the row it owns (SettingsControlEnd).
+      className={`relative flex items-center ${whole ? "[&>:not([data-setting-press])]:pointer-events-none" : ""} ${phone ? "min-h-[52px] gap-3 px-[14px] py-2.5" : "min-h-[50px] gap-4 px-[14px] py-[11px]"}`}
     >
       {href !== undefined ? (
         <a aria-label={hrefLabel} href={href} target="_blank" rel="noreferrer" data-setting-press className={surface} />
@@ -98,9 +103,25 @@ export function SettingsRow({
           <div className={`mt-0.5 text-muted ${phone ? "text-[13px] leading-[17px]" : "text-[12px] leading-4"}`}>{description}</div>
         ) : null}
       </div>
-      {/* Positioned, so it paints over the row's press surface and keeps its own press and hover. Only
-          then: the phone picker's select covers the row because nothing between them is positioned. */}
-      {whole && control ? <div className="relative flex shrink-0">{control}</div> : control}
+      {control ? <SettingsControlEnd phone={phone}>{control}</SettingsControlEnd> : null}
+    </div>
+  )
+}
+
+/**
+ * THE END OF A ROW BELONGS TO ITS CONTROL (2026-12-19): a tap anywhere from 8px before a button, a switch or
+ * a segment to the row's right edge, and from its top to its bottom, is that control's. Each used to reach a
+ * few pixels past its own shape, so a thumb a little off Sign out opened the GitHub profile, and beside a
+ * Theme segment it did nothing.
+ *
+ * This box takes in the row's padding on those three sides and gives it back as negative margins, so nothing
+ * drawn moves. styles.css `[data-row-end]` then stretches the control's target over it, which is why no
+ * control here carries a target of its own.
+ */
+export function SettingsControlEnd({ phone, children }: { phone: boolean; children: ReactNode }) {
+  return (
+    <div data-row-end className={`-ml-2 -mr-[14px] flex shrink-0 items-center self-stretch pl-2 pr-[14px] ${phone ? "-my-2.5 py-2.5" : "-my-[11px] py-[11px]"}`}>
+      {children}
     </div>
   )
 }
@@ -113,7 +134,7 @@ export function SettingsSwitch({ phone, ...props }: { checked: boolean; onChange
 /**
  * A longer list on the phone: the value and a chevron, with an invisible native `<select>` over the
  * WHOLE ROW, so a tap anywhere on it raises the platform's own wheel or list. Rendered as the row's
- * control; the select covers the row because the row is `relative` and this wrapper is not.
+ * control; the select covers the row because the row is `relative` and nothing between the two is.
  */
 export function PhonePickerControl<V extends string>({
   value,
@@ -149,7 +170,7 @@ export function PhonePickerControl<V extends string>({
   )
 }
 
-/** A pill-shaped action on a row: Update, Sign in, Sign out. */
+/** A pill-shaped action on a row: Update, Sign in, Sign out. Its target is the row's end (SettingsControlEnd). */
 export function SettingsAction({
   children,
   onClick,
@@ -172,9 +193,9 @@ export function SettingsAction({
       disabled={disabled}
       onClick={onClick}
       {...dataProps}
-      className={`relative shrink-0 whitespace-nowrap rounded-full font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-45 ${
+      className={`shrink-0 whitespace-nowrap rounded-full font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-45 ${
         primary ? "bg-fg text-bg hover:bg-fg/90" : "border border-border-strong text-fg hover:bg-hover"
-      } ${phone ? "px-[13px] py-1.5 text-[14px] after:absolute after:-inset-x-1 after:-inset-y-2 after:content-['']" : "px-3 py-1 text-[12px]"}`}
+      } ${phone ? "px-[13px] py-1.5 text-[14px]" : "px-3 py-1 text-[12px]"}`}
     >
       {children}
     </button>

@@ -24,7 +24,7 @@ import { RestartFailureNotice, updateNews, useUpdateCheck, useUpdateRestart } fr
 import { useTickingElapsed } from "./BootProgress.tsx"
 import { SignOutThisDeviceRow } from "./SignOutThisDeviceRow.tsx"
 import { GithubAccountRow } from "./GithubAccountField.tsx"
-import { PhonePickerControl, SettingsAction, SettingsGroup, SettingsRow, SettingsSwitch } from "./SettingsParts.tsx"
+import { PhonePickerControl, SettingsAction, SettingsControlEnd, SettingsGroup, SettingsRow, SettingsSwitch } from "./SettingsParts.tsx"
 import { SegmentedControl } from "./ui/SegmentedControl.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
 import { Select } from "./ui/Select.tsx"
@@ -176,6 +176,11 @@ export function SettingsDrawer({ offerUpdate = false }: {
 // close it the same way. It replaced, on 2026-12-01, a full-screen page that slid in from the right
 // with a ← and plain full-width rows (phone design 2026-09-30, scratch/mobile-simplify/v2.html § 6); the
 // rows are now the drawer's grouped cards at the phone's scale.
+
+// The header's two corners, Back and Done, are drawn about 40px tall. Each one's target is its whole corner: up
+// over the grabber's strip to the sheet's top edge, down to the header's foot, and out to the sheet's side.
+const HEADER_CORNER_TARGET = "relative after:absolute after:-top-[21px] after:-bottom-[3px] after:-left-2 after:-right-2"
+
 function PhoneSettingsSheet({ shown, closing, onClose, saveState, children }: { shown: boolean; closing: boolean; onClose: () => void; saveState: SaveState; children: ReactNode }) {
   const { sheetRef, scrimRef, reduced } = useSettingsSheetMotion({ shown, onDismiss: onClose })
   // BACK CLOSES SETTINGS FIRST, as it does every other phone layer (lib/backDismiss): with no history entry
@@ -227,7 +232,7 @@ function PhoneSettingsSheet({ shown, closing, onClose, saveState, children }: { 
                 type="button"
                 data-settings-back
                 onClick={back}
-                className="flex max-w-full items-center rounded-md py-2 pl-0.5 pr-2 text-[16px] text-accent outline-none focus-visible:ring-2 focus-visible:ring-focus active:opacity-60"
+                className={`flex max-w-full items-center rounded-md py-2 pl-0.5 pr-2 text-[16px] text-accent outline-none focus-visible:ring-2 focus-visible:ring-focus active:opacity-60 ${HEADER_CORNER_TARGET}`}
               >
                 <ChevronLeft aria-hidden size={24} strokeWidth={2.2} className="-mr-0.5 shrink-0" />
                 <span className="truncate">{kind === "changelog" && nav.release ? "Changelog" : "Settings"}</span>
@@ -243,7 +248,7 @@ function PhoneSettingsSheet({ shown, closing, onClose, saveState, children }: { 
             type="button"
             data-settings-done
             onClick={onClose}
-            className="relative justify-self-end rounded-md px-2.5 py-2 text-[16px] font-semibold text-accent outline-none focus-visible:ring-2 focus-visible:ring-focus active:opacity-60"
+            className={`justify-self-end rounded-md px-2.5 py-2 text-[16px] font-semibold text-accent outline-none focus-visible:ring-2 focus-visible:ring-focus active:opacity-60 ${HEADER_CORNER_TARGET}`}
           >
             Done
           </button>
@@ -546,7 +551,7 @@ export function SettingsBody({
             control={<SettingsSwitch phone={phone} label="Show notifications" checked={draft?.notifications ?? false} disabled={!draft} onChange={onNotifications} />}
           />
           {draft?.notifications ? (
-            <div className="px-[14px] py-2.5">
+            <div className={`relative px-[14px] ${phone ? "py-2.5" : "py-[11px]"}`}>
               <PermHint perm={perm} onAllow={onAllowNotifications} touch={phone} />
             </div>
           ) : null}
@@ -894,7 +899,7 @@ const UPDATE_DOT = "size-[5px] shrink-0 self-baseline translate-y-[calc(2.5px_-_
 //
 // NOT YET ASKED is the one state the page can do something about, so it carries the button that asks:
 // the line and its action on one row, the action at the right, as the GitHub account's row has them.
-// `touch` is the phone's sheet: its scale, and a 44px press around the button.
+// `touch` is the phone's sheet, at its scale.
 export function PermHint({ perm, onAllow, touch = false }: { perm: NotifPerm; onAllow: () => void; touch?: boolean }) {
   const line = touch ? "text-[13px] leading-[17px]" : "text-[12px] leading-4"
   if (perm === "denied") return <NotifDeniedHelp />
@@ -906,7 +911,9 @@ export function PermHint({ perm, onAllow, touch = false }: { perm: NotifPerm; on
   return (
     <div className="flex items-center justify-between gap-3">
       <span className={`text-muted ${line}`}>Not yet allowed in this browser, so none are shown.</span>
-      <SettingsAction phone={touch} data="data-allow-notifications" onClick={onAllow}>Allow notifications</SettingsAction>
+      <SettingsControlEnd phone={touch}>
+        <SettingsAction phone={touch} data="data-allow-notifications" onClick={onAllow}>Allow notifications</SettingsAction>
+      </SettingsControlEnd>
     </div>
   )
 }
@@ -977,7 +984,8 @@ function CopyableAddress({ url, hint }: { url: string; hint: string }) {
           type="button"
           onClick={copy}
           aria-label="Copy address"
-          className="shrink-0 rounded border border-border p-1 text-muted hover:bg-panel-2 hover:text-fg transition-colors"
+          // Drawn 22px. Its target is 42 by 44: over the gap before it, out to the card's edge, and 11px above and below.
+          className="relative shrink-0 rounded border border-border p-1 text-muted hover:bg-panel-2 hover:text-fg transition-colors after:absolute after:-inset-y-[12px] after:-left-[7px] after:-right-[15px]"
         >
           {copied ? <Check size={11} className="text-live" /> : <Copy size={11} />}
         </button>

@@ -77,7 +77,7 @@ test("a browser that refused is shown how to undo that, and no button that could
   }
 })
 
-test("on the phone the button takes a press 44px tall", { skip: !baseUrl, timeout: 60_000 }, async () => {
+test("on the phone the button takes a press as tall as its row, and no taller", { skip: !baseUrl, timeout: 60_000 }, async () => {
   const { browser, page, errors } = await launch("?notifications=default", PHONE)
   try {
     await page.waitForSelector(BUTTON)
@@ -86,9 +86,11 @@ test("on the phone the button takes a press 44px tall", { skip: !baseUrl, timeou
       const r = el.getBoundingClientRect()
       const x = r.left + r.width / 2
       const hits = (y: number) => document.elementFromPoint(x, y) === el
-      return { height: r.height, above: hits(r.top - 6), below: hits(r.bottom + 6), beyond: hits(r.top - 12) }
+      const row = el.closest("[data-row-end]")!.getBoundingClientRect()
+      return { height: r.height, target: row.height, above: hits(row.top + 2), below: hits(row.bottom - 2), beyond: hits(row.top - 2) }
     })
     assert.ok(reach.height < 44, "the button itself is drawn smaller than a fingertip")
+    assert.ok(reach.target >= 44, "its target is not")
     assert.deepEqual({ above: reach.above, below: reach.below, beyond: reach.beyond }, { above: true, below: true, beyond: false })
     assert.deepEqual(errors, [])
   } finally {
