@@ -95,6 +95,7 @@ export interface SignedIn {
 }
 
 function signedIn(provider: HelperProvider): SignedIn | undefined {
+  if (provider === "antigravity") return undefined
   try {
     const file = provider === "claude" ? claudeAccountFile() : join(defaultCodexHome(), "auth.json")
     const email = provider === "claude" ? readClaudeAccountEmail(file) : readCodexAccountEmail()

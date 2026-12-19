@@ -38,6 +38,13 @@ export function createAntigravityBackend(opts: { stateDir: string }): AgentBacke
       const messageId = (rec as { messageId?: unknown }).messageId
       for (const ev of parseAcpLine(line)) {
         applyEvent(state, ev.kind === "assistant-text" ? { ...ev, streamed: typeof messageId === "string" ? { messageId } : {} } : ev)
+        // ACP also returns internal errors for prompts held on a card. Only an
+        // explicit quota failure from the provider belongs to the account helper.
+        if (ev.kind === "provider-error" && !ev.error.retrying && ev.at &&
+          Number.isFinite(Date.parse(ev.at)) &&
+          /\b(?:quota[_ ](?:exhausted|exceeded)|(?:reached|exhausted) your (?:usage limit|quota)|quota limit reached)\b/i.test(ev.error.message)) {
+          state.limitFault = { window: "unknown", at: ev.at }
+        }
       }
     },
   }

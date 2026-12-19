@@ -1614,8 +1614,8 @@ export interface SchedulerDeps {
   // account it made after a fault, and the background request for one. Absent in tests that do not
   // exercise it, and on a machine with no helper, where every limit waits out its window as before.
   accountHandover?: {
-    switchedSince(backend: "claude" | "codex", fault: LimitFault): { atMs: number } | undefined
-    requestHandover(backend: "claude" | "codex", fault: LimitFault): boolean
+    switchedSince(backend: "claude" | "codex" | "antigravity", fault: LimitFault): { atMs: number } | undefined
+    requestHandover(backend: "claude" | "codex" | "antigravity", fault: LimitFault): boolean
   }
   codexTurnLiveness?: (slug: string, sessionId: string) => { bridgeTurn: boolean; providerError?: ProviderError } | undefined
   fetchPr?: (ref: PrRef) => Promise<PrStatus | undefined>
@@ -2231,7 +2231,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   interface LimitCandidate {
     slug: string
     sessionId: string
-    backend: "claude" | "codex" | "opencode"
+    backend: "claude" | "codex" | "opencode" | "antigravity"
     fault: LimitFault
   }
   function limitCandidates(nowMs: number): LimitCandidate[] {
@@ -2253,7 +2253,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       out.push({
         slug: row.slug,
         sessionId: row.session_id,
-        backend: row.backend === "codex" ? "codex" : row.backend === "opencode" ? "opencode" : "claude",
+        backend: row.backend === "codex" || row.backend === "opencode" || row.backend === "antigravity" ? row.backend : "claude",
         fault,
       })
     }
@@ -2291,9 +2291,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   ): boolean | undefined {
     const faultAtMs = Date.parse(c.fault.at)
 
-    // OpenCode reports no quota to read (opencode-usage.ts), so the reset its error stated is the one
-    // trigger. A fault with no stated reset never reaches here: opencodeLimitFault mints none.
-    if (c.backend === "opencode") {
+    // Neither provider is in the Claude/Codex snapshot. Without a helper switch,
+    // only a reset explicitly reported by this provider can resume the thread.
+    if (c.backend === "opencode" || c.backend === "antigravity") {
       const resetAt = faultResetInstant(c.fault)
       return resetAt === undefined ? undefined : nowMs >= resetAt + LIMIT_RESUME_GRACE_MS
     }
@@ -2558,8 +2558,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       //
       // Only a thread Frizz may restart can move: the switch reaches a fresh process and nothing else, the
       // same fail-closed reading modelFallbackFor makes. Such a thread neither asks nor is answered.
-      // OpenCode has no account helper protocol (account-helper.ts speaks for Claude and Codex), so its
-      // threads wait for their own reset.
+      // OpenCode has no account helper protocol, so its threads wait for their own reset.
       const helper = c.backend !== "opencode" && deps.accountHandover !== undefined && !mayHaveLiveBackgroundWork(deps.tailer.get(c.slug)) ? c.backend : undefined
       const answering = helper ? deps.accountHandover?.switchedSince(helper, c.fault) : undefined
       const switched = answering && resumedBySwitch.get(c.slug) !== answering.atMs ? answering : undefined

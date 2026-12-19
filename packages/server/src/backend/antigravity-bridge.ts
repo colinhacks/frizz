@@ -65,6 +65,8 @@ export interface AntigravityBridgeOptions {
   /** Where `agy` is. Default: the person's own on PATH, else the copy Frizz fetched (antigravity-runtime.ts),
    *  resolved at each open; with neither, the first open fetches one. A test that names a bin fetches nothing. */
   bin?: () => string | undefined
+  /** A native app-data profile selected by the machine's account helper. */
+  accountDir?: (() => Promise<string | undefined>) | undefined
   /** Test seam: a plain child per open, no daemon, no reattach (wrapped as `directAcpHost`). */
   spawn?: AcpSpawn
   host?: AcpHost
@@ -213,6 +215,7 @@ interface Live {
   nonce: string
   /** Launched with `--dangerously-skip-permissions`. */
   bypass: boolean
+  accountDir: string | undefined
   /** The profile last asked for, so a restart for a bypass change can reopen on it. */
   wanted: AntigravityProfile
   model?: string
@@ -399,6 +402,14 @@ export class AntigravityBridge {
     return cli ? withFrizzCliOnPath({ ...inherited, ...frizzCliEnv(cli, slug) }, cli) : inherited
   }
 
+  private profileLaunch(dir: string | undefined, args: string[], env: Record<string, string>) {
+    if (!dir) return { args, env }
+    return {
+      args: [`--app_data_dir=${dir}`, "--no-server", ...args],
+      env: { ...env, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "true" },
+    }
+  }
+
   // ---- session lifecycle --------------------------------------------------------------------------
 
   /** Spawn (or reattach to) the agent, initialize, and resume or create the session, then put the
@@ -408,7 +419,9 @@ export class AntigravityBridge {
     const bin = await this.prepare()
     await this.sessionEnded(sessionId)
     const bypass = input.permissionMode === "bypassPermissions"
-    const attachment = await this.host()({ stateDir: this.options.stateDir, threadSlug: slug, sessionId, command: bin, args: antigravityLaunchArgs(input.permissionMode), cwd, env: this.workerEnv(slug) })
+    const accountDir = await this.options.accountDir?.()
+    const launch = this.profileLaunch(accountDir, antigravityLaunchArgs(input.permissionMode), this.workerEnv(slug))
+    const attachment = await this.host()({ stateDir: this.options.stateDir, threadSlug: slug, sessionId, command: bin, cwd, ...launch })
     // The daemon outlives this server and runs `agy` out of the copy's directory, so it leases it: a newer
     // copy's sweep leaves this one while the agent lives. Nothing for an `agy` on PATH.
     leaseRuntime(bin, "antigravity-agent", attachment.daemonPid)
@@ -451,7 +464,7 @@ export class AntigravityBridge {
       }))
     } catch (err) { return fail(err instanceof Error ? new Error(`${ANTIGRAVITY_LABEL} did not complete the ACP handshake: ${err.message}`) : err) }
     live = {
-      slug, sessionId, cwd, conn, init, agySessionId: "", writer, nonce: randomUUID().slice(0, 8), bypass,
+      slug, sessionId, cwd, conn, init, agySessionId: "", writer, nonce: randomUUID().slice(0, 8), bypass, accountDir,
       wanted: { modelId: input.modelId ?? null, effort: input.effort ?? null, permissionMode: input.permissionMode ?? null },
       messageSeq: 0, cards: new Map(), held: [], requeued: 0, cardsRaised: 0, tools: new Map(), commands: [], settled: [], answers: new Map(), exited: false, detaching: false, ending: false, restartOwed: false, configuring: 0,
     }
@@ -467,6 +480,7 @@ export class AntigravityBridge {
       // The flag the RUNNING agent was launched with. The thread's mode may have moved to or from Bypass
       // while it worked, and that move is still owed a restart: the mode alone would say it was made.
       if (attachment.launchArgs) live.bypass = attachment.launchArgs.includes(ANTIGRAVITY_BYPASS_FLAG)
+      if (attachment.launchArgs) live.accountDir = attachment.launchArgs.find((arg) => arg.startsWith("--app_data_dir="))?.split("=")[1]
       if (live.bypass !== bypass) live.restartOwed = true
       if (this.closed) return this.refuseClosed(live)
       writer.append({ kind: "acp-note", at: this.now(), text: `Reattached to the running ${ANTIGRAVITY_LABEL} session after a Frizz restart.` })
@@ -671,6 +685,14 @@ export class AntigravityBridge {
       live = this.sessions.get(input.sessionId)
     }
     const pinned = input.agySessionId ?? live?.agySessionId ?? null
+    // Never tear down a live turn or a permission card to change accounts.
+    if (live && !live.turn && !live.cards.size && this.options.accountDir) {
+      const dir = await this.options.accountDir()
+      if (this.sessions.get(input.sessionId) === live && live.accountDir !== dir &&
+        !this.hibernationHold(input.threadSlug, input.sessionId, pinned)) {
+        live.restartOwed = true
+      }
+    }
     // The launch flag is stale and nothing is running: this is the moment to restart on the right one.
     if (live && live.restartOwed && !live.turn) {
       await this.endSession(input.threadSlug, input.sessionId)
@@ -903,6 +925,16 @@ export class AntigravityBridge {
   // ---- the model catalogue --------------------------------------------------------------------------
 
   private modelProbe: Promise<AntigravityModels> | undefined
+  private cachedAccountDir: string | undefined
+  private async probeAccount() {
+    const dir = await this.options.accountDir?.()
+    if (dir !== this.cachedAccountDir) {
+      this.cachedAccountDir = dir
+      this.modelProbe = this.modelCache = this.modelFailure = undefined
+      this.quotaRead = this.quotaCache = this.quotaFailure = undefined
+    }
+    return dir
+  }
   private modelCache: { at: number; value: AntigravityModels } | undefined
   private modelFailure: { at: number; value: AntigravityModels } | undefined
 
@@ -910,29 +942,39 @@ export class AntigravityBridge {
    *  throwaway session (there is no other way to ask) by selecting each model in turn, which costs no
    *  tokens. Cached for ten minutes; a probe that cannot open a session yields an empty list with the
    *  reason, never a throw, so the composer says what to do, and that answer is held half a minute. */
-  models(cwd: string, opts: { refresh?: boolean } = {}): Promise<AntigravityModels> {
+  async models(cwd: string, opts: { refresh?: boolean } = {}): Promise<AntigravityModels> {
+    try {
+      return await this.modelsFor(cwd, opts, await this.probeAccount())
+    } catch (err) {
+      return { available: true, models: [], error: clip((err as Error).message, 400) }
+    }
+  }
+
+  private modelsFor(cwd: string, opts: { refresh?: boolean }, dir: string | undefined): Promise<AntigravityModels> {
     // Not fetched yet: the list has to wait for the first thread, and asking never starts a download. Not
     // held either, so the list reads as soon as that thread has brought `agy` down.
     if (!this.bin() && this.provisionable()) return Promise.resolve({ available: true, models: [] })
     if (this.modelCache && !opts.refresh && Date.now() - this.modelCache.at < MODEL_CACHE_MS) return Promise.resolve(this.modelCache.value)
     if (this.modelFailure && !opts.refresh && Date.now() - this.modelFailure.at < MODEL_FAILURE_MS) return Promise.resolve(this.modelFailure.value)
     if (this.modelProbe) return this.modelProbe
-    const probe = this.probeModels(cwd).then((value) => {
+    const probe = this.probeModels(cwd, dir).then((value) => {
+      if (this.modelProbe !== probe) return value
       if (value.error) this.modelFailure = { at: Date.now(), value }
       else { this.modelCache = { at: Date.now(), value }; this.modelFailure = undefined }
       return value
-    }).finally(() => { this.modelProbe = undefined })
+    }).finally(() => { if (this.modelProbe === probe) this.modelProbe = undefined })
     this.modelProbe = probe
     return probe
   }
 
-  private async probeModels(cwd: string): Promise<AntigravityModels> {
+  private async probeModels(cwd: string, dir: string | undefined): Promise<AntigravityModels> {
     const bin = this.bin()
     if (!bin) return { available: false, models: [], error: `${ANTIGRAVITY_LABEL} is not installed: \`${ANTIGRAVITY_COMMAND}\` is not on PATH.` }
     const empty = (error: string, version?: string): AntigravityModels => ({ available: true, ...(version ? { version } : {}), models: [], error: clip(error, 400) })
     const spawn = this.options.spawn ?? spawnAcpChild
     let proc: ReturnType<typeof spawnAcpChild>
-    try { proc = spawn({ command: bin, args: antigravityLaunchArgs(null), cwd, env: inheritWorkerEnvironment(this.options.env ?? process.env) }) } catch (err) { return empty(`${ANTIGRAVITY_LABEL} could not start: ${(err as Error).message}`) }
+    const launch = this.profileLaunch(dir, antigravityLaunchArgs(null), inheritWorkerEnvironment(this.options.env ?? process.env))
+    try { proc = spawn({ command: bin, cwd, ...launch }) } catch (err) { return empty(`${ANTIGRAVITY_LABEL} could not start: ${(err as Error).message}`) }
     const conn = new AcpConnection(proc, {
       onRequest: () => Promise.reject(new AcpRequestError(ACP_ERROR_METHOD_NOT_FOUND, "probe session takes no requests")),
       onNotification: () => {},
@@ -986,15 +1028,20 @@ export class AntigravityBridge {
 
   /** What the signed-in account has left of each limit, from `agy`'s own `/usage` report. Never a throw:
    *  a reading that cannot be had is "unavailable" with the reason, and the gauge draws nothing. */
-  quota(cwd: string, opts: { force?: boolean } = {}): Promise<ProviderQuota> {
+  async quota(cwd: string, opts: { force?: boolean } = {}): Promise<ProviderQuota> {
+    let dir: string | undefined
+    try { dir = await this.probeAccount() } catch (err) {
+      return { status: "unavailable", windows: [], detail: clip((err as Error).message, 200) }
+    }
     if (this.quotaCache && !opts.force && Date.now() - this.quotaCache.at < QUOTA_CACHE_MS) return Promise.resolve(this.quotaCache.value)
     if (this.quotaFailure && !opts.force && Date.now() - this.quotaFailure.at < QUOTA_FAILURE_MS) return Promise.resolve(this.keptQuota() ?? this.quotaFailure.value)
     if (this.quotaRead) return this.quotaRead
-    const read = this.readQuota(cwd).then((value) => {
+    const read = this.readQuota(cwd, dir).then((value) => {
+      if (this.quotaRead !== read) return value
       if (value.status === "ok") { this.quotaCache = { at: Date.now(), value }; this.quotaFailure = undefined; return value }
       this.quotaFailure = { at: Date.now(), value }
       return this.keptQuota() ?? value
-    }).finally(() => { this.quotaRead = undefined })
+    }).finally(() => { if (this.quotaRead === read) this.quotaRead = undefined })
     this.quotaRead = read
     return read
   }
@@ -1004,20 +1051,20 @@ export class AntigravityBridge {
     return this.quotaCache && Date.now() - this.quotaCache.at < QUOTA_KEPT_MS ? this.quotaCache.value : undefined
   }
 
-  private async readQuota(cwd: string): Promise<ProviderQuota> {
+  private async readQuota(cwd: string, dir: string | undefined): Promise<ProviderQuota> {
     const unavailable = (detail: string): ProviderQuota => ({ status: "unavailable", windows: [], detail: clip(detail, 200) })
     const bin = this.bin()
     if (!bin) return unavailable(`${ANTIGRAVITY_LABEL} is not installed`)
     // The model list comes first, and not only for its names: it is read over ACP, which answers a
     // signed-out account with an error. `agy -p` has never been seen signed out, so it runs only for an
     // account ACP has just vouched for, and is never the command that finds out.
-    const account = await this.models(cwd)
+    const account = await this.modelsFor(cwd, {}, dir)
     if (account.error) return unavailable(account.error)
     let printed: string
     try {
       printed = await (this.options.runUsage ?? runAntigravityUsage)({
-        command: bin, args: ["-p", "/usage", "--output-format", "json"], cwd,
-        env: inheritWorkerEnvironment(this.options.env ?? process.env), timeoutMs: USAGE_TIMEOUT_MS,
+        command: bin, cwd, timeoutMs: USAGE_TIMEOUT_MS,
+        ...this.profileLaunch(dir, dir ? ["usage", "--json"] : ["-p", "/usage", "--output-format", "json"], inheritWorkerEnvironment(this.options.env ?? process.env)),
       })
     } catch (err) {
       this.diagnostic("quota", "process", (err as Error).message)

@@ -7628,9 +7628,15 @@ export function createRouter(ctx: AppContext) {
     antigravityQuota: query({
       input: AntigravityQuotaInput.optional(),
       output: ProviderQuota,
-      handler: async ({ input }) => ctx.antigravityBridge
-        ? ctx.antigravityBridge.quota(ctx.project.dir, { force: input?.force === true })
-        : { status: "unavailable" as const, windows: [], detail: "The Antigravity bridge is unavailable" },
+      handler: async ({ input }) => {
+        if (!ctx.antigravityBridge) return { status: "unavailable" as const, windows: [], detail: "The Antigravity bridge is unavailable" }
+        const [quota, helperAccounts] = await Promise.all([
+          ctx.antigravityBridge.quota(ctx.project.dir, { force: input?.force === true }),
+          ctx.accountHelper?.accounts("antigravity"),
+        ])
+        // The usage report has model families, whereas the helper may report just one.
+        return helperAccounts?.accounts.length ? { ...quota, helperAccounts } : quota
+      },
     }),
     // What OpenCode spent today, from its own `opencode stats` ledger (held a minute in the reader). Asked
     // only by a usage card that shows OpenCode, because the user ran a thread on it or picked it.

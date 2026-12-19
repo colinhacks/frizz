@@ -48,7 +48,12 @@ export const AccountHelperConfig = z.object({
 })
 export type AccountHelperConfig = z.infer<typeof AccountHelperConfig>
 
-export type HelperProvider = "claude" | "codex"
+export type HelperProvider = "claude" | "codex" | "antigravity"
+
+// Only a directory name, never an executable, arbitrary path, environment, or credential.
+const AntigravityProfile = z.object({
+  appDataDir: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,95}$/i).nullable(),
+}).strict()
 
 const Describe = z.object({
   protocol: z.literal(ACCOUNT_HELPER_PROTOCOL),
@@ -185,6 +190,8 @@ export interface AccountHelper {
   claudeReserve(): Promise<"held" | "clear" | "unknown">
   /** The helper's accounts for this provider, or undefined when there are none to show. Never throws. */
   accounts(provider: HelperProvider): Promise<AccountList | undefined>
+  /** Read fresh at launch; a manual switch must not wait out the gauge's cache. */
+  antigravityProfile?(): Promise<string | undefined>
   /**
    * The switch that answers this fault, if one does: a switch made after the fault, or one that answered
    * the same wall. A thread whose process was still signed in as the old account can hit that account's
@@ -336,6 +343,7 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
     const last = switches.get(provider)
     if (!last || !Number.isFinite(faultAtMs)) return undefined
     if (last.atMs > faultAtMs) return last
+    if (provider === "antigravity") return undefined
     if (wallOf(fault) !== last.wall) return undefined
     const reset = resetOf(fault)
     if (reset !== undefined && last.reset !== undefined) return reset === last.reset ? last : undefined
@@ -394,6 +402,13 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
 
   return {
     configured: () => !!readConfig(),
+    async antigravityProfile() {
+      const serves = await serving("antigravity", "profile")
+      if (!serves) return undefined
+      const answer = AntigravityProfile.safeParse(await call(serves.config, { op: "profile", provider: "antigravity" }))
+      if (!answer.success) throw new Error("Account helper returned an invalid Antigravity profile")
+      return answer.data.appDataDir ?? undefined
+    },
     claudeReserve,
     accounts,
     switchedSince,
@@ -425,7 +440,7 @@ export function accountHelper(home: string): AccountHelper {
         // moved (forgetClaudeQuota says why). Dropped before the listeners, because the scheduler they
         // kick reads the quota at once.
         if (provider === "claude") await forgetClaudeQuota()
-        else forgetCodexQuota()
+        else if (provider === "codex") forgetCodexQuota()
         for (const listener of switchListeners.get(home) ?? []) listener(provider, change)
       },
     })

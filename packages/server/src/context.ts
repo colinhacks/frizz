@@ -1036,6 +1036,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
   const antigravityBridge = createAntigravityBridge({
     projectId: project.id,
     stateDir: project.stateDir,
+    accountDir: accountHelper(home).antigravityProfile,
     frizzCli: resolveFrizzCli(frizzMcpTarget),
     interactions: storage.interactions,
     env: process.env,
