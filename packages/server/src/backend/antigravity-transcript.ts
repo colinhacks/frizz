@@ -60,7 +60,10 @@ export function createAntigravityBackend(opts: { stateDir: string }): AgentBacke
         const fault = ev.kind === "provider-error" && !ev.error.retrying && ev.at
           ? antigravityLimit(ev.error.message, ev.at, true)
           : ev.kind === "turn-end" && ev.finalText && ev.at ? antigravityLimit(ev.finalText, ev.at) : undefined
-        if (fault) state.limitFault = { ...fault, antigravityProfile: state.antigravityProfile ?? "default" }
+        if (fault) {
+          state.apiFault = true
+          state.limitFault = { ...fault, antigravityProfile: state.antigravityProfile ?? "default" }
+        }
       }
     },
   }

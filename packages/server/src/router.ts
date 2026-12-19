@@ -5997,15 +5997,15 @@ export function createRouter(ctx: AppContext) {
         }
         // CHILD THREADS still working for this one, by the slug a `threads:` fence line names them with — the
         // same liveness the park check reads (child-threads.ts), so the list and the check cannot disagree.
+        const nowMs = Date.now()
         const children = ctx.storage.allSessions().filter((row) => row.parent_slug === input.slug)
-        const liveChildren = liveChildThreads(children, (slug) => ctx.tailer.get(slug))
+        const liveChildren = liveChildThreads(children, (slug) => ctx.tailer.get(slug), nowMs)
         for (const child of children) {
           if (!liveChildren.has(child.slug)) continue
           activity.push({ kind: "thread", id: child.slug, label: threadTitleOf(child), since: child.spawned_at })
         }
         // …and the threads it steered and has not heard back from, which a `threads:` line may name too
         // (child-threads.ts awaitedThreads).
-        const nowMs = Date.now()
         const answerable = steerAnswerable(ctx.storage.allSessions(), new Set([ctx.project.id, projectSlugOf(ctx.project.id)]))
         for (const steer of ctx.storage.listThreadSteers(input.slug)) {
           if (!steerAwaitingReply(steer, nowMs) || liveChildren.has(steer.to_slug) || !answerable(steer)) continue

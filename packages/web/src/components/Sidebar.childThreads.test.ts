@@ -65,9 +65,9 @@ test("a child is drawn under its parent and nowhere else on the rail", async () 
 
 test("a child at a hard gate stays under its parent, wearing the attention mark, and rows nowhere else", async () => {
   const gated = { ...base, id: "approve-push", title: "Approve the push", parentSlug: "ship-the-port", runtime: "perm-prompt", needsYou: true } as ThreadView
-  const limited = { ...base, id: "port-docs", title: "Port the docs", parentSlug: "ship-the-port", needsYou: true, limitPause: { window: "session", autoResume: true } } as unknown as ThreadView
+  const blocked = { ...base, id: "port-docs", title: "Port the docs", parentSlug: "ship-the-port", needsYou: true, networkBlock: { backend: "claude", cause: "blocked", at: "2026-11-04T10:00:00.000Z", autoResume: true } } as unknown as ThreadView
   const queuedParent = { ...parent, runtime: "turn-idle", needsYou: true, queuedByChild: true } as ThreadView
-  const html = await rail([queuedParent, gated, limited, working])
+  const html = await rail([queuedParent, gated, blocked, working])
   assert.doesNotMatch(html, /data-sidebar-item="approve-push"/, "no row of its own")
   assert.doesNotMatch(html, /data-sidebar-item="port-docs"/, "no row of its own")
   assert.match(html, /data-sidebar-item="ship-the-port"/)
@@ -79,7 +79,7 @@ test("a child at a hard gate stays under its parent, wearing the attention mark,
     return under.slice(under.lastIndexOf("data-subagent-parent", at), under.indexOf("</a>", at))
   }
   assert.match(row("Approve the push"), /data-child-attention/, "a permission prompt wears the mark")
-  assert.match(row("Port the docs"), /data-child-attention/, "a usage-limit stop wears the mark")
+  assert.match(row("Port the docs"), /data-child-attention/, "a network block wears the mark")
   assert.doesNotMatch(row("Fix the CI matrix"), /data-child-attention/, "a working child does not")
 })
 

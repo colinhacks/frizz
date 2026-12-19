@@ -1,10 +1,15 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { boardQueuedThread, childThreadFooter, sectionOf, type BoardSnapshot, type DispatchInput, type ThreadMessageSender, type ThreadView } from "@frizz/shared"
+import { boardQueuedThread, childHeldOnHuman, childThreadFooter, sectionOf, type BoardSnapshot, type DispatchInput, type ThreadMessageSender, type ThreadView } from "@frizz/shared"
 import type { AuditRecord } from "./audit.ts"
+import { createAntigravityBackend, antigravityTranscriptPath } from "./backend/antigravity-transcript.ts"
+import { createClaudeBackend } from "./backend/claude.ts"
+import { createCodexBackend } from "./backend/codex.ts"
+import { createOpencodeBackend, opencodeTranscriptPath } from "./backend/opencode-transcript.ts"
+import type { AgentBackend } from "./backend/types.ts"
 import { createBoard, deriveChildHandoff, liftParentsOfHeldChildren, type BoardManager } from "./board.ts"
 import { Bus, Emitter } from "./bus.ts"
 import { liveChildThreads } from "./child-threads.ts"
@@ -15,7 +20,7 @@ import { syncQuestionFences } from "./question-fences.ts"
 import { createRouter } from "./router.ts"
 import { createScheduler } from "./scheduler.ts"
 import { createStorage, type SessionRow, type Storage } from "./storage.ts"
-import type { SessionTelemetry, Tailer } from "./tailer.ts"
+import { createTailer, type SessionTelemetry, type Tailer } from "./tailer.ts"
 import { buildWorkerPrompt } from "./workerPrompt.ts"
 
 // CHILD THREADS (Settings.childThreads, 2026-11-04): a thread spawned with `frizzctl spawn-child` reports to
@@ -58,26 +63,36 @@ function sandbox(t: { after: (fn: () => void) => void }) {
   return { dir, storage, project }
 }
 
-test("a child's rest that would have queued is its parent's; approvals, asks, secrets and limit stops stay with the human", () => {
+test("a child's rest that would have queued is its parent's; approvals, asks, secrets and network blocks stay with the human", () => {
   const base = {
     parentSlug: "parent", queuesForHuman: true, runtime: "turn-idle" as const, actionableInteraction: false,
-    pendingAsk: false, faultStop: false, secretStanding: false,
+    pendingAsk: false, networkBlock: false, secretStanding: false,
   }
   assert.equal(deriveChildHandoff(base), true)
   assert.equal(deriveChildHandoff({ ...base, parentSlug: undefined }), false, "an orphan, or no child at all, queues as any thread does")
   assert.equal(deriveChildHandoff({ ...base, queuesForHuman: false }), false, "a quiet park tells nobody anything")
   for (const gate of [
-    { runtime: "perm-prompt" as const }, { actionableInteraction: true }, { pendingAsk: true }, { faultStop: true }, { secretStanding: true },
+    { runtime: "perm-prompt" as const }, { actionableInteraction: true }, { pendingAsk: true }, { networkBlock: true }, { secretStanding: true },
   ]) assert.equal(deriveChildHandoff({ ...base, ...gate }), false, JSON.stringify(gate))
 })
 
-test("a parent waits on a child until the child's latest rest has been reported to it", () => {
+test("a parent waits on a child until its latest rest is reported, and while a reported limit pause has auto-resume armed", () => {
+  const nowMs = Date.parse(T2)
+  const resetAt = "2026-11-04T12:00:00.000Z"
   const children = [
     row("working"),
     row("parked"),
     row("reported", { child_reported_at: T1 }),
     row("rested-again", { child_reported_at: T1 }),
     row("archived", { state: "archived", archived: 1 }),
+    row("claude-limited", { backend: "claude", child_reported_at: T1 }),
+    row("codex-limited", { backend: "codex", child_reported_at: T1 }),
+    row("opencode-limited", { backend: "opencode", child_reported_at: T1 }),
+    row("agy-armed", { backend: "antigravity", child_reported_at: T1 }),
+    row("agy-unarmed", { backend: "antigravity", child_reported_at: T1 }),
+    row("agy-stopped", { backend: "antigravity", exited: 1, child_reported_at: T1 }),
+    row("stale-limited", { backend: "claude", child_reported_at: T1 }),
+    row("archived-limited", { backend: "claude", state: "archived", archived: 1, child_reported_at: T1 }),
   ]
   const map = new Map<string, SessionTelemetry>([
     ["working", tele({ turn: "in-flight", lastAssistantAt: T1 })],
@@ -85,8 +100,19 @@ test("a parent waits on a child until the child's latest rest has been reported 
     ["reported", tele({ lastAssistantAt: T1 })],
     ["rested-again", tele({ lastAssistantAt: T2 })],
     ["archived", tele({ lastAssistantAt: T1 })],
+    ["claude-limited", tele({ lastAssistantAt: T1, limitFault: { window: "session", at: T1, resetClock: { hour: 12, minute: 0, timeZone: "UTC" } } })],
+    ["codex-limited", tele({ lastAssistantAt: T1, limitFault: { window: "unknown", at: T1, codex: "usage" } })],
+    ["opencode-limited", tele({ lastAssistantAt: T1, limitFault: { window: "weekly", at: T1, resetAt } })],
+    ["agy-armed", tele({ lastAssistantAt: T1, limitFault: { window: "unknown", at: T1, resetAt } })],
+    ["agy-unarmed", tele({ lastAssistantAt: T1, limitFault: { window: "unknown", at: T1 } })],
+    ["agy-stopped", tele({ lastAssistantAt: T1, limitFault: { window: "unknown", at: T1, resetAt } })],
+    ["stale-limited", tele({ lastAssistantAt: T1, limitFault: { window: "session", at: "2026-10-01T00:00:00.000Z" } })],
+    ["archived-limited", tele({ lastAssistantAt: T1, limitFault: { window: "session", at: T1 } })],
   ])
-  assert.deepEqual([...liveChildThreads(children, (slug) => map.get(slug))].sort(), ["parked", "rested-again", "working"])
+  assert.deepEqual(
+    [...liveChildThreads(children, (slug) => map.get(slug), nowMs)].sort(),
+    ["agy-armed", "claude-limited", "codex-limited", "opencode-limited", "parked", "rested-again", "working"],
+  )
 })
 
 test("a child's done reaches its parent once, through the board's own verdict, and never enters the human's queue", async (t) => {
@@ -454,8 +480,351 @@ test("a child's question fence is refused toward its parent, and only a secret s
 test("the contract teaches child threads only while the experiment is on", () => {
   for (const kind of ["claude", "codex", "acp"] as const) {
     assert.doesNotMatch(buildWorkerPrompt(kind), /## Child threads/, kind)
-    assert.match(buildWorkerPrompt(kind, { childThreads: true }), /## Child threads \(an experiment the operator switched on\)/, kind)
+    const prompt = buildWorkerPrompt(kind, { childThreads: true })
+    assert.match(prompt, /## Child threads \(an experiment the operator switched on\)/, kind)
+    assert.match(prompt, /a usage-limit stop, a stop or a crash — comes to YOU instead/, kind)
+    assert.match(prompt, /Only a permission approval, a secret it needs and a network block still reach the human directly\./, kind)
   }
+})
+
+test("child usage-limit stops across all four backends notify the parent without queuing it, while network blocks still hold on the human", async (t) => {
+  const { storage, project } = sandbox(t)
+  // Parent runs on Codex so a Claude child's limit never hits a shared Claude account wall.
+  storage.upsertSession(row("parent"))
+  storage.setBackend("parent", "codex")
+  storage.setCodexRuntime("parent", "app-server")
+  const children = [
+    ["c-claude", "claude"],
+    ["c-opencode", "opencode"],
+    ["c-codex", "codex"],
+    ["c-codex-credits", "codex"],
+    ["c-agy-armed", "antigravity"],
+    ["c-agy-unarmed", "antigravity"],
+    ["c-done-then-limit", "claude"],
+    ["c-netblock", "claude"],
+  ] as const
+  for (const [slug, backend] of children) {
+    storage.upsertSession(row(slug))
+    storage.setBackend(slug, backend)
+    storage.setParentSlug(slug, "parent")
+  }
+  // Turn 1 registered `done`, then Turn 2 hit a Claude usage limit: the older done must never mask the limit.
+  storage.markThreadDone("c-done-then-limit", "- Finished turn 1.", Date.parse(T0))
+
+  const resetAt = "2026-11-04T12:00:00.000Z"
+  const map = new Map<string, SessionTelemetry>([
+    ["parent", tele({ turn: "in-flight", lastUserAt: T0, lastActivityAt: T2 })],
+    ["c-claude", tele({
+      lastUserAt: T0, lastAssistantAt: T1, apiFault: true,
+      lastAssistant: "You've hit your 5-hour limit · resets 12pm (UTC)",
+      limitFault: { window: "session", at: T1, resetClock: { hour: 12, minute: 0, timeZone: "UTC" } },
+    })],
+    ["c-opencode", tele({
+      lastUserAt: T0, lastAssistantAt: T1, apiFault: true,
+      providerError: { code: "provider.quota", message: "OpenCode Go usage limit reached (weekly, resets in 1h 55m)." },
+      limitFault: { window: "weekly", at: T1, resetAt },
+    })],
+    ["c-codex", tele({
+      lastUserAt: T0, lastAssistantAt: T1, apiFault: true,
+      providerError: { code: "usage_limit_exceeded", message: "You've hit your usage limit." },
+      limitFault: { window: "unknown", at: T1, codex: "usage" },
+    })],
+    ["c-codex-credits", tele({
+      lastUserAt: T0, lastAssistantAt: T1, apiFault: true,
+      providerError: { code: "usage_limit_exceeded", message: "Your workspace is out of credits." },
+      limitFault: { window: "unknown", at: T1, codex: "credits" },
+    })],
+    ["c-agy-armed", tele({
+      lastUserAt: T0, lastAssistantAt: T1,
+      lastAssistant: "⚠️ Individual quota reached. Resets in 1h 55m.",
+      limitFault: { window: "unknown", at: T1, resetAt, antigravityProfile: "default" },
+    })],
+    ["c-agy-unarmed", tele({
+      lastUserAt: T0, lastAssistantAt: T1, apiFault: true,
+      providerError: { message: "Quota exhausted" },
+      limitFault: { window: "unknown", at: T1, antigravityProfile: "default" },
+    })],
+    ["c-done-then-limit", tele({
+      lastUserAt: T0, restFromAt: T0, lastAssistantAt: T1, apiFault: true,
+      lastAssistant: "You've hit your weekly limit.",
+      limitFault: { window: "weekly", at: T1 },
+    })],
+    ["c-netblock", tele({
+      lastUserAt: T0, lastAssistantAt: T1, apiFault: true,
+      networkBlock: { cause: "blocked", at: T1, since: T1, bounces: 0 },
+    })],
+  ])
+
+  const bus = new Bus()
+  const notified: string[] = []
+  bus.subscribe((e) => { if (e.type === "notify") notified.push(e.slug) })
+  const tailer = tailerOf(map)
+  const board = createBoard(project, storage, bus, tailer, "boot", { now: () => Date.parse(T2) })
+  const snap = await board.rebuild()
+  const byId = new Map(snap.threads.map((v) => [v.id, v]))
+
+  for (const slug of ["c-claude", "c-opencode", "c-codex", "c-codex-credits", "c-agy-armed", "c-agy-unarmed", "c-done-then-limit"]) {
+    const view = byId.get(slug)!
+    assert.equal(view.needsYou, false, `${slug} does not hold on the human`)
+    assert.equal(childHeldOnHuman(view), false, `${slug} wears no ! mark`)
+    assert.equal(view.handoffToParent, true, `${slug} hands off to its parent`)
+  }
+  assert.equal(byId.get("c-agy-armed")!.limitPause?.backend, "antigravity")
+  assert.equal(byId.get("c-agy-armed")!.limitPause?.autoResume, true)
+  assert.equal(byId.get("c-agy-unarmed")!.limitPause?.backend, "antigravity")
+  assert.equal(byId.get("c-agy-unarmed")!.limitPause?.autoResume, false)
+  assert.equal(byId.get("c-done-then-limit")!.lastFence, undefined, "older registered done is suppressed while a limit fault stands")
+
+  // Network block stays held on the human and lifts the parent, as before.
+  assert.equal(byId.get("c-netblock")!.needsYou, true)
+  assert.equal(byId.get("c-netblock")!.handoffToParent, undefined)
+  assert.equal(byId.get("parent")!.queuedByChild, true, "lifted ONLY because of c-netblock")
+  assert.deepEqual(notified, [], "prime build does not fire notifications")
+
+  // Drop the network-blocked child to confirm none of the 7 limited children lift the parent.
+  storage.setState("c-netblock", "archived")
+  const snapNoNet = await board.rebuild()
+  const parentNoNet = snapNoNet.threads.find((v) => v.id === "parent")!
+  assert.equal(parentNoNet.needsYou, false, "no limited child lifts the parent into the human queue")
+  assert.equal(parentNoNet.queuedByChild, undefined)
+
+  const delivered: { from: ThreadMessageSender; to: string; message: string }[] = []
+  const scheduler = createScheduler({
+    storage, tailer, resume: () => {}, log: () => {}, wakeQuietWindowMs: 0,
+    now: () => Date.parse(T2),
+    boardThreads: async () => (await board.rebuild()).threads,
+    // Deliberately return an unrelated older assistant message to prove limit stops never leak it.
+    lastAssistantText: () => "STALE OLDER ASSISTANT MESSAGE",
+    deliverToThread: async (sent) => void delivered.push(sent),
+  })
+  await scheduler.tick()
+  const msgOf = (slug: string) => {
+    const hits = delivered.filter((d) => d.from.slug === slug)
+    assert.equal(hits.length, 1, `expected 1 delivery for ${slug}, got ${hits.length}`)
+    assert.equal(hits[0]!.to, "parent")
+    assert.doesNotMatch(hits[0]!.message, /STALE OLDER ASSISTANT MESSAGE/, `${slug} uses the limit text, not an older bubble`)
+    return hits[0]!.message
+  }
+
+  assert.match(msgOf("c-claude"), /stopped on its Claude 5-hour usage limit; Frizz auto-resume is armed for 2026-11-04 12:00 UTC/)
+  assert.match(msgOf("c-claude"), /park on `threads: \[c-claude\]` with `status: watching`/)
+  assert.match(msgOf("c-claude"), /frizzctl takeover c-claude/)
+  assert.match(msgOf("c-claude"), /You've hit your 5-hour limit/)
+
+  assert.match(msgOf("c-opencode"), /stopped on its OpenCode weekly usage limit; Frizz auto-resume is armed for 2026-11-04 12:00 UTC/)
+  assert.match(msgOf("c-opencode"), /OpenCode Go usage limit reached/)
+
+  assert.match(msgOf("c-codex"), /stopped on its Codex usage limit; Frizz auto-resume is armed once Codex capacity recovers/)
+  assert.match(msgOf("c-codex"), /You've hit your usage limit\./)
+
+  assert.match(msgOf("c-codex-credits"), /stopped on its Codex workspace credit limit; Frizz auto-resume is armed once Codex capacity recovers/)
+
+  assert.match(msgOf("c-agy-armed"), /stopped on its Antigravity usage limit; Frizz auto-resume is armed for 2026-11-04 12:00 UTC/)
+  assert.match(msgOf("c-agy-armed"), /Individual quota reached/)
+
+  assert.match(msgOf("c-agy-unarmed"), /stopped on its Antigravity usage limit; Frizz auto-resume is not armed/)
+  assert.doesNotMatch(msgOf("c-agy-unarmed"), /Wait for Frizz to auto-resume/)
+  assert.match(msgOf("c-agy-unarmed"), /Quota exhausted/)
+
+  assert.match(msgOf("c-done-then-limit"), /stopped on its Claude weekly usage limit; Frizz auto-resume is armed once the window resets/)
+
+  // A second tick never double-delivers.
+  await scheduler.tick()
+  assert.equal(delivered.length, 7)
+
+  // Now the parent chooses to park on `c-claude` (auto-resume armed): both board and evalParkIntegrity accept it.
+  const nowMs = Date.parse(T2)
+  storage.setBackend("parent", "claude")
+  storage.setClaudeRuntime("parent", "broker")
+  storage.setRestedAt("parent", new Date(nowMs - 5_000).toISOString())
+  const parkFence = (slug: string) => ({
+    kind: "awaiting" as const, body: "",
+    hints: [{ kind: "thread" as const, value: slug }, { kind: "status" as const, value: "watching" }, { kind: "for" as const, value: "6h" }],
+  })
+  map.set("parent", tele({ lastUserAt: T1, lastAssistantAt: new Date(nowMs - 5_000).toISOString(), lastFence: parkFence("c-claude") }))
+  const parkCorrections: string[] = []
+  const boardBroker = createBoard(project, storage, new Bus(), tailer, "boot2", { now: () => nowMs, claudeBrokerDaemonAlive: () => true })
+  const parkParent = (await boardBroker.rebuild()).threads.find((v) => v.id === "parent")!
+  assert.equal(parkParent.needsYou, false, "parent parked on auto-resuming limited child stays out of the queue")
+  assert.equal(parkParent.waitStatus, "watching")
+
+  const parkScheduler = createScheduler({
+    storage, tailer, log: () => {}, wakeQuietWindowMs: 0, now: () => nowMs,
+    resume: (slug) => void parkCorrections.push(slug),
+    boardThreads: async () => (await boardBroker.rebuild()).threads,
+    deliverToThread: async () => {},
+  })
+  await parkScheduler.tick()
+  assert.deepEqual(parkCorrections, [], "evalParkIntegrity accepts parking on a limited child with auto-resume armed")
+
+  // Contrast: parking on `c-agy-unarmed` (auto-resume NOT armed) IS refused so the parent never hangs.
+  map.set("parent", tele({ lastUserAt: T1, lastAssistantAt: new Date(nowMs - 4_000).toISOString(), lastFence: parkFence("c-agy-unarmed") }))
+  const deadParent = (await boardBroker.rebuild()).threads.find((v) => v.id === "parent")!
+  assert.equal(deadParent.needsYou, false, "park in correction spins while Frizz wakes it")
+  await parkScheduler.tick()
+  assert.deepEqual(parkCorrections, ["parent"], "evalParkIntegrity refuses parking on a limited child without auto-resume")
+
+  await parkScheduler.stop()
+  await scheduler.stop()
+})
+
+test("immediate limit recovery (Claude model step-down) in the same tick suppresses the redundant parent limit notice", async (t) => {
+  const { storage, project } = sandbox(t)
+  storage.upsertSession(row("parent"))
+  storage.setBackend("parent", "codex")
+  storage.upsertSession(row("child"))
+  storage.setBackend("child", "claude")
+  storage.setClaudeRuntime("child", "broker")
+  storage.setProfile("child", "fable", "high")
+  storage.setParentSlug("child", "parent")
+  const map = new Map<string, SessionTelemetry>([
+    ["parent", tele({ turn: "in-flight", lastUserAt: T0 })],
+    ["child", tele({
+      lastUserAt: T0, lastAssistantAt: T1, apiFault: true, model: "claude-fable-5",
+      lastAssistant: "You've reached your Fable 5 limit. Switch to another model to continue.",
+      limitFault: { window: "model", at: T1, model: "Fable 5" },
+    })],
+  ])
+  const tailer = tailerOf(map)
+  const board = createBoard(project, storage, new Bus(), tailer, "boot", { now: () => Date.parse(T2) })
+  const delivered: unknown[] = []
+  const resumed: string[] = []
+  const scheduler = createScheduler({
+    storage, tailer, log: () => {}, wakeQuietWindowMs: 0, now: () => Date.parse(T2),
+    resume: (slug) => void resumed.push(slug),
+    boardThreads: async () => (await board.rebuild()).threads,
+    deliverToThread: async (sent) => void delivered.push(sent),
+  })
+  await scheduler.tick()
+  assert.deepEqual(resumed, ["child"], "evalLimits steps Fable down to Opus immediately")
+  assert.equal(delivered.length, 0, "parent is not nagged when the child is already resuming on a fallback model")
+  await scheduler.stop()
+})
+
+test("real-transcript end-to-end: Claude, OpenCode, Codex, and Antigravity limit stops fold, notify parent, and takeover cancels auto-resume", async (t) => {
+  const { dir, storage, project } = sandbox(t)
+  const logDir = join(dir, "claude-logs")
+  const codexHome = join(dir, "codex-home")
+  const codexDay = join(codexHome, "sessions", "2026", "11", "04")
+  mkdirSync(logDir, { recursive: true })
+  mkdirSync(codexDay, { recursive: true })
+  mkdirSync(join(dir, "opencode"), { recursive: true })
+  mkdirSync(join(dir, "antigravity"), { recursive: true })
+
+  const claudeBackend = createClaudeBackend({ logDir })
+  const codexBackend = createCodexBackend({ codexHome })
+  const opencodeBackend = createOpencodeBackend({ stateDir: dir })
+  const antigravityBackend = createAntigravityBackend({ stateDir: dir })
+  const backendFor = (kind?: string): AgentBackend =>
+    kind === "codex" ? codexBackend : kind === "opencode" ? opencodeBackend : kind === "antigravity" ? antigravityBackend : claudeBackend
+
+  const atLimit = "2026-11-04T10:05:00.000Z"
+  let clockMs = Date.parse("2026-11-04T10:06:00.000Z") // >5s after stop_sequence so Claude turn settles idle
+
+  storage.upsertSession(row("parent"))
+  storage.setBackend("parent", "codex")
+  storage.upsertSession(row("replacement"))
+  storage.setBackend("replacement", "codex")
+  storage.setParentSlug("replacement", "parent")
+
+  // 1. Real Claude synthetic rate_limit transcript
+  storage.upsertSession(row("c-claude", { session_id: "sid-claude" }))
+  storage.setBackend("c-claude", "claude")
+  storage.setClaudeRuntime("c-claude", "broker")
+  storage.setParentSlug("c-claude", "parent")
+  writeFileSync(join(logDir, "sid-claude.jsonl"), [
+    { type: "user", timestamp: T0, message: { role: "user", content: "Fix the resolver" } },
+    {
+      type: "assistant", timestamp: atLimit, isApiErrorMessage: true, error: "rate_limit", apiErrorStatus: 429,
+      message: { model: "<synthetic>", stop_reason: "stop_sequence", content: [{ type: "text", text: "You've hit your 5-hour limit · resets 12pm (UTC)" }] },
+    },
+  ].map((r) => JSON.stringify(r)).join("\n") + "\n")
+
+  // 2. Real OpenCode Go provider.quota transcript
+  storage.upsertSession(row("c-opencode", { session_id: "sid-opencode" }))
+  storage.setBackend("c-opencode", "opencode")
+  storage.setParentSlug("c-opencode", "parent")
+  writeFileSync(opencodeTranscriptPath(dir, "sid-opencode"), [
+    { kind: "opencode-session", at: T0, opencodeSessionId: "ses_1" },
+    { kind: "user-message", at: T0, text: "Port the parser" },
+    { kind: "provider-error", at: atLimit, error: { code: "provider.quota", message: "OpenCode Go usage limit reached (weekly, resets in 2h 0m). To keep going now, turn on Extra Usage." } },
+    { kind: "turn-end", at: atLimit, successful: false },
+  ].map((r) => JSON.stringify(r)).join("\n") + "\n")
+
+  // 3. Real Codex rollout usage_limit_exceeded transcript
+  const codexSid = "11111111-2222-4333-8444-555555555555"
+  storage.upsertSession(row("c-codex", { session_id: codexSid }))
+  storage.setBackend("c-codex", "codex")
+  storage.setCodexRuntime("c-codex", "app-server")
+  storage.setParentSlug("c-codex", "parent")
+  writeFileSync(join(codexDay, `rollout-2026-11-04T10-00-00-${codexSid}.jsonl`), [
+    { timestamp: T0, type: "event_msg", payload: { type: "user_message", message: "Audit the schema" } },
+    { timestamp: atLimit, type: "event_msg", payload: { type: "task_complete", last_agent_message: null, error: { message: "You've hit your usage limit.", codex_error_info: "usage_limit_exceeded" } } },
+  ].map((r) => JSON.stringify(r)).join("\n") + "\n")
+
+  // 4. Real Antigravity standalone quota warning transcript
+  storage.upsertSession(row("c-agy", { session_id: "sid-agy" }))
+  storage.setBackend("c-agy", "antigravity")
+  storage.setParentSlug("c-agy", "parent")
+  writeFileSync(antigravityTranscriptPath(dir, "sid-agy"), [
+    { kind: "acp-session", at: T0, acpSessionId: "agy_1", accountDir: "default" },
+    { kind: "user-message", at: T0, text: "Check the docs" },
+    { kind: "turn-end", at: atLimit, finalText: "⚠️ Individual quota reached. Resets in 1h 30m." },
+  ].map((r) => JSON.stringify(r)).join("\n") + "\n")
+
+  const bus = new Bus()
+  const tailer = createTailer({
+    project, storage, bus, backendFor, sessionLogDir: logDir,
+    onChange: () => {}, paneDead: () => false, now: () => clockMs,
+  })
+  tailer.tick()
+
+  const board = createBoard(project, storage, bus, tailer, "boot", { now: () => clockMs, claudeBrokerDaemonAlive: () => true })
+  const snap = await board.rebuild()
+  const byId = new Map(snap.threads.map((v) => [v.id, v]))
+  for (const slug of ["c-claude", "c-opencode", "c-codex", "c-agy"]) {
+    assert.equal(byId.get(slug)?.needsYou, false, `${slug} out of human queue`)
+    assert.equal(byId.get(slug)?.handoffToParent, true, `${slug} hands off to parent`)
+  }
+  assert.equal(byId.get("parent")?.queuedByChild, undefined, "parent is not queued for any limited child")
+
+  const delivered: { from: ThreadMessageSender; to: string; message: string }[] = []
+  const resumes: string[] = []
+  const scheduler = createScheduler({
+    storage, tailer, log: () => {}, wakeQuietWindowMs: 0, now: () => clockMs,
+    resume: (slug) => void resumes.push(slug),
+    boardThreads: async () => (await board.rebuild()).threads,
+    deliverToThread: async (sent) => void delivered.push(sent),
+  })
+  await scheduler.tick()
+  const bySlug = new Map(delivered.map((d) => [d.from.slug, d.message]))
+  assert.deepEqual([...bySlug.keys()].sort(), ["c-agy", "c-claude", "c-codex", "c-opencode"])
+  assert.match(bySlug.get("c-claude")!, /Claude 5-hour usage limit; Frizz auto-resume is armed for 2026-11-04 12:00 UTC/)
+  assert.match(bySlug.get("c-opencode")!, /OpenCode weekly usage limit; Frizz auto-resume is armed for 2026-11-04 12:06 UTC/)
+  assert.match(bySlug.get("c-codex")!, /Codex usage limit; Frizz auto-resume is armed once Codex capacity recovers/)
+  assert.match(bySlug.get("c-agy")!, /Antigravity usage limit; Frizz auto-resume is armed for 2026-11-04 11:35 UTC/)
+
+  // Replacement child takes over the paused OpenCode child: archives it, clears limitPause, and cancels auto-resume.
+  const router = createRouter({
+    project, storage, board, tailer, bus, backendFor,
+    audit: { append: () => {} },
+    transcriptChange: new Emitter<string[]>(),
+    getSettings: () => ({ childThreads: true }),
+  } as unknown as AppContext)
+  const taken = await router.takeoverThread.handler({ input: { from: "replacement", source: "c-opencode" } })
+  assert.equal(taken.slug, "c-opencode")
+  assert.equal(storage.getSession("c-opencode")?.state, "archived")
+  const afterTakeover = await board.rebuild()
+  assert.equal(afterTakeover.threads.find((v) => v.id === "c-opencode")?.limitPause, undefined)
+  assert.equal(liveChildThreads(storage.allSessions().filter((r) => r.parent_slug === "parent"), (s) => tailer.get(s), clockMs).has("c-opencode"), false)
+
+  // Advance past all stated reset instants: the taken-over child must NOT auto-resume, while c-claude and c-agy do.
+  clockMs = Date.parse("2026-11-04T12:15:00.000Z")
+  await scheduler.tick()
+  assert.equal(resumes.includes("c-opencode"), false, "taken-over child never auto-resumes")
+  assert.equal(resumes.includes("c-claude"), true, "un-taken-over Claude child still auto-resumes on reset")
+  assert.equal(resumes.includes("c-agy"), true, "un-taken-over Antigravity child still auto-resumes on reset")
+  await scheduler.stop()
 })
 
 // Keep the type import honest: the harness's storage is the real one.

@@ -2374,6 +2374,25 @@ test("resolveLimitPause: an OpenCode limit promises the reset its error stated, 
   // A window it could not name still has a trigger: the stated instant.
   assert.equal(pause("unknown")?.autoResume, true)
   assert.equal(pause("weekly", NOW + 3600_000 + 37 * 3600_000)?.autoResume, false)
+  // Without a stated reset instant, OpenCode has no quota snapshot trigger.
+  assert.equal(resolveLimitPause({ backend: "opencode" }, tele({ limitFault: { window: "weekly", at } }), NOW)?.autoResume, false)
+})
+
+test("resolveLimitPause: an Antigravity limit names Antigravity and promises auto-resume only with a reset instant while open", () => {
+  const at = new Date(NOW - 60_000).toISOString()
+  const resetAt = new Date(NOW + 3600_000).toISOString()
+  assert.deepEqual(
+    resolveLimitPause({ backend: "antigravity" }, tele({ limitFault: { window: "unknown", at, resetAt } }), NOW),
+    { backend: "antigravity", window: "unknown", at, resumesAt: Math.round((NOW + 3600_000) / 1000), autoResume: true },
+  )
+  assert.deepEqual(
+    resolveLimitPause({ backend: "antigravity" }, tele({ limitFault: { window: "unknown", at } }), NOW),
+    { backend: "antigravity", window: "unknown", at, autoResume: false },
+  )
+  assert.equal(
+    resolveLimitPause({ backend: "antigravity", exited: 1 }, tele({ limitFault: { window: "unknown", at, resetAt } }), NOW)?.autoResume,
+    false,
+  )
 })
 
 // The scheduler never resumes an archived thread (scheduler.ts, the limit resume skips it), whether the

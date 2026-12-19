@@ -390,6 +390,37 @@ export function limitFaultIsStale(fault: Pick<LimitFault, "window" | "at" | "res
   return limitPauseIsStale(fault.codex ? "weekly" : fault.window, Date.parse(fault.at), nowMs)
 }
 
+export interface LimitAutoResume {
+  autoResume: boolean
+  resumesAtMs?: number
+}
+
+// Will Frizz automatically resume a thread stopped on this fault, and when if a reset instant is stated?
+// One rule shared by the board's pause card (resolveLimitPause), a parent's child-liveness check
+// (liveChildThreads), and the child's limit handoff (scheduler.ts), so none can promise a wake the
+// scheduler will never deliver.
+export function resolveLimitAutoResume(
+  backend: string | null | undefined,
+  fault: Pick<LimitFault, "window" | "at" | "resetClock" | "resetAt" | "codex">,
+  nowMs: number,
+  opts?: { archived?: boolean; stopped?: boolean },
+): LimitAutoResume {
+  const archived = opts?.archived === true
+  const stale = limitFaultIsStale(fault, nowMs)
+  if (fault.codex) return { autoResume: !archived && !stale }
+  const resumesAtMs = faultResetInstant(fault)
+  // OpenCode and Antigravity are not in the Claude/Codex usage snapshot: without a helper switch, only
+  // an explicitly stated reset instant resumes them (scheduler.ts limitRecovered).
+  const hasTrigger = backend === "opencode" || backend === "antigravity"
+    ? resumesAtMs !== undefined
+    : fault.window !== "unknown" || resumesAtMs !== undefined
+  const stopped = backend === "antigravity" && opts?.stopped === true
+  return {
+    autoResume: !archived && !stale && !stopped && hasTrigger,
+    ...(resumesAtMs !== undefined ? { resumesAtMs } : {}),
+  }
+}
+
 // ---- Recovery, read off the provider's own usage endpoint ------------------------------------------
 // The span of each metered window, used to derive when the CURRENT window began.
 const WINDOW_SPAN_MS: Record<string, number> = {

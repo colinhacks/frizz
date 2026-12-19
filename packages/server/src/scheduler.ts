@@ -16,7 +16,7 @@ import { AntigravitySwitchBlocked, LEGACY_SWITCH_REFUSAL } from "./backend/antig
 import { codexLimitFault, codexLimitRecovery } from "./backend/codex-usage-limit.ts"
 import { BOARD_WATCH_DEFAULT_EVENTS, BOARD_WATCH_URGENT_SETTLE_DEFAULT_MS, THREAD_WATCH_DEFAULT_EVENTS, displayTitle, storedWatchEvents, threadWatchExpiredWakeMessage, threadWatchGoneWakeMessage, threadWatchWakeMessage, type BoardChange, type ProviderError, type ThreadMessageSender, type ThreadView } from "@frizz/shared"
 import { NETWORK_PROBE_INTERVAL_MS, networkBlockAutoResumes, networkContinueNotBefore } from "./backend/network-block.ts"
-import { faultResetInstant, limitFaultIsStale, limitFaultResetKey, mayHaveLiveBackgroundWork, quotaWindowKeyFor, quotaWindowRecovered, scopedQuotaWindow, scopedQuotaWindowRecovered } from "./backend/usage-limit.ts"
+import { faultResetInstant, limitFaultIsStale, limitFaultResetKey, mayHaveLiveBackgroundWork, quotaWindowKeyFor, quotaWindowRecovered, resolveLimitAutoResume, scopedQuotaWindow, scopedQuotaWindowRecovered } from "./backend/usage-limit.ts"
 import { claudeFallbackModel, claudeModelFromLimitName, claudeProfile, normalizeObservedThreadModel } from "./backend/thread-profiles.ts"
 import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS, type WakeDelivery } from "./wake-store.ts"
 import { awaitedThreads, childrenByParent, liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
@@ -1611,12 +1611,57 @@ const REVIEW_SEEN_CAP = 300
 // how many it did not get named individually.
 const REVIEW_STEER_CAP = 10
 
+const LIMIT_PROVIDER_LABEL: Record<string, string> = {
+  claude: "Claude",
+  codex: "Codex",
+  opencode: "OpenCode",
+  antigravity: "Antigravity",
+}
+
+function formatUtcMinute(ms: number): string {
+  return `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`
+}
+
+/** How a child thread's quota or usage-limit stop reads to its parent, and whether Frizz will auto-resume it. */
+export function childLimitStop(
+  backend: string | null | undefined,
+  fault: LimitFault,
+  nowMs: number,
+  stopped = false,
+): { outcome: string; autoResume: boolean } {
+  const provider = LIMIT_PROVIDER_LABEL[backend ?? "claude"]
+  const which = fault.codex === "credits"
+    ? "its Codex workspace credit limit"
+    : fault.codex
+    ? "its Codex usage limit"
+    : fault.window === "session"
+    ? `its ${provider ? `${provider} ` : ""}5-hour usage limit`
+    : fault.window === "weekly"
+    ? `its ${provider ? `${provider} ` : ""}weekly usage limit`
+    : fault.window === "model"
+    ? `its ${provider ? `${provider} ` : ""}${fault.model ? `${fault.model} ` : "model "}usage limit`
+    : provider
+    ? `its ${provider} usage limit`
+    : "a usage limit"
+  const resume = resolveLimitAutoResume(backend, fault, nowMs, { stopped })
+  const auto = !resume.autoResume
+    ? "Frizz auto-resume is not armed"
+    : resume.resumesAtMs !== undefined
+    ? `Frizz auto-resume is armed for ${formatUtcMinute(resume.resumesAtMs)}`
+    : fault.codex
+    ? "Frizz auto-resume is armed once Codex capacity recovers"
+    : "Frizz auto-resume is armed once the window resets"
+  return { outcome: `it stopped on ${which}; ${auto}`, autoResume: resume.autoResume }
+}
+
 /** How a child's rest reads to its parent, in one clause (evalChildHandoffs). */
 export function childRestOutcome(
   view: Pick<ThreadView, "crashed" | "providerError">,
-  tele: Pick<SessionTelemetry, "lastFence">,
+  tele: Pick<SessionTelemetry, "lastFence" | "limitFault">,
   registeredDone: boolean,
+  limit?: { backend?: string | null; nowMs: number; stopped?: boolean },
 ): string {
+  if (tele.limitFault) return childLimitStop(limit?.backend, tele.limitFault, limit?.nowMs ?? Date.now(), limit?.stopped).outcome
   if (registeredDone || tele.lastFence?.kind === "done") return "it signed off as done"
   if (view.crashed) return "its worker stopped mid-turn without signing off"
   if (view.providerError) return `it stopped on a provider error (${view.providerError.message})`
@@ -1627,14 +1672,28 @@ export function childRestOutcome(
 /** The body of the `<thread-message>` a parent receives when its child rests (evalChildHandoffs). The
  *  wrapper (formatThreadMessage) already names the child and how to answer it; this says what happened
  *  and carries the child's own words, capped so one runaway message cannot flood the parent's context. */
-export function childHandoffMessage(input: { slug: string; title: string; outcome: string; handoff: string }): string {
+export function childHandoffMessage(input: {
+  slug: string
+  title: string
+  outcome: string
+  handoff: string
+  limitStop?: { autoResume: boolean }
+}): string {
   const CAP = 24_000
   const text = input.handoff.trim()
   const handoff = text.length > CAP ? `${text.slice(0, CAP)}\n\n[… cut at ${CAP} characters; the rest is in the child's own thread]` : text
+  const guidance = input.limitStop
+    ? input.limitStop.autoResume
+      ? ` Wait for Frizz to auto-resume it (park on \`threads: [${input.slug}]\` with \`status: watching\`), ` +
+        `reassign it onto another model or backend (spawn a replacement child that runs \`frizzctl takeover ${input.slug}\`, ` +
+        `or run \`frizzctl takeover ${input.slug}\` yourself — both archive it and cancel auto-resume), or escalate to the human.`
+      : ` Reassign it onto another model or backend (spawn a replacement child that runs \`frizzctl takeover ${input.slug}\`, ` +
+        `or run \`frizzctl takeover ${input.slug}\` yourself — both archive it), steer it once quota is back with ` +
+        `\`frizzctl steer ${input.slug} --message-file <file|->\`, or escalate to the human.`
+    : " This is its handoff, which came to you instead of the human. Answer it, or send it more work, with " +
+      `\`frizzctl steer ${input.slug} --message-file <file|->\`; what it needs from the human is yours to ask.`
   return (
-    `Your child thread «${input.title}» (\`${input.slug}\`) came to rest: ${input.outcome}. This is its handoff, ` +
-    "which came to you instead of the human. Answer it, or send it more work, with " +
-    `\`frizzctl steer ${input.slug} --message-file <file|->\`; what it needs from the human is yours to ask.\n\n` +
+    `Your child thread «${input.title}» (\`${input.slug}\`) came to rest: ${input.outcome}.${guidance}\n\n` +
     (handoff || "(It wrote nothing.)")
   )
 }
@@ -2102,7 +2161,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     // which is the case that matters: a worker that closed the loop while a bump sat in the outbox must
     // not be handed it anyway.
     if (isStopHookFenceId(item.fenceId)) {
-      if (tele.authFault || tele.apiFault) return "superseded"
+      if (tele.authFault || tele.apiFault || tele.limitFault) return "superseded"
       const armed = armedRest(row)
       if (!armed || item.fenceId !== stopHookFenceId(armed.armedAt, tele.lastAssistantAt ?? "")) return "superseded"
       if (restMessageIsSignedOff(deps.storage, item.slug, tele, registeredPrWatchesOf(deps.storage, item.slug), armedTimerIdsOf(deps.storage, item.slug), armed.armedAt)) return "superseded"
@@ -2137,7 +2196,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     // fenceless. A worker that signed off between enqueue and delivery must not then be told how to
     // sign off — which is both useless and, arriving after a ```done, actively confusing.
     if (isSignoffFenceId(item.fenceId)) {
-      if (tele.authFault || tele.apiFault) return "superseded"
+      if (tele.authFault || tele.apiFault || tele.limitFault) return "superseded"
       if (item.fenceId !== signoffFenceId(tele.lastAssistantAt ?? "")) return "superseded"
       if (tele.lastFence || tele.pendingQuestion) return "superseded"
       return tele.turn === "idle" ? "current-idle" : "current-busy"
@@ -2975,7 +3034,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // made permanent by anything that appends to the conversation, which is exactly what the nudge
       // does. Observed unbounded in the field before the cap was fixed to bind at all; both fixes are
       // needed, because the cap alone still spends two deliveries on a thread that can never use them.
-      if (tele.apiFault) continue
+      if (tele.apiFault || tele.limitFault) continue
       // ANY fence means the thread already said where it stands — including `awaiting`, which is still
       // a legitimate sign-off until the registry replaces it. Nothing to teach, AND the allowance comes
       // back: signing off is the only event that proves the nudge worked, and the only one frizz cannot
@@ -3265,7 +3324,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const spokeAt = tele.lastAssistantAt
       if (!spokeAt) continue
       if (tele.lastUserAt && Date.parse(spokeAt) <= Date.parse(tele.lastUserAt)) continue
-      if (tele.authFault || tele.apiFault) continue
+      if (tele.authFault || tele.apiFault || tele.limitFault) continue
       const instant = (at: string | undefined) => (at ? Date.parse(at) : Number.NEGATIVE_INFINITY)
       const humanAt = instant(tele.restFromAt ?? tele.lastUserAt)
       const correctedAt = instant(tele.questionCorrectedAt)
@@ -3453,7 +3512,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const spokeAt = tele.lastAssistantAt
       if (!spokeAt) continue
       if (tele.lastUserAt && Date.parse(tele.lastUserAt) >= Date.parse(spokeAt)) continue
-      if (tele.authFault || tele.apiFault) continue
+      if (tele.authFault || tele.apiFault || tele.limitFault) continue
       const blocking = questionsUnderDoneFence(row, tele, deps.storage.listThreadQuestions(row.slug))
       if (blocking.questions.length === 0) continue
       // SOURCE 14 took this rest, and its message carried this one (see there). Whatever became of that
@@ -3505,7 +3564,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const spokeAt = tele.lastAssistantAt
       if (!spokeAt || !(Date.parse(spokeAt) >= signOffRulesFromMs)) continue
       if (tele.lastUserAt && Date.parse(tele.lastUserAt) >= Date.parse(spokeAt)) continue
-      if (tele.authFault || tele.apiFault) continue
+      if (tele.authFault || tele.apiFault || tele.limitFault) continue
       if (questionFencesLive(row.spawned_at) || autonomousGoalOf(row) !== undefined || childOfRow(deps.storage, row)) continue
       const rows = deps.storage.listThreadQuestions(row.slug)
       if (answersInFlight(rows, answersReceivedAt(tele), false) !== undefined) continue
@@ -3717,7 +3776,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // A failed turn is not a rest — the same guard as SOURCES 5 and 9, in both its forms. (In practice
       // the error record's own text has already cleared `lastFence`, so this rarely binds; it is here so
       // the four passes that read "the agent spoke last" agree on what a failed turn is.)
-      if (tele.authFault || tele.apiFault) continue
+      if (tele.authFault || tele.apiFault || tele.limitFault) continue
 
       // SOURCE 21 took this rest: the worker answers, and whatever it rests on next is read then.
       if (askReminderTook(row, spokeAt)) continue
@@ -3742,7 +3801,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         // asks for, and a fence with no answer is judged by rules that never see the PR readings.
         awaitingNeedsInput(tele.lastFence.hints) === false ? idlePrsOf(github, Date.parse(spokeAt)) : undefined,
         // CHILD THREADS, and the threads it steered and has not heard back from (awaitedThreads).
-        awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], (slug) => deps.tailer.get(slug)), deps.storage.listThreadSteers(row.slug), nowMs, answerable, deps.storage.listThreadStatusWatches(row.slug, { armedOnly: true }), deps.storage.listAsksOut(row.slug)),
+        awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], (slug) => deps.tailer.get(slug), nowMs), deps.storage.listThreadSteers(row.slug), nowMs, answerable, deps.storage.listThreadStatusWatches(row.slug, { armedOnly: true }), deps.storage.listAsksOut(row.slug)),
         registeredRunWatchesOf(deps.storage, row.slug),
         armedBoardWatchIdsOf(deps.storage, row.slug),
       )
@@ -5381,7 +5440,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // A signed-out provider answers in milliseconds and every reply is a "rest", which makes it a
       // perfect loop generator for anything that re-prompts. Same guard as SOURCES 5 and 9 — and its
       // general form: ANY failed turn is written as an assistant record, so it reads as a rest here too.
-      if (tele.authFault || tele.apiFault) continue
+      if (tele.authFault || tele.apiFault || tele.limitFault) continue
       // A THREAD THAT SAID DONE IS NOT WOKEN FOR A SHELL IT WALKED AWAY FROM (2026-08-28). The contract
       // lets a worker sign off with a background process still running — a dev server, a poller it has
       // moved on from — naming it in the body. Waking that thread when the process exits hands a
@@ -6224,7 +6283,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // that failed TRANSIENTLY is no longer blind-retried by the Goal either — the operator bumps it, or
       // the next real event on the thread does — because this trigger cannot tell the two apart and an
       // unbounded retry of a terminal error is the worse failure.
-      if (tele.apiFault) continue
+      if (tele.apiFault || tele.limitFault) continue
       // WHAT THIS DELIBERATELY DOES NOT CONSULT: live sub-agents and background shells. A hold on them
       // shipped briefly and was removed the same day (maintainer 2026-08-02). The SCHEDULE trigger is the whole rate story — a
       // thread parked behind children is bumped on the same schedule as any other, which is also what
@@ -6816,13 +6875,20 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (open.has(row.slug)) continue
       const parent = deps.storage.getSession(view.parentSlug)
       if (!parent) continue
+      const nowMs = now()
       // A parent behind a usage limit hears its child when the wall comes down (THE WALL HOLD): delivering
       // now would restart it into another refusal. The rest stays unreported, so a later tick sends it.
-      if (wallHoldFor(parent, now())) continue
-      const done = registeredDoneFence(deps.storage.getThreadDone(row.slug), doneEndsAt(tele))
+      if (wallHoldFor(parent, nowMs)) continue
+      const limitStop = tele.limitFault ? childLimitStop(row.backend, tele.limitFault, nowMs, row.exited === 1) : undefined
+      const done = limitStop ? undefined : registeredDoneFence(deps.storage.getThreadDone(row.slug), doneEndsAt(tele))
       let handoff: string
-      if (done) handoff = deps.storage.getThreadDone(row.slug)!.body
-      else {
+      if (limitStop) {
+        // Provider-error limits project as `kind: "event"` (skipped by readLastAssistantText), so use the
+        // fault's own error/preview text rather than walking back to an unrelated earlier assistant message.
+        handoff = view.providerError?.message ?? tele.lastAssistant ?? ""
+      } else if (done) {
+        handoff = deps.storage.getThreadDone(row.slug)!.body
+      } else {
         // The read can wait on a fold of the child's transcript (transcript.ts readLastAssistantText), and
         // a child that spoke again meanwhile has a new rest: what was read may be the middle of that
         // turn, so this rest is left alone and the new one is reported when the child comes to it.
@@ -6836,7 +6902,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         await deps.deliverToThread({
           from: { slug: row.slug, title },
           to: parent.slug,
-          message: childHandoffMessage({ slug: row.slug, title, outcome: childRestOutcome(view, tele, Boolean(done)), handoff }),
+          message: childHandoffMessage({
+            slug: row.slug,
+            title,
+            outcome: limitStop ? limitStop.outcome : childRestOutcome(view, tele, Boolean(done)),
+            handoff,
+            ...(limitStop ? { limitStop: { autoResume: limitStop.autoResume } } : {}),
+          }),
         })
       } catch (err) {
         log(`waker: child handoff ${row.slug} → ${parent.slug} failed, retrying next tick: ${err instanceof Error ? err.message : String(err)}`)

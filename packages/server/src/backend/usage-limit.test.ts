@@ -8,6 +8,7 @@ import {
   limitResumeNeedsFreshProcess,
   parseLimitResetClock,
   quotaWindowRecovered,
+  resolveLimitAutoResume,
   resolveResetInstant,
   scopedQuotaWindow,
   scopedQuotaWindowRecovered,
@@ -356,4 +357,32 @@ test("limitFaultResetKey: a genuinely NEW wall gets its own key", () => {
   const today = limitFaultResetKey({ window: "session", at: "2026-07-30T17:06:23.316Z", resetClock: clock })
   const tomorrow = limitFaultResetKey({ window: "session", at: "2026-07-31T17:06:23.316Z", resetClock: clock })
   assert.notEqual(today, tomorrow)
+})
+
+test("resolveLimitAutoResume: matches each backend's real auto-resume triggers", () => {
+  const at = "2026-12-19T10:00:00.000Z"
+  const now = Date.parse("2026-12-19T10:05:00.000Z")
+  const resetAt = "2026-12-19T12:00:00.000Z"
+
+  // Claude: session/weekly/model have live triggers; unknown only when resetAt is stated.
+  const session = resolveLimitAutoResume("claude", { window: "session", at, resetClock: { hour: 12, minute: 0, timeZone: "UTC" } }, now)
+  assert.deepEqual(session, { autoResume: true, resumesAtMs: Date.parse(resetAt) })
+  assert.deepEqual(resolveLimitAutoResume("claude", { window: "weekly", at }, now), { autoResume: true })
+  assert.deepEqual(resolveLimitAutoResume("claude", { window: "model", at }, now), { autoResume: true })
+  assert.deepEqual(resolveLimitAutoResume("claude", { window: "unknown", at }, now), { autoResume: false })
+  assert.deepEqual(resolveLimitAutoResume("claude", { window: "unknown", at, resetAt }, now), { autoResume: true, resumesAtMs: Date.parse(resetAt) })
+  assert.equal(resolveLimitAutoResume("claude", { window: "session", at }, now, { archived: true }).autoResume, false)
+
+  // Codex: live capacity recovery is armed until the weekly staleness cutoff.
+  assert.deepEqual(resolveLimitAutoResume("codex", { window: "unknown", at, codex: "usage" }, now), { autoResume: true })
+  assert.deepEqual(resolveLimitAutoResume("codex", { window: "unknown", at, codex: "credits" }, now), { autoResume: true })
+  assert.equal(resolveLimitAutoResume("codex", { window: "unknown", at, codex: "usage" }, now, { archived: true }).autoResume, false)
+  assert.equal(resolveLimitAutoResume("codex", { window: "unknown", at, codex: "usage" }, Date.parse("2026-12-30T10:00:00.000Z")).autoResume, false)
+
+  // OpenCode and Antigravity: only a stated resetAt arms deterministic auto-resume; stopped Antigravity does not.
+  assert.deepEqual(resolveLimitAutoResume("opencode", { window: "weekly", at, resetAt }, now), { autoResume: true, resumesAtMs: Date.parse(resetAt) })
+  assert.deepEqual(resolveLimitAutoResume("opencode", { window: "weekly", at }, now), { autoResume: false })
+  assert.deepEqual(resolveLimitAutoResume("antigravity", { window: "unknown", at, resetAt }, now), { autoResume: true, resumesAtMs: Date.parse(resetAt) })
+  assert.deepEqual(resolveLimitAutoResume("antigravity", { window: "unknown", at }, now), { autoResume: false })
+  assert.equal(resolveLimitAutoResume("antigravity", { window: "unknown", at, resetAt }, now, { stopped: true }).autoResume, false)
 })
