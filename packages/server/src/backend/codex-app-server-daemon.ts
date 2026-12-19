@@ -17,12 +17,13 @@
 // interface is the socket and the on-disk record file.
 import { spawn } from "node:child_process"
 import { createServer } from "node:net"
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, unlinkSync } from "node:fs"
 import { dirname } from "node:path"
 import { StringDecoder } from "node:string_decoder"
 import { sweepStaleSockets } from "./stale-socket-sweep.ts"
 import { socketPathOwnership } from "./socket-ownership.ts"
 import { selfProcessStart } from "./daemon-identity.ts"
+import { writeDaemonRecord } from "./daemon-record.ts"
 import { leaseRuntime } from "../runtime-lease.ts"
 import { createRelay } from "./daemon-relay.ts"
 
@@ -171,7 +172,7 @@ function main(): void {
   // generation so a successor's reader can tell whose death it describes. It never gates anything.
   const writeExitBreadcrumb = (reason: string, detail?: string): void => {
     try {
-      writeFileSync(`${config.recordPath}.exit`, JSON.stringify({
+      writeDaemonRecord(`${config.recordPath}.exit`, JSON.stringify({
         projectId: config.projectId,
         generation: config.generation,
         daemonPid: process.pid,
@@ -300,7 +301,7 @@ function main(): void {
   // and the handshake is cached — so a client that finds a record can always be served immediately.
   const processStart = selfProcessStart()
   const writeRecord = (): void => {
-    writeFileSync(config.recordPath, JSON.stringify({
+    writeDaemonRecord(config.recordPath, JSON.stringify({
       projectId: config.projectId,
       generation: config.generation,
       daemonPid: process.pid,
