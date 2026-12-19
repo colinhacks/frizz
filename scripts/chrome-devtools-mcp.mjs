@@ -4,7 +4,7 @@
 // It exists to choose the BROWSER. `chrome-devtools-mcp` launches puppeteer's `chrome` channel unless
 // it is handed an `--executablePath`, and that channel is the installed
 // `/Applications/Google Chrome.app`: the maintainer's real browser binary, on a throwaway profile.
-// Agents never run that binary (AGENTS.md § Agents never touch the maintainer's real Chrome), so this
+// Agents never run that binary (AGENTS.md § Agents never launch the maintainer's real Chrome), so this
 // resolves the `chrome-headless-shell` puppeteer already downloaded and passes it in, with the flags
 // that keep the server invisible and collision-free:
 //

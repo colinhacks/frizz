@@ -4,7 +4,7 @@
 //
 // 1. THE BROWSER IS PUPPETEER'S `chrome-headless-shell`, NEVER THE INSTALLED GOOGLE CHROME.
 //    An agent must not run the maintainer's real browser binary, on any profile (AGENTS.md § Agents
-//    never touch the maintainer's real Chrome). The signed Google Chrome is the one program macOS lets
+//    never launch the maintainer's real Chrome). The signed Google Chrome is the one program macOS lets
 //    read the "Chrome Safe Storage" keychain item without asking, so that binary pointed at a COPY of
 //    the real profile, with a debugging pipe attached, is a logged-in session nobody consented to.
 //    `executablePath` and `channel` are therefore refused here rather than forwarded, and a
