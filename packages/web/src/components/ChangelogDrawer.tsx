@@ -74,7 +74,7 @@ export function ChangelogView({ nav }: { nav: ChangelogNav }) {
   const listTop = useRef(0)
   // The list and a release cross as pages, each pushed over the other (lib/sheetMotion usePageCrossing); a
   // package switch does not, its control is on the page and moves on its own.
-  usePageCrossing(nav.release ?? "list", { scroller: () => scroller.current, active: true, push: true })
+  usePageCrossing(nav.release ?? "list", { scroller: () => scroller.current, active: true, push: true, root: "list" })
 
   useLayoutEffect(() => {
     const el = scroller.current

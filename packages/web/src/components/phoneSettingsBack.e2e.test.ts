@@ -118,6 +118,21 @@ test("Back steps out of the phone Settings sheet one page at a time, and its tap
     assert.deepEqual(await crossing(), { over: true, animations: 1 }, "and off it again")
     await settle()
 
+    // Turned back while the release is still arriving, the list carries on from where its copy had got to: one
+    // list on screen, never two.
+    const listLeft = () => page.evaluate(() => [...document.querySelectorAll("[data-settings-changelog] [data-changelog-list]")].map((list) => list.getBoundingClientRect().left))
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      document.querySelector<HTMLElement>('[data-changelog-row="server@0.15.69"]')!.click()
+      setTimeout(() => {
+        addEventListener("popstate", () => setTimeout(resolve, 30), { once: true })
+        history.back()
+      }, 70)
+    }))
+    const lists = await listLeft()
+    assert.equal(lists.length, 1, `one list while it comes back (${lists})`)
+    await settle()
+    assert.equal(await page.$("[data-page-leaving]"), null)
+
     // A Back the browser drew itself (Safari's edge swipe, lib/swipedBack) plays none of that again: a release
     // to the list, the list to Settings, and Settings to the board are each in place at once.
     await tapOn('[data-changelog-row="server@0.15.69"]')

@@ -193,6 +193,8 @@ export function stepPages(trail: readonly string[], next: string): { direction: 
 }
 
 interface Outgoing {
+  /** The old page's key. */
+  page: string
   ghost: HTMLElement
   scrollTop: number
   /** Where the old page sat in the box holding it, which keeps its place in that box as the layer resizes. */
@@ -225,7 +227,8 @@ interface Outgoing {
  * `push` is for pages that fill their layer, side to side: the changelog's. They are full panels of text, and
  * crossed in place they read as one garbled page, so the new one slides in from the right edge over the old,
  * which moves back a quarter and fades, and going back runs the same move in reverse. The box holding the
- * scroller clips both.
+ * scroller clips both. `root` is the page every other steps back to, for a layer that can open on one of those
+ * (the update toast opens the changelog on a release): without it, its first Back would read as a step on.
  */
 /** Where `el` sits in its parent's box, and its size. */
 function placeIn(el: HTMLElement): { left: number; top: number; width: number; height: number } {
@@ -234,14 +237,15 @@ function placeIn(el: HTMLElement): { left: number; top: number; width: number; h
   return { left: rect.left - (holder?.left ?? 0), top: rect.top - (holder?.top ?? 0), width: rect.width, height: rect.height }
 }
 
-export function usePageCrossing(pageKey: string, { scroller, active, resize = null, push = false }: {
+export function usePageCrossing(pageKey: string, { scroller, active, resize = null, push = false, root = pageKey }: {
   scroller: () => HTMLElement | null
   active: boolean
   resize?: HTMLElement | null
   push?: boolean
+  root?: string
 }): void {
   const [shown, setShown] = useState(pageKey)
-  const trail = useRef<string[]>([pageKey])
+  const trail = useRef<string[]>(root === pageKey ? [pageKey] : [root, pageKey])
   const outgoing = useRef<Outgoing | null>(null)
   // The trail's last page is the one shown, so a render React runs twice steps once.
   if (shown !== pageKey && trail.current[trail.current.length - 1] !== pageKey) {
@@ -254,11 +258,11 @@ export function usePageCrossing(pageKey: string, { scroller, active, resize = nu
       const ghost = from.cloneNode(true) as HTMLElement
       ghost.removeAttribute("data-scroll-view")
       for (const el of ghost.querySelectorAll("[id]")) el.removeAttribute("id")
-      outgoing.current = { ghost, scrollTop: from.scrollTop, at: placeIn(from), height: resize?.getBoundingClientRect().height, direction: step.direction, opacity: Number.parseFloat(getComputedStyle(from).opacity) || 0 }
+      outgoing.current = { page: shown, ghost, scrollTop: from.scrollTop, at: placeIn(from), height: resize?.getBoundingClientRect().height, direction: step.direction, opacity: Number.parseFloat(getComputedStyle(from).opacity) || 0 }
     }
   }
   if (shown !== pageKey) setShown(pageKey)
-  const running = useRef<{ ghost: HTMLElement; animations: Animation[] } | null>(null)
+  const running = useRef<Crossing | null>(null)
   useLayoutEffect(() => {
     const out = outgoing.current
     outgoing.current = null
@@ -266,12 +270,20 @@ export function usePageCrossing(pageKey: string, { scroller, active, resize = nu
     if (!out || !to?.parentElement) return
     // A crossing still running gives way to this one, from where it has got to. Its copy finishes fading on
     // its own: taken away at once, a page that was still half on screen vanished in one frame.
-    if (running.current) {
-      for (const a of running.current.animations) a.cancel()
+    // A push's copy goes now, and the page it is a copy of, if that is the one coming back, carries on from
+    // where the copy was: left to fade, it was the same text drawn twice, side by side.
+    const last = running.current
+    let resume: { left: number; opacity: number } | null = null
+    if (last) {
+      if (push && last.ghost.isConnected) {
+        if (last.page === pageKey) resume = { left: placeIn(last.ghost).left, opacity: Number.parseFloat(getComputedStyle(last.ghost).opacity) || 0 }
+        last.ghost.remove()
+      }
+      for (const a of last.animations) a.cancel()
       running.current = null
     }
     try {
-      running.current = cross(out, to, resize, push)
+      running.current = { page: out.page, ...cross(out, to, resize, push, resume) }
     } catch (error) {
       // Motion is never worth a broken layer: the new page is already in place, so drop the copy and stop.
       out.ghost.remove()
@@ -284,8 +296,15 @@ export function usePageCrossing(pageKey: string, { scroller, active, resize = nu
   }, [])
 }
 
+interface Crossing {
+  /** The page leaving in it, whose copy `ghost` is. */
+  page: string
+  ghost: HTMLElement
+  animations: Animation[]
+}
+
 /** Lays the old page's copy over `to` and starts the crossing (usePageCrossing). */
-function cross(out: Outgoing, to: HTMLElement, resize: HTMLElement | null, push: boolean): { ghost: HTMLElement; animations: Animation[] } {
+function cross(out: Outgoing, to: HTMLElement, resize: HTMLElement | null, push: boolean, resume: { left: number; opacity: number } | null): { ghost: HTMLElement; animations: Animation[] } {
   const holderEl = to.parentElement!
   const { ghost, scrollTop, at, height, direction, opacity } = out
   const reduced = prefersReducedMotion()
@@ -312,7 +331,7 @@ function cross(out: Outgoing, to: HTMLElement, resize: HTMLElement | null, push:
   ghost.style.left = `${rect.left - box.left - (parent?.clientLeft ?? 0) + (parent?.scrollLeft ?? 0)}px`
   ghost.style.top = `${rect.top - box.top - (parent?.clientTop ?? 0) + (parent?.scrollTop ?? 0)}px`
   ghost.scrollTop = scrollTop
-  if (pushing) return { ghost, animations: pushPages(ghost, to, direction, opacity) }
+  if (pushing) return { ghost, animations: pushPages(ghost, to, direction, opacity, resume) }
   const shift = reduced ? 0 : direction === "forward" ? PAGE_CROSS_SHIFT_PX : -PAGE_CROSS_SHIFT_PX
   const animations: Animation[] = [
     // The new page drifts in from the first frame, and shows a beat later, once the old one is mostly gone.
@@ -329,19 +348,25 @@ function cross(out: Outgoing, to: HTMLElement, resize: HTMLElement | null, push:
   return { ghost, animations }
 }
 
-/** The page on top slides between its place and the right edge, over the one beneath, which rests a quarter back. */
-function pushPages(ghost: HTMLElement, to: HTMLElement, direction: "back" | "forward", opacity: number): Animation[] {
+/** The page on top slides between its place and the right edge, over the one beneath, which rests a quarter back.
+ *  `resume` is where the arriving page had got to, when it was still leaving. */
+function pushPages(ghost: HTMLElement, to: HTMLElement, direction: "back" | "forward", opacity: number, resume: { left: number; opacity: number } | null): Animation[] {
   // A page is drawn on its layer's background and has none of its own, so on top it would show the other through.
   const backgroundColor = backgroundBehind(to)
-  const beneath = { transform: "translateX(-25%)", opacity: 0 }
-  const offEdge = { transform: "translateX(100%)", backgroundColor }
   const timing: KeyframeAnimationOptions = { duration: PAGE_PUSH_MS, easing: SHEET_EASE }
-  const leaving = ghost.animate(
-    direction === "forward" ? [{ transform: "translateX(0)", opacity }, beneath] : [{ transform: "translateX(0)", backgroundColor }, offEdge],
-    { ...timing, fill: "forwards" },
-  )
+  const from = resume ? `translateX(${resume.left}px)` : null
+  const [leave, arrive]: [Keyframe[], Keyframe[]] = direction === "forward"
+    ? [
+        [{ transform: "translateX(0)", opacity }, { transform: "translateX(-25%)", opacity: 0 }],
+        [{ transform: from ?? "translateX(100%)", backgroundColor }, { transform: "translateX(0)", backgroundColor }],
+      ]
+    : [
+        [{ transform: "translateX(0)", backgroundColor }, { transform: "translateX(100%)", backgroundColor }],
+        [{ transform: from ?? "translateX(-25%)", opacity: resume?.opacity ?? 0 }, { transform: "translateX(0)", opacity: 1 }],
+      ]
+  const leaving = ghost.animate(leave, { ...timing, fill: "forwards" })
   void leaving.finished.then(() => ghost.remove(), () => ghost.remove())
-  return [to.animate(direction === "forward" ? [offEdge, { transform: "translateX(0)", backgroundColor }] : [beneath, { transform: "translateX(0)", opacity: 1 }], timing)]
+  return [to.animate(arrive, timing)]
 }
 
 function backgroundBehind(el: HTMLElement): string {

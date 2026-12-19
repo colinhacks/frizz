@@ -23,16 +23,20 @@ const FRAMES = 3
 export function skipMotionAfterSwipeBack(): void {
   window.addEventListener("popstate", (event) => {
     if (!event.hasUAVisualTransition) return
-    // Read before any other listener closes a layer: what was already moving is not this pop's to finish.
-    const before = new Set(document.getAnimations())
+    // What this pop set off is told by the clock, not by what was moving before: the router listens first, and
+    // the exit it starts (a thread's drawer) was already there to be found by the time this ran.
+    const popped = Number(document.timeline.currentTime ?? 0)
     let frames = 0
     const finishNew = () => {
-      for (const animation of document.getAnimations()) {
-        // One that never ends (a spinner) cannot be finished, and `finish` throws on it.
-        if (!before.has(animation) && Number.isFinite(animation.effect?.getComputedTiming().endTime ?? Number.POSITIVE_INFINITY)) animation.finish()
-      }
+      for (const animation of document.getAnimations()) if (startedSince(animation, popped)) animation.finish()
       if (++frames < FRAMES) requestAnimationFrame(finishNew)
     }
     requestAnimationFrame(finishNew)
-  }, { capture: true })
+  })
+}
+
+/** Started at `time` or after it, or not yet given its start, and with an end: `finish` throws on a spinner. */
+function startedSince(animation: Animation, time: number): boolean {
+  if (animation.playState !== "running" || !Number.isFinite(animation.effect?.getComputedTiming().endTime ?? Number.POSITIVE_INFINITY)) return false
+  return animation.startTime === null || Number(animation.startTime) >= time
 }
