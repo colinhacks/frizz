@@ -30,6 +30,8 @@ import "./styles.css"
 //                       one with no 5h reading, one whose plan has no 5h limit, one that needs a sign-in, and an
 //                       address long enough to truncate
 //   ?view=settings    — the phone Settings Usage group (the same card, at the phone scale) in place of the row
+//   ?providers=all    — the board has run a thread on every provider the usage card knows, so it draws all four
+//                       blocks: Claude, Codex, Antigravity and OpenCode
 //   ?identity=loading|unavailable|gitlab|local|console
 //                                  — gitlab: an owner/repo label with NO githubRepo (a non-GitHub
 //                                    origin), whose crumb menu offers no GitHub link.
@@ -122,6 +124,15 @@ const auth =
     ? { claude: "authed", codex: "signed-out", emails }
     : { claude: "authed", codex: "authed", emails }
 
+const antigravityQuota = {
+  status: "ok",
+  planType: "Google AI Ultra",
+  windows: [
+    { key: "gemini-5h", label: "5h", usedPercent: 10, resetsAt: nowSeconds + 3600, models: ["gemini-4-neon"], group: "Gemini", span: "5h" },
+    { key: "gemini-weekly", label: "Weekly", usedPercent: 8, resetsAt: nowSeconds + 4 * 86400, models: ["gemini-4-neon"], group: "Gemini", span: "weekly" },
+  ],
+}
+
 // The prompt box's selection — the durable new-thread profile the gauge follows.
 const model = params.get("model") ?? "opus"
 const codexSlug = model === "long" ? "gpt-5.5-codex-max-preview" : "gpt-5.5-codex"
@@ -187,6 +198,8 @@ window.fetch = async (input, init) => {
   // Every RPC response is the {result} envelope, never the payload bare.
   if (url.pathname === "/_frizz/rpc/quota") return json({ result: quota })
   if (url.pathname === "/_frizz/rpc/authStatus") return json({ result: auth })
+  if (url.pathname === "/_frizz/rpc/antigravityQuota") return json({ result: antigravityQuota })
+  if (url.pathname === "/_frizz/rpc/opencodeUsage") return json({ result: { status: "ok", cost: 5.87, tokens: 807842, sessions: 3 } })
   if (url.pathname === "/_frizz/rpc/settingsGet") return json({ result: {} })
   if (url.pathname === "/_frizz/rpc/dispatchPreferencesGet") return json({ result: preferences })
   if (url.pathname === "/_frizz/rpc/projectsList") return json({ result: projects })
@@ -211,6 +224,10 @@ const { UsageCard } = await import("./components/UsageCard.tsx")
 const { SettingsGroup } = await import("./components/SettingsParts.tsx")
 const { store } = await import("./store.ts")
 const identityMode = params.get("identity")
+// The usage card draws a block for each provider a recent thread ran on (lib/usage.ts usageProviders).
+const providerThreads = params.get("providers") === "all"
+  ? ["claude", "codex", "antigravity", "opencode"].map((backend) => ({ slug: `ran-${backend}`, backend, lastActivityAt: new Date().toISOString() }))
+  : []
 
 // StatusRow reads identity off the store itself, so the fixture seeds the store rather
 // than passing props — which is also the only way to exercise the real read path.
@@ -222,7 +239,7 @@ store.board = (identityMode === "loading"
       ? { projectName: "scratch-pad", projectLabel: "scratch-pad", threads: [] }
       : identityMode === "gitlab"
         ? { projectName: "frizz", projectLabel: "colinhacks/frizz", projectSlug: "frizz", threads: [] }
-        : { projectName: "frizz", projectLabel: "colinhacks/frizz", githubRepo: "colinhacks/frizz", projectSlug: "frizz", threads: [] }) as never
+        : { projectName: "frizz", projectLabel: "colinhacks/frizz", githubRepo: "colinhacks/frizz", projectSlug: "frizz", threads: providerThreads }) as never
 const width = Number(params.get("width") ?? 489)
 // The row cannot measure a rail in a fixture with none beside it, so the param answers for it, both ways:
 // left to the live hook, the answer would come from this browser's localStorage mirror of the setting
