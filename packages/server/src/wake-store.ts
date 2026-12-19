@@ -160,6 +160,8 @@ export interface WakeDeliveryStore {
    *  says nothing about whether delivery works, and the attempt cap exists to stop retrying a delivery
    *  that fails. A row that has been sent is never released. */
   release(id: string, owner: string, now: number, retryAt: number, error: string): boolean
+  /** Recover an older build's proven pre-send refusal, keeping the same id and wake token. */
+  reopenRefused(id: string, error: string, now: number): boolean
   recoverExpired(id: string, now: number, retryAt: number, maxAttempts: number, error: string): WakeDelivery | undefined
   acknowledge(id: string, owner: string, now: number): boolean
   /** SENT, NOT DELIVERED. The transport accepted the wake (for a broker thread, a socket frame the daemon
@@ -307,6 +309,13 @@ export function createWakeDeliveryStore(scope: ProjectScope, options: WakeDelive
       sent_at = @now, lease_until = @confirmUntil, last_error = NULL, updated_at = @now
     WHERE project_id = @project_id AND id = @id AND state = 'leased' AND lease_owner = @owner
   `)
+  const reopenRefusedStmt = scope.prepare(`
+    UPDATE wake_delivery SET
+      state = 'pending', attempts = 0, next_attempt_at = @now, updated_at = @now,
+      last_error = NULL, terminal_at = NULL
+    WHERE project_id = @project_id AND id = @id AND state = 'exhausted'
+      AND sent_at IS NULL AND delivered_at IS NULL AND last_error = @error
+  `)
   const recoverExpiredStmt = scope.prepare(`
     UPDATE wake_delivery SET
       state = CASE WHEN attempts >= @maxAttempts THEN 'exhausted' ELSE 'pending' END,
@@ -395,6 +404,7 @@ export function createWakeDeliveryStore(scope: ProjectScope, options: WakeDelive
       now,
     }).changes === 1,
     release: (id, owner, now, retryAt, error) => releaseStmt.run({ id, owner, retryAt, error: error.slice(0, 500), now }).changes === 1,
+    reopenRefused: (id, error, now) => reopenRefusedStmt.run({ id, error, now }).changes === 1,
     recoverExpired: (id, now, retryAt, maxAttempts, error) => {
       if (recoverExpiredStmt.run({ id, now, retryAt, maxAttempts, error: error.slice(0, 500) }).changes !== 1) return undefined
       const row = byId.get(id)

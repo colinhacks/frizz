@@ -102,10 +102,24 @@ export function antigravityToolCalls(path: string): AntigravityKnownCalls {
   let scheduled = false
   let subAgentAt: string | null = null
   let woken = false
+  let nativeSession: string | undefined
   for (const line of text.split("\n")) {
-    if (!line.includes('"tool-call"') && !line.includes('"tool-result"') && !line.includes('"turn-start"') && !line.includes('"turn-end"') && !line.includes('"synthetic"')) continue
+    if (!line.includes('"acp-session"') && !line.includes('"tool-call"') && !line.includes('"tool-result"') && !line.includes('"turn-start"') && !line.includes('"turn-end"') && !line.includes('"synthetic"')) continue
     const rec = parseAcpRecord(line)
     if (!rec) continue
+    // The Frizz transcript spans multiple native agents. Only a NEW native session ends the
+    // previous one's work; on reattachment the bridge can repeat a header to fill in a profile.
+    if (rec.kind === "acp-session" && rec.acpSessionId) {
+      if (nativeSession && nativeSession !== rec.acpSessionId) {
+        settled.length = 0
+        open.clear()
+        scheduled = false
+        subAgentAt = null
+        woken = turnOpen = false
+      }
+      nativeSession = rec.acpSessionId
+      continue
+    }
     // The bridge writes a synthetic user message right before the turn-start of a turn the agent began.
     if (rec.kind === "user-message") { woken = (rec as { synthetic?: unknown }).synthetic === true; continue }
     if (rec.kind === "turn-start") { turn++; turnOpen = true; if (woken) subAgentAt = null; woken = false }

@@ -12,6 +12,7 @@ import type { CommandRunResult, CommandWatchService, MonitorEvent, MonitorProces
 import type { Tailer } from "./tailer.ts"
 import type { SessionTelemetry } from "./tailer.ts"
 import type { LimitFault } from "./backend/types.ts"
+import { AntigravitySwitchBlocked, LEGACY_SWITCH_REFUSAL } from "./backend/antigravity-switch.ts"
 import { codexLimitFault, codexLimitRecovery } from "./backend/codex-usage-limit.ts"
 import { BOARD_WATCH_DEFAULT_EVENTS, BOARD_WATCH_URGENT_SETTLE_DEFAULT_MS, THREAD_WATCH_DEFAULT_EVENTS, displayTitle, storedWatchEvents, threadWatchExpiredWakeMessage, threadWatchGoneWakeMessage, threadWatchWakeMessage, type BoardChange, type ProviderError, type ThreadMessageSender, type ThreadView } from "@frizz/shared"
 import { NETWORK_PROBE_INTERVAL_MS, networkBlockAutoResumes, networkContinueNotBefore } from "./backend/network-block.ts"
@@ -1886,6 +1887,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     if (isLimitFenceId(item.fenceId)) {
       const fault = tele.limitFault
       if (!fault || limitFenceId(fault) !== item.fenceId) return "superseded"
+      if (row.backend === "antigravity" && row.exited === 1) return "superseded"
       return tele.turn === "idle" ? "current-idle" : "current-busy"
     }
     // A network-block continue is bound to its block in the same way: any user record clears the fault,
@@ -2137,6 +2139,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     if (isNetworkFenceId(item.fenceId) && (context === "current-idle" || context === "current-busy") && !networkProbeFresh(nowMs)) return false
     if (context === "current-idle") return true
     if (context !== "current-busy") return false
+    // A delayed switch must never join a running turn on the account it was supposed to leave.
+    if (item.hintKey === LIMIT_ACCOUNT_SWITCH_HINT && deps.storage.getSession(item.slug)?.backend === "antigravity") return false
     // The post-compaction trigger joins the mid-turn pair for the reason it exists at all: a compaction
     // happens WHILE the worker is working, and a re-grounding that waits for it to stop has missed the
     // window it was written for.
@@ -2548,7 +2552,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     for (const c of candidates) {
       const fenceId = limitFenceId(c.fault)
       const deliveryId = wakeDeliveryId(c.slug, c.sessionId, fenceId)
-      if (outbox.get(deliveryId)) continue // this interruption already has its one wake
+      // One wake per interruption. 0.15.109 spent the entire delivery budget before trying to
+      // send if the old agent couldn't retire. Recover only that refusal, never a lost acknowledgement.
+      const prior = outbox.get(deliveryId)
+      if (prior && !(c.backend === "antigravity" && prior.state === "exhausted"
+        && prior.hintKey === LIMIT_ACCOUNT_SWITCH_HINT && prior.lastError === LEGACY_SWITCH_REFUSAL
+        && prior.sentAt === null && deliveryContext(prior) === "current-idle")) continue
       // THE ACCOUNT HELPER COMES FIRST. A switch made after this thread hit its wall answers that wall:
       // the wall belonged to the account the helper left, and the resume forks a fresh process
       // (needsFreshProcessForLimit), which signs in as whichever account is active now. Read before
@@ -2579,6 +2588,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           if (helper) deps.accountHandover?.requestHandover(helper, c.fault)
           continue
         }
+      }
+      if (prior) {
+        if (outbox.reopenRefused(prior.id, LEGACY_SWITCH_REFUSAL, now())) {
+          if (switched) resumedBySwitch.set(c.slug, switched.atMs)
+          log(`waker: reopened unsent Antigravity account switch for ${c.slug}`)
+        }
+        continue
       }
       // Persist the new pair BEFORE the wake is enqueued: the delivery forks `claude` from this row, so
       // a wake that raced ahead of the write would restart the thread on the model that just capped.
@@ -6466,6 +6482,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         const failedAt = now()
+        // The bridge refused the whole frame BEFORE sending. Give back every claim, as for a
+        // capacity hold. A later tick still checks the session, fault and wake tokens before delivery.
+        if (error instanceof AntigravitySwitchBlocked) {
+          for (const d of frame) outbox.release(d.id, deliveryOwner, failedAt, failedAt + 60_000, message)
+          log(`waker: holding ${item.slug} — ${message}`)
+          continue
+        }
         // A TERMINAL delivery verdict (a live worker owns this conversation but its exact identity
         // can't be confirmed for safe re-entry) will never change by retrying — retrying only burns
         // every attempt to a silent exhaustion. Abandon the item now, preserving the reason for the

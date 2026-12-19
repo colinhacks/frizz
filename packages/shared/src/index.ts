@@ -7446,8 +7446,21 @@ export const ThreadReadingQuestion = z.object({
 }).strict()
 export type ThreadReadingQuestion = z.infer<typeof ThreadReadingQuestion>
 
+/** A live attachment's veto on retiring it for a profile switch. Never include tool arguments,
+ *  account names, paths or native session ids in a cross-project reading. */
+export const AntigravitySwitchHold = z.object({
+  reason: z.enum([
+    "attachment-changed", "not-attached", "session-transition", "no-resume-handle", "resume-unsupported",
+    "turn-in-flight", "awaiting-a-human", "undelivered-input", "configuring", "foreground-tool",
+    "background-shells", "agent-schedule", "sub-agents",
+  ]),
+  retryAt: z.string().optional(),
+}).strict()
+export type AntigravitySwitchHold = z.infer<typeof AntigravitySwitchHold>
+
 export const ThreadReading = z.object({
   project: z.object({ slug: z.string(), id: z.string(), name: z.string() }).strict(),
+  antigravitySwitchHold: AntigravitySwitchHold.optional(),
   /** The row `frizzctl threads` lists for it: band, runtime, title, pin, what it waits on. */
   thread: ThreadListing,
   /** A queued handoff only has a card if it passes the board’s pin policy. */

@@ -2612,6 +2612,10 @@ function threadReport(r, nowMs) {
   ]
   const facts = threadFacts(t, nowMs)
   if (facts) lines.push(facts)
+  if (r.antigravitySwitchHold) {
+    const { reason, retryAt } = r.antigravitySwitchHold
+    lines.push(`Antigravity account switch blocked: ${reason}${retryAt ? ` (recheck at ${retryAt})` : ""}.`)
+  }
   if (r.snoozePrompt) lines.push(`Scheduled snooze prompt: ${r.snoozePrompt}`)
   if (r.goal) {
     const triggers = [

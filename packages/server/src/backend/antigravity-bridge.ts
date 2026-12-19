@@ -28,6 +28,8 @@ import {
 import { frizzCliEnv, withFrizzCliOnPath, type FrizzCli } from "./types.ts"
 import { inheritWorkerEnvironment } from "./worker-env.ts"
 import type { HibernationBlock } from "../thread-hibernation.ts"
+import type { AntigravitySwitchHold } from "@frizz/shared"
+import { AntigravitySwitchBlocked } from "./antigravity-switch.ts"
 
 // The Antigravity backend's bridge: one `agy acp` child per thread, in the same detached daemon an ACP
 // agent gets (acp-daemon.ts), writing the thread's transcript itself (antigravity-transcript.ts). It
@@ -728,9 +730,9 @@ export class AntigravityBridge {
       if (live.accountDir && selection === undefined) throw new Error(UNCONFIRMED_ACCOUNT)
       if (live.accountDir !== (selection ?? undefined)) {
         await live.reattachConfig
-        if (this.sessions.get(input.sessionId) !== live || this.hibernationHold(input.threadSlug, input.sessionId, live.agySessionId)) {
-          throw new Error("The previous Antigravity account still has work in progress. Try again when it is idle.")
-        }
+        if (this.sessions.get(input.sessionId) !== live) throw new AntigravitySwitchBlocked({ reason: "attachment-changed" })
+        const hold = this.accountSwitchHold(input.threadSlug, input.sessionId)
+        if (hold) throw new AntigravitySwitchBlocked(hold)
         live.restartOwed = true
       }
     }
@@ -876,24 +878,43 @@ export class AntigravityBridge {
    * which the next input resumes; without it, a reopen would start a fresh session with no history.
    */
   hibernationHold(threadSlug: string, sessionId: string, resumeHandle: string | null | undefined): HibernationBlock | undefined {
-    if (this.closed) return "not-attached"
-    if (this.opening.has(sessionId) || this.ending.has(sessionId) || this.stopping.has(sessionId)) return "turn-in-flight"
+    const reason = this.retirementHold(threadSlug, sessionId, resumeHandle)?.reason
+    switch (reason) {
+      case "attachment-changed": return "not-attached"
+      case "resume-unsupported": return "no-resume-handle"
+      case "session-transition": case "configuring": case "foreground-tool": return "turn-in-flight"
+      default: return reason
+    }
+  }
+
+  /** What would keep the current agent from switching. Reading a thread must not open a session
+   *  or run the account helper. A cold thread has no attached agent to retire. */
+  accountSwitchHold(threadSlug: string, sessionId: string): AntigravitySwitchHold | undefined {
     const live = this.sessions.get(sessionId)
-    if (!live || live.slug !== threadSlug || live.exited || live.conn.closed || live.ending) return "not-attached"
-    if (!resumeHandle || resumeHandle !== live.agySessionId) return "no-resume-handle"
-    if (live.init.agentCapabilities?.sessionCapabilities?.resume === undefined) return "no-resume-handle"
-    if (live.turn) return "turn-in-flight"
-    if (live.cards.size > 0) return "awaiting-a-human"
-    if (live.held.length > 0) return "undelivered-input"
-    if (live.configuring > 0) return "turn-in-flight"
-    for (const tool of live.tools.values()) if (!tool.done) return tool.background ? "background-shells" : "turn-in-flight"
+    return live && this.retirementHold(threadSlug, sessionId, live.agySessionId)
+  }
+
+  private retirementHold(threadSlug: string, sessionId: string, resumeHandle: string | null | undefined): AntigravitySwitchHold | undefined {
+    if (this.closed) return { reason: "not-attached" }
+    if (this.opening.has(sessionId) || this.ending.has(sessionId) || this.stopping.has(sessionId)) return { reason: "session-transition" }
+    const live = this.sessions.get(sessionId)
+    if (!live || live.slug !== threadSlug || live.exited || live.conn.closed || live.ending) return { reason: "not-attached" }
+    if (!resumeHandle || resumeHandle !== live.agySessionId) return { reason: "no-resume-handle" }
+    if (live.init.agentCapabilities?.sessionCapabilities?.resume === undefined) return { reason: "resume-unsupported" }
+    if (live.cards.size > 0) return { reason: "awaiting-a-human" }
+    if (live.turn) return { reason: "turn-in-flight" }
+    if (live.held.length > 0) return { reason: "undelivered-input" }
+    if (live.configuring > 0) return { reason: "configuring" }
+    for (const tool of live.tools.values()) if (!tool.done) return { reason: tool.background ? "background-shells" : "foreground-tool" }
     const calls = antigravityToolCalls(live.writer.path)
-    if (calls.open.some((call) => call.background)) return "background-shells"
-    if (calls.scheduled) return "agent-schedule"
+    if (calls.open.some((call) => call.background)) return { reason: "background-shells" }
+    if (calls.scheduled) return { reason: "agent-schedule" }
     if (calls.unreportedSubAgentAt !== null) {
       const at = Date.parse(calls.unreportedSubAgentAt)
       const nowMs = (this.options.now?.() ?? new Date()).getTime()
-      if (!Number.isFinite(at) || nowMs - at < SUB_AGENT_HOLD_MS) return "sub-agents"
+      const until = new Date(at + SUB_AGENT_HOLD_MS)
+      if (!Number.isFinite(until.getTime())) return { reason: "sub-agents" }
+      if (nowMs < until.getTime()) return { reason: "sub-agents", retryAt: until.toISOString() }
     }
     return undefined
   }

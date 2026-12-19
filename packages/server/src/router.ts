@@ -1667,7 +1667,12 @@ export function createRouter(ctx: AppContext) {
     const interactions = row && ctx.interactions
       ? ctx.interactions.listPending({ projectId: ctx.project.id, threadSlug: row.slug, sessionId: row.session_id })
       : undefined
-    return threadReading(view, projectRef(ctx.project), { nowMs: Date.now(), board: threads, messages, unavailable, interactions })
+    const reading = threadReading(view, projectRef(ctx.project), { nowMs: Date.now(), board: threads, messages, unavailable, interactions })
+    if (reading && row?.backend === "antigravity") {
+      const hold = ctx.antigravityBridge?.accountSwitchHold(row.slug, row.session_id)
+      if (hold) reading.antigravitySwitchHold = hold
+    }
+    return reading
   }
 
   /** A duration as a watch's read-back spells it. */

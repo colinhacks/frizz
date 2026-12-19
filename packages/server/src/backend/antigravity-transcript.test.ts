@@ -42,6 +42,27 @@ test("antigravity-transcript: the calls a file holds are those with a result and
   } finally { f.cleanup() }
 })
 
+test("antigravity-transcript: an old agent's holds survive a header update but not a new native session", () => {
+  const header = { kind: "acp-session", acpSessionId: "first" }
+  const history = [
+    header,
+    { kind: "tool-call", id: "a", name: "schedule" },
+    { kind: "tool-result", id: "a" },
+    { kind: "tool-call", id: "b", name: "Agent", at: "2026-01-01T00:00:00Z" },
+    { ...header, accountDir: "example" },
+  ]
+  const same = file(history)
+  const fresh = file([...history, { ...header, acpSessionId: "next" }, { kind: "tool-call", name: "Read", id: "a" }])
+  try {
+    const held = antigravityToolCalls(same.path)
+    assert.ok(held.scheduled && held.unreportedSubAgentAt && held.open.length === 1)
+    assert.deepEqual(antigravityToolCalls(fresh.path), {
+      scheduled: false, unreportedSubAgentAt: null, settled: [],
+      open: [{ id: "a", name: "Read", background: false, inOpenTurn: false }],
+    })
+  } finally { same.cleanup(); fresh.cleanup() }
+})
+
 test("antigravity-transcript: strips the thinking placeholder and keeps tool runs merged across filler", () => {
   assert.equal(cleanAntigravityReasoning("I'm thinking through how to approach this.\n\n\n"), "")
   assert.equal(cleanAntigravityReasoning("I’m thinking through how to approach this."), "")

@@ -12,6 +12,7 @@ import { spawnAcpChild } from "./acp-rpc.ts"
 import { parseAcpRecord, type AcpRecord } from "./acp-transcript.ts"
 import { createAntigravityBridge, runAntigravityUsage, type AntigravityBridge } from "./antigravity-bridge.ts"
 import { antigravityTranscriptPath, createAntigravityBackend, projectAntigravityTranscript } from "./antigravity-transcript.ts"
+import { AntigravitySwitchBlocked } from "./antigravity-switch.ts"
 import { opencodeToolCards } from "../transcript.ts"
 
 // The bridge against a fake `agy` that speaks the measured dialect over REAL stdio (and, where it says
@@ -502,6 +503,9 @@ test("antigravity-bridge: a hibernation waits out a turn, a card, a running back
       add({ kind: "tool-result", id: "sub-1", text: "" })
       add({ kind: "turn-end", successful: true })
       assert.equal(hold(), "sub-agents")
+      assert.deepEqual(quiet.bridge.accountSwitchHold("t1", "s1"), {
+        reason: "sub-agents", retryAt: new Date(Date.parse(at) + 86_400_000).toISOString(),
+      })
       add({ kind: "user-message", text: "and another thing" })
       add({ kind: "turn-start" })
       add({ kind: "turn-end", successful: true })
@@ -524,6 +528,36 @@ test("antigravity-bridge: a hibernation waits out a turn, a card, a running back
       add({ kind: "turn-end", successful: true })
       assert.equal(hold(), "agent-schedule")
     } finally { await teardown(quiet) }
+  } finally { await teardown(r) }
+})
+
+test("antigravity-bridge: the read-only switch veto matches a refused prompt, and clears when the command finishes", async () => {
+  let profile: string | null = null
+  const r = rig({ daemon: true, accountDir: async () => profile })
+  try {
+    const input = { ...base, cwd: r.stateDir }
+    const first = await r.bridge.spawnDispatch({ ...input, prompt: "go", userText: "go" })
+    await untilIdle(r)
+    const path = antigravityTranscriptPath(r.stateDir, "s1")
+    const add = (rec: object) => appendFileSync(path, JSON.stringify({ ...rec, at: new Date().toISOString() }) + "\n")
+    add({ kind: "tool-call", id: "job", name: "Bash", input: { run_in_background: true } })
+    profile = "example-profile"
+    const next = { ...input, agySessionId: first.agySessionId, text: "ECHO continue" }
+    const hold = r.bridge.accountSwitchHold("t1", "s1")
+    assert.deepEqual(hold, { reason: "background-shells" })
+    await assert.rejects(r.bridge.followUp(next), (err) => {
+      assert.ok(err instanceof AntigravitySwitchBlocked)
+      assert.deepEqual(err.hold, hold)
+      return true
+    })
+    assert.equal(sent(r, "session/prompt").length, 1)
+    assert.equal(sent(r, "session/new").length, 1)
+    add({ kind: "tool-result", id: "job", text: "" })
+    assert.equal(r.bridge.accountSwitchHold("t1", "s1"), undefined)
+    const result = await r.bridge.followUp(next)
+    assert.notEqual(result.agySessionId, first.agySessionId)
+    await untilIdle(r)
+    assert.equal(sent(r, "session/prompt").length, 2)
   } finally { await teardown(r) }
 })
 
@@ -583,6 +617,7 @@ test("antigravity-bridge: a session that cannot be resumed starts fresh, with th
   try {
     const first = await r.bridge.spawnDispatch({ ...base, cwd: r.stateDir, prompt: "go", userText: "go" })
     await untilIdle(r)
+    assert.equal(r.bridge.accountSwitchHold("t1", "s1"), undefined, "resume is advertised, but the later request will fail")
     await r.bridge.endSession("t1", "s1")
     const again = await r.bridge.followUp({ ...base, cwd: r.stateDir, agySessionId: first.agySessionId, text: "more" })
     assert.equal(again.resumed, "fresh")

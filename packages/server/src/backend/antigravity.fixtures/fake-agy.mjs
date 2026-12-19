@@ -9,6 +9,7 @@
 //   (unset)     well-behaved
 //   no-auth     `session/new` and `session/resume` fail with the protocol's auth-required error
 //   no-resume   `session/resume` fails, so the bridge has to start a fresh session
+//   no-resume-capability   the agent does not advertise session/resume at all
 //
 // A prompt's text picks what the turn does:
 //   SLOW          streams numbers until cancelled, or until a later prompt says STOP_NOW
@@ -301,7 +302,7 @@ async function handle(msg) {
     case "initialize":
       reply({
         protocolVersion: 1,
-        agentCapabilities: { loadSession: true, promptCapabilities: { embeddedContext: true, image: true }, sessionCapabilities: { list: {}, resume: {}, close: {} } },
+        agentCapabilities: { loadSession: true, promptCapabilities: { embeddedContext: true, image: true }, sessionCapabilities: { list: {}, ...(mode === "no-resume-capability" ? {} : { resume: {} }), close: {} } },
         authMethods: [{ id: "oauth", name: "Sign in with Google" }],
         agentInfo: { name: "antigravity", version: "9.9.9" },
       })
