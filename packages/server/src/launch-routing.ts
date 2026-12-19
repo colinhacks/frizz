@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs"
 import { homedir } from "node:os"
-import { isAbsolute } from "node:path"
+import { isAbsolute, join, sep } from "node:path"
 import { findById, findByPath } from "./project-registry.ts"
 import { discoverProjectRoot, hasProjectMarker, isExistingProjectRoot, isHomeDirectory } from "./project-root.ts"
 import { launcherCommand } from "./away-protocol.ts"
@@ -61,6 +61,26 @@ export type LaunchKind =
   | { kind: "grid" }
 
 /**
+ * The folder a launch typed in `dir` is about: `dir` itself, except in a checkout an agent made for itself.
+ *
+ * Agents work in `<project>/.frizz/worktrees/<slug>` (the worker contract's Git worktrees) and remove the
+ * checkout when its branch lands. A command run in one is about the project it was made for: opened as
+ * itself, a linked worktree got an id of its own and a card on every project list, which read "Directory is
+ * missing" as soon as the checkout was removed (2026-12-19). Only for a project this home lists, and not for
+ * a checkout someone added as a project of its own.
+ */
+export function launchFolder(dir: string, home = homedir()): string {
+  const real = realpathSync(dir)
+  const marker = `${sep}.frizz${sep}worktrees${sep}`
+  const at = real.indexOf(marker)
+  if (at <= 0) return dir
+  const checkout = join(real.slice(0, at + marker.length), real.slice(at + marker.length).split(sep)[0]!)
+  if (findByPath(checkout, home)) return dir
+  const project = real.slice(0, at)
+  return findByPath(project, home) ? project : dir
+}
+
+/**
  * What a launch in `dir` is about. Pure: it reads the folder and the registry and writes nothing.
  *
  * A directory Frizz already knows opens as itself — including one it knows only from the registry,
@@ -68,7 +88,7 @@ export type LaunchKind =
  * ADOPTS the folder it was run in, and $HOME is never a project however many markers it carries.
  */
 export function classifyLaunch(dir: string, home = homedir()): LaunchKind {
-  const candidate = realpathSync(discoverProjectRoot(dir, home))
+  const candidate = realpathSync(discoverProjectRoot(launchFolder(dir, home), home))
   const refused = isHomeDirectory(candidate, home)
   if (!refused && (isExistingProjectRoot(candidate) || findByPath(candidate, home) !== undefined)) {
     return { kind: "open", root: candidate }
@@ -103,7 +123,7 @@ export function routeLaunch(
   if (launch.kind === "offer") return { path: offerPath(launch.directory) }
   let project: { id: string; dir: string; name: string }
   try {
-    project = open(dir)
+    project = open(launchFolder(dir, home))
   } catch (error) {
     return { path: "/", notice: `Could not open ${launch.root}: ${error instanceof Error ? error.message : String(error)}` }
   }

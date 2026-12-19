@@ -1,10 +1,12 @@
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
 import {
   classifyLaunch,
+  launchFolder,
   LAUNCH_ROUTE_PROTOCOL,
   parseLaunchRoute,
   parseLaunchRouteRequest,
@@ -43,6 +45,36 @@ test("a folder Frizz knows opens as itself, from anywhere inside it, and is regi
   // Asked again, it is the same project at the same address.
   assert.deepEqual(routeLaunch(app, open, home), route)
   assert.equal(listProjects(home).length, 1)
+})
+
+// An agent's checkout is made for one task and removed after it. `frizz-dev status` typed in one registered it
+// as a project, and every project list kept a card for a folder that was gone (2026-12-19).
+test("a checkout an agent made inside a project opens that project, and is never listed itself", (t) => {
+  const { home, folder, open } = machine(t)
+  const app = folder("code/kirby")
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: app, stdio: "ignore" })
+  git("init", "-q")
+  git("commit", "-q", "--allow-empty", "-m", "first")
+  const checkout = join(app, ".frizz", "worktrees", "fix-login")
+  git("worktree", "add", "-q", checkout)
+
+  // A project this home does not list claims nothing, so the checkout is still what the launch is about.
+  assert.equal(launchFolder(checkout, home), checkout)
+
+  ensureProjectIdFile(app, home)
+  const opened = routeLaunch(app, open, home)
+  assert.deepEqual(opened, { path: "/project/kirby", project: { name: "kirby", dir: app } })
+  const deep = join(checkout, "src")
+  mkdirSync(deep)
+  for (const dir of [checkout, deep]) {
+    assert.deepEqual(classifyLaunch(dir, home), { kind: "open", root: app })
+    assert.deepEqual(routeLaunch(dir, open, home), opened)
+  }
+  assert.equal(listProjects(home).length, 1)
+
+  // Added by name, it is a project like any other.
+  registerProject({ dir: checkout, id: "029a30af-f126-40e3-b04c-d80e74e3e090" }, home)
+  assert.deepEqual(classifyLaunch(deep, home), { kind: "open", root: checkout })
 })
 
 // The add's answer to a folder inside one holding a manifest (router projectAdd `exact`) makes it a project of
