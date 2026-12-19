@@ -2502,6 +2502,38 @@ test("launch intent: a directory Frizz already knows opens its own board", () =>
   }
 });
 
+test("launch intent: a checkout an agent made inside a project is hosted on that project", () => {
+  const base = mkdtempSync(join(tmpdir(), "frizz launch intent checkout "));
+  const home = join(base, "home");
+  const repo = join(base, "repo");
+  const checkout = join(repo, ".frizz", "worktrees", "fix-login");
+  try {
+    mkdirSync(home, { recursive: true });
+    execFileSync("git", ["init", "-q", repo]);
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first"], { cwd: repo });
+    const known = resolveWorkspace(repo, home);
+    registerProject({ dir: known.root, id: known.id }, home);
+    execFileSync("git", ["worktree", "add", "-q", checkout], { cwd: repo, stdio: "ignore" });
+
+    const intent = resolveLaunchIntent(checkout, home, {});
+    assert.ok(intent.kind === "open");
+    assert.deepEqual(intent.workspace, known);
+
+    // A linked worktree anywhere else is its own board to a launch, and only once one opens it: a question
+    // about the running board writes nothing into it.
+    const elsewhere = join(base, "elsewhere");
+    execFileSync("git", ["worktree", "add", "-q", "-b", "elsewhere", elsewhere], { cwd: repo, stdio: "ignore" });
+    const asked = resolveLaunchIntent(elsewhere, home, {}, { query: true });
+    assert.equal(isHostWorkspace(asked.workspace, home), true);
+    assert.equal(existsSync(join(elsewhere, ".frizz")), false);
+    assert.deepEqual(resolveLaunchIntent(repo, home, {}, { query: true }).workspace, known);
+    const opened = resolveLaunchIntent(elsewhere, home, {});
+    assert.equal(opened.workspace.root, realpathSync(elsewhere));
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
 // Maintainer 2026-10-10. A repository was adopted on sight until then.
 test("launch intent: a repository Frizz has not seen lands on the dashboard, offered and unadopted", () => {
   const base = mkdtempSync(join(tmpdir(), "frizz launch intent repo "));
