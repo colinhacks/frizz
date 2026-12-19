@@ -152,7 +152,7 @@ export { CARD_BODY, CARD_PRIMARY_BUTTON, CardActions, TranscriptCard } from "./T
 export { QuestionBlockCard } from "./QuestionBlockCard.tsx"
 import { SignInModal } from "./SignInModal.tsx"
 import { PROVIDER_LABEL } from "../lib/signIn.ts"
-import { takeFullscreenEnterAnchor } from "../lib/fullscreenHandoff.ts"
+import { takeFullscreenEnterAnchor, type FullscreenAnchorCandidate } from "../lib/fullscreenHandoff.ts"
 import {
   rememberedAnchor,
   rememberedTranscriptOpenFolds,
@@ -1861,7 +1861,7 @@ function VirtualizedThreadTranscript({
   // THE HEAD TRIM (see the layout effect below). `readerAnchorRef` is refreshed at the END of every
   // tail-follow pass, so a layout effect that runs BEFORE that pass still reads the PREVIOUS commit's
   // position — which is exactly the place a head trim has to put the reader back.
-  const readerAnchorRef = useRef<{ rowKey: string; viewportTop: number } | null>(null)
+  const readerAnchorRef = useRef<(RowPlace & { fallback?: RowPlace }) | null>(null)
   const firstMessageKeyRef = useRef<string | undefined>(undefined)
   // Where a content row stands in the pane, and the next few mounted under it (see PrependAnchor).
   // Anchors on any stable content row (`message`, `questions`, `settled-questions`) — not messages alone:
@@ -2036,13 +2036,19 @@ function VirtualizedThreadTranscript({
   // here to remove. Landing it exactly where it was leaves every line at the height it already had,
   // and the part above the pane is clipped here exactly as it was clipped there.
   // Whether the message is mounted, and so was put there.
-  const alignToScreenTop = useCallback((sourceId: string, screenTop: number): boolean => {
+  const alignToScreenTop = useCallback((candidate: FullscreenAnchorCandidate): boolean => {
     const scroller = transcriptRef.current
     if (!scroller) return false
-    const node = Array.from(scroller.querySelectorAll<HTMLElement>("[data-transcript-source-id]"))
-      .find((element) => element.dataset.transcriptSourceId === sourceId)
+    const node = (candidate.sourceId !== undefined
+      ? Array.from(scroller.querySelectorAll<HTMLElement>("[data-transcript-source-id]"))
+          .find((element) => element.dataset.transcriptSourceId === candidate.sourceId)
+      : undefined)
+      ?? (candidate.rowKey !== undefined
+        ? Array.from(scroller.querySelectorAll<HTMLElement>("[data-transcript-row-key]"))
+            .find((element) => element.dataset.transcriptRowKey === candidate.rowKey)
+        : undefined)
     if (!node) return false
-    scroller.scrollTop += node.getBoundingClientRect().top - screenTop
+    scroller.scrollTop += node.getBoundingClientRect().top - candidate.screenTop
     return true
   }, [transcriptRef])
 
@@ -2177,12 +2183,29 @@ function VirtualizedThreadTranscript({
     }
   }, [readerTouchScrolling, transcriptRef])
 
-  // Where the reader is actually looking: the first row whose box reaches the pane top, and the offset
-  // it sits at.
-  const captureReaderAnchor = useCallback((): { rowKey: string; viewportTop: number } | null => {
+  // Where the reader is actually looking: the first stable content row whose box reaches the pane top,
+  // and the offset it sits at. Skips chrome sentinels (`head-anchor`, `earlier-history`) and unstable
+  // leading fold keys so head-trim preservation and scroll memory still work in the top ~85px; also
+  // records the next content row as a fallback in case a live head-trim drops the topmost row itself.
+  const captureReaderAnchor = useCallback((): (RowPlace & { fallback?: RowPlace }) | null => {
     const scroller = transcriptRef.current
     if (!scroller) return null
     const scrollerTop = scroller.getBoundingClientRect().top
+    const contentRows = Array.from(scroller.querySelectorAll<HTMLElement>("[data-transcript-prepend-anchor]"))
+    const at = contentRows.findIndex((element) => element.getBoundingClientRect().bottom > scrollerTop + 1)
+    if (at >= 0) {
+      const first = contentRows[at]
+      const rowKey = first.dataset.transcriptRowKey
+      if (rowKey) {
+        const next = contentRows[at + 1]
+        const nextKey = next?.dataset.transcriptRowKey
+        return {
+          rowKey,
+          viewportTop: first.getBoundingClientRect().top - scrollerTop,
+          ...(next && nextKey ? { fallback: { rowKey: nextKey, viewportTop: next.getBoundingClientRect().top - scrollerTop } } : {}),
+        }
+      }
+    }
     const first = Array.from(scroller.querySelectorAll<HTMLElement>("[data-transcript-row-key]"))
       .find((element) => element.getBoundingClientRect().bottom > scrollerTop + 1)
     const rowKey = first?.dataset.transcriptRowKey
@@ -2211,10 +2234,15 @@ function VirtualizedThreadTranscript({
     // the landing below is still the answer — and it always is when the reader could already see the end,
     // which the capture side refuses to anchor on.
     const handoff = takeFullscreenEnterAnchor(slug)
-    // The topmost message the reader had that THIS window can place. Anything above it is a row the
+    const matchHandoffRow = (candidate: FullscreenAnchorCandidate, list: readonly VirtualThreadRow[]) =>
+      list.findIndex((row) =>
+        (candidate.sourceId !== undefined && row.kind === "message" && row.message.sourceId === candidate.sourceId)
+        || (candidate.rowKey !== undefined && row.key === candidate.rowKey),
+      )
+    // The topmost row the reader had that THIS window can place. Anything above it is a row the
     // board surface drew and this one does not.
     const anchor = handoff?.candidates
-      .map((candidate) => ({ candidate, index: rows.findIndex((row) => row.kind === "message" && row.message.sourceId === candidate.sourceId) }))
+      .map((candidate) => ({ candidate, index: matchHandoffRow(candidate, rows) }))
       .find((hit) => hit.index >= 0)
     // A THREAD THE READER ALREADY MOVED IN OPENS WHERE THEY LEFT IT, if nothing has happened in it since
     // (lib/transcriptScrollMemory): on its tail if they were following it, as a thread in flight does, or
@@ -2392,14 +2420,14 @@ function VirtualizedThreadTranscript({
       const until = performance.now() + ANCHOR_RESTORE_MS
       const hold = () => {
         if (performance.now() >= until || performance.now() < readerScrollUntilRef.current) return releaseClaim(claim)
-        if (!alignToScreenTop(anchor.candidate.sourceId, anchor.candidate.screenTop)) {
+        if (!alignToScreenTop(anchor.candidate)) {
           // The row is VIRTUAL and not mounted (it may be thousands of estimated pixels away): go to where the
           // virtualizer places it, which mounts it, and align it on the next frame. Written to the scroller,
           // never `scrollToIndex`, which starts virtual-core's own frames, and nothing here can end those (see
           // the guard test on claimScroller). A row already mounted is aligned in the first frame, where
           // `scrollToIndex` first jumped to its estimate and painted a frame without it (on a stack, 2026-11-30).
           const scroller = transcriptRef.current
-          const index = rowsRef.current.findIndex((row) => row.kind === "message" && row.message.sourceId === anchor.candidate.sourceId)
+          const index = matchHandoffRow(anchor.candidate, rowsRef.current)
           const offset = index >= 0 ? virtualizer.getOffsetForIndex(index, "start")?.[0] : undefined
           if (scroller && offset !== undefined) scroller.scrollTop = offset - (anchor.candidate.screenTop - scroller.getBoundingClientRect().top)
         }
@@ -2443,15 +2471,22 @@ function VirtualizedThreadTranscript({
 
   // Put a remembered anchor back under the reader's eye. ABSOLUTE, not a delta: it scrolls to wherever
   // that row now is, so running it after some other corrector already got it right is a no-op rather
-  // than a second correction.
-  const alignToAnchor = useCallback((anchor: { rowKey: string; viewportTop: number }) => {
+  // than a second correction. Falls back to `anchor.fallback` when a live head-trim removed the primary row.
+  const alignToAnchor = useCallback((anchor: RowPlace & { fallback?: RowPlace }) => {
     const scroller = transcriptRef.current
     if (!scroller) return
-    const row = Array.from(scroller.querySelectorAll<HTMLElement>("[data-transcript-row-key]"))
-      .find((element) => element.dataset.transcriptRowKey === anchor.rowKey)
-    if (!row) return
-    const nextTop = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top
-    scroller.scrollTop += nextTop - anchor.viewportTop
+    const rowsInDom = Array.from(scroller.querySelectorAll<HTMLElement>("[data-transcript-row-key]"))
+    const find = (key: string) => rowsInDom.find((element) => element.dataset.transcriptRowKey === key)
+    const primary = find(anchor.rowKey)
+    const target = primary ? { row: primary, viewportTop: anchor.viewportTop }
+      : anchor.fallback ? (() => {
+          const row = find(anchor.fallback.rowKey)
+          return row ? { row, viewportTop: anchor.fallback.viewportTop } : null
+        })()
+      : null
+    if (!target) return
+    const nextTop = target.row.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+    scroller.scrollTop += nextTop - target.viewportTop
   }, [transcriptRef])
 
   // THE HEAD TRIM — the other event that moves content ABOVE a reader parked mid-thread, and the one the
@@ -2666,10 +2701,11 @@ function VirtualizedThreadTranscript({
     // "Jump to latest", a fold opened (lib/transcriptScrollMemory). A place the landing alone put them in
     // is the landing's to find again.
     if (tailReadyRef.current && readerMovedRef.current) {
+      const place = readerAnchorRef.current
       rememberTranscriptScroll(slug, {
         epoch: epochRef.current,
         followingTail: next.following,
-        anchor: next.following ? null : readerAnchorRef.current,
+        anchor: next.following || !place ? null : { rowKey: place.rowKey, viewportTop: place.viewportTop },
         openFolds: openFoldsRef.current,
         // The last message the reader has under them: what arrives below it while they are away is new.
         tailKey: next.following ? rowsRef.current.findLast((row) => row.kind === "message")?.key : undefined,
@@ -2931,22 +2967,30 @@ function VirtualizedThreadTranscript({
       if (next.direction !== current) readerScrollRef.current = { direction: next.direction, upSince: 0 }
       return next
     }
+    // Only re-arm near-top auto-loading on an intentional UPWARD scroll once no load or settle hold is
+    // active: a tap, a downward scroll (Space or downward drag), or coasting notches during an in-flight
+    // fetch must never trigger or queue an unwanted earlier-page load.
+    const rearmNearTop = () => {
+      if (scroller.scrollTop <= 480 && !loadingEarlier && claimRef.current === null) {
+        nearTopLoadArmedRef.current = true
+      }
+    }
     let lastTouchY: number | null = null
     const markKeyboardIntent = (event: KeyboardEvent) => {
       if (onTranscriptControl(event)) return
       // A key is one deliberate step, 40px or more: no wobble to allow for.
       const up = ["ArrowUp", "PageUp", "Home"].includes(event.key) || (event.key === " " && event.shiftKey)
       const down = ["ArrowDown", "PageDown", "End"].includes(event.key) || (event.key === " " && !event.shiftKey)
-      if (up || down) readerScrollRef.current = { direction: up ? "up" : "down", upSince: 0 }
-      if (!["ArrowUp", "PageUp", "Home", " "].includes(event.key)) return
-      if (scroller.scrollTop <= 480) nearTopLoadArmedRef.current = true
+      if (!up && !down) return
+      readerScrollRef.current = { direction: up ? "up" : "down", upSince: 0 }
+      if (up) rearmNearTop()
       markReaderIntent()
     }
     const markWheelIntent = (event: WheelEvent) => {
       // In pixels: a line is about 40, a page the pane.
       const unit = event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? scroller.clientHeight : 1
       wheelScroll = fromInput(wheelScroll, event.deltaY * unit)
-      if (event.deltaY < 0 && scroller.scrollTop <= 480) nearTopLoadArmedRef.current = true
+      if (event.deltaY < 0) rearmNearTop()
       markReaderIntent()
     }
     const markTouchIntent = (event: TouchEvent) => {
@@ -2956,9 +3000,13 @@ function VirtualizedThreadTranscript({
       // A finger moving UP the screen scrolls the transcript DOWN. A new touch measures its turn back up from
       // its own furthest-down point.
       if (event.type === "touchstart") fingerScroll = { direction: readerScrollRef.current.direction, upSince: 0 }
-      if (event.type === "touchmove" && y !== null && lastTouchY !== null) fingerScroll = fromInput(fingerScroll, lastTouchY - y)
+      let delta = 0
+      if (event.type === "touchmove" && y !== null && lastTouchY !== null) {
+        delta = lastTouchY - y
+        fingerScroll = fromInput(fingerScroll, delta)
+      }
       lastTouchY = y
-      if (scroller.scrollTop <= 480) nearTopLoadArmedRef.current = true
+      if (delta < 0) rearmNearTop()
       touchInputAtRef.current = performance.now()
       markReaderIntent()
     }
@@ -3054,6 +3102,7 @@ function VirtualizedThreadTranscript({
 
     readerMovedRef.current = true
     followingTailRef.current = false
+    nearTopLoadArmedRef.current = false
     readerScrollRef.current = NO_READER_SCROLL
     letGoOfTailHold()
     virtualizer.options.scrollEndThreshold = -1
@@ -3138,6 +3187,7 @@ function VirtualizedThreadTranscript({
     const findBody = () => scroller.querySelector<HTMLElement>(`[data-transcript-row-key="${CSS.escape(key)}"] [data-transcript-message]`)
     readerMovedRef.current = true
     followingTailRef.current = false
+    nearTopLoadArmedRef.current = false
     readerScrollRef.current = NO_READER_SCROLL
     letGoOfTailHold()
     virtualizer.options.scrollEndThreshold = -1
