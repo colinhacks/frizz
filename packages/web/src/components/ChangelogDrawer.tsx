@@ -72,9 +72,9 @@ export function ChangelogView({ nav }: { nav: ChangelogNav }) {
   // A release's page opens at its top, and the list keeps its place across one: back lands where the reader
   // left it. A package switch starts its list at the top.
   const listTop = useRef(0)
-  // The list and a release cross as pages (lib/sheetMotion usePageCrossing); a package switch does not, its
-  // control is on the page and moves on its own.
-  usePageCrossing(nav.release ?? "list", { scroller: () => scroller.current, active: true })
+  // The list and a release cross as pages, each pushed over the other (lib/sheetMotion usePageCrossing); a
+  // package switch does not, its control is on the page and moves on its own.
+  usePageCrossing(nav.release ?? "list", { scroller: () => scroller.current, active: true, push: true })
 
   useLayoutEffect(() => {
     const el = scroller.current
@@ -107,34 +107,37 @@ export function ChangelogView({ nav }: { nav: ChangelogNav }) {
   const note = changelog.data?.error
 
   return (
-    <ChangelogScroller ref={scroller} view={nav.release ?? nav.product}>
-      {/* A release's page is a step of its own on a phone, so Back returns to the list as its ‹ does. Older
-          and Newer move within the step: Back from any of them is the list. */}
-      {nav.release ? <BackStep enabled={phone} onBack={nav.back} /> : null}
-      {changelog.error ? (
-        <Notice danger>Couldn’t load the changelog: {(changelog.error as Error).message}</Notice>
-      ) : !changelog.isLoading && entries.length === 0 ? (
-        <Notice>{changelog.data?.error ?? "No releases yet."}</Notice>
-      ) : nav.release ? (
-        // No entry yet: the changelog's first read, or a release asked for by name that is still being fetched.
-        entry ? <ReleasePage entry={entry} entries={entries} standing={releaseStanding(entry, status)} onOpen={open} /> : <ReleasePageSkeleton />
-      ) : (
-        <div className={CHANGELOG_CLASS.page}>
-          {unpublished ? <p data-changelog-unpublished className="mb-3 text-[13px] text-muted">{`The notes for ${releaseTitle(unpublished)} aren’t published yet.`}</p> : null}
-          <ChangelogPackageSwitch product={nav.product} onChange={switchProduct} />
-          {changelog.isLoading ? (
-            <ReleaseListSkeleton />
-          ) : (
-            <ul data-changelog-list className={CHANGELOG_CLASS.list}>
-              {entries.filter((candidate) => candidate.package === nav.product).map((candidate) => (
-                <ReleaseRow key={entryKey(candidate)} entry={candidate} standing={releaseStanding(candidate, status)} onOpen={open} />
-              ))}
-            </ul>
-          )}
-          {note ? <p className="mt-3 text-center text-[12px] text-muted-60 phone:text-[13px]">{note}</p> : null}
-        </div>
-      )}
-    </ChangelogScroller>
+    // Clips the pages as they slide: a page moving back would leave the desktop sheet's left edge.
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <ChangelogScroller ref={scroller} view={nav.release ?? nav.product}>
+        {/* A release's page is a step of its own on a phone, so Back returns to the list as its ‹ does. Older
+            and Newer move within the step: Back from any of them is the list. */}
+        {nav.release ? <BackStep enabled={phone} onBack={nav.back} /> : null}
+        {changelog.error ? (
+          <Notice danger>Couldn’t load the changelog: {(changelog.error as Error).message}</Notice>
+        ) : !changelog.isLoading && entries.length === 0 ? (
+          <Notice>{changelog.data?.error ?? "No releases yet."}</Notice>
+        ) : nav.release ? (
+          // No entry yet: the changelog's first read, or a release asked for by name that is still being fetched.
+          entry ? <ReleasePage entry={entry} entries={entries} standing={releaseStanding(entry, status)} onOpen={open} /> : <ReleasePageSkeleton />
+        ) : (
+          <div className={CHANGELOG_CLASS.page}>
+            {unpublished ? <p data-changelog-unpublished className="mb-3 text-[13px] text-muted">{`The notes for ${releaseTitle(unpublished)} aren’t published yet.`}</p> : null}
+            <ChangelogPackageSwitch product={nav.product} onChange={switchProduct} />
+            {changelog.isLoading ? (
+              <ReleaseListSkeleton />
+            ) : (
+              <ul data-changelog-list className={CHANGELOG_CLASS.list}>
+                {entries.filter((candidate) => candidate.package === nav.product).map((candidate) => (
+                  <ReleaseRow key={entryKey(candidate)} entry={candidate} standing={releaseStanding(candidate, status)} onOpen={open} />
+                ))}
+              </ul>
+            )}
+            {note ? <p className="mt-3 text-center text-[12px] text-muted-60 phone:text-[13px]">{note}</p> : null}
+          </div>
+        )}
+      </ChangelogScroller>
+    </div>
   )
 }
 

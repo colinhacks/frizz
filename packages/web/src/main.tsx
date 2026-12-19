@@ -33,6 +33,7 @@ import { warmTranscript } from "./hooks.ts"
 import { adoptBootMark } from "./components/Skeleton.tsx"
 import { store } from "./store.ts"
 import { stepOffStaleLayerEntries } from "./lib/backDismiss.ts"
+import { skipMotionAfterSwipeBack } from "./lib/swipedBack.ts"
 import { innerPath, isConsolePath, projectSlug } from "./lib/base-path.ts"
 import { projectScopedQueryKeyHash } from "./lib/queryKeyScope.ts"
 import { boundTranscriptCache } from "./lib/transcriptCacheBound.ts"
@@ -58,6 +59,7 @@ const standalonePage = typeof window !== "undefined" && threadPageIsStandalone()
 // A reload with a phone sheet up restores the sheet's same-URL history entry with no sheet to own it.
 // Step off it before anything pushes, so the page sits on the router's own entry (see lib/backDismiss).
 if (!settingsFixture) stepOffStaleLayerEntries()
+skipMotionAfterSwipeBack()
 
 if (!settingsFixture && !standalonePage) {
   // Adopt a cold/deep URL before React takes its first store snapshot — still SYNCHRONOUS, and still
