@@ -14,15 +14,15 @@ import {
   antigravityQuery, authQuery, lastUsedIn, mergeUse, opencodeQuery, quotaQuery, rememberUse, usageProviderOf, usageProviders,
   USAGE_LABEL, type UsageProvider,
 } from "../lib/usage.ts"
-import { ProviderMark } from "./ProviderMark.tsx"
+import { ProviderLogo } from "./ProviderMark.tsx"
 
 // THE USAGE CARD: what each provider the user works with has left, one block per provider. The phone's
 // Settings draws it as its Usage group and the desktop's usage gauge opens it as its panel, so the two read the
 // same numbers the same way. Which providers it shows, and how it opens at its full height before a reading
 // lands, is lib/usage.ts.
 //
-// Each block leads with the harness name and its mark right after it, with the short plan name ("Ultra",
-// "Max", "Pro") tucked into a subtle pill in the upper right. Each window is one aligned tabular row —
+// Each block leads with the harness's mark and then its name, with the short plan name ("Ultra", "Max",
+// "Pro") tucked into a subtle pill in the upper right. Each window is one aligned tabular row —
 // label, inline micro-bar, remaining percent, time until reset — so every column lines up vertically and the
 // active chat's provider carries clear visual priority over inactive providers below it. The bar and the
 // number turn amber when a window runs low and red when it is nearly empty (lib/quotaGauge.ts HEALTHY_MIN).
@@ -178,6 +178,11 @@ export function UsageCard({ phone, lead, activeModel, reading, rechecking }: {
   )
 }
 
+// The logo's 18px slot and the 3px it keeps past the head's 5px gap: the name starts 26px in, and so does
+// the line under it (the phone's account address), so the two read as one label beside the logo.
+const LOGO_SLOT = "w-[18px] mr-[3px]"
+const UNDER_NAME = "pl-[26px]"
+
 function BlockHead({ provider, plan, subtitle, email, inactive, fetching, scale }: {
   provider: UsageProvider
   plan?: string
@@ -190,13 +195,15 @@ function BlockHead({ provider, plan, subtitle, email, inactive, fetching, scale 
   return (
     <div className={`flex items-center justify-between gap-2 ${scale.head}`} title={email}>
       <span className="inline-flex min-w-0 items-baseline gap-[5px]">
-        <span className={`truncate font-medium ${inactive ? "text-fg/65" : "text-fg"}`}>{USAGE_LABEL[provider]}</span>
-        {/* ON THE NAME'S CAP BAND, at either scale (2026-12-01). The mark sits right after the harness
-            name so every provider aligns on one left axis; the box's bottom sits on the baseline and
-            lifts by half its own height less half a cap, resolved per font and size. */}
-        <span className={`flex shrink-0 self-baseline translate-y-[calc(50%_-_0.5cap)] [&>span]:translate-y-0 ${inactive ? "opacity-65" : ""}`}>
-          <ProviderMark backend={provider} />
+        {/* THE LOGO LEADS THE NAME, as the icon leads every other Settings row. The logos are 16 to 18px wide,
+            so each is centered in one 18px slot (LOGO_SLOT) and the names still share a left edge.
+            ON THE NAME'S CAP BAND, at either scale (2026-12-01): the slot is exactly that band, one cap tall on
+            the baseline, and the logo is centered on it. It overhangs the slot rather than filling it, so a
+            logo taller than the desktop's 17px line never makes the header taller. */}
+        <span className={`relative h-[1cap] ${LOGO_SLOT} shrink-0 ${inactive ? "opacity-65" : ""}`}>
+          <ProviderLogo provider={provider} className="absolute left-1/2 top-1/2 -translate-1/2" />
         </span>
+        <span className={`truncate font-medium ${inactive ? "text-fg/65" : "text-fg"}`}>{USAGE_LABEL[provider]}</span>
         {subtitle && <span className={`min-w-0 truncate text-muted ${scale.sub}`}>· {subtitle}</span>}
         {fetching && <Loader2 size={11} className="shrink-0 self-center animate-spin text-muted" aria-label="Rechecking" />}
       </span>
@@ -294,7 +301,7 @@ function LimitsBlock({ provider, phone, quota, checkedAt, signedIn, email, inact
       <BlockHead provider={provider} plan={plan} subtitle={scoped?.subtitle} email={signedIn !== "signed-out" ? email : undefined} inactive={inactive} fetching={fetching} scale={scale} />
       {/* Phone Settings has no hover tooltip, so the signed-in account stays visible there; desktop carries
           it on the header's title to keep the hover popover scannable. An account list says it with its tick. */}
-      {phone && email && signedIn !== "signed-out" && !accounts && <div data-quota-account="" className={`truncate text-muted select-text ${scale.note}`} title={email}>{email}</div>}
+      {phone && email && signedIn !== "signed-out" && !accounts && <div data-quota-account="" className={`truncate text-muted select-text ${UNDER_NAME} ${scale.note}`} title={email}>{email}</div>}
       <div className="mt-2">{body}</div>
     </div>
   )

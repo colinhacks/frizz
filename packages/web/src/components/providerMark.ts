@@ -1,4 +1,5 @@
 import { acpAgentIdFromModel } from "@frizz/shared"
+import type { UsageProviderKey } from "../lib/usageKept.ts"
 
 /** One entry per mark ProviderMark can draw: the two rich backends, the generic ACP plug, and a brand
  *  mark per ACP agent Frizz has a CC0 glyph for. `acp:<id>` keys match the catalogue ids in
@@ -40,6 +41,19 @@ export const PROVIDER_MARK_GEOMETRY: Record<ProviderMarkKey, string> = {
   "acp:copilot": "size-[12px] translate-y-px",
   "acp:qwen": "size-[10px]",
   "acp:kimi": "size-[10px]",
+}
+
+/**
+ * The same marks as LOGOS, where one names the provider it stands for (the usage card) rather than tagging
+ * a thread's title. OpenCode's guide (https://opencode.ai/brand) sets the scale: never under 16 by 20px, 4:5,
+ * with 8px of clear space. The others are drawn a little shorter, because a solid upright block carries more
+ * ink than a star or a knot of the same height.
+ */
+export const PROVIDER_LOGO_GEOMETRY: Record<UsageProviderKey, string> = {
+  claude: "size-[18px]",
+  codex: "size-[17px]",
+  antigravity: "size-[18px]",
+  opencode: "h-[20px] w-[16px]",
 }
 
 const PROVIDER_MARKS: Record<ProviderMarkKey, ProviderMarkDefinition> = {
