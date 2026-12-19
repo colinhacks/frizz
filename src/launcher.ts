@@ -44,6 +44,7 @@ import {
 } from "@frizz/server/project-root";
 import {
   classifyLaunch,
+  launchFolder,
   LAUNCH_ROUTE_PATH,
   LAUNCH_ROUTE_PROTOCOL,
   LAUNCH_TOKEN_HEADER,
@@ -622,7 +623,7 @@ export function resolveLaunchIntent(
   // The rule itself lives with the server (launch-routing.ts classifyLaunch), which answers it for a
   // launcher that asks. This is the copy a launcher falls back on, and the one frizz-dev still uses.
   const launch = classifyLaunch(cwd, home)
-  if (launch.kind === "open") return { kind: "open", workspace: resolveWorkspace(cwd, home, env) }
+  if (launch.kind === "open") return { kind: "open", workspace: resolveWorkspace(launchFolder(cwd, home), home, env) }
 
   const host = hostWorkspace(home)
   return launch.kind === "offer"

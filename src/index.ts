@@ -98,7 +98,7 @@ import {
   type ProjectLaunchTarget,
 } from "@frizz/server/project-launch";
 import { frizzPaths } from "@frizz/server/frizz-paths";
-import { registerProject } from "@frizz/server/project-registry";
+import { findById, registerProject } from "@frizz/server/project-registry";
 import { ProjectServedElsewhereError, servingRecordElsewhere } from "@frizz/server/project-serving";
 import { releaseOwnPortReservation, resolveProjectLabel } from "@frizz/server/project-identity";
 import { farewell, restartFrizz, stopLogLine } from "./restart.ts";
@@ -857,7 +857,10 @@ async function joinRunningFrizz(): Promise<
 > {
   // A launch about no project (hosted on Frizz's own folder) joins THE server, whichever project it
   // was launched from: the one this frizz root's machine record names, proved by its boot id.
-  if (isHostWorkspace(workspace)) {
+  // `status` in a folder the project list does not have asks about that server too. It only reads:
+  // registering the folder to ask about it left a card on the list for a question.
+  const listed = options.status ? findById(workspaceLaunchTarget(workspace).projectId)?.slug : undefined;
+  if (isHostWorkspace(workspace) || (options.status && !listed)) {
     const machine = liveMachineServer(workspace.stateDir);
     if (!machine) return undefined;
     for (const port of joinCandidatePorts()) {
@@ -866,7 +869,7 @@ async function joinRunningFrizz(): Promise<
     }
     return undefined;
   }
-  const slug = ownSlug();
+  const slug = listed ?? ownSlug();
   if (!slug) return undefined;
   const target = workspaceLaunchTarget(workspace);
   for (const port of joinCandidatePorts()) {
