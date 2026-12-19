@@ -1,16 +1,19 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
 import { createRoot } from "react-dom/client"
 import { useEdgeSwipePassThrough } from "./lib/edgeSwipe.ts"
+import { useTapsSurviveDrift } from "./lib/tapDrift.ts"
 import "./styles.css"
 
 // A phone's full-screen modal, as the thread drawer draws one: a modal Radix dialog, whose overlay holds
 // react-remove-scroll's lock, over a transcript that scrolls only up and down. Its top band is a stage
-// that claims every drag, as the lightbox's does. `?off` leaves the edge-swipe pass-through unmounted, so
-// the e2e test can show the lock cancelling the swipe without it (edgeSwipe.e2e.test.ts).
+// that claims every drag, as the lightbox's does. `?off` leaves out the two touch listeners PageHosts mounts,
+// so each e2e test can show what the lock cancels without them (edgeSwipe.e2e.test.ts,
+// tapDrift.e2e.test.ts).
 const passThrough = !new URLSearchParams(location.search).has("off")
 
 function PassThrough() {
   useEdgeSwipePassThrough()
+  useTapsSurviveDrift()
   return null
 }
 

@@ -6,6 +6,7 @@ import { LightboxHost } from "./components/Lightbox.tsx"
 import { DispatchForm, NewThreadDialog } from "./components/NewThreadModal.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
 import { SheetPresence } from "./lib/sheetMotion.tsx"
+import { useTapsSurviveDrift } from "./lib/tapDrift.ts"
 import { useKeyboardPanGuard } from "./lib/touchPanGuard.ts"
 import { store } from "./store.ts"
 import "./styles.css"
@@ -144,6 +145,8 @@ const PROJECT_DIRS = ["/fixture/dispatch-composer", "/fixture/other-project"]
 
 function PhonePage() {
   useKeyboardPanGuard()
+  // As PageHosts does: it keeps a drag's first pixels from the guard.
+  useTapsSurviveDrift()
   const [open, setOpen] = useState(!sidebar)
   return (
     <main className="min-h-screen bg-bg p-6">
