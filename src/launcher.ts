@@ -41,6 +41,7 @@ import {
   ensureProjectIdFile,
   isNotAGitWorktree,
   writeProjectIdFile,
+  readProjectIdFile,
 } from "@frizz/server/project-root";
 import {
   classifyLaunch,
@@ -53,7 +54,7 @@ import {
 } from "@frizz/server/launch-routing";
 import { RESTART_RUNNER_HEADER, type RestartRunner } from "@frizz/server/stop-request";
 import { AWAY_PROTOCOL, AWAY_ROUTE_PATH, parseAwayRouteAnswer } from "@frizz/server/away-protocol";
-import { seedProjectId } from "@frizz/server/project-registry";
+import { findByPath, seedProjectId } from "@frizz/server/project-registry";
 import { defaultLogRoot, latestLogPath } from "@frizz/server/logging";
 import { DEFAULT_PORT, fallbackPort, FRIZZ_ROUTE_PREFIX } from "@frizz/shared/routes";
 
@@ -609,6 +610,10 @@ An immutable artifact is the default. --dev is the only explicit unsafe source w
  * folder nobody had launched it from: `npx frizz` typed in $HOME was hosted on `~/Documents/scratch`,
  * the folder was deleted a day later, and the board could no longer update or restart — the server
  * refuses to boot without its host folder.
+ *
+ * `query` is a command about the board already running (`status`, `stop`, `link`, `sessions`, `sign-out`).
+ * It leaves no trace in the folder it is typed in, so one with neither an id file nor a place on the
+ * project list is not opened: opening it mints the id. A board hosted there would have left the file.
  */
 export type LaunchIntent =
   | { kind: "open"; workspace: Workspace }
@@ -618,12 +623,14 @@ export type LaunchIntent =
 export function resolveLaunchIntent(
   cwd = process.cwd(),
   home = homedir(),
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
+  { query = false }: { query?: boolean } = {},
 ): LaunchIntent {
   // The rule itself lives with the server (launch-routing.ts classifyLaunch), which answers it for a
   // launcher that asks. This is the copy a launcher falls back on, and the one frizz-dev still uses.
   const launch = classifyLaunch(cwd, home)
-  if (launch.kind === "open") return { kind: "open", workspace: resolveWorkspace(launchFolder(cwd, home), home, env) }
+  const opens = launch.kind === "open" && (!query || readProjectIdFile(launch.root, home) !== undefined || findByPath(launch.root, home) !== undefined)
+  if (opens) return { kind: "open", workspace: resolveWorkspace(launchFolder(cwd, home), home, env) }
 
   const host = hostWorkspace(home)
   return launch.kind === "offer"

@@ -2518,6 +2518,17 @@ test("launch intent: a checkout an agent made inside a project is hosted on that
     const intent = resolveLaunchIntent(checkout, home, {});
     assert.ok(intent.kind === "open");
     assert.deepEqual(intent.workspace, known);
+
+    // A linked worktree anywhere else is its own board to a launch, and only once one opens it: a question
+    // about the running board writes nothing into it.
+    const elsewhere = join(base, "elsewhere");
+    execFileSync("git", ["worktree", "add", "-q", "-b", "elsewhere", elsewhere], { cwd: repo, stdio: "ignore" });
+    const asked = resolveLaunchIntent(elsewhere, home, {}, { query: true });
+    assert.equal(isHostWorkspace(asked.workspace, home), true);
+    assert.equal(existsSync(join(elsewhere, ".frizz")), false);
+    assert.deepEqual(resolveLaunchIntent(repo, home, {}, { query: true }).workspace, known);
+    const opened = resolveLaunchIntent(elsewhere, home, {});
+    assert.equal(opened.workspace.root, realpathSync(elsewhere));
   } finally {
     rmSync(base, { recursive: true, force: true });
   }

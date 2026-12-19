@@ -228,7 +228,8 @@ try {
   let hosted: Workspace | undefined;
   if (!internal) {
     if (options.restart) process.chdir(restartDirectory());
-    const intent = resolveLaunchIntent();
+    const query = Boolean(options.status || options.stop || options.link || options.sessions || options.signOut !== undefined);
+    const intent = resolveLaunchIntent(undefined, undefined, undefined, { query });
     launchIntent = intent;
     hosted = intent.workspace;
   }
@@ -857,9 +858,9 @@ async function joinRunningFrizz(): Promise<
 > {
   // A launch about no project (hosted on Frizz's own folder) joins THE server, whichever project it
   // was launched from: the one this frizz root's machine record names, proved by its boot id.
-  // `status` in a folder the project list does not have asks about that server too. It only reads:
-  // registering the folder to ask about it left a card on the list for a question.
-  const listed = options.status ? findById(workspaceLaunchTarget(workspace).projectId)?.slug : undefined;
+  // So does `status` in a folder the project list does not have. It only reads, so it looks the project up
+  // where a launch registers it.
+  const listed = options.status ? findById(workspace.id)?.slug : undefined;
   if (isHostWorkspace(workspace) || (options.status && !listed)) {
     const machine = liveMachineServer(workspace.stateDir);
     if (!machine) return undefined;
@@ -1219,8 +1220,10 @@ if (options.link) {
       const joined = await joinRunningFrizz();
       if (joined) {
         console.log(`running: http://127.0.0.1:${joined.port}${joined.slug ? `/project/${joined.slug}` : "/"}`);
-        console.log(`workspace: ${workspace.root}`);
-        console.log(`served by the frizz running on this machine, which this project did not start`);
+        if (joined.slug) {
+          console.log(`workspace: ${workspace.root}`);
+          console.log(`served by the frizz running on this machine, which this project did not start`);
+        }
       } else console.log(`stopped: ${workspace.root}`);
     }
     process.exit();
