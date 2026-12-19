@@ -21,8 +21,8 @@ import { ProviderMark } from "./ProviderMark.tsx"
 // same numbers the same way. Which providers it shows, and how it opens at its full height before a reading
 // lands, is lib/usage.ts.
 //
-// Each block leads with the harness name and its mark right after it, with the short plan name ("Ultra",
-// "Max", "Pro") tucked into a subtle pill in the upper right. Each window is one aligned tabular row —
+// Each block leads with the harness's mark and then its name, with the short plan name ("Ultra", "Max",
+// "Pro") tucked into a subtle pill in the upper right. Each window is one aligned tabular row —
 // label, inline micro-bar, remaining percent, time until reset — so every column lines up vertically and the
 // active chat's provider carries clear visual priority over inactive providers below it. The bar and the
 // number turn amber when a window runs low and red when it is nearly empty (lib/quotaGauge.ts HEALTHY_MIN).
@@ -190,13 +190,14 @@ function BlockHead({ provider, plan, subtitle, email, inactive, fetching, scale 
   return (
     <div className={`flex items-center justify-between gap-2 ${scale.head}`} title={email}>
       <span className="inline-flex min-w-0 items-baseline gap-[5px]">
-        <span className={`truncate font-medium ${inactive ? "text-fg/65" : "text-fg"}`}>{USAGE_LABEL[provider]}</span>
-        {/* ON THE NAME'S CAP BAND, at either scale (2026-12-01). The mark sits right after the harness
-            name so every provider aligns on one left axis; the box's bottom sits on the baseline and
+        {/* THE MARK LEADS THE NAME, as the icon leads every other Settings row. The marks are 10 and 11px
+            wide, so each is centered in one 11px slot and the names still share a left edge.
+            ON THE NAME'S CAP BAND, at either scale (2026-12-01): the box's bottom sits on the baseline and
             lifts by half its own height less half a cap, resolved per font and size. */}
-        <span className={`flex shrink-0 self-baseline translate-y-[calc(50%_-_0.5cap)] [&>span]:translate-y-0 ${inactive ? "opacity-65" : ""}`}>
+        <span className={`flex w-[11px] shrink-0 justify-center self-baseline translate-y-[calc(50%_-_0.5cap)] [&>span]:translate-y-0 ${inactive ? "opacity-65" : ""}`}>
           <ProviderMark backend={provider} />
         </span>
+        <span className={`truncate font-medium ${inactive ? "text-fg/65" : "text-fg"}`}>{USAGE_LABEL[provider]}</span>
         {subtitle && <span className={`min-w-0 truncate text-muted ${scale.sub}`}>· {subtitle}</span>}
         {fetching && <Loader2 size={11} className="shrink-0 self-center animate-spin text-muted" aria-label="Rechecking" />}
       </span>

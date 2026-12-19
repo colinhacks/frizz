@@ -68,7 +68,7 @@ test("visibleWindows scopes Antigravity to one pool on desktop and keeps all poo
   assert.deepEqual(free3p.windows.map((w) => [w.key, w.label]), [["3p-weekly", "Weekly"]])
 })
 
-test("desktop UsageCard puts the harness name before its mark, shows compact plan pills, and dims non-active providers", () => {
+test("desktop UsageCard puts each harness's mark before its name, shows compact plan pills, and dims non-active providers", () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(["dispatchPreferencesGet"], { backend: "antigravity", antigravity: { model: "antigravity:gemini-4-neon" }, claude: {}, codex: {} })
   client.setQueryData(["authStatus"], { claude: "authed", codex: "authed", emails: { claude: "you@example.com" } })
@@ -87,9 +87,9 @@ test("desktop UsageCard puts the harness name before its mark, shows compact pla
       createElement(UsageCard, { phone: false, lead: "antigravity", activeModel: "antigravity:gemini-4-neon", reading: "gemini-5h" }),
     ),
   )
-  // Harness name precedes its provider mark, and plan chips hold short names.
-  assert.ok(html.indexOf(">Antigravity<") < html.indexOf('aria-label="Antigravity"'), "Antigravity name precedes its mark")
-  assert.ok(html.indexOf(">Claude<") < html.indexOf('aria-label="Claude Code"'), "Claude name precedes its mark")
+  // The mark leads the harness name, and plan chips hold short names.
+  assert.ok(html.indexOf('aria-label="Antigravity"') < html.indexOf(">Antigravity<"), "Antigravity's mark precedes its name")
+  assert.ok(html.indexOf('aria-label="Claude Code"') < html.indexOf(">Claude<"), "Claude's mark precedes its name")
   assert.match(html, /data-quota-plan=""[^>]*>Ultra</)
   assert.match(html, /data-quota-plan=""[^>]*>Max</)
   assert.doesNotMatch(html, /Claude and GPT/i, "Antigravity's third-party pool is omitted on a Gemini chat")
