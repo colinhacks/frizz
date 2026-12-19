@@ -20,25 +20,26 @@ import { threadLinkHref } from "./AppLink.tsx"
 //
 // The reading at the right edge: how long a running child has been at its current stretch of work,
 // "needs you" for a child held at a gate only the human can settle — the one rest of a child that
-// reaches the human, and the reason its parent may be waiting — and "waiting" for a child resting on a
-// wait of its own, the same words the full page's rail gives it. A child resting on a handoff to its
-// parent reads nothing there; its hollow mark says it.
+// reaches the human, the reason its parent is queued, and the row whose mark is the "!" — and "waiting"
+// for a child resting on a wait of its own, the same words the full page's rail gives it. A child
+// resting on a handoff to its parent reads nothing there; its hollow mark says it.
 export function ChildThreadRows({ parent, childThreads, density }: { parent: string; childThreads: readonly ThreadView[]; density: ChildOpDensity }) {
   if (childThreads.length === 0) return null
   return (
     <>
       {childThreads.map((child) => {
         const title = displayTitle(child)
+        const state = childThreadState(child)
         const waiting = childThreadWaiting(child)
         return (
           <ChildOpRow
             key={child.id}
             kind="CHILD"
             label={title}
-            state={childThreadState(child)}
+            state={state}
             density={density}
             startedAt={childThreadStartedAt(child)}
-            counter={child.needsYou ? CHILD_THREAD_NEEDS_YOU : waiting ? CHILD_THREAD_WAITING : undefined}
+            counter={state === "attention" ? CHILD_THREAD_NEEDS_YOU : waiting ? CHILD_THREAD_WAITING : undefined}
             counterTitle={waiting ? CHILD_THREAD_WAITING_TITLE : undefined}
             parentSlug={parent}
             href={threadLinkHref(child.id)}

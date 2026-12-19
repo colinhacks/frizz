@@ -5,6 +5,7 @@ import type { BgShellView, ThreadView } from "@frizz/shared"
 import { CHILD_RESTED_DOT_CLASS, CHILD_STALE_DOT_CLASS, type TranscriptShellRecord } from "../lib/childOps.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { isRunningOperation } from "../lib/operationIndicators.ts"
+import { ChildAttentionMark } from "./AttentionMark.tsx"
 import { panelWidthOn } from "../lib/overlaySurface.ts"
 import { githubRefUrl } from "../lib/githubRef.ts"
 import { noteGithubRefs } from "../lib/githubHovercards.ts"
@@ -506,6 +507,9 @@ function CountMark({ kind, states }: { kind: QueueOpsKind; states: readonly (str
 }
 
 function Dot({ hue, states }: { hue: "agent" | "shell" | "github"; states: readonly (string | undefined)[] }) {
+  // A child thread held on the human outranks motion: it is the one row behind the count that waits on
+  // the reader, and the reason a queued parent is queued (lib/childThreads childThreadState).
+  if (states.includes("attention")) return <ChildAttentionMark />
   if (states.some(isRunningOperation)) return <LiveDot hue={hue} />
   return <span className={states.includes("rested") ? CHILD_RESTED_DOT_CLASS : CHILD_STALE_DOT_CLASS} />
 }

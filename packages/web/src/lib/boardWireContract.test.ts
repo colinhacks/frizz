@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { BoardDelta, BoardDonePage, BoardSnapshot, BoardState, ThreadView } from "@frizz/shared"
-import { BoardDiffer, catchUpDeltas, compareDone, doneBandThread, doneCursorOf, drawnUnderParent, windowableDone } from "@frizz/shared"
+import { BoardDiffer, catchUpDeltas, compareDone, doneBandThread, doneCursorOf, isChildThread, windowableDone } from "@frizz/shared"
 import { doneAfter, doneMatching, patchedBoardDelta, threadsBySlug, windowBoard } from "../../../server/src/board-window.ts"
 import { BoardStream } from "../api/board-stream.ts"
 import { orderDone } from "../groups.ts"
@@ -181,7 +181,7 @@ async function run(seed: number, steps: number): Promise<void> {
     }
     for (const t of held.values()) {
       // An open child is drawn under its parent (a finished one is drawn nowhere), so that parent is held.
-      if (drawnUnderParent(t) && listedChildThread(t) && t.parentSlug && now.has(t.parentSlug)) assert.ok(held.has(t.parentSlug), `${when}: ${t.id} is drawn under ${t.parentSlug}, which the page lacks`)
+      if (isChildThread(t) && listedChildThread(t) && t.parentSlug && now.has(t.parentSlug)) assert.ok(held.has(t.parentSlug), `${when}: ${t.id} is drawn under ${t.parentSlug}, which the page lacks`)
     }
     const scope = doneHistory.scopes[""]!
     assert.equal(scope.doneCount, [...now.values()].filter(doneBandThread).length, `${when}: the Done count`)

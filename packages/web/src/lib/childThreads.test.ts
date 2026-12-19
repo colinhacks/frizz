@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { activeBandThread, boardAskThread, drawnUnderParent, isChildThread, sectionOf, threadBandAt, type ThreadView } from "@frizz/shared"
+import { activeBandThread, boardAskThread, boardQueuedThread, childHeldOnHuman, isChildThread, queuedThread, sectionOf, threadBandAt, type ThreadView } from "@frizz/shared"
 import { isPinned, queued, sectionThreads } from "../groups.ts"
 import { consoleDone, consolePinned, consoleQueue, consoleRunning, consoleSnoozed } from "./consoleBoard.ts"
 import { phoneBands } from "./mobileTriage.ts"
@@ -10,8 +10,9 @@ import { queueOpsCounts } from "./queueOpsCounts.ts"
 import { threadOps } from "./threadOps.ts"
 
 // CHILD THREADS ON THE BOARD (2026-11-04): a child is no row of its own — no band, no count, no pin, no
-// Done — and is drawn under its parent instead (lib/childThreads). The one exception is a child the
-// server queued for the human at a hard gate (needsYou), which queues as any thread does.
+// Done — and is drawn under its parent instead (lib/childThreads), in every state. A child held on the
+// human at a hard gate (needsYou) stays there too (2026-12-19): its row wears the "!", and the server
+// queues its PARENT for it (ThreadView.queuedByChild).
 
 function thread(id: string, over: Partial<ThreadView> = {}): ThreadView {
   return {
@@ -59,20 +60,21 @@ const childShapes: ThreadView[] = [
 ]
 const gated = thread("c-perm-prompt", { parentSlug: "parent", runtime: "perm-prompt", needsYou: true })
 
-test("the shared predicates: a child is a thread with a parent; only a hard gate brings it onto the board", () => {
+test("the shared predicates: a child is a thread with a parent, and a hard gate holds it on the human", () => {
   assert.equal(isChildThread(parent), false)
   assert.equal(isChildThread(thread("x", { parentSlug: "" })), false, "an empty slug names no parent")
-  for (const c of childShapes) {
-    assert.equal(isChildThread(c), true)
-    assert.equal(drawnUnderParent(c), true, `${c.id} is drawn under its parent only`)
-  }
-  assert.equal(drawnUnderParent(gated), false, "a child the human must answer queues as any thread does")
-  // An archive the board has not echoed yet can still carry needsYou: it is finished, so under the parent.
-  assert.equal(drawnUnderParent({ ...gated, state: "archived" }), true)
+  for (const c of [...childShapes, gated]) assert.equal(isChildThread(c), true, `${c.id} is drawn under its parent, whatever its state`)
+  assert.equal(childHeldOnHuman(gated), true)
+  for (const c of childShapes) assert.equal(childHeldOnHuman(c), false, `${c.id} waits on no one`)
+  // An archive the board has not echoed yet can still carry needsYou: it is finished, and holds nothing.
+  assert.equal(childHeldOnHuman({ ...gated, state: "archived" }), false)
+  assert.equal(childHeldOnHuman(thread("t", { needsYou: true })), false, "a thread with no parent is queued, not held")
+  assert.equal(queuedThread(gated), false, "a child never queues: it has no row to queue on")
+  assert.equal(queuedThread(thread("t", { needsYou: true })), true)
 })
 
 test("a child drawn under its parent is in no band, no count and no pin, on any board", () => {
-  for (const c of childShapes) {
+  for (const c of [...childShapes, gated]) {
     assert.equal(sectionOf(c), null, `${c.id}: no section`)
     assert.equal(threadBandAt(c, NOW), null, `${c.id}: no band for frizzctl threads`)
     assert.equal(activeBandThread(c), false, `${c.id}: not counted as running`)
@@ -98,13 +100,22 @@ test("a child drawn under its parent is in no band, no count and no pin, on any 
   assert.deepEqual(ids(consoleDone(board)), [])
 })
 
-test("a child at a hard gate queues as a card of its own, and counts as the ask it is", () => {
-  const board = [parent, gated]
-  assert.equal(queued(gated), true)
-  assert.equal(sectionOf(gated), "active")
-  assert.equal(threadBandAt(gated, NOW), "rested")
-  assert.deepEqual(ids(sectionThreads(board).active).sort(), ["c-perm-prompt", "parent"])
-  assert.deepEqual(ids(consoleQueue(board, "fifo")), ["c-perm-prompt"])
+test("a child at a hard gate stays under its parent, and the parent queued for it is the board's one row", () => {
+  // The server's verdict for the parent of a held child (board.ts liftParentsOfHeldChildren).
+  const queuedParent = thread("parent", { needsYou: true, queuedByChild: true })
+  const board = [queuedParent, gated]
+  assert.equal(queued(gated), false)
+  assert.equal(sectionOf(gated), null)
+  assert.equal(threadBandAt(gated, NOW), null)
+  assert.equal(boardAskThread(gated), false)
+  assert.equal(queued(queuedParent), true)
+  assert.equal(boardQueuedThread({ ...queuedParent, pinnedAt: "2026-11-04T09:00:00.000Z" }), true, "a pin never quiets the gate a parent is queued for")
+  assert.equal(threadBandAt(queuedParent, NOW), "rested")
+  assert.deepEqual(ids(sectionThreads(board).active), ["parent"])
+  assert.deepEqual(ids(consoleQueue(board, "fifo")), ["parent"])
+  assert.deepEqual(ids(consoleRunning(board)), [])
+  assert.deepEqual(ids(phoneBands(sectionThreads(board), "fifo").queue), ["parent"])
+  assert.deepEqual(ids(childThreadsOf(board, "parent")), ["c-perm-prompt"], "listed under the parent, where its row wears the mark")
 })
 
 test("childThreadIndex lists a parent's open children, oldest dispatch first, and skips the archived", () => {
@@ -121,7 +132,7 @@ test("childThreadIndex lists a parent's open children, oldest dispatch first, an
     "c-quiet-park",
     "c-running",
     "c-snoozed",
-  ], "an archived child is finished and not listed — unless it is running; the gated child is listed AND queued")
+  ], "an archived child is finished and not listed — unless it is running; the gated child is listed like any other")
   assert.deepEqual(ids(childThreadsOf(board, "other")), ["other-child"])
   assert.deepEqual(childThreadsOf(board, "nobody"), [])
   assert.equal(childThreadIndex(board), childThreadIndex(board), "built once per board array")
@@ -137,7 +148,9 @@ test("a child's row state and clock", () => {
   assert.equal(childThreadState(rested), "rested")
   assert.equal(childThreadStartedAt(rested), undefined, "a rested child carries no running clock")
   assert.equal(childThreadState(thread("c", { parentSlug: "p", runtime: "exited", crashed: true })), "stale")
-  assert.equal(childThreadState(gated), "rested")
+  assert.equal(childThreadState(gated), "attention", "held on the human: the row's mark is the \"!\"")
+  assert.equal(childThreadState({ ...gated, runtime: "running", subAgents: [{ id: "a", label: "a", state: "running", startedAt: "2026-11-04T11:00:00.000Z" }] as ThreadView["subAgents"] }), "attention", "a gate outranks motion")
+  assert.equal(childThreadState({ ...gated, state: "archived" }), "rested", "an archived child holds nothing")
 })
 
 test("the ops over a prompt box count the children threadOps lists, beside the sub-agents", () => {
@@ -151,6 +164,7 @@ test("the ops over a prompt box count the children threadOps lists, beside the s
   assert.equal(`${child.n} ${child.many}`, "2 child threads")
   assert.deepEqual(child.states, ["running", "rested"])
   assert.equal(queueOpsCounts(parent).some((c) => c.key === "child"), false, "an empty kind is dropped")
+  assert.deepEqual(queueOpsCounts(parent, [], [childShapes[0]!, gated]).find((c) => c.key === "child")?.states, ["running", "attention"], "the count's mark can see the held child")
 })
 
 test("the sidebar draws a child only while it has something going on of its own", () => {

@@ -3,9 +3,9 @@ import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { childThreadFooter, type BoardSnapshot, type DispatchInput, type ThreadMessageSender } from "@frizz/shared"
+import { boardQueuedThread, childThreadFooter, sectionOf, type BoardSnapshot, type DispatchInput, type ThreadMessageSender, type ThreadView } from "@frizz/shared"
 import type { AuditRecord } from "./audit.ts"
-import { createBoard, deriveChildHandoff, type BoardManager } from "./board.ts"
+import { createBoard, deriveChildHandoff, liftParentsOfHeldChildren, type BoardManager } from "./board.ts"
 import { Bus, Emitter } from "./bus.ts"
 import { liveChildThreads } from "./child-threads.ts"
 import type { AppContext } from "./context.ts"
@@ -135,6 +135,82 @@ test("a child's done reaches its parent once, through the board's own verdict, a
   assert.match(delivered[1]!.message, /it is waiting on you/)
   assert.deepEqual(corrected, [], "nothing was sent back to the child")
   await scheduler.stop()
+})
+
+test("a child held on the human stays under its parent, and its parent queues for it on the real board", async (t) => {
+  const { storage, project } = sandbox(t)
+  storage.upsertSession(row("parent"))
+  storage.upsertSession(row("child"))
+  storage.upsertSession(row("busy-child"))
+  storage.setParentSlug("child", "parent")
+  storage.setParentSlug("busy-child", "parent")
+  // A live broker worker at rest, so its park is honored (refused-park.test.ts has the same shape).
+  for (const slug of ["parent", "child", "busy-child"]) {
+    storage.setBackend(slug, "claude")
+    storage.setClaudeRuntime(slug, "broker")
+  }
+  const clock = Date.parse(T2)
+  const ago = (ms: number) => new Date(clock - ms).toISOString()
+  storage.setRestedAt("parent", ago(60_000))
+  const map = new Map<string, SessionTelemetry>([
+    // The parent parked on its children: a quiet `working` rest, out of the queue on its own.
+    ["parent", tele({ lastUserAt: ago(120_000), lastAssistantAt: ago(60_000), lastFence: { kind: "awaiting", body: "", hints: [{ kind: "thread", value: "child" }, { kind: "status", value: "working" }, { kind: "for", value: "1d" }] } })],
+    ["busy-child", tele({ turn: "in-flight", lastUserAt: T0 })],
+    ["child", tele({ turn: "in-flight", lastUserAt: T0 })],
+  ])
+  const bus = new Bus()
+  const notified: string[] = []
+  bus.subscribe((e) => { if (e.type === "notify") notified.push(e.slug) })
+  const board: BoardManager = createBoard(project, storage, bus, tailerOf(map), "boot", { now: () => clock, claudeBrokerDaemonAlive: () => true })
+  const views = async () => new Map((await board.rebuild()).threads.map((v) => [v.id, v]))
+
+  let now = await views()
+  assert.equal(now.get("parent")!.needsYou, false, "a parent resting on working children waits on nobody")
+  assert.equal(now.get("parent")!.queuedByChild, undefined)
+
+  // The child stops on a permission prompt: a gate only the human can settle.
+  map.set("child", tele({ turn: "in-flight", permPrompt: true, lastUserAt: T0 }))
+  now = await views()
+  const child = now.get("child")!
+  const parent = now.get("parent")!
+  assert.equal(child.needsYou, true, "the child is held on the human")
+  assert.equal(child.handoffToParent, undefined, "and nothing goes to its parent")
+  assert.equal(sectionOf(child), null, "still no row of its own")
+  assert.equal(boardQueuedThread(child), false)
+  assert.equal(parent.needsYou, true, "its parent queues for it")
+  assert.equal(parent.queuedByChild, true)
+  assert.equal(boardQueuedThread(parent), true)
+  assert.equal(now.get("busy-child")!.needsYou, false, "a working sibling is untouched")
+  assert.deepEqual(notified, ["child"], "the human hears of the gate once, from the child that holds it")
+
+  // The prompt answered, the child is working again, and the parent goes back to its park.
+  map.set("child", tele({ turn: "in-flight", lastUserAt: ago(1_000) }))
+  now = await views()
+  assert.equal(now.get("parent")!.needsYou, false)
+  assert.equal(now.get("parent")!.queuedByChild, undefined)
+})
+
+test("liftParentsOfHeldChildren leaves an archived, snoozed or already queued parent as it is", () => {
+  const NOW = Date.parse(T1)
+  const view = (id: string, over: Partial<ThreadView> = {}) => ({ id, kind: "session", state: "open", runtime: "turn-idle", needsYou: false, ...over }) as ThreadView
+  const heldUnder = (parent: string) => view(`${parent}-child`, { parentSlug: parent, needsYou: true })
+  const threads = [
+    view("open", { deliveryInFlight: true }), heldUnder("open"),
+    view("archived", { state: "archived" }), heldUnder("archived"),
+    view("snoozed", { snoozedUntil: T2 as ThreadView["snoozedUntil"] }), heldUnder("snoozed"),
+    view("queued", { needsYou: true }), heldUnder("queued"),
+    view("unheld"), view("unheld-child", { parentSlug: "unheld", needsYou: true, state: "archived" }),
+  ]
+  const before = threads.slice()
+  liftParentsOfHeldChildren(threads, NOW, true)
+  const byId = new Map(threads.map((v) => [v.id, v]))
+  assert.deepEqual(
+    { needsYou: byId.get("open")!.needsYou, queuedByChild: byId.get("open")!.queuedByChild, queuePinnedThreads: byId.get("open")!.queuePinnedThreads, deliveryInFlight: byId.get("open")!.deliveryInFlight },
+    { needsYou: true, queuedByChild: true, queuePinnedThreads: true, deliveryInFlight: undefined },
+  )
+  assert.equal(before[0]!.needsYou, false, "the lift replaces a view and never mutates it (the archived-view memo may hold it)")
+  for (const id of ["archived", "snoozed", "queued", "unheld"]) assert.equal(byId.get(id), before[threads.findIndex((v) => v.id === id)], `${id} is untouched`)
+  assert.equal(byId.get("queued")!.queuedByChild, undefined, "a parent queued for its own rest is not marked as queued for its child")
 })
 
 test("a child's last words are waited for, and a child that spoke again meanwhile is reported at its new rest", async (t) => {

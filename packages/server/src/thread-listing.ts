@@ -1,6 +1,6 @@
 import {
+  childHeldOnHuman,
   displayTitle,
-  drawnUnderParent,
   futureSnoozedUntil,
   hasStandingQuestion,
   isDirectSubAgent,
@@ -8,6 +8,8 @@ import {
   ownBandAt,
   SPINNING_UP_TITLE,
   UNTITLED_THREAD_TITLE,
+  isChildThread,
+  type ChildThreadListing,
   type FindThreadsResult,
   type ListThreadsResult,
   type ThreadBand,
@@ -35,10 +37,16 @@ export interface BoardFamily {
 export function boardFamily(threads: readonly ThreadView[]): BoardFamily {
   const childrenOf = new Map<string, ThreadView[]>()
   for (const t of threads) {
-    if (!t.parentSlug || !drawnUnderParent(t) || t.state === "archived") continue
+    if (!t.parentSlug || t.state === "archived") continue
     childrenOf.set(t.parentSlug, [...(childrenOf.get(t.parentSlug) ?? []), t])
   }
   return { childrenOf, byId: new Map(threads.map((t) => [t.id, t])) }
+}
+
+/** One open child as its parent's listing names it. A child held on the human says so: it is what its
+ *  parent is queued for, and it has no row of its own to say it on. */
+export function childListing(c: ThreadView): ChildThreadListing {
+  return { slug: c.id, title: displayTitle(c), runtime: c.runtime, ...(childHeldOnHuman(c) ? { needsYou: true as const } : {}) }
 }
 
 const NO_FAMILY: BoardFamily = { childrenOf: new Map(), byId: new Map() }
@@ -54,7 +62,7 @@ export function threadListing(t: ThreadView, nowMs: number, family: BoardFamily 
   const band = ownBandAt(t, nowMs)
   if (!band) return null
   const children = family.childrenOf.get(t.id) ?? []
-  const parent = drawnUnderParent(t) && t.parentSlug ? family.byId.get(t.parentSlug) : undefined
+  const parent = t.parentSlug ? family.byId.get(t.parentSlug) : undefined
   const inFlight = t.runtime === "running" || t.runtime === "spawning"
   const asked = (t.questions ?? []).filter((q) => q.standing !== false).length
   // A native ask, an ask fenced in chat and a permission prompt are each one more thing the human owes
@@ -78,8 +86,8 @@ export function threadListing(t: ThreadView, nowMs: number, family: BoardFamily 
     subAgents: (t.subAgents ?? []).filter((a) => isDirectSubAgent(a) && a.state === "running").length,
     shells: (t.bgShells ?? []).filter((s) => s.state === "running").length,
     watches: (t.watches ?? []).filter((w) => w.state === "armed" && w.kind !== "shell").map(watchLabel),
-    ...(children.length ? { children: children.map((c) => ({ slug: c.id, title: displayTitle(c), runtime: c.runtime })) } : {}),
-    ...(drawnUnderParent(t) && t.parentSlug ? { parent: { slug: t.parentSlug, title: parent ? displayTitle(parent) : t.parentSlug } } : {}),
+    ...(children.length ? { children: children.map(childListing) } : {}),
+    ...(t.parentSlug ? { parent: { slug: t.parentSlug, title: parent ? displayTitle(parent) : t.parentSlug } } : {}),
     ...(t.limitPause ? { limited: true as const } : {}),
     ...(t.networkBlock ? { networkBlocked: true as const } : {}),
     ...(t.crashed ? { crashed: true as const } : {}),
@@ -121,9 +129,9 @@ export function listBoardThreads(
   const label = opts.label === undefined ? undefined : (normalizeThreadLabel(opts.label) ?? opts.label)
   for (const t of threads) {
     if (label !== undefined && !t.labels?.includes(label)) continue
-    // A child the board draws under its parent is no row of the board's here either: its parent's row
-    // names it (`children`), and `frizzctl thread` reads it.
-    if (drawnUnderParent(t)) continue
+    // A child is no row of the board's here either, in any state: its parent's row names it
+    // (`children`), and `frizzctl thread` reads it.
+    if (isChildThread(t)) continue
     const row = threadListing(t, nowMs, family)
     if (!row) continue
     counts[row.band] += 1

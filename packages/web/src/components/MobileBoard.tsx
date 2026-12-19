@@ -8,10 +8,11 @@ import { useQueryClient } from "@tanstack/react-query"
 import { prefetchUsage } from "../lib/usage.ts"
 import { holdKeyboard } from "../lib/focusInTap.ts"
 import { Activity, AlarmClock, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Inbox, Plus, Search, type LucideIcon } from "lucide-react"
-import { activeBandThread, boardAskThread, boardQueuedThread, type ProjectCard, type ThreadView } from "@frizz/shared"
+import { activeBandThread, boardAskThread, boardQueuedThread, displayTitle, type ProjectCard, type ThreadView } from "@frizz/shared"
 import { openNewThread, openThread, store } from "../store.ts"
 import { useBoard, useBoardThreads, useChildThreads, useProjectDir } from "../hooks.ts"
 import { childThreadState } from "../lib/childThreads.ts"
+import { ChildAttentionMark } from "./AttentionMark.tsx"
 import { prefs } from "../lib/prefs.ts"
 import { BAR_PX, BAR_SLOTS_PX, HEADER_PX, HEADER_ROW_PX, UNDER_HEADER } from "../lib/phoneHeader.ts"
 import { needsAction, sectionThreads, sessionIndicatorKind, shelfOnly } from "../groups.ts"
@@ -386,8 +387,14 @@ const MobileThreadRow = memo(function MobileThreadRow({
   const inMotion = rowInMotion(t)
   const right = phoneColumnReading(list, t, now, inMotion)
   const projectDir = useProjectDir()
-  const line = rowSecondLine(t, kind, inMotion, now, projectDir, phoneLineReading(list, t, now, inMotion))
   const childThreads = useChildThreads(t.id)
+  // A PARENT QUEUED FOR ITS CHILD (ThreadView.queuedByChild): its own rest asks nothing, and the child held
+  // on the human has no row of its own here either (shared isChildThread), so the line names the child and
+  // wears its "!" — the phone's form of the desktop's child row under the parent.
+  const held = t.queuedByChild ? childThreads.filter((c) => childThreadState(c) === "attention") : []
+  const line = held.length
+    ? { text: held.length === 1 ? displayTitle(held[0]!) : `${held.length} child threads`, tail: held.length === 1 ? "needs you" : "need you" }
+    : rowSecondLine(t, kind, inMotion, now, projectDir, phoneLineReading(list, t, now, inMotion))
   // What follows the line, kept whole while the line ellipsizes: the list's wake, then the agent count.
   const tail = [line?.tail, agentSuffix(liveAgentCount(t), childThreads.filter((c) => childThreadState(c) === "running").length)].filter(Boolean).join(" · ")
   return (
@@ -444,7 +451,8 @@ const MobileThreadRow = memo(function MobileThreadRow({
             <span data-mobile-row-line className="flex min-w-0 text-[13.5px] leading-[19px] text-muted">
               {line ? (
                 <span className="min-w-0 truncate">
-                  {line.lead ? <span className="font-semibold text-fg">{line.lead} </span> : null}
+                  {held.length ? <span className="mr-1.5 inline-flex align-baseline"><ChildAttentionMark /></span> : null}
+                  {"lead" in line && line.lead ? <span className="font-semibold text-fg">{line.lead} </span> : null}
                   {line.text}
                 </span>
               ) : null}

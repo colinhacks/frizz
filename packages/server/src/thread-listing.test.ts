@@ -160,31 +160,40 @@ function tenant(home: string, id: string, name: string, threads: ThreadView[]) {
   return { project, storage, board, tenants, router: createRouter(ctx) }
 }
 
-test("a child thread has no row of its own: its open parent names it, and a child at a hard gate rows", () => {
+test("a child thread has no row of its own in any state: its open parent names it, and says which needs the human", () => {
   const board: ThreadView[] = [
-    thread("parent", { runtime: "turn-idle", waitStatus: "watching", lastFence: { kind: "awaiting", body: "", hints: [] }, lastActivityAt: at(60_000) }),
+    // The parent of a held child, as the server queues it (board.ts liftParentsOfHeldChildren).
+    thread("parent", { runtime: "turn-idle", needsYou: true, queuedByChild: true, lastFence: { kind: "awaiting", body: "", hints: [] }, lastActivityAt: at(60_000) }),
     thread("child-working", { parentSlug: "parent", runtime: "running", lastActivityAt: at(5_000) }),
     thread("child-rested", { parentSlug: "parent", handoffToParent: true, lastFence: { kind: "done", body: "", hints: [] }, lastActivityAt: at(30_000) }),
     thread("child-archived", { parentSlug: "parent", state: "archived", archived: true, runtime: "exited", archivedAt: at(1000) }),
     thread("child-on-a-prompt", { parentSlug: "parent", runtime: "perm-prompt", needsYou: true, lastActivityAt: at(2_000) }),
+    thread("child-limited", { parentSlug: "parent", needsYou: true, limitPause: { window: "session", autoResume: true } as ThreadView["limitPause"], lastActivityAt: at(3_000) }),
   ]
   const listed = listBoardThreads(board, PROJECT, { nowMs: NOW, all: true })
-  assert.deepEqual(listed.threads.map((t) => t.slug).sort(), ["child-on-a-prompt", "parent"], "only the parent, and the child the human must answer")
-  assert.deepEqual(listed.threads.find((t) => t.slug === "parent")?.children, [
+  assert.deepEqual(listed.threads.map((t) => t.slug), ["parent"], "the parent alone: no child rows, the held ones included")
+  assert.deepEqual(listed.counts, { rested: 1, active: 0, snoozed: 0, done: 0 }, "no child counted, the parent queued for them")
+  assert.deepEqual(listed.threads[0]?.children, [
     { slug: "child-working", title: "child-working", runtime: "running" },
     { slug: "child-rested", title: "child-rested", runtime: "turn-idle" },
-  ], "open children under drawnUnderParent's rule, archived ones left out")
-  assert.equal(listed.threads.find((t) => t.slug === "child-on-a-prompt")?.children, undefined)
+    { slug: "child-on-a-prompt", title: "child-on-a-prompt", runtime: "perm-prompt", needsYou: true },
+    { slug: "child-limited", title: "child-limited", runtime: "turn-idle", needsYou: true },
+  ], "open children under isChildThread's rule, archived ones left out, the held ones marked")
 
   // Still a thread, read or found by its own name: its band is where its own state puts it, and it says
-  // whose it is. The child the human must answer rows on its own and names no parent.
+  // whose it is — a child the human must answer included (until 2026-12-19 it rowed on its own and named
+  // no parent).
   const found = findBoardThreads("child", [{ project: PROJECT, threads: board }], { nowMs: NOW })
   const bySlug = new Map(found.matches.map((m) => [m.slug, m]))
-  assert.deepEqual([...bySlug.keys()].sort(), ["child-archived", "child-on-a-prompt", "child-rested", "child-working"])
+  assert.deepEqual([...bySlug.keys()].sort(), ["child-archived", "child-limited", "child-on-a-prompt", "child-rested", "child-working"])
   assert.deepEqual(bySlug.get("child-working")?.parent, { slug: "parent", title: "parent" })
   assert.equal(bySlug.get("child-working")?.band, "active")
   assert.equal(bySlug.get("child-archived")?.band, "done")
-  assert.equal(bySlug.get("child-on-a-prompt")?.parent, undefined)
+  for (const held of ["child-on-a-prompt", "child-limited"]) {
+    assert.deepEqual(bySlug.get(held)?.parent, { slug: "parent", title: "parent" }, `${held} names its parent`)
+    assert.equal(bySlug.get(held)?.band, "rested", `${held}'s own state is a queued one`)
+  }
+  assert.equal(bySlug.get("child-limited")?.limited, true)
 })
 
 test("`listThreads` reads this board, or another project's from that project's own tenant", async (t) => {

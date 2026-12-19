@@ -1380,7 +1380,7 @@ function childOpTitle(s: { label: string; subagentType?: string }): string {
 // see lib/childOps.ts, which lists all three surfaces' divergent policies in one place).
 //
 // The thread's CHILD THREADS follow its sub-agents here (ChildThreadRows): a child is no row of its own on
-// the board (shared drawnUnderParent), so under its parent is where the rail draws it. Read untracked
+// the board, in any state (shared isChildThread), so under its parent is where the rail draws it. Read untracked
 // (hooks.ts useChildThreads), so a row re-renders only when one of ITS children changes. Like a sub-agent,
 // a child rows here only while it has something going on of its own (lib/childThreads railChildThread):
 // one resting on a handoff to its parent drops off the rail and stays on the parent's own surfaces.

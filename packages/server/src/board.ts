@@ -9,7 +9,7 @@ import { dirname, join } from "node:path"
 import watcher from "@parcel/watcher"
 import type { AwaitingItemKind, BoardDelta, BoardSnapshot, ClaudeModel, ThreadView, RuntimeState, ThreadRecurringPrompt, ProviderError } from "@frizz/shared"
 import { standingQuestions, type QuestionFenceFault } from "./question-fences.ts"
-import { AskedQuestionSchema, BoardDiffer, boardLabelCatalog, normalizeThreadLabel, sortThreadLabels, catchUpDeltas, activeBandThreadAt, doneBandThread, githubReadingStale, PermissionMode, SnoozeUntil, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, restsOnOwedSteps, isDirectSubAgent, hasLiveSubAgents, splitDoneFrontmatter, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
+import { AskedQuestionSchema, BoardDiffer, boardLabelCatalog, childHeldOnHuman, futureSnoozedUntil, normalizeThreadLabel, sortThreadLabels, catchUpDeltas, activeBandThreadAt, doneBandThread, githubReadingStale, PermissionMode, SnoozeUntil, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, restsOnOwedSteps, isDirectSubAgent, hasLiveSubAgents, splitDoneFrontmatter, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
 import type { Project } from "./project.ts"
 import { isHeadlessRow, isBrokerClaudeRow, sessionTitleLocked, type ThreadQuestionRow } from "./storage.ts"
@@ -1235,6 +1235,37 @@ export function deriveChildHandoff(input: {
   if (input.actionableInteraction || input.runtime === "perm-prompt" || input.pendingAsk) return false
   if (input.faultStop || input.secretStanding) return false
   return true
+}
+
+/**
+ * CHILD THREADS: the PARENT of a child held on the human is what queues for it.
+ *
+ * A child is drawn under its parent and nowhere else, in every state (shared isChildThread), so a child
+ * at a gate only the human can settle — the rests deriveChildHandoff keeps from its parent — has no row
+ * of its own to queue on. Its parent's row carries it instead: `needsYou` is set on the parent with
+ * `queuedByChild` beside it, so the queue, the bands, the rail's counts and the Console all take the
+ * family as one row, with the child's attention mark under it. Without this a child's permission prompt
+ * would wait wherever its parent sat, in a folded Snoozed band as often as not.
+ *
+ * Two parents are left where they are, for the reasons they would be with an ask of their own: an
+ * archived one (the queue never holds a finished thread; the child's row still wears its mark under it)
+ * and one the operator snoozed (their own park outranks every ask, as deriveNeedsYou orders it). A parent
+ * already queued for its own rest needs nothing.
+ *
+ * Runs over the whole build, after every view is derived, and replaces each lifted view rather than
+ * mutating it: an archived parent's view may be the archived-view memo's.
+ */
+export function liftParentsOfHeldChildren(threads: ThreadView[], nowMs: number, queuePinnedThreads?: boolean): void {
+  let held: Set<string> | undefined
+  for (const t of threads) if (childHeldOnHuman(t)) (held ??= new Set()).add(t.parentSlug!)
+  if (!held) return
+  for (let i = 0; i < threads.length; i++) {
+    const t = threads[i]!
+    if (!held.has(t.id) || t.needsYou === true || t.state === "archived" || futureSnoozedUntil(t, nowMs)) continue
+    // A queued row is never one whose message is on its way (deriveDeliveryInFlight), so that goes.
+    const { deliveryInFlight: _queuedNow, ...view } = t
+    threads[i] = { ...view, needsYou: true, queuedByChild: true, ...(queuePinnedThreads ? { queuePinnedThreads: true as const } : {}) }
+  }
 }
 
 /**
@@ -3074,7 +3105,9 @@ export function createBoard(
   function notifyNeedsYou(sessionThreads: ThreadView[]): void {
     const build = ++needsYouBuild
     for (const t of sessionThreads) {
-      if (!t.needsYou) continue
+      // A parent queued for its child is not notified: the child's own edge already was, and its
+      // notification opens the thread that holds the gate.
+      if (!t.needsYou || t.queuedByChild) continue
       const was = needsYouPrev.has(t.id)
       if (notifyPrimed && !was) {
         bus.publish({ type: "notify", slug: t.id, kind: "needs-decision", title: t.aiTitle || t.title || t.id, body: capLine(t.lastAssistant) })
@@ -3330,6 +3363,8 @@ export function createBoard(
       homeDir: homedir(),
     }
     const sessionThreads = buildSessionThreads(assembledAtMs)
+    // Ahead of everything that reads the queue: the band stamp, the snooze wake and the notify.
+    liftParentsOfHeldChildren(sessionThreads, assembledAtMs, deps.queuePinnedThreads?.())
     stampRunningSince(sessionThreads, assembledAtMs)
     reportThreadsWorking(sessionThreads)
     // REGISTERED ROWS ONLY reach these two, and that is the point rather than an oversight. A snooze

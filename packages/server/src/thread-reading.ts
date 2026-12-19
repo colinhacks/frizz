@@ -1,6 +1,6 @@
 import {
   boardQueuedThread,
-  displayTitle,
+  childHeldOnHuman,
   humanTypedMessagesIn,
   isDirectSubAgent,
   queuedThread,
@@ -10,7 +10,7 @@ import {
   type ThreadView,
   type TranscriptMessage,
 } from "@frizz/shared"
-import { boardFamily, threadListing } from "./thread-listing.ts"
+import { boardFamily, childListing, threadListing } from "./thread-listing.ts"
 
 // `frizzctl thread` — ONE thread as another thread reads it (2026-12-07, for an orchestrator thread that
 // reads threads as they come to rest and steers the ones whose question has a clear answer). Pure: the
@@ -85,6 +85,8 @@ export function threadReading(
       card: boardQueuedThread(view),
       plainReport: view.plainReport === true,
       ...(view.waitStatus ? { waitStatus: view.waitStatus } : {}),
+      ...(view.queuedByChild ? { byChild: true as const } : {}),
+      ...(childHeldOnHuman(view) ? { heldOnHuman: true as const } : {}),
     },
     registrations: {
       subAgents: (view.subAgents ?? []).filter((a) => isDirectSubAgent(a) && a.state === "running")
@@ -92,7 +94,7 @@ export function threadReading(
       shells: (view.bgShells ?? []).filter((s) => s.state === "running")
         .map((s) => ({ ...(s.id ? { id: s.id } : {}), label: s.label, since: s.startedAt })),
       watches: (view.watches ?? []).filter((w) => w.state === "armed").map((w) => ({ id: w.id, kind: w.kind, target: w.target })),
-      children: children.map((c) => ({ slug: c.id, title: displayTitle(c), runtime: c.runtime })),
+      children: children.map(childListing),
       links: (view.links ?? []).map((l) => ({ id: l.id, label: l.label, target: l.target })),
     },
     questions: (view.questions ?? []).map((q) => ({

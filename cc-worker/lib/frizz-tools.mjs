@@ -2470,7 +2470,8 @@ function threadFacts(t, nowMs) {
   // Its child threads have no row of their own (they report to it, not to the human), so they are named here.
   if (Array.isArray(t.children) && t.children.length) {
     const busy = (/** @type {any} */ c) => c.runtime === "running" || c.runtime === "spawning"
-    facts.push(`child threads: ${t.children.map((/** @type {any} */ c) => `${c.slug}${busy(c) ? " (turn in flight)" : ""}`).join(", ")}`)
+    // A child held on the human is what queues its parent (it has no queue row of its own), so it says so.
+    facts.push(`child threads: ${t.children.map((/** @type {any} */ c) => `${c.slug}${c.needsYou ? " (needs the human)" : busy(c) ? " (turn in flight)" : ""}`).join(", ")}`)
   }
   for (const w of t.watches ?? []) facts.push(`watching ${w}`)
   if (t.limited) facts.push("stopped by a usage limit")
@@ -2589,7 +2590,11 @@ function threadReport(r, nowMs) {
   }
   const own = r.project.id === projectSegment()
   const where = own ? "" : ` on project \`${r.project.slug}\``
-  const queue = r.queue.card
+  const queue = r.queue.heldOnHuman
+    ? "Waiting on the human, under its parent: a child thread has no queue row of its own, so its parent is queued for it."
+    : r.queue.card && r.queue.byChild
+    ? "In the human's queue for a child thread that needs the human, not for a rest of its own."
+    : r.queue.card
     ? "In the human's queue: its rest draws a card there."
     : r.queue.queued
       ? "Waiting on the human, but drawing no card: it is pinned, and its rest is a plain report that waits on the pinned row."
@@ -2620,7 +2625,7 @@ function threadReport(r, nowMs) {
     ...reg.subAgents.map((/** @type {any} */ a) => `  sub-agent ${a.id ?? "(no id)"}  ${a.label}  (since ${a.since})`),
     ...reg.shells.map((/** @type {any} */ x) => `  shell ${x.id ?? "(no id)"}  ${x.label}  (since ${x.since})`),
     ...reg.watches.map((/** @type {any} */ w) => `  ${w.kind} watch ${w.id}  ${w.target}`),
-    ...reg.children.map((/** @type {any} */ c) => `  child thread ${c.slug}  ${c.title}  (${c.runtime})`),
+    ...reg.children.map((/** @type {any} */ c) => `  child thread ${c.slug}  ${c.title}  (${c.runtime}${c.needsYou ? ", needs the human" : ""})`),
     ...reg.links.map((/** @type {any} */ l) => `  link ${l.id}  ${l.label}: ${l.target}`),
   ]
   lines.push("", held.length ? `What it holds:\n${held.join("\n")}` : "It holds nothing: no sub-agents, shells, watches, child threads or links.")
