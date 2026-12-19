@@ -705,12 +705,13 @@ export function projectIconStatus(
   now = Date.now(),
   home = homedir(),
 ): "icon" | "none" | "unknown" {
+  const drawable = entry.icon !== undefined && existsSync(entry.icon)
   // The built-in Home project carries its own glyph and never scans `$HOME` for a repo logo.
   // Only an explicit custom upload is served as an image; any older detected scan is ignored.
   if (entry.path && isHomeDirectory(entry.path, home)) {
-    return entry.icon && entry.iconSource === "custom" ? "icon" : "none"
+    return drawable && entry.iconSource === "custom" ? "icon" : "none"
   }
-  if (entry.icon && existsSync(entry.icon)) return "icon"
+  if (drawable) return "icon"
   if ((entry.icon && entry.iconSource === "custom") || (entry.path && !existsSync(entry.path))) return "none"
   if (entry.icon) return "unknown"
   return iconScanIsCurrent(entry, { now }) ? "none" : "unknown"
