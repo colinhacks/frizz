@@ -3982,6 +3982,13 @@ export interface Tailer {
    * time in here, and the launcher waiting on /health needs to see that it is working, not wedged.
    */
   start(onPrimeProgress?: (done: number, total: number) => void): void
+  /**
+   * Resolves once every row the board's bands are derived from has been read (primeRank 0), and undefined
+   * when they already have been. Until then `get` answers undefined for a thread whose state is simply not
+   * known yet, which the board must not publish a reading of (board.ts `unread`). Optional like its
+   * neighbours: a narrow test stub has nothing to wait for.
+   */
+  whenBoardRowsRead?(): Promise<void> | undefined
   stop(): void
   tick(): void // exposed for tests + boot; the adaptive poll (scheduleTick) calls it otherwise
   /**
@@ -4646,6 +4653,16 @@ export function createTailer(deps: TailerDeps): Tailer {
     const binding = adoptionBinding(row)
     if (binding.kind === "conflict") return true
     return paneDead(row.slug)
+  }
+
+  // WHAT A BOOT READS FIRST. Rank 0 is what the board's bands and counts are derived from: every open row
+  // the rail draws, and every child whose process is running, which its parent may be waiting on. A child
+  // with no process is doing nothing and draws no row of its own (shared isChildThread), so it comes
+  // second, and the archive last.
+  const PRIME_RANKS = 3
+  function primeRank(row: SessionRow): number {
+    if (rowIsArchived(row)) return 2
+    return row.parent_slug && paneDeadForRow(row) ? 1 : 0
   }
 
   // Default backend = this file's own corpus-verified Claude fold (identical to the injected
@@ -6900,13 +6917,17 @@ export function createTailer(deps: TailerDeps): Tailer {
     // catches up behind it at the same bounded rate. Deferring is safe because a prime is deliberately
     // notify-free (it adopts history as a baseline), so a late one cannot miss an event — it only
     // delays derived telemetry for rows that are collapsed out of sight.
-    let coldVisibleRow = false
+    //
+    // CHILDREN GONE QUIET WAIT TOO (2026-12-20). A child thread is open until its parent files it away, so
+    // a board that fans out holds far more open children than rows: 229 beside 14, which kept a row on
+    // screen unread for nine seconds after a restart. See primeRank.
+    let coldRank = PRIME_RANKS
     for (const row of rows) {
-      if (rowIsArchived(row)) continue
       const known = states.get(row.slug)
       // A row reopened since its state was let go comes back primed, from its durable copy.
-      if (!known && dormantStubs.has(row.slug)) continue
-      if (!known || !known.primed) { coldVisibleRow = true; break }
+      if (known ? known.primed : dormantStubs.has(row.slug)) continue
+      coldRank = Math.min(coldRank, primeRank(row))
+      if (coldRank === 0) break
     }
     let primed = 0
     // Newly-primed rows this tick, and whether the bound cut the pass short (see MAX_PRIME_ROWS_PER_TICK).
@@ -6915,6 +6936,8 @@ export function createTailer(deps: TailerDeps): Tailer {
     // A narrow tick can only ADD to the cold rows the poll still owes (it may defer the one it names); it
     // never saw the rest, so it cannot say they are done.
     if (!only) primeIncomplete = false
+    // Did this pass turn back a row of the first rank? If it did not, every one of them has been read.
+    let boardRowDeferred = false
     // THE PRIME BOUND. Asked at TWO gates in the loop below — once before a cold row is SET UP at all,
     // and once more where the fold itself begins — so it has to be one predicate rather than two copies
     // that can drift. `primedRows` is read live, not captured.
@@ -6922,14 +6945,21 @@ export function createTailer(deps: TailerDeps): Tailer {
     // `primedRows > 0` guarantees forward progress: the very first cold row of a tick always primes,
     // however expensive, so a board can never stall by being over budget on entry.
     const primeDeferred = (row: SessionRow): boolean =>
-      // Yield the slot to a still-cold visible row — but never at the cost of the forward-progress
-      // guarantee above. `primedRows > 0` keeps the archive advancing by at least one row per tick
-      // even if a visible row were somehow to stay cold indefinitely, so deferral can never become
-      // starvation. The visible row still primes on this same tick; it just is not necessarily first.
-      (coldVisibleRow && primedRows > 0 && rowIsArchived(row)) ||
+      // Yield the slot to a still-cold row of an earlier rank — but never at the cost of the
+      // forward-progress guarantee above. `primedRows > 0` keeps the later ranks advancing by at least
+      // one row per tick even if an earlier row were somehow to stay cold indefinitely, so deferral can
+      // never become starvation.
+      (primedRows > 0 && primeRank(row) > coldRank) ||
       primedRows >= MAX_PRIME_ROWS_PER_TICK ||
       (primedRows > 0 && monotonicNow() - tickStartedMs > PRIME_BUDGET_MS)
-    for (const row of rows) {
+    const deferPrime = (row: SessionRow): void => {
+      primeIncomplete = true
+      if (primeRank(row) === 0) boardRowDeferred = true
+    }
+    // While anything is cold the ranks are walked in order, so the slot the progress guarantee hands out
+    // goes to a row of the earliest one: one long transcript behind a quiet child can spend a whole tick.
+    const inOrder = coldRank < PRIME_RANKS ? Array.from({ length: PRIME_RANKS }, (_, rank) => rows.filter((row) => primeRank(row) === rank)).flat() : rows
+    for (const row of inOrder) {
       if (only && !only.has(row.slug)) continue
       if (primeProgress && primed % PRIME_PROGRESS_EVERY === 0) primeProgress(primed, rows.length)
       primed++
@@ -6982,7 +7012,7 @@ export function createTailer(deps: TailerDeps): Tailer {
         state = undefined
       }
       if (!state && primeDeferred(row)) {
-        primeIncomplete = true
+        deferPrime(row)
         continue
       }
       if (!state) {
@@ -7055,7 +7085,7 @@ export function createTailer(deps: TailerDeps): Tailer {
         // a row whose `setTranscriptIdIfCurrent` lost its race on an earlier tick was left set up and
         // never folded. Both are rare, and both must still respect the budget rather than fold for free.
         if (primeDeferred(row)) {
-          primeIncomplete = true
+          deferPrime(row)
           continue
         }
         primedRows++
@@ -7337,6 +7367,10 @@ export function createTailer(deps: TailerDeps): Tailer {
     // A narrow tick is answering an event about the thread it names, which is the one thread not to let go.
     if (!only) dropDormant(visited)
     if (dirty) deps.onChange()
+    if (!only && !boardRowDeferred && !boardRowsRead) {
+      boardRowsRead = true
+      for (const resolve of boardRowsWaiting.splice(0)) resolve()
+    }
     if (transcriptDirty.length) deps.onTranscriptChange?.(transcriptDirty)
 
     // What this tick found, for the scheduler. Quiet takes a tick that moved NOTHING as well as a
@@ -7471,6 +7505,9 @@ export function createTailer(deps: TailerDeps): Tailer {
   // re-arms immediately in that case so a cold board converges in a burst of short ticks rather than
   // one row-block per second.
   let primeIncomplete = false
+  // Latched by the first whole-board tick that turned back no row of the first rank (see whenBoardRowsRead).
+  let boardRowsRead = false
+  const boardRowsWaiting: Array<() => void> = []
   function tickWithBudget(opts?: { sweep?: boolean; scan?: boolean; only?: ReadonlySet<string> }): void {
     const started = monotonicNow()
     try {
@@ -7858,6 +7895,7 @@ export function createTailer(deps: TailerDeps): Tailer {
       const row = currentRowFor(state)
       if (row) state.permPrompt = permBlocked(state, row, state.turn)
     },
+    whenBoardRowsRead: () => boardRowsRead ? undefined : new Promise<void>((resolve) => boardRowsWaiting.push(resolve)),
     start(onPrimeProgress) {
       if (timer) return
       stopped = false

@@ -5070,6 +5070,45 @@ test("tailer: cold ARCHIVED rows yield their prime slots until every visible row
   assert.equal(t.get("archived-0")?.lastAssistant, "all done", "the archive converges behind the visible board")
 })
 
+// A child is open until its parent files it away, so a board that fans out holds far more open children
+// than rows, and reading them all in registry order kept the rows on screen unread for seconds.
+test("tailer: a child with no process waits behind the board's own rows, and whenBoardRowsRead does not wait for it", async () => {
+  const h = harness()
+  const add = (slug: string, parent: string | null) => {
+    h.storage.upsertSession(row({ slug, thread_name: `frizz-${slug}`, session_id: `sid-${slug}` }))
+    h.storage.setState(slug, "open")
+    h.storage.setClaudeRuntime(slug, "broker")
+    if (parent) h.storage.setParentSlug(slug, parent)
+    fixture(h.logDir, `sid-${slug}`, [IN_FLIGHT, DONE])
+  }
+  for (let i = 0; i < 60; i++) add(`quiet-${i}`, "on-screen")
+  add("working", "on-screen")
+  // More than one tick's worth of the board's own rows, so the first tick cannot finish them.
+  for (let i = 0; i < 30; i++) add(`open-${i}`, null)
+  add("on-screen", null)
+
+  const t = makeTailer(h, { monotonicNow: () => 0, brokerDaemonAlive: (id) => !id.startsWith("sid-quiet-") })
+  h.clock.ms = Date.parse("2026-07-01T00:01:00.000Z")
+  let read = false
+  void t.whenBoardRowsRead!()!.then(() => { read = true })
+
+  t.tick()
+  await Promise.resolve()
+  assert.equal(read, false, "seven of the board's own rows are still unread")
+  assert.equal(t.get("quiet-0"), undefined, "no quiet child was read ahead of them")
+
+  t.tick()
+  await Promise.resolve()
+  assert.equal(read, true)
+  assert.equal(t.whenBoardRowsRead!(), undefined, "nothing left to wait for")
+  assert.equal(t.get("on-screen")?.turn, "idle")
+  assert.equal(t.get("working")?.turn, "idle", "a child whose process runs is one its parent may wait on")
+  assert.equal(t.get("quiet-59"), undefined, "the quiet children are still being read")
+
+  for (let i = 0; i < 4; i++) t.tick()
+  assert.equal(t.get("quiet-59")?.turn, "idle", "deferred, never dropped")
+})
+
 // FRONTMATTER, THEN MARKDOWN (2026-08-17). `reason:` was one LINE, and workers were visibly straining
 // against it — the fence that prompted this crammed a known-answer-control rationale, two conditions and a
 // commitment into a single sentence. A handoff is prose; forcing it through a key/value slot made it worse
