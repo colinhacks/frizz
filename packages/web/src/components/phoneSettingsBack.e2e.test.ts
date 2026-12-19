@@ -94,6 +94,68 @@ test("Back steps out of the phone Settings sheet one page at a time, and its tap
     await back()
     assert.deepEqual(await where(), { settings: false, changelog: false, release: false, url: boardUrl }, "Back from Settings returns to the board")
 
+    // A release's page is pushed over the list, and goes back the same way: on top in both, so the two pages'
+    // text is never drawn through each other.
+    const crossing = () => page.evaluate(() => {
+      const ghost = document.querySelector("[data-page-leaving]")
+      const live = document.querySelector("[data-settings-changelog] [data-changelog]:not([data-page-leaving])")!
+      return ghost ? { over: ghost.previousElementSibling === live, animations: live.getAnimations().length } : null
+    })
+    const during = async (act: () => Promise<unknown>) => {
+      await act()
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 60)))
+    }
+    const goBack = () => page.evaluate(() => history.back())
+    await openSettings()
+    await tapOn('[data-setting="changelog"] [data-setting-press]')
+    await page.waitForSelector("[data-settings-changelog]:not([inert]) [data-changelog-row]")
+    await settle()
+    await during(() => page.$eval('[data-changelog-row="server@0.15.69"]', (row) => (row as HTMLElement).click()))
+    assert.deepEqual(await crossing(), { over: false, animations: 1 }, "the release slides in over the list")
+    await settle()
+    assert.equal(await crossing(), null)
+    await during(goBack)
+    assert.deepEqual(await crossing(), { over: true, animations: 1 }, "and off it again")
+    await settle()
+
+    // Turned back while the release is still arriving, the list carries on from where its copy had got to: one
+    // list on screen, never two.
+    const listLeft = () => page.evaluate(() => [...document.querySelectorAll("[data-settings-changelog] [data-changelog-list]")].map((list) => list.getBoundingClientRect().left))
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      document.querySelector<HTMLElement>('[data-changelog-row="server@0.15.69"]')!.click()
+      setTimeout(() => {
+        addEventListener("popstate", () => setTimeout(resolve, 30), { once: true })
+        history.back()
+      }, 70)
+    }))
+    const lists = await listLeft()
+    assert.equal(lists.length, 1, `one list while it comes back (${lists})`)
+    await settle()
+    assert.equal(await page.$("[data-page-leaving]"), null)
+
+    // A Back the browser drew itself (Safari's edge swipe, lib/swipedBack) plays none of that again: a release
+    // to the list, the list to Settings, and Settings to the board are each in place at once.
+    await tapOn('[data-changelog-row="server@0.15.69"]')
+    await page.waitForSelector('[data-settings-changelog] [data-release="server@0.15.69"]')
+    await settle()
+    await page.evaluate(() => {
+      const real = Object.getOwnPropertyDescriptor(PopStateEvent.prototype, "hasUAVisualTransition")!
+      Object.assign(window, { endSwipes: () => Object.defineProperty(PopStateEvent.prototype, "hasUAVisualTransition", real) })
+      Object.defineProperty(PopStateEvent.prototype, "hasUAVisualTransition", { configurable: true, get: () => true })
+    })
+    const moving = () => page.evaluate(() => document.getAnimations().filter((a) => a.playState === "running" && Number.isFinite(a.effect?.getComputedTiming().endTime ?? Infinity)).length)
+    for (const [from, to] of [["a release", { settings: true, changelog: true, release: false }], ["the changelog", { settings: true, changelog: false, release: false }]] as const) {
+      await during(goBack)
+      assert.equal(await moving(), 0, `nothing moves after a swipe back from ${from}`)
+      assert.equal(await page.$("[data-page-leaving]"), null)
+      assert.deepEqual(await where(), { ...to, url: boardUrl })
+    }
+    await during(goBack)
+    assert.equal(await page.$eval("[data-settings-sheet]", (el) => el.getBoundingClientRect().top >= innerHeight).catch(() => true), true, "Settings is off the screen at once")
+    await settle()
+    await page.evaluate(() => { (window as unknown as { endSwipes: () => void }).endSwipes() })
+    assert.deepEqual(await where(), { settings: false, changelog: false, release: false, url: boardUrl })
+
     // The ‹ buttons take their own entries off: after ‹ ‹ and Done, nothing is left to step through.
     await openSettings()
     await openRelease()

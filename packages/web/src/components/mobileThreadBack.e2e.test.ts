@@ -87,6 +87,27 @@ test("mobile thread Back returns direct/reloaded links to their project and pops
     await backToBoard()
     await backLeavesFrizz()
 
+    // A swipe in from the edge is a Back the browser has drawn itself (lib/swipedBack). The router starts the
+    // drawer's exit ahead of every other listener, and it is off the screen at once all the same.
+    await page.goto(url!, { waitUntil: "networkidle2" })
+    const drawerAfterBack = async (swiped: boolean) => {
+      await openFromBoard()
+      return page.evaluate((swiped) => new Promise<number>((resolve) => {
+        const panel = document.querySelector("[data-mobile-thread-back]")!.closest("[role='dialog']")!
+        const flag = Object.getOwnPropertyDescriptor(PopStateEvent.prototype, "hasUAVisualTransition")!
+        Object.defineProperty(PopStateEvent.prototype, "hasUAVisualTransition", { configurable: true, get: () => swiped })
+        addEventListener("popstate", () => setTimeout(() => {
+          Object.defineProperty(PopStateEvent.prototype, "hasUAVisualTransition", flag)
+          resolve(panel.isConnected ? panel.getBoundingClientRect().left / innerWidth : 1)
+        }, 70), { once: true })
+        history.back()
+      }), swiped)
+    }
+    assert.equal(await drawerAfterBack(true), 1, "a swiped Back leaves no drawer to slide away")
+    await page.waitForFunction(() => !document.querySelector("[data-mobile-thread-back]"))
+    assert.ok(await drawerAfterBack(false) < 1, "and any other Back slides it out")
+    await page.waitForFunction(() => !document.querySelector("[data-mobile-thread-back]"))
+
     // A plain reload on a thread opened from the board: the entry under it is still ours, so ← pops.
     await page.goto(url!, { waitUntil: "networkidle2" })
     await openFromBoard()
