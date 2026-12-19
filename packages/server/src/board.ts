@@ -2447,13 +2447,13 @@ function sessionThreadView(
   // telemetry yet. With the turn unknown, a thread at rest whose idle daemon had been retired
   // (thread-hibernation.ts) read as a death, and the board drew it stalled, "The agent's process exited",
   // until its turn to be read came (2026-12-20). The row's own `rested_at` is what is known by then: it rested.
-  const restUnread = tele === undefined && isBrokerClaudeRow(row) && row.rested_at != null && !claudeBrokerDaemonAlive(row.session_id)
+  // Only the RUNTIME reads it so: the daemon is still gone, and a send it was holding is still lost (below).
+  const brokerDaemonGone = isBrokerClaudeRow(row) && !claudeBrokerDaemonAlive(row.session_id)
+  const restUnread = tele === undefined && brokerDaemonGone && row.rested_at != null
   const headlessStalled =
     row.codex_runtime === "app-server"
       ? !nativeFailure && appServerTurnStalled(codexLive, tele?.lastActivityAt, nowMs)
-      : isBrokerClaudeRow(row)
-      ? !claudeBrokerDaemonAlive(row.session_id) && !restUnread
-      : false
+      : brokerDaemonGone && !restUnread
   // App-server threads write their rollout synchronously at thread/start, so a transient "no transcript
   // yet" must not degrade a healthy headless thread to the "exited"/stalled crash affordance.
   //
@@ -2478,7 +2478,7 @@ function sessionThreadView(
   // predicate, and a rested codex thread trips it by definition, which would retire an outstanding
   // rollout send early (8 of 75 measured codex sends took over 60s to materialise; three took minutes
   // to hours). The broker arm is a direct pid probe and means what it says at rest.
-  const deliveryProcessGone = isBrokerClaudeRow(row) && headlessStalled
+  const deliveryProcessGone = brokerDaemonGone
   const runtime = degradeIfAwaitingAnswer(
     degradeIfNoTranscript(
       deriveRuntime(row.slug, row, storage, restUnread ? "idle" : tele?.turn, tele?.permPrompt ?? false, headlessStalled, headlessLostWork),

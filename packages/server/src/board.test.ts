@@ -1363,6 +1363,13 @@ test("a broker thread whose daemon died still holding a follow-up returns to the
   const dead = createBoard(project, storage, new Bus(), tailer, "ds-dead", { claudeBrokerDaemonAlive: () => false })
   assert.equal(dead.refresh().threads.find((t) => t.id === "stranded")!.needsYou, true, "a dead daemon holds nothing — the done card is owed to the human")
 
+  // Nor before its transcript is read, when the thread itself is taken at its recorded rest rather than stalled.
+  storage.setRestedAt("stranded", T0)
+  const unread = createBoard(project, storage, new Bus(), { ...tailer, get: () => undefined }, "ds-unread", { claudeBrokerDaemonAlive: () => false })
+  const stranded = unread.refresh().threads.find((t) => t.id === "stranded")!
+  assert.equal(stranded.runtime, "turn-idle")
+  assert.ok(!stranded.deliveryInFlight, "no process is holding the send, read or not")
+
   storage.close()
   rmSync(dir, { recursive: true, force: true })
 })
