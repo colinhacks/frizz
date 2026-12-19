@@ -18,6 +18,10 @@ import { THEME_PRESETS, getThemePresetSnapshot, setThemePreset, subscribeThemePr
 // wraps rather than truncating: with three presets a tile on a phone's settings page is about 99px at
 // 375px wide, and "High contrast" is 82px of 13px text.
 //
+// NO GAP IS DEAD (2026-12-19): each tile's target takes half the gap to its neighbor, and the outer two run to
+// the card's edges, 14px past the grid (SettingsRow's inset). All three reach 10px above, and 10px below to the
+// row's own bottom edge.
+//
 // Keyboard: one Tab stop, the chosen tile; the arrows, Home and End move the choice, as the Theme segments
 // in the row above do (ui/SegmentedControl, through lib/radioKeys.ts) and a native radio group does. Each tile was a Tab stop of its
 // own with no arrows until 2026-12-02, so the two radio groups in one card answered the keys differently.
@@ -47,7 +51,7 @@ export function PalettePicker({ touch = false }: { touch?: boolean }) {
                 focus: (next) => groupRef.current?.querySelectorAll<HTMLElement>("[data-palette]")[next]?.focus(),
               })
             }
-            className={`group flex min-w-0 flex-col items-stretch gap-1 rounded-lg text-left outline-none ${touch ? "pb-1" : ""}`}
+            className={`group relative flex min-w-0 flex-col items-stretch gap-1 rounded-lg text-left outline-none after:absolute after:-inset-y-2.5 after:-left-1 after:-right-1 after:content-[''] first:after:-left-[14px] last:after:-right-[14px] ${touch ? "pb-1" : ""}`}
           >
             <span
               aria-hidden

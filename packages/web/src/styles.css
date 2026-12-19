@@ -731,6 +731,39 @@ a[href] {
   }
 }
 
+/* THE END OF A SETTINGS ROW IS ITS CONTROL'S TARGET (SettingsParts.tsx SettingsControlEnd, which says why).
+   A button, a switch or a select's trigger fills the box. Segments share it: each runs past the box's top
+   and bottom, the outer two past its sides, and the box clips them to itself. The phone's picker already
+   covers its whole row with a native select, so its box steps aside. */
+[data-row-end] {
+  position: relative;
+  overflow: clip;
+}
+[data-row-end]:has(> select) {
+  position: static;
+  overflow: visible;
+}
+[data-row-end] button {
+  pointer-events: auto;
+}
+[data-row-end] button:not([data-segment]) {
+  position: static;
+}
+[data-row-end] button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+[data-row-end] [data-segment]::after {
+  inset: -2.5rem 0;
+}
+[data-row-end] [data-segment]:not([data-segment] ~ [data-segment])::after {
+  left: -2.5rem;
+}
+[data-row-end] [data-segment]:last-child::after {
+  right: -2.5rem;
+}
+
 /* Reserve the owner/repo measure before the first board keyframe. This is deliberately static: a
    loading shimmer adds motion to persistent corner chrome, and should not be required to convey
    state (the parent has an accessible loading label). */

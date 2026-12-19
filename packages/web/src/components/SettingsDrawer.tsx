@@ -24,7 +24,7 @@ import { RestartFailureNotice, updateNews, useUpdateCheck, useUpdateRestart } fr
 import { useTickingElapsed } from "./BootProgress.tsx"
 import { SignOutThisDeviceRow } from "./SignOutThisDeviceRow.tsx"
 import { GithubAccountRow } from "./GithubAccountField.tsx"
-import { PhonePickerControl, SettingsAction, SettingsGroup, SettingsRow, SettingsSwitch } from "./SettingsParts.tsx"
+import { PhonePickerControl, SettingsAction, SettingsControlEnd, SettingsGroup, SettingsRow, SettingsSwitch } from "./SettingsParts.tsx"
 import { SegmentedControl } from "./ui/SegmentedControl.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
 import { Select } from "./ui/Select.tsx"
@@ -546,7 +546,7 @@ export function SettingsBody({
             control={<SettingsSwitch phone={phone} label="Show notifications" checked={draft?.notifications ?? false} disabled={!draft} onChange={onNotifications} />}
           />
           {draft?.notifications ? (
-            <div className="px-[14px] py-2.5">
+            <div className={`relative px-[14px] ${phone ? "py-2.5" : "py-[11px]"}`}>
               <PermHint perm={perm} onAllow={onAllowNotifications} touch={phone} />
             </div>
           ) : null}
@@ -894,7 +894,7 @@ const UPDATE_DOT = "size-[5px] shrink-0 self-baseline translate-y-[calc(2.5px_-_
 //
 // NOT YET ASKED is the one state the page can do something about, so it carries the button that asks:
 // the line and its action on one row, the action at the right, as the GitHub account's row has them.
-// `touch` is the phone's sheet: its scale, and a 44px press around the button.
+// `touch` is the phone's sheet, at its scale.
 export function PermHint({ perm, onAllow, touch = false }: { perm: NotifPerm; onAllow: () => void; touch?: boolean }) {
   const line = touch ? "text-[13px] leading-[17px]" : "text-[12px] leading-4"
   if (perm === "denied") return <NotifDeniedHelp />
@@ -906,7 +906,9 @@ export function PermHint({ perm, onAllow, touch = false }: { perm: NotifPerm; on
   return (
     <div className="flex items-center justify-between gap-3">
       <span className={`text-muted ${line}`}>Not yet allowed in this browser, so none are shown.</span>
-      <SettingsAction phone={touch} data="data-allow-notifications" onClick={onAllow}>Allow notifications</SettingsAction>
+      <SettingsControlEnd phone={touch}>
+        <SettingsAction phone={touch} data="data-allow-notifications" onClick={onAllow}>Allow notifications</SettingsAction>
+      </SettingsControlEnd>
     </div>
   )
 }
