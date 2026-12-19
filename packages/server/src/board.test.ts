@@ -1365,7 +1365,7 @@ test("a broker thread whose daemon died still holding a follow-up returns to the
 
   // Nor before its transcript is read, when the thread itself is taken at its recorded rest rather than stalled.
   storage.setRestedAt("stranded", T0)
-  const unread = createBoard(project, storage, new Bus(), { ...tailer, get: () => undefined }, "ds-unread", { claudeBrokerDaemonAlive: () => false })
+  const unread = createBoard(project, storage, new Bus(), { ...tailer, get: () => undefined }, "ds-unread", { claudeBrokerDaemonAlive: () => false, now: () => Date.parse(T0) })
   const stranded = unread.refresh().threads.find((t) => t.id === "stranded")!
   assert.equal(stranded.runtime, "turn-idle")
   assert.ok(!stranded.deliveryInFlight, "no process is holding the send, read or not")
