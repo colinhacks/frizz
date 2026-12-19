@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -53,6 +53,18 @@ test("it replaces what was there, and throws when the directory is gone", () => 
     writeFileSync(path, "old")
     writeDaemonRecord(path, "new")
     assert.equal(readFileSync(path, "utf8"), "new")
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test("a write that fails leaves the record that was there", () => {
+  const dir = mkdtempSync(join(tmpdir(), "daemon-record-"))
+  try {
+    const path = join(dir, "session.json")
+    writeDaemonRecord(path, "old")
+    // A directory in the sibling's place fails the first write, as a full disk would.
+    mkdirSync(`${path}.${process.pid}.partial`)
+    assert.throws(() => writeDaemonRecord(path, "new"))
+    assert.equal(readFileSync(path, "utf8"), "old")
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 

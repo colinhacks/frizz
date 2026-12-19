@@ -24,11 +24,18 @@ export function writeDaemonRecord(path: string, text: string, options: { mode?: 
   const partial = `${path}.${process.pid}.partial`
   try {
     writeFileSync(partial, text, options)
-    renameSync(partial, path)
-  } catch {
-    // Windows refuses a rename over a file another program holds open without sharing it (a virus
-    // scanner, for one). A file a reader might catch half-written is still better than no file.
+  } catch (error) {
+    // A full disk, a missing directory: whatever record is already there is whole, so it stays.
     try { unlinkSync(partial) } catch {}
+    throw error
+  }
+  try {
+    renameSync(partial, path)
+  } catch (error) {
+    try { unlinkSync(partial) } catch {}
+    // Windows refuses a rename over a file another program holds open without sharing it (a virus
+    // scanner, for one). There a file a reader might catch half-written is still better than no file.
+    if (process.platform !== "win32") throw error
     writeFileSync(path, text, options)
   }
 }
