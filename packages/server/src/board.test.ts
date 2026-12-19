@@ -1220,6 +1220,34 @@ test("a broker thread whose daemon died while parked on a permission request is 
   rmSync(dir, { recursive: true, force: true })
 })
 
+// A restarted server publishes its board before every transcript has been read, so a row can have no telemetry.
+test("a rested broker thread whose transcript is not read yet is at rest, not a stall, when its idle daemon is gone", () => {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-board-unread-"))
+  const project: Project = { dir, id: "project-ur", name: "fixture", label: "fixture", stateDir: dir, cwdSlug: "fixture" }
+  const storage = createStorage(join(dir, "ui.db"), "p")
+  for (const [slug, rested_at] of [["rested", T0], ["never-rested", null]] as const) {
+    storage.upsertSession(row({ slug, session_id: `sess-${slug}`, thread_name: `frizz-${slug}` }))
+    if (rested_at) storage.setRestedAt(slug, rested_at)
+    storage.setBackend(slug, "claude")
+    storage.setClaudeRuntime(slug, "broker")
+  }
+  let read: SessionTelemetry | undefined
+  const tailer = {
+    get: () => read,
+    foreignIds: () => [], subAgent: () => undefined, forget: () => {},
+    start: () => {}, stop: () => {}, tick: () => {},
+  } satisfies Tailer
+  const board = createBoard(project, storage, new Bus(), tailer, "ur", { claudeBrokerDaemonAlive: () => false })
+  const runtimeOf = (slug: string) => board.refresh().threads.find((t) => t.id === slug)!.runtime
+
+  assert.equal(runtimeOf("rested"), "turn-idle", "the row says it rested, and nothing read yet says otherwise")
+  assert.equal(runtimeOf("never-rested"), "exited", "a worker that never came to rest and has no process is a stall")
+
+  read = tele({ turn: "in-flight" })
+  assert.equal(runtimeOf("rested"), "exited", "once read, a turn the dead daemon left open is the stall it is")
+  rmSync(dir, { recursive: true, force: true })
+})
+
 test("a rested broker thread whose daemon died holding live sub-agents surfaces instead of vanishing", () => {
   const dir = mkdtempSync(join(tmpdir(), "frizz-board-deaddaemon-"))
   const project: Project = { dir, id: "project-dd", name: "fixture", label: "fixture", stateDir: dir, cwdSlug: "fixture" }

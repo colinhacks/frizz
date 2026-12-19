@@ -2441,11 +2441,18 @@ function sessionThreadView(
   // an app-server that stopped advancing the rollout; for the broker it is a dead ownerless daemon (its
   // liveness is the daemon record, resolved live). Either way the (exited + in-flight) pair trips the
   // crash-net so the thread cards as "Stalled" instead of spinning `running` forever.
+  //
+  // NOT BEFORE THE TRANSCRIPT HAS BEEN READ. A restarted server publishes the board while it is still
+  // reading transcripts, a bounded few rows a tick (tailer.ts MAX_PRIME_ROWS_PER_TICK), so a row can have no
+  // telemetry yet. With the turn unknown, a thread at rest whose idle daemon had been retired
+  // (thread-hibernation.ts) read as a death, and the board drew it stalled, "The agent's process exited",
+  // until its turn to be read came (2026-12-20). The row's own `rested_at` is what is known by then: it rested.
+  const restUnread = tele === undefined && isBrokerClaudeRow(row) && row.rested_at != null && !claudeBrokerDaemonAlive(row.session_id)
   const headlessStalled =
     row.codex_runtime === "app-server"
       ? !nativeFailure && appServerTurnStalled(codexLive, tele?.lastActivityAt, nowMs)
       : isBrokerClaudeRow(row)
-      ? !claudeBrokerDaemonAlive(row.session_id)
+      ? !claudeBrokerDaemonAlive(row.session_id) && !restUnread
       : false
   // App-server threads write their rollout synchronously at thread/start, so a transient "no transcript
   // yet" must not degrade a healthy headless thread to the "exited"/stalled crash affordance.
@@ -2474,7 +2481,7 @@ function sessionThreadView(
   const deliveryProcessGone = isBrokerClaudeRow(row) && headlessStalled
   const runtime = degradeIfAwaitingAnswer(
     degradeIfNoTranscript(
-      deriveRuntime(row.slug, row, storage, tele?.turn, tele?.permPrompt ?? false, headlessStalled, headlessLostWork),
+      deriveRuntime(row.slug, row, storage, restUnread ? "idle" : tele?.turn, tele?.permPrompt ?? false, headlessStalled, headlessLostWork),
       isHeadlessRow(row) && !isBrokerClaudeRow(row) ? false : tele?.noTranscript,
     ),
     // OUTERMOST on purpose: a stalled/transcript-less worker is a HARDER reading than an open ask (it
