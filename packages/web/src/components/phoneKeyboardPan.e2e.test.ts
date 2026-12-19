@@ -7,20 +7,31 @@ const baseUrl = process.env.FRIZZ_PHONE_KEYBOARD_PAN_E2E_URL
 // WITH THE KEYBOARD UP, A LAYER OVER A LONG LIST STAYS WHERE IT IS (lib/keyboardInset useUndoKeyboardPan). iOS
 // pans the page to reveal a field at its bottom, which slid a thread up off the list it was opened over. Headless
 // Chrome has no keyboard, so this shortens the visual viewport and scrolls the page as the pan does, and asks that
-// the page goes back to where the list stood, with the field on the keyboard.
-for (const [layer, query] of [["thread page", "over=list"], ["sheet", "over=sheet"], ["sheet taller than the screen", "over=sheet&rows=30"]] as const) {
+// the page goes back to where the list stood, with the field and a sheet's buttons on the keyboard.
+//
+// The last case is the comment sheet's layout on a small phone: its buttons are drawn inside the sheet's body, under
+// the field, and the sheet is taller than what the keyboard leaves. With the pan undone, nothing but the sheet
+// itself can bring the field and its buttons back into view (SheetKeyboardFooter).
+const cases = [
+  { layer: "thread page", query: "over=list", screen: 844, visible: 500 },
+  { layer: "sheet", query: "over=sheet", screen: 844, visible: 500 },
+  { layer: "sheet taller than the screen", query: "over=sheet&rows=30", screen: 844, visible: 500 },
+  { layer: "sheet with its buttons in its body, on a small screen", query: "over=sheet&rows=12&inner", screen: 664, visible: 310 },
+] as const
+
+for (const { layer, query, screen, visible } of cases) {
   test(`a keyboard's pan is undone under a phone's ${layer}, back to where the list behind it stood`, { skip: !baseUrl, timeout: 90_000 }, async () => {
     const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
     const browser = await launchHeadless()
     try {
       const page = await browser.newPage()
-      await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true })
-      await page.evaluateOnNewDocument(() => {
+      await page.setViewport({ width: 390, height: screen, deviceScaleFactor: 1, isMobile: true, hasTouch: true })
+      await page.evaluateOnNewDocument((visible) => {
         const w = window as unknown as { keyboard: boolean }
         w.keyboard = false
         const height = Object.getOwnPropertyDescriptor(VisualViewport.prototype, "height")!
-        Object.defineProperty(VisualViewport.prototype, "height", { configurable: true, get() { return w.keyboard ? 500 : height.get!.call(this) } })
-      })
+        Object.defineProperty(VisualViewport.prototype, "height", { configurable: true, get() { return w.keyboard ? visible : height.get!.call(this) } })
+      }, visible)
       await page.goto(`${baseUrl}/phone-composer-bar-fixture.html?${query}&listAt=700`, { waitUntil: "networkidle0" })
       const field = "[role=dialog] textarea"
       await page.waitForSelector(field)
@@ -28,14 +39,18 @@ for (const [layer, query] of [["thread page", "over=list"], ["sheet", "over=shee
       assert.equal(await page.evaluate(() => window.scrollY), 700, "control: the list stands where the reader left it")
 
       await page.$eval(field, (el) => (el as HTMLTextAreaElement).focus({ preventScroll: true }))
-      await page.evaluate(() => {
+      await page.evaluate((visible) => {
         (window as unknown as { keyboard: boolean }).keyboard = true
         window.visualViewport!.dispatchEvent(new Event("resize"))
-        window.scrollTo(0, 1044)
-      })
+        window.scrollTo(0, 700 + (innerHeight - visible))
+      }, visible)
       await page.waitForFunction(() => window.scrollY === 700, { timeout: 5_000 })
-      // The band a field can be seen in is what the sheet or page leaves above its own buttons, over the keyboard.
-      await page.waitForFunction((sel) => document.querySelector(sel)!.getBoundingClientRect().bottom <= 500, { timeout: 5_000 }, field)
+      // The band a field can be seen in is what the sheet or page leaves above its own buttons, over the keyboard,
+      // and a sheet's buttons sit in that band too.
+      await page.waitForFunction((sel, visible) => {
+        const act = document.querySelector("[data-sheet-act]")
+        return document.querySelector(sel)!.getBoundingClientRect().bottom <= visible && (!act || act.getBoundingClientRect().bottom <= visible)
+      }, { timeout: 5_000 }, field, visible)
     } finally {
       await browser.close()
     }

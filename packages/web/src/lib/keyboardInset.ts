@@ -78,7 +78,7 @@ export function restingBottom(el: Element): number {
 //
 // EXCEPT BEHIND A LAYER THAT LOCKS THE PAGE. A phone's thread, new-thread page and sheets are modal dialogs over
 // the board, and while one is up the reader cannot scroll the list behind it, so an offset away from where that
-// list stood is iOS's however tall the list is. Until 2026-12-20 a list taller than the screen was taken for the
+// list stood is iOS's however tall the list is. Until 2026-12-19 a list taller than the screen was taken for the
 // reader's scroll range and the pan stayed: the thread slid up by the keyboard's height, its header and first
 // messages off the top, with the list showing between its prompt and the keyboard. It is put back to where the
 // list stood, not to 0, so closing the layer finds the list where it was left.

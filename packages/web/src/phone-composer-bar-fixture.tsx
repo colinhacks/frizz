@@ -104,6 +104,8 @@ function tailFollow(el: HTMLDivElement | null) {
 const over = new URL(location.href).searchParams.get("over")
 const ROWS = Number(new URL(location.href).searchParams.get("rows") ?? 1)
 const LIST_AT = Number(new URL(location.href).searchParams.get("listAt") ?? 0)
+// The buttons drawn inside the sheet's body, under the field, as the comment sheet draws them (TranscriptComments).
+const INNER_FOOTER = new URL(location.href).searchParams.has("inner")
 
 function OverList() {
   // The layer opens once the list stands where the reader left it, as a tap on one of its rows would open it.
@@ -112,6 +114,7 @@ function OverList() {
     window.scrollTo(0, LIST_AT)
     setOpen(true)
   }, [])
+  const footer = <SheetKeyboardFooter><button type="button" data-sheet-act className={`${SHEET_BUTTON} ${SHEET_BUTTON_SOLID} flex-1`}>Add comment</button></SheetKeyboardFooter>
   return (
     <>
       <main className="bg-bg text-fg">
@@ -122,12 +125,13 @@ function OverList() {
           title="Comment"
           scrollKey="comment"
           onRequestClose={() => false}
-          footer={<SheetKeyboardFooter><button type="button" className={`${SHEET_BUTTON} ${SHEET_BUTTON_SOLID} flex-1`}>Add comment</button></SheetKeyboardFooter>}
+          footer={INNER_FOOTER ? undefined : footer}
         >
           <div className="px-[18px]">
             {Array.from({ length: ROWS }, (_, i) => <p key={i} className="mb-3">Line {i + 1} of what is commented on.</p>)}
             <textarea aria-label="Comment" rows={3} placeholder="Comment…" className="w-full rounded-[12px] border border-border bg-bg p-3 text-[16px]" />
           </div>
+          {INNER_FOOTER && footer}
         </MobileBottomSheet>
       ) : (
         <RadixDialog.Root open modal>
