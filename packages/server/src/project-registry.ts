@@ -693,6 +693,12 @@ export function iconScanIsCurrent(
  * `none` is the one that stops the client asking, so it is only said of a miss the server would
  * itself still trust (`iconScanIsCurrent`). Once that miss is old, the card says `unknown`, the
  * square requests the icon, and that request is the rescan.
+ *
+ * AND `icon` is only said of a file that is still there. The entry keeps its pick when the project's
+ * folder is deleted, and the route has nothing to serve for it (`resolveProjectIcon`), so the square
+ * asked, drew an empty tile until the answer came, and only then its monogram, again on every list it
+ * mounted in (2026-12-19). A picture that is gone is `none` when no request can find another: the folder
+ * is gone too, or the picture was the operator's own. In a folder still there the request is the rescan.
  */
 export function projectIconStatus(
   entry: Pick<RegistryEntry, "icon" | "iconScannedAt" | "iconScanVersion"> & { path?: string; iconSource?: RegistryEntry["iconSource"] },
@@ -704,7 +710,9 @@ export function projectIconStatus(
   if (entry.path && isHomeDirectory(entry.path, home)) {
     return entry.icon && entry.iconSource === "custom" ? "icon" : "none"
   }
-  if (entry.icon) return "icon"
+  if (entry.icon && existsSync(entry.icon)) return "icon"
+  if ((entry.icon && entry.iconSource === "custom") || (entry.path && !existsSync(entry.path))) return "none"
+  if (entry.icon) return "unknown"
   return iconScanIsCurrent(entry, { now }) ? "none" : "unknown"
 }
 

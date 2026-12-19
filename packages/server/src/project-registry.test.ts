@@ -639,7 +639,7 @@ test("a miss from an OLDER scanner reads as unknown, so the client asks again", 
   // and the grid never demanded it.
   const now = Date.parse("2026-08-07T00:05:00.000Z")
   const scannedAt = "2026-08-07T00:00:00.000Z"
-  assert.equal(projectIconStatus({ icon: "/x/icon.svg" }, now), "icon")
+  assert.equal(projectIconStatus({ icon: import.meta.filename }, now), "icon")
   assert.equal(projectIconStatus({}, now), "unknown", "never scanned")
   assert.equal(projectIconStatus({ iconScannedAt: scannedAt }, now), "unknown", "scanned before versioning existed")
   assert.equal(projectIconStatus({ iconScannedAt: scannedAt, iconScanVersion: ICON_SCAN_VERSION - 1 }, now), "unknown", "an older scanner")
@@ -669,9 +669,42 @@ test("an OLD miss reads as unknown and is re-scanned, so an icon added since the
     const later = scannedAt + ICON_RESCAN_AFTER_MS
     assert.equal(projectIconStatus(miss(), later), "unknown", "the client has to request the icon for the rescan to run")
     const logo = join(dir, "logo.svg")
+    writeFileSync(logo, "<svg/>")
     assert.equal(resolveProjectIcon(A, () => { asked++; return logo }, { home, now: () => later }), logo)
     assert.equal(asked, 2)
     assert.equal(projectIconStatus(miss(), later), "icon")
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test("an icon whose file is gone is not promised, and is asked for only where asking can find another", () => {
+  const home = sandbox()
+  try {
+    const dir = project(home, "code/app", A)
+    registerProject({ dir, id: A }, home)
+    const logo = join(dir, "logo.svg")
+    writeFileSync(logo, "<svg/>")
+    const entry = () => readRegistry(home).projects[0]!
+    const status = () => projectIconStatus(entry(), undefined, home)
+    resolveProjectIcon(A, () => logo, { home })
+    assert.equal(status(), "icon")
+
+    rmSync(logo)
+    assert.equal(status(), "unknown", "the folder is there, so the request is a rescan that may find another")
+
+    rmSync(dir, { recursive: true })
+    assert.equal(entry().icon, logo, "the entry keeps its pick")
+    assert.equal(status(), "none", "nothing to scan")
+
+    // The operator's own picture is kept outside the folder, so it outlives it.
+    const own = join(home, "own.png")
+    writeFileSync(own, "png")
+    setProjectIcon(A, own, home)
+    assert.equal(status(), "icon")
+    mkdirSync(dir, { recursive: true })
+    rmSync(own)
+    assert.equal(status(), "none", "no scan replaces a picture the operator chose")
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
