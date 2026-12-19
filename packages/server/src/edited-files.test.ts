@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { editedFilesOf, isClaudeMemoryPath } from "./edited-files.ts"
+import { editedFilesOf } from "./edited-files.ts"
 
 // Every candidate exists unless a test says otherwise, so existence is not silently doing the work.
 const allPresent = () => true
@@ -114,38 +114,39 @@ test("a file no longer on disk is not a row, whether a shell write or an Edit na
   assert.ok(asked.includes("/p/nub/src/removed.ts"))
 })
 
-test("a Claude Code memory file is not a row, whichever memory directory holds it", () => {
+test("a note an agent keeps for later sessions is not a row, whichever agent's folder holds it", () => {
   const write = (file: string) => ({ name: "Write", edit: { file, added: 3, removed: 0 } })
-  const out = editedFilesOf(
-    [
-      msg(
-        "t",
-        write("/Users/me/.claude/projects/-p-nub/memory/MEMORY.md"),
-        write("/Users/me/.claude/projects/-p-nub/memory/user-role.md"),
-        write("/Users/me/.claude/agent-memory/reviewer/notes.md"),
-        write("/p/nub/.claude/agent-memory/reviewer/notes.md"),
-        bash("cat > .claude/agent-memory-local/reviewer/notes.md"),
-        // Neighbours that are NOT memory: the project's own settings, a transcript, a memory.md of the project's.
-        write("/p/nub/.claude/settings.json"),
-        write("/Users/me/.claude/projects/-p-nub/abc.jsonl"),
-        write("/p/nub/docs/memory/notes.md"),
-      ),
-    ],
-    "/p/nub",
-    allPresent,
+  const rows = (...tools: Parameters<typeof msg>[1][]) => editedFilesOf([msg("t", ...tools)], "/Users/me", allPresent).map((f) => f.path)
+  assert.deepEqual(
+    rows(
+      // Every way one is written: a tool call, a codex patch of one file or several, a shell command.
+      write("/Users/me/.agents/memory/acme/first-release-is-1-0-0.md"),
+      { name: "apply_patch", detail: ".agents/memory/acme/a.md" },
+      { name: "Edit", detail: "/p/a.ts", files: ["/p/a.ts", "/Users/me/.agents/memory/global/b.md"] },
+      bash("cat > /Users/me/.agents/memory/acme/c.md <<'MD'\nnote\nMD"),
+      bash("cd .agents/memory/acme && cat > d.md"),
+      // The agents' own folders.
+      write("/Users/me/.claude/projects/-p-acme/memory/MEMORY.md"),
+      write("/srv/claude-work/projects/-p-acme/memory/MEMORY.md"),
+      write("/Users/me/.claude/agent-memory/reviewer/notes.md"),
+      write("/p/acme/.claude/agent-memory-local/reviewer/notes.md"),
+      write("/Users/me/.codex/memories/notes.md"),
+      write("/Users/me/.config/acme-agent/memory/notes.md"),
+    ),
+    ["/p/a.ts"],
   )
-  assert.deepEqual(out.map((f) => f.path), ["/p/nub/docs/memory/notes.md", "/Users/me/.claude/projects/-p-nub/abc.jsonl", "/p/nub/.claude/settings.json"])
-})
-
-test("CLAUDE_CONFIG_DIR moves the user-level memory directories with it", () => {
-  const env = { CLAUDE_CONFIG_DIR: "/srv/claude-work" }
-  assert.equal(isClaudeMemoryPath("/srv/claude-work/projects/-p-nub/memory/MEMORY.md", env), true)
-  assert.equal(isClaudeMemoryPath("/srv/claude-work/agent-memory/reviewer/notes.md", env), true)
-  assert.equal(isClaudeMemoryPath("/srv/claude-work/settings.json", env), false)
-  // The memory directory itself is not a file in it.
-  assert.equal(isClaudeMemoryPath("/srv/claude-work/projects/-p-nub/memory", env), false)
-  // Unset, the same path is just a folder with no `.claude` in it.
-  assert.equal(isClaudeMemoryPath("/srv/claude-work/projects/-p-nub/memory/MEMORY.md", {}), false)
+  const work = [
+    "/Users/me/.agents/AGENTS.md",
+    "/Users/me/.agents/skills/memory/SKILL.md",
+    "/Users/me/.agents/memory/../skills/deploy/SKILL.md",
+    "/Users/me/.claude/projects/-p-acme/abc.jsonl",
+    "/p/acme/.claude/settings.json",
+    "/p/acme/docs/memory/notes.md",
+    "/p/acme/projects/cache/memory/arena.ts",
+    "/p/acme/.worktrees/memory/src/a.ts",
+    "/p/acme/.frizz/worktrees/memory/src/a.ts",
+  ]
+  assert.deepEqual(rows(...work.map(write)), work.toReversed())
 })
 
 test("without a project dir the shell reading is off entirely", () => {

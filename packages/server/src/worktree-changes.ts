@@ -1,6 +1,6 @@
 import { closeSync, existsSync, lstatSync, openSync, readSync, realpathSync, statSync } from "node:fs"
 import path from "node:path"
-import type { WorktreeChangedFile, WorktreeChanges } from "@frizz/shared"
+import { isAgentMemoryPath, type WorktreeChangedFile, type WorktreeChanges } from "@frizz/shared"
 import { execFileOffThread } from "./off-thread-exec.ts"
 import type { Storage } from "./storage.ts"
 
@@ -153,13 +153,15 @@ async function readChanges(root: string, explicitBase?: string): Promise<Worktre
 
   const files = new Map<string, WorktreeChangedFile>()
   const status = parseNameStatus(nameStatus)
+  // An agent's own notes are no change of the effort's, here as in "Edited files" (isAgentMemoryPath).
   for (const [rel, counts] of parseNumstat(numstat)) {
+    if (isAgentMemoryPath(rel)) continue
     const abs = path.join(root, rel)
     files.set(abs, { path: abs, status: status.get(rel) ?? "modified", ...counts })
   }
   for (const rel of (untracked ?? "").split("\0").filter(Boolean)) {
     const abs = path.join(root, rel)
-    if (files.has(abs)) continue
+    if (files.has(abs) || isAgentMemoryPath(rel)) continue
     const lines = countLines(abs)
     files.set(abs, { path: abs, status: "added", ...(lines === undefined ? {} : { added: lines }) })
   }

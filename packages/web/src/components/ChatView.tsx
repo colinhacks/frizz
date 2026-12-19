@@ -3578,7 +3578,7 @@ export interface CollapsedTool extends ListedLive {
   // files never merge; a plain tool call has no edits.
   edits?: TranscriptEdit[]
   // Every path a multi-file codex apply_patch named (TranscriptToolCall.files), carried so the run's
-  // digest counts each of them (lib/toolActivity editedFilesOf).
+  // digest counts each of them (@frizz/shared editedFilesOfCall).
   files?: string[]
   // Set for a multi-line / long Bash call: the raw command, rendered as its own code block. Like
   // edits, a command entry stands alone (never folds into a repeat count).

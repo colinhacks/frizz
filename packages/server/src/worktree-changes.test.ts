@@ -66,6 +66,9 @@ test("a worktree's changes are its branch against where it left main: committed,
   // Uncommitted: a deletion, and a new file nobody has added.
   rmSync(join(worktree, "src", "gone.ts"))
   writeFileSync(join(worktree, "src", "new.ts"), "x\ny\n")
+  // An agent's own notes are not the effort's change.
+  mkdirSync(join(worktree, ".claude", "agent-memory", "reviewer"), { recursive: true })
+  writeFileSync(join(worktree, ".claude", "agent-memory", "reviewer", "MEMORY.md"), "note\n")
   // Ignored output is not a change.
   mkdirSync(join(worktree, "build"))
   writeFileSync(join(worktree, "build", "out.js"), "built\n")

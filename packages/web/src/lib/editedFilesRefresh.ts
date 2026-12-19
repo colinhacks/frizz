@@ -1,5 +1,5 @@
-import { shellWriteTargets } from "@frizz/shared"
-import { FILE_WRITING_TOOL_NAMES, normalizedToolName } from "./toolActivity.ts"
+import { isFileWritingTool, shellWriteTargets } from "@frizz/shared"
+import { normalizedToolName } from "./toolActivity.ts"
 
 // WHEN THE RAIL'S EDITED FILES ARE WORTH RE-READING. The list is computed by the server over the whole
 // transcript and rides only the HTTP page read, never the /ws push (app-socket.ts makeTranscriptReader:
@@ -23,9 +23,8 @@ const SHELL_REMOVAL = /(?:^|[\s;&|(])(?:rm|mv|unlink|git\s+(?:rm|mv|clean|checko
 
 function mayChangeFiles(tool: ToolLike): boolean {
   if (tool.edit || tool.edits?.length) return true
-  const name = normalizedToolName(tool.name)
-  if (FILE_WRITING_TOOL_NAMES.has(name)) return true
-  if (name !== "bash" || !tool.command) return false
+  if (isFileWritingTool(tool.name)) return true
+  if (normalizedToolName(tool.name) !== "bash" || !tool.command) return false
   return SHELL_REMOVAL.test(tool.command) || shellWriteTargets(tool.command).length > 0
 }
 

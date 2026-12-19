@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import type { TranscriptToolCall } from "@frizz/shared"
+import { editedFilesOfCall, type TranscriptToolCall } from "@frizz/shared"
 import type { ChatMessage } from "../hooks.ts"
 import {
   coalesceToolActivityMessages,
@@ -12,7 +12,6 @@ import {
   liveToolActivityRun,
   liveToolActivityTail,
   editedFileCount,
-  editedFilesOf,
   settledToolActivityLabel,
   thinkingToolActivityLabel,
   toolActivityLabel,
@@ -771,20 +770,22 @@ test("edited files are counted once per file, whatever shape the write arrived i
 test("a multi-file codex patch counts every file it names, not just its header's", () => {
   // Pullfrog on #263: `detail` is the first header only, so this read "edited 1 file".
   const patch = { name: "Edit", detail: "src/a.ts", files: ["src/a.ts", "src/b.ts"], status: "completed" }
-  assert.deepEqual(editedFilesOf(patch), ["src/a.ts", "src/b.ts"])
+  assert.deepEqual(editedFilesOfCall(patch), ["src/a.ts", "src/b.ts"])
   assert.equal(editedFileCount([patch, { name: "Edit", detail: "src/b.ts", edit: { file: "src/b.ts" } }]), 2)
+  // An agent's own note in the patch is not one of them, as on the rail (server/edited-files.test.ts).
+  assert.equal(editedFileCount([{ ...patch, files: ["src/a.ts", "/Users/me/.agents/memory/acme/note.md"] }]), 1)
   // `files` names only what a file-writing tool wrote; a generic card carrying one counts nothing.
-  assert.deepEqual(editedFilesOf({ name: "Web search", files: ["x"] }), [])
+  assert.deepEqual(editedFilesOfCall({ name: "Web search", files: ["x"] }), [])
 })
 
 test("a failed or cancelled write names no file; a pending or status-less one still does", () => {
   // Pullfrog on #263: a turn whose only write failed read "Edited 1 file".
   for (const status of ["failed", "cancelled"]) {
-    assert.deepEqual(editedFilesOf({ name: "Edit", detail: "src/a.ts", edit: { file: "src/a.ts" }, status }), [])
-    assert.deepEqual(editedFilesOf({ name: "Edit", detail: "src/a.ts", files: ["src/a.ts", "src/b.ts"], status }), [])
+    assert.deepEqual(editedFilesOfCall({ name: "Edit", detail: "src/a.ts", edit: { file: "src/a.ts" }, status }), [])
+    assert.deepEqual(editedFilesOfCall({ name: "Edit", detail: "src/a.ts", files: ["src/a.ts", "src/b.ts"], status }), [])
   }
   for (const status of ["pending", "completed", undefined]) {
-    assert.deepEqual(editedFilesOf({ name: "Write", detail: "src/a.ts", edit: { file: "src/a.ts" }, status }), ["src/a.ts"])
+    assert.deepEqual(editedFilesOfCall({ name: "Write", detail: "src/a.ts", edit: { file: "src/a.ts" }, status }), ["src/a.ts"])
   }
   // A completed write with a path and no diff body (a lone Delete File) still counts.
   assert.equal(editedFileCount([{ name: "Edit", detail: "src/gone.ts", status: "completed" }]), 1)

@@ -18,9 +18,10 @@
 //   DRAWN, not what is loaded, so a stretch opened above that cut still counts every message it has;
 // - it edited at least one file.
 //
-// The count is the digest's own rule (lib/toolActivity editedFilesOf, which editedFileCount sums), so the
-// number on the row is the number of files under it and agrees with the digests the turn's runs carry. That
-// rule leaves out a write that failed or was cancelled, and names every file of a multi-file codex patch.
+// The count is the digest's own rule (@frizz/shared editedFilesOfCall, which lib/toolActivity editedFileCount
+// sums), so the number on the row is the number of files under it and agrees with the digests the turn's runs
+// carry. That rule leaves out a write that failed or was cancelled and the agent's own notes, and names every
+// file of a multi-file codex patch.
 //
 // THE CARDS TAKE COMMENTS AS THE ORIGINAL CARDS DO. A comment on an edit's lines is scoped to the MESSAGE
 // that drew the edit (lib/transcriptComments: `sourceId` and `diffEditKey`, keyed by the message's own
@@ -42,9 +43,9 @@
 //
 // Pure: the transcript draws the row (ChatView TurnChangesRow).
 
+import { editedFilesOfCall, type FileWritingTool } from "@frizz/shared"
 import { stretchBounds, type FoldMsg } from "./stretchFolds.ts"
 import { stretchSignOffs } from "./signOffs.ts"
-import { editedFilesOf, type FileWritingTool } from "./toolActivity.ts"
 import { messageEditKeys, messageEdits } from "./transcriptComments.ts"
 import { splitFenceBlocks } from "./fenceBlocks.ts"
 import { splitMessageQuestions } from "./questionBlocks.ts"
@@ -77,7 +78,7 @@ export interface TurnEdit<E extends EditLike = EditLike> {
 
 /** One file the turn wrote: every edit it made to it, in order, and every call that wrote it (a call with no
  *  edit to draw, a patch the server could not read back as one diff, still counts it). A failed or cancelled
- *  call wrote nothing and is not here (editedFilesOf); its file is listed only if another write to it went
+ *  call wrote nothing and is not here (editedFilesOfCall); its file is listed only if another write to it went
  *  through. */
 export interface TurnFile<T extends TurnTool = TurnTool> {
   file: string
@@ -128,7 +129,7 @@ export function turnChanges<T extends TurnTool>(
           continue
         }
         for (const tool of part.tools ?? []) {
-          for (const file of editedFilesOf(tool)) {
+          for (const file of editedFilesOfCall(tool)) {
             let at = files.get(file)
             if (!at) files.set(file, (at = { file, edits: [], tools: [] }))
             at.tools.push(tool)
