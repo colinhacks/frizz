@@ -24,8 +24,12 @@ import "./styles.css"
 //   ?bare=1             …and rested without a sign-off, so a card stands at the foot of the transcript
 // `__scrollBack.setRunning(true)` starts a turn on it, and `setRunning(false)` ends one.
 //   ?phone=1            a thread page with a way to close, so at a phone's width it wears the phone's header
+//   ?questionsHead=1    two open standing questions asked before the loaded window, hoisted to questions:head
+//   ?foldedPages=1      earlier pages consist of assistant narration that folds into the leading fold hairline
 const params = new URLSearchParams(location.search)
 const EARLIER_DELAY_MS = Number(params.get("earlierDelay") ?? 0)
+const QUESTIONS_HEAD = params.has("questionsHead")
+const FOLDED_PAGES = params.has("foldedPages")
 const WINDOW = 60
 const PAGE = 40
 const HISTORY = WINDOW + 3 * PAGE
@@ -39,6 +43,21 @@ const prose = (n: number, label: string) =>
     `**${label} ¶${i + 1}.** Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris.`,
   ).join("\n\n")
 const message = (i: number): TranscriptMessage => {
+  if (FOLDED_PAGES) {
+    // Earlier pages and the start of the live window are assistant work turns before a sign-off, so
+    // loading an earlier page grows the leading fold hairline without increasing the anchor row's index.
+    const signOff = i >= HISTORY - 28 && i % 2 === 1
+    const body = signOff ? `<!-- frizz:sign-off -->\n${prose(2, `Sign-off ${i}`)}` : `Working step ${i}: checking fixtures.`
+    return {
+      sourceId: `m${i}`,
+      role: "assistant",
+      text: body,
+      at: at(i),
+      signOff,
+      tools: [],
+      parts: [{ kind: "text", text: body }],
+    } as unknown as TranscriptMessage
+  }
   const role = i % 2 === 0 ? "user" : "assistant"
   const body = role === "user" ? `Ask ${i}: a short steer.` : prose(1 + (i % 5), `Reply ${i}`)
   return { sourceId: `m${i}`, role, text: body, at: at(i), tools: [], parts: [{ kind: "text", text: body }] } as unknown as TranscriptMessage
@@ -104,6 +123,42 @@ window.fetch = async (input, init) => {
   return originalFetch(input, init)
 }
 
+const HOISTED_QUESTIONS = QUESTIONS_HEAD
+  ? [
+      {
+        id: "qst_hoisted_1",
+        askedAt: at(1),
+        standing: true,
+        spec: {
+          handle: "hoisted-question-one",
+          kind: "question",
+          question: "Keep the composite result shape on the first driver path?",
+          context: prose(3, "Context for hoisted question 1"),
+          options: [
+            { label: "Keep composite shape", description: "Matches the documented return type across all callers and keeps existing tests passing without schema churn.", recommended: true },
+            { label: "Return scalar row count", description: "Simpler payload for single-column updates, but requires updating every caller that reads the returned row fields." },
+            { label: "Gate behind a flag", description: "Allows gradual migration at the cost of carrying two return shapes through the driver and query builder." },
+          ],
+        },
+      },
+      {
+        id: "qst_hoisted_2",
+        askedAt: at(1),
+        standing: true,
+        spec: {
+          handle: "hoisted-question-two",
+          kind: "question",
+          question: "Align the second driver path with the same return contract?",
+          context: prose(3, "Context for hoisted question 2"),
+          options: [
+            { label: "Align both drivers", description: "One contract across dialects so shared callers do not branch on the underlying engine.", recommended: true },
+            { label: "Keep driver-specific shape", description: "Avoids touching the second driver's tests while leaving a documented divergence between engines." },
+          ],
+        },
+      },
+    ]
+  : []
+
 const RUNNING = { status: "running", statusText: "Working", runtime: "running" }
 // With ?bare=1 the rest is a bare one, so the "Rested without a sign-off" card stands at the foot until a turn starts.
 const RESTED = { status: "running", statusText: "Working", runtime: "turn-idle", ...(params.has("bare") ? { needsYou: true, lastAssistantAt: at(HISTORY - 1) } : {}) }
@@ -112,7 +167,7 @@ const thread = {
   title: "Scroll-back demo",
   mechanism: null,
   humanBlocked: false,
-  needsYou: false,
+  needsYou: QUESTIONS_HEAD,
   ready: false,
   dependsOn: [],
   externalDeps: [],
@@ -123,7 +178,8 @@ const thread = {
   unread: false,
   archived: false,
   hasPlan: false,
-  pendingQuestion: false,
+  pendingQuestion: QUESTIONS_HEAD,
+  ...(QUESTIONS_HEAD ? { questions: HOISTED_QUESTIONS } : {}),
   kind: "session",
   foreign: false,
   backend: "claude",

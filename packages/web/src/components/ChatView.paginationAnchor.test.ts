@@ -21,6 +21,8 @@ test("a message root never joins the pagination-anchor attribute", () => {
   const anchorSites = [...source.matchAll(/data-transcript-source-id=/g)]
   assert.equal(anchorSites.length, 1, "only the virtual row wrapper may carry the anchor attribute")
   assert.match(source, /data-transcript-source-id=\{row\.kind === "message" \? row\.message\.sourceId : undefined\}/)
+  const prependSites = [...source.matchAll(/data-transcript-prepend-anchor=/g)]
+  assert.equal(prependSites.length, 1, "only the virtual row wrapper may carry the prepend-anchor attribute")
 })
 
 // `data-frizz-msg` outlived the hover-revealed debug-id chip it was introduced for (dropped 2026-08-01,
