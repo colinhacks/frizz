@@ -107,6 +107,8 @@ const FIELD_ROWS = Number(new URL(location.href).searchParams.get("fieldRows") ?
 const LIST_AT = Number(new URL(location.href).searchParams.get("listAt") ?? 0)
 // The buttons drawn inside the sheet's body, under the field, as the comment sheet draws them (TranscriptComments).
 const INNER_FOOTER = new URL(location.href).searchParams.has("inner")
+// No buttons at all, as the ⋯ sheet's Labels, Custom snooze and Goal pages have none under their fields.
+const NO_FOOTER = new URL(location.href).searchParams.has("bare")
 
 function OverList() {
   // The layer opens once the list stands where the reader left it, as a tap on one of its rows would open it.
@@ -126,7 +128,7 @@ function OverList() {
           title="Comment"
           scrollKey="comment"
           onRequestClose={() => false}
-          footer={INNER_FOOTER ? undefined : footer}
+          footer={INNER_FOOTER || NO_FOOTER ? undefined : footer}
         >
           <div className="px-[18px]">
             {Array.from({ length: ROWS }, (_, i) => <p key={i} className="mb-3">Line {i + 1} of what is commented on.</p>)}

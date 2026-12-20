@@ -17,6 +17,9 @@ const cases = [
   { layer: "sheet", query: "over=sheet", screen: 844, visible: 500 },
   { layer: "sheet taller than the screen", query: "over=sheet&rows=30", screen: 844, visible: 500 },
   { layer: "sheet with its buttons in its body, on a small screen", query: "over=sheet&rows=12&inner", screen: 664, visible: 310 },
+  // The ⋯ sheet's Labels, Custom snooze and Goal pages: a field and no buttons under it (MobileBottomSheet
+  // useSheetKeyboard). The sheet itself rides the keyboard, so the field is lifted and the pan undone all the same.
+  { layer: "sheet with a field and no buttons", query: "over=sheet&rows=30&bare", screen: 844, visible: 500 },
 ] as const
 
 for (const { layer, query, screen, visible } of cases) {

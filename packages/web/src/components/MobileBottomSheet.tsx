@@ -1,5 +1,5 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react"
 import { createPortal } from "react-dom"
 import { ChevronLeft } from "lucide-react"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
@@ -67,6 +67,8 @@ export function MobileBottomSheet({
     if (scroller) scroller.scrollTop = 0
   }, [scrollKey, scroller])
   const [footerSlot, setFooterSlot] = useState<HTMLDivElement | null>(null)
+  const keyboardRef = useRef<HTMLDivElement>(null)
+  const inset = useSheetKeyboard(contentRef, keyboardRef, scroller)
   const dataProps = dataAttr ? { [dataAttr]: "" } : {}
   return (
     <RadixDialog.Root open={phase !== "leaving"} onOpenChange={(open) => { if (!open) onRequestClose() }}>
@@ -97,6 +99,9 @@ export function MobileBottomSheet({
           {/* Reset, so a sheet opened from inside another's body draws its footer here, not in the outer slot. */}
           <FooterSlot.Provider value={undefined}>{footer}</FooterSlot.Provider>
           <div ref={setFooterSlot} className="contents" />
+          {/* The keyboard's strip, under the buttons (useSheetKeyboard). Its bottom is the sheet's, which the
+              keyboard does not move, so growing it never moves the edge it is measured from. */}
+          <div ref={keyboardRef} aria-hidden className="shrink-0" style={inset > 0 ? { height: `calc(${inset}px + var(--sheet-gap))` } : undefined} />
         </RadixDialog.Content>
       </RadixDialog.Portal>
     </RadixDialog.Root>
@@ -107,26 +112,47 @@ export function MobileBottomSheet({
 // Undefined outside a sheet's body, and null for the commit before the slot mounts.
 const FooterSlot = createContext<HTMLElement | null | undefined>(undefined)
 
-/** A sheet's pinned row of buttons, riding the software keyboard: a spacer under the buttons, sized to the
- *  strip the keyboard covers (lib/keyboardInset), lifts them above it while one of the sheet's own text
- *  fields has focus. The sheet is pinned to the layout viewport's bottom, which the keyboard does not move.
- *  The answer sheet's footer and the comment sheet's (TranscriptComments) are both this one.
- *  The spacer also carries the sheet's own bottom gap (`--sheet-gap`): the inset lifts the buttons' edge
- *  exactly to the keyboard's top, and the sheet's padding stays under the keyboard, so without it the
- *  buttons sat flush on the keys (2026-12-01). The safe area stays under the keyboard, where it belongs.
+/** A sheet's pinned row of buttons. It rides the software keyboard because the sheet does (useSheetKeyboard):
+ *  the keyboard's strip is the sheet's last row, under these buttons, so they sit on the keyboard while one of
+ *  the sheet's fields has focus. The answer sheet's footer and the comment sheet's (TranscriptComments) are both
+ *  this one.
  *
- *  ALWAYS DRAWN UNDER THE SHEET'S SCROLLER, wherever the caller renders it. The inset is read off this box's
- *  bottom, which must stay pinned to the sheet's (lib/keyboardInset useKeyboardInset), and the comment sheet
- *  rendered it inside its body, under its field: on a sheet taller than what the keyboard left, the field and the
- *  buttons scrolled under the keyboard with nothing to bring them back (review on colinhacks/frizz#334). One
- *  rendered in a sheet's body is portaled to the slot beside the `footer` prop's. */
+ *  ALWAYS DRAWN UNDER THE SHEET'S SCROLLER, wherever the caller renders it. The comment sheet rendered it inside
+ *  its body, under its field: on a sheet taller than what the keyboard left, the field and the buttons scrolled
+ *  under the keyboard with nothing to bring them back (review on colinhacks/frizz#334). One rendered in a sheet's
+ *  body is portaled to the slot beside the `footer` prop's. */
 export function SheetKeyboardFooter({ children, dataAttr }: { children: ReactNode; dataAttr?: string }) {
   const slot = useContext(FooterSlot)
-  const ref = useRef<HTMLDivElement>(null)
-  // MEASURED ONLY WHILE ONE OF THE SHEET'S OWN FIELDS HAS FOCUS — the only time a keyboard can be up
-  // over it. Measuring from mount read the sheet mid-slide: it enters at translate-y-full, so its
-  // footer's bottom sat a whole sheet below the visible band and the "inset" came back as the sheet's
-  // own height, which padded the footer with a sheet of empty space.
+  const dataProps = dataAttr ? { [dataAttr]: "" } : {}
+  const footer = (
+    <div {...dataProps} className="shrink-0">
+      <div className="flex items-center gap-2.5 px-[18px] pt-3.5">{children}</div>
+    </div>
+  )
+  if (slot === undefined) return footer
+  return slot ? createPortal(footer, slot) : null
+}
+
+/**
+ * EVERY SHEET RIDES THE SOFTWARE KEYBOARD while one of its own text fields has focus: the strip the keyboard covers
+ * (lib/keyboardInset) is drawn as the sheet's last row, so the sheet's buttons sit on the keyboard and its scroller
+ * takes what is left above them. The sheet is pinned to the layout viewport's bottom, which the keyboard does not
+ * move. Returns the strip's height, 0 with no keyboard up.
+ *
+ * Until 2026-12-19 this lived in SheetKeyboardFooter, so a sheet page with a field and no buttons under it (the ⋯
+ * sheet's Labels, Custom snooze and Goal) never rode the keyboard: iOS panned the page to reveal the field instead,
+ * and over a board longer than the screen the board showed between the sheet and the keyboard
+ * (colinhacks/frizz#334). Held here, a new sheet with a field cannot leave it out.
+ *
+ * The strip also carries the sheet's own bottom gap (`--sheet-gap`): the inset lifts the strip's top exactly to the
+ * keyboard's top, and the sheet's padding stays under the keyboard, so without it the buttons sat flush on the keys
+ * (2026-12-01). The safe area stays under the keyboard, where it belongs.
+ */
+function useSheetKeyboard(sheet: RefObject<HTMLElement | null>, strip: RefObject<HTMLElement | null>, scroller: HTMLElement | null): number {
+  // MEASURED ONLY WHILE ONE OF THE SHEET'S OWN FIELDS HAS FOCUS — the only time a keyboard can be up over it.
+  // Measuring from mount read the sheet mid-slide: it enters at translate-y-full, so its bottom sat a whole sheet
+  // below the visible band and the "inset" came back as the sheet's own height, which padded the footer with a
+  // sheet of empty space.
   const [typing, setTyping] = useState(false)
   useEffect(() => {
     let frame = 0
@@ -136,7 +162,7 @@ export function SheetKeyboardFooter({ children, dataAttr }: { children: ReactNod
       frame = requestAnimationFrame(() => {
         const el = document.activeElement
         // An <input> too: a secret step's box is a password field.
-        setTyping((el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) && sheetOf(ref.current)?.contains(el) === true)
+        setTyping((el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) && sheet.current?.contains(el) === true)
       })
     }
     check()
@@ -147,20 +173,16 @@ export function SheetKeyboardFooter({ children, dataAttr }: { children: ReactNod
       document.removeEventListener("focusin", check)
       document.removeEventListener("focusout", check)
     }
-  }, [])
-  const inset = useKeyboardInset(ref, typing)
-  // The inset lifts the buttons, so iOS's pan to reveal the field is undone as the composer's is; left alone it
-  // slid the sheet and its scrim up off the list behind, which showed between the sheet and the keyboard.
-  const sheetRef = useRef<HTMLElement | null>(null)
-  // Read again once the slot mounts: until then a footer rendered in the body draws nothing.
-  useLayoutEffect(() => { sheetRef.current = sheetOf(ref.current) }, [slot])
-  useUndoKeyboardPan(sheetRef, true)
-  // The spacer shortens the scroller from the bottom, so on a sheet taller than what is left the field it was
-  // opened for can end up under the buttons. Scrolled back into the scroller, by only as much as it is hidden. A
-  // field taller than the scroller cannot all be shown, so there it is the caret's line that stays in view.
+  }, [sheet])
+  const inset = useKeyboardInset(strip, typing)
+  // The inset lifts the sheet's contents, so iOS's pan to reveal the field is undone as the composer's is; left
+  // alone it slid the sheet and its scrim up off the list behind, which showed between the sheet and the keyboard.
+  useUndoKeyboardPan(sheet, true)
+  // The strip shortens the scroller from the bottom, so on a sheet taller than what is left the field can end up
+  // under it. Scrolled back into the scroller, by only as much as it is hidden. A field taller than the scroller
+  // cannot all be shown, so there it is the caret's line that stays in view.
   useLayoutEffect(() => {
     const field = document.activeElement
-    const scroller = sheetRef.current?.querySelector("[data-scroll-view]")
     if (inset === 0 || !field || !scroller?.contains(field)) return
     const view = scroller.getBoundingClientRect()
     const box = field.getBoundingClientRect()
@@ -170,21 +192,8 @@ export function SheetKeyboardFooter({ children, dataAttr }: { children: ReactNod
     const [top, bottom] = caret ? [caret.top - leading, caret.top + caret.height + leading] : [box.top, box.bottom]
     if (bottom > view.bottom) scroller.scrollTop += bottom - view.bottom
     else if (caret && top < view.top) scroller.scrollTop -= view.top - top
-  }, [inset])
-  const dataProps = dataAttr ? { [dataAttr]: "" } : {}
-  const footer = (
-    <div ref={ref} {...dataProps} className="shrink-0">
-      <div className="flex items-center gap-2.5 px-[18px] pt-3.5">{children}</div>
-      {inset > 0 && <div aria-hidden style={{ height: `calc(${inset}px + var(--sheet-gap, 0px))` }} />}
-    </div>
-  )
-  if (slot === undefined) return footer
-  return slot ? createPortal(footer, slot) : null
-}
-
-/** The sheet a footer belongs to: its fields are what raise the keyboard over it. */
-function sheetOf(footer: HTMLElement | null): HTMLElement | null {
-  return footer?.closest<HTMLElement>("[role='dialog']") ?? footer?.parentElement ?? null
+  }, [inset, scroller])
+  return inset
 }
 
 // The phone sheets' buttons (the answer sheet's and the comment sheet's): 46px tall, a 44px target with
