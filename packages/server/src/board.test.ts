@@ -1220,31 +1220,57 @@ test("a broker thread whose daemon died while parked on a permission request is 
   rmSync(dir, { recursive: true, force: true })
 })
 
-// A restarted server publishes its board before every transcript has been read, so a row can have no telemetry.
-test("a rested broker thread whose transcript is not read yet is at rest, not a stall, when its idle daemon is gone", () => {
+// A restarted server publishes its board before every transcript has been read, so a row can have no
+// telemetry yet (colinhacks/frizz#335).
+test("a thread whose transcript is not read yet reads at rest unless something says it is still working", () => {
   const dir = mkdtempSync(join(tmpdir(), "frizz-board-unread-"))
   const project: Project = { dir, id: "project-ur", name: "fixture", label: "fixture", stateDir: dir, cwdSlug: "fixture" }
   const storage = createStorage(join(dir, "ui.db"), "p")
-  for (const [slug, rested_at] of [["rested", T0], ["never-rested", null]] as const) {
+  const live = new Set<string>()
+  const add = (slug: string, o: { backend: "claude" | "opencode"; rested: boolean; lastRunning?: boolean; alive?: boolean }) => {
     storage.upsertSession(row({ slug, session_id: `sess-${slug}`, thread_name: `frizz-${slug}` }))
-    if (rested_at) storage.setRestedAt(slug, rested_at)
-    storage.setBackend(slug, "claude")
-    storage.setClaudeRuntime(slug, "broker")
+    storage.setBackend(slug, o.backend)
+    if (o.backend === "claude") storage.setClaudeRuntime(slug, "broker")
+    if (o.rested) storage.setRestedAt(slug, T0)
+    if (o.lastRunning) storage.setRunningSince(slug, T0)
+    if (o.alive) live.add(`sess-${slug}`)
   }
-  let read: SessionTelemetry | undefined
+  add("rested-hibernated", { backend: "claude", rested: true })
+  add("rested-live", { backend: "claude", rested: true, alive: true })
+  add("rested-opencode", { backend: "opencode", rested: true })
+  add("never-rested-dead", { backend: "claude", rested: false })
+  add("never-rested-live", { backend: "claude", rested: false, alive: true })
+  add("was-running-dead", { backend: "claude", rested: true, lastRunning: true })
+  add("was-running-live", { backend: "claude", rested: true, lastRunning: true, alive: true })
+  const read = new Map<string, SessionTelemetry>()
   const tailer = {
-    get: () => read,
+    get: (slug: string) => read.get(slug),
     foreignIds: () => [], subAgent: () => undefined, forget: () => {},
     start: () => {}, stop: () => {}, tick: () => {},
   } satisfies Tailer
-  const board = createBoard(project, storage, new Bus(), tailer, "ur", { claudeBrokerDaemonAlive: () => false })
-  const runtimeOf = (slug: string) => board.refresh().threads.find((t) => t.id === slug)!.runtime
+  const board = createBoard(project, storage, new Bus(), tailer, "ur", { claudeBrokerDaemonAlive: (id) => live.has(id) })
+  const runtimes = () => Object.fromEntries(board.refresh().threads.map((t) => [t.id, t.runtime]))
 
-  assert.equal(runtimeOf("rested"), "turn-idle", "the row says it rested, and nothing read yet says otherwise")
-  assert.equal(runtimeOf("never-rested"), "exited", "a worker that never came to rest and has no process is a stall")
+  const unread = {
+    // A rest on record, last drawn outside the Running band: at rest, whatever the process.
+    "rested-hibernated": "turn-idle",
+    "rested-live": "turn-idle",
+    "rested-opencode": "turn-idle",
+    // No rest on record is a first turn: a stall with no process, running with one.
+    "never-rested-dead": "exited",
+    "never-rested-live": "running",
+    // Last drawn running over a live process: a rest from an earlier turn does not stand it down.
+    "was-running-live": "running",
+    // Over a dead daemon the rest decides, or the stall would queue, the queue would clear the
+    // Running band's stamp, and the next build would read it at rest anyway.
+    "was-running-dead": "turn-idle",
+  }
+  // The same on every build while nothing has been read: each build restamps the Running band.
+  for (let build = 0; build < 3; build++) assert.deepEqual(runtimes(), unread, `build ${build}`)
 
-  read = tele({ turn: "in-flight" })
-  assert.equal(runtimeOf("rested"), "exited", "once read, a turn the dead daemon left open is the stall it is")
+  // Once read, the transcript decides: a turn the dead daemon left open is the stall it is.
+  read.set("rested-hibernated", tele({ turn: "in-flight" }))
+  assert.equal(runtimes()["rested-hibernated"], "exited")
   rmSync(dir, { recursive: true, force: true })
 })
 

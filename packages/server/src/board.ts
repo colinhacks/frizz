@@ -2429,12 +2429,21 @@ function sessionThreadView(
   //
   // NOT BEFORE THE TRANSCRIPT HAS BEEN READ. A restarted server publishes the board while it is still
   // reading transcripts, a bounded few rows a tick (tailer.ts MAX_PRIME_ROWS_PER_TICK), so a row can have no
-  // telemetry yet. With the turn unknown, a thread at rest whose idle daemon had been retired
-  // (thread-hibernation.ts) read as a death, and the board drew it stalled, "The agent's process exited",
-  // until its turn to be read came (2026-12-20). The row's own `rested_at` is what is known by then: it rested.
+  // telemetry yet, and an unknown turn read as a moving one: a thread at rest spun `running` in the Active
+  // band, on every backend, or, when its idle daemon had been retired (thread-hibernation.ts), carded as
+  // stalled, "The agent's process exited", until its turn to be read came (2026-12-19).
+  //
+  // So until then a thread with a rest on record reads at rest unless something says it is still working.
+  // A broker daemon that is gone says it is not. Otherwise the board's own last reading decides: one it
+  // last drew outside the Running band (`running_since` unset, stampRunningSince) is at rest, and one it
+  // last drew running keeps reading `running`. Not `rested_at` alone, which is never cleared, so it is set
+  // on every thread past its first turn, the running ones included. And not `running_since` over a dead
+  // daemon: that reading is a stall, the stall queues, the queue clears `running_since`, and the next
+  // build would read the thread at rest anyway. A row with no rest yet is a fresh dispatch, read as before.
+  //
   // Only the RUNTIME reads it so: the daemon is still gone, and a send it was holding is still lost (below).
   const brokerDaemonGone = isBrokerClaudeRow(row) && !claudeBrokerDaemonAlive(row.session_id)
-  const restUnread = tele === undefined && brokerDaemonGone && row.rested_at != null
+  const restUnread = tele === undefined && isHeadlessRow(row) && row.rested_at != null && (brokerDaemonGone || row.running_since == null)
   const headlessStalled =
     row.codex_runtime === "app-server"
       ? !nativeFailure && appServerTurnStalled(codexLive, tele?.lastActivityAt, nowMs)
@@ -2684,9 +2693,10 @@ function sessionThreadView(
     model: profile.model,
     effort: profile.effort,
     runningModelLabel: edition?.running.label,
-    // `staged` reads the daemon's liveness off the same record headlessStalled does: with no live worker,
-    // the next turn forks from the current pin and so starts on the newer edition by itself.
-    modelUpgrade: edition?.newer && isBrokerClaudeRow(row) ? { label: edition.newer.label, staged: headlessStalled } : undefined,
+    // `staged` reads the daemon's liveness: with no live worker, the next turn forks from the current pin and
+    // so starts on the newer edition by itself. The liveness itself, not headlessStalled, which an unread
+    // thread at rest holds false over a dead daemon.
+    modelUpgrade: edition?.newer && isBrokerClaudeRow(row) ? { label: edition.newer.label, staged: brokerDaemonGone } : undefined,
     // Context fullness. Emitted only when the provider has given BOTH halves — a fraction with a
     // guessed denominator is a fabricated reading, and the client's contract is that absence means no
     // dial rather than an empty one. A Claude row therefore carries no `context` until its first turn
