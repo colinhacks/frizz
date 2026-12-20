@@ -1227,13 +1227,17 @@ test("a thread whose transcript is not read yet reads at rest unless something s
   const project: Project = { dir, id: "project-ur", name: "fixture", label: "fixture", stateDir: dir, cwdSlug: "fixture" }
   const storage = createStorage(join(dir, "ui.db"), "p")
   const live = new Set<string>()
-  const add = (slug: string, o: { backend: "claude" | "opencode"; rested: boolean; lastRunning?: boolean; alive?: boolean }) => {
+  const bridgeTurns = new Set<string>()
+  const add = (slug: string, o: { backend: "claude" | "opencode" | "codex"; rested: boolean; lastRunning?: boolean; alive?: boolean; bridgeTurn?: boolean; parent?: string }) => {
     storage.upsertSession(row({ slug, session_id: `sess-${slug}`, thread_name: `frizz-${slug}` }))
     storage.setBackend(slug, o.backend)
     if (o.backend === "claude") storage.setClaudeRuntime(slug, "broker")
+    if (o.backend === "codex") storage.setCodexRuntime(slug, "app-server")
+    if (o.parent) storage.setParentSlug(slug, o.parent)
     if (o.rested) storage.setRestedAt(slug, T0)
     if (o.lastRunning) storage.setRunningSince(slug, T0)
     if (o.alive) live.add(`sess-${slug}`)
+    if (o.bridgeTurn) bridgeTurns.add(slug)
   }
   add("rested-hibernated", { backend: "claude", rested: true })
   add("rested-live", { backend: "claude", rested: true, alive: true })
@@ -1242,13 +1246,22 @@ test("a thread whose transcript is not read yet reads at rest unless something s
   add("never-rested-live", { backend: "claude", rested: false, alive: true })
   add("was-running-dead", { backend: "claude", rested: true, lastRunning: true })
   add("was-running-live", { backend: "claude", rested: true, lastRunning: true, alive: true })
+  // A child is never stamped (it is drawn under its parent, never in the Running band).
+  add("child-live", { backend: "claude", rested: true, alive: true, parent: "rested-live" })
+  add("child-hibernated", { backend: "claude", rested: true, parent: "rested-live" })
+  add("codex-bridge-turn", { backend: "codex", rested: true, bridgeTurn: true })
+  add("codex-at-rest", { backend: "codex", rested: true })
   const read = new Map<string, SessionTelemetry>()
   const tailer = {
     get: (slug: string) => read.get(slug),
     foreignIds: () => [], subAgent: () => undefined, forget: () => {},
     start: () => {}, stop: () => {}, tick: () => {},
   } satisfies Tailer
-  const board = createBoard(project, storage, new Bus(), tailer, "ur", { claudeBrokerDaemonAlive: (id) => live.has(id) })
+  const board = createBoard(project, storage, new Bus(), tailer, "ur", {
+    claudeBrokerDaemonAlive: (id) => live.has(id),
+    now: () => Date.parse(T0),
+    codexTurnLiveness: (slug) => ({ bridgeTurn: bridgeTurns.has(slug), ownedSince: T0 }),
+  })
   const runtimes = () => Object.fromEntries(board.refresh().threads.map((t) => [t.id, t.runtime]))
 
   const unread = {
@@ -1264,6 +1277,12 @@ test("a thread whose transcript is not read yet reads at rest unless something s
     // Over a dead daemon the rest decides, or the stall would queue, the queue would clear the
     // Running band's stamp, and the next build would read it at rest anyway.
     "was-running-dead": "turn-idle",
+    // A child has no last reading: its live process may be mid-turn, and only a gone daemon stands it down.
+    "child-live": "running",
+    "child-hibernated": "turn-idle",
+    // A live turn outranks the last reading.
+    "codex-bridge-turn": "running",
+    "codex-at-rest": "turn-idle",
   }
   // The same on every build while nothing has been read: each build restamps the Running band.
   for (let build = 0; build < 3; build++) assert.deepEqual(runtimes(), unread, `build ${build}`)

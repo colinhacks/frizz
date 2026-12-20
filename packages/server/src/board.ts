@@ -2441,9 +2441,15 @@ function sessionThreadView(
   // daemon: that reading is a stall, the stall queues, the queue clears `running_since`, and the next
   // build would read the thread at rest anyway. A row with no rest yet is a fresh dispatch, read as before.
   //
+  // A live signal outranks both readings: a Codex bridge holding a turn is working, whatever the board last
+  // drew. And a child thread has no last reading to go by: it is drawn under its parent, never in the
+  // Running band, so the board never stamps it, and only a gone daemon stands it down.
+  //
   // Only the RUNTIME reads it so: the daemon is still gone, and a send it was holding is still lost (below).
   const brokerDaemonGone = isBrokerClaudeRow(row) && !claudeBrokerDaemonAlive(row.session_id)
-  const restUnread = tele === undefined && isHeadlessRow(row) && row.rested_at != null && (brokerDaemonGone || row.running_since == null)
+  const lastDrawnAtRest = row.running_since == null && !row.parent_slug
+  const restUnread = tele === undefined && isHeadlessRow(row) && row.rested_at != null && !codexLive?.bridgeTurn
+    && (brokerDaemonGone || lastDrawnAtRest)
   const headlessStalled =
     row.codex_runtime === "app-server"
       ? !nativeFailure && appServerTurnStalled(codexLive, tele?.lastActivityAt, nowMs)
