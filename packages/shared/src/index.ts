@@ -6254,10 +6254,11 @@ export const Memory = z.object({
   /** Swap in use and its size: absent where the platform reports no swap file (Windows here). */
   swapUsedBytes: z.number().optional(),
   swapTotalBytes: z.number().optional(),
-  /** Bytes read back from swap per second, between this reading and the one before it: whether it is
-   *  swapping NOW, which swap used cannot say (it stays full for days after the pressure has passed). Absent
-   *  where the platform counts none. */
+  /** Bytes read back from swap, and written out to it, per second between this reading and the one before
+   *  it: whether it is swapping NOW, which swap used cannot say (it stays full for days after the pressure has
+   *  passed). Each is absent where the platform counts none. */
   swapInPerSec: z.number().optional(),
+  swapOutPerSec: z.number().optional(),
 })
 export type Memory = z.infer<typeof Memory>
 

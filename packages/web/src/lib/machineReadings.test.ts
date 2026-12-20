@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { batteryLine, batteryTone, busyTone, diskLine, diskTone, fillRate, formatBytes, formatMemory, keepReadings, memoryTone, memoryUsed, swappingNow, usedFraction } from "./machineReadings.ts"
+import { batteryLine, batteryTone, busyTone, diskLine, diskTone, fillRate, formatBytes, formatMemory, keepReadings, memoryLine, memoryTone, memoryUsed, swapRate, swappingNow, usedFraction } from "./machineReadings.ts"
 
 const GB = 1e9
 const reading = (freeGb: number, atSec: number, totalGb = 494.4) => ({ totalBytes: totalGb * GB, freeBytes: freeGb * GB, readAt: atSec * 1000 })
@@ -91,5 +91,18 @@ test("with no pressure level from the system, the free share colors the ring", (
   assert.equal(memoryTone(bare), undefined)
   assert.equal(memoryTone({ ...bare, freeShare: 0.08 }), "attention")
   assert.equal(memoryTone({ ...bare, freeShare: 0.03 }), "danger")
+  // A moderate swap rate is amber's reason, and must not hide red's: 3% free stays red while it swaps.
+  assert.equal(memoryTone({ ...bare, freeShare: 0.03, swapInPerSec: 4 * MiB }), "danger")
+  assert.equal(memoryTone({ ...bare, freeShare: 0.03, swapOutPerSec: 4 * MiB }), "danger")
   assert.equal(Math.round(memoryUsed({ ...bare, freeShare: 0.27 }) * 100), 73)
+})
+
+test("a machine that only writes pages out is swapping now too, and the rate counts both ways", () => {
+  const evicting = memory({ swapInPerSec: 0, swapOutPerSec: 6 * MiB })
+  assert.equal(swappingNow(evicting), true)
+  assert.equal(memoryTone(evicting), "attention")
+  assert.equal(swapRate(memory({ swapInPerSec: 3 * MiB, swapOutPerSec: 5 * MiB })), 8 * MiB)
+  assert.equal(memoryTone(memory({ swapInPerSec: 6 * MiB, swapOutPerSec: 12 * MiB })), "danger")
+  assert.equal(swappingNow(memory({ swapInPerSec: 0.4 * MiB, swapOutPerSec: 0.4 * MiB })), false)
+  assert.equal(memoryLine(evicting), memoryLine(memory({ swapInPerSec: 6 * MiB, swapOutPerSec: 0 })))
 })

@@ -113,14 +113,24 @@ export function formatMemory(bytes: number): string {
   return `${Math.round(bytes / 1024)} KB`
 }
 
-/** Swap-ins a second from which the machine reads as swapping now: below it, an old page touched now and then. */
+/** Bytes through swap a second, both ways, from which the machine reads as swapping now: below it, an old page
+ *  touched now and then, or a few written out ahead of need. */
 const SWAPPING_BYTES_PER_SEC = 1024 ** 2
 /** …and from which it is swapping hard enough to stall what it runs. */
 const HEAVY_SWAP_BYTES_PER_SEC = 16 * 1024 ** 2
 
-/** Whether the machine is reading pages back from swap right now, rather than holding old ones there. */
+/**
+ * Bytes moving through swap a second, read back and written out together. Either way costs: reading back
+ * stalls the app that wanted the page, and writing out is the machine evicting what it will want back, which
+ * is how a swap storm starts before a single page has been read.
+ */
+export function swapRate(m: Memory): number {
+  return (m.swapInPerSec ?? 0) + (m.swapOutPerSec ?? 0)
+}
+
+/** Whether the machine is moving pages through swap right now, rather than holding old ones there. */
 export function swappingNow(m: Memory): boolean {
-  return (m.swapInPerSec ?? 0) >= SWAPPING_BYTES_PER_SEC
+  return swapRate(m) >= SWAPPING_BYTES_PER_SEC
 }
 
 /** The share of memory in use, which the ring draws: the complement of what the system counts as free. */
@@ -129,28 +139,31 @@ export function memoryUsed(m: Memory): number {
 }
 
 /**
- * The memory ring's color, from the system's pressure level and the swap-in rate, never from swap used: a
- * swap file stays full for days after the pressure that filled it, so a calm machine with 9 GB in swap is
- * fine. Amber while under pressure or swapping, red at critical pressure or swapping hard. Where the
- * system names no pressure (Windows, a Linux kernel without PSI), amber with a tenth free and red with 5%.
+ * The memory ring's color, from the system's pressure level and the swap rate, never from swap used: a swap
+ * file stays full for days after the pressure that filled it, so a calm machine with 9 GB in swap is fine.
+ * Amber while under pressure or swapping, red at critical pressure or swapping hard. Where the system names
+ * no pressure (Windows, a Linux kernel without PSI), amber with a tenth free and red with 5%.
+ *
+ * Every red reason is asked before any amber one, so a lesser alarm never hides a greater: with no pressure
+ * level and 3% free, a moderate swap rate once turned the red ring amber.
  */
 export function memoryTone(m: Memory): LevelTone | undefined {
-  const rate = m.swapInPerSec ?? 0
-  if (m.pressure === "critical" || rate >= HEAVY_SWAP_BYTES_PER_SEC) return "danger"
-  if (m.pressure === "warning" || rate >= SWAPPING_BYTES_PER_SEC) return "attention"
-  if (m.pressure === undefined) return m.freeShare <= 0.05 ? "danger" : m.freeShare <= 0.1 ? "attention" : undefined
+  const rate = swapRate(m)
+  const byFree = m.pressure === undefined
+  if (m.pressure === "critical" || rate >= HEAVY_SWAP_BYTES_PER_SEC || (byFree && m.freeShare <= 0.05)) return "danger"
+  if (m.pressure === "warning" || rate >= SWAPPING_BYTES_PER_SEC || (byFree && m.freeShare <= 0.1)) return "attention"
   return undefined
 }
 
 /**
  * The line under the name. Calm, what the ring is of and the swap file: "24 GB · swap 9.49 GB of 11 GB" (the
  * size alone with no swap in use, as the processor's line says "10 cores"). Swapping now, the rate takes the
- * line, as the disk's trend does: "Swapping 12.5 MB a second". Under pressure the state leads and the swap
+ * line, as the disk's trend does: "Swapping 12.5 MB a second", in and out together (swapRate). Under pressure the state leads and the swap
  * file's size goes, so the line still fits a 390px phone's row uncut: "Under pressure · 9.49 GB swap",
  * "Heavy pressure · 9.49 GB swap".
  */
 export function memoryLine(m: Memory): string {
-  if (swappingNow(m)) return `Swapping ${formatMemory(m.swapInPerSec!)} a second`
+  if (swappingNow(m)) return `Swapping ${formatMemory(swapRate(m))} a second`
   const swapped = m.swapUsedBytes ? formatMemory(m.swapUsedBytes) : undefined
   if (m.pressure === "critical" || m.pressure === "warning") {
     const state = m.pressure === "critical" ? "Heavy pressure" : "Under pressure"
