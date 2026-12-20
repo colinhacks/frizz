@@ -1251,6 +1251,9 @@ test("a thread whose transcript is not read yet reads at rest unless something s
   add("child-hibernated", { backend: "claude", rested: true, parent: "rested-live" })
   add("codex-bridge-turn", { backend: "codex", rested: true, bridgeTurn: true })
   add("codex-at-rest", { backend: "codex", rested: true })
+  add("opencode-child", { backend: "opencode", rested: true, parent: "rested-live" })
+  add("codex-child-at-rest", { backend: "codex", rested: true, parent: "rested-live" })
+  add("codex-child-turn", { backend: "codex", rested: true, bridgeTurn: true, parent: "rested-live" })
   const read = new Map<string, SessionTelemetry>()
   const tailer = {
     get: (slug: string) => read.get(slug),
@@ -1260,7 +1263,8 @@ test("a thread whose transcript is not read yet reads at rest unless something s
   const board = createBoard(project, storage, new Bus(), tailer, "ur", {
     claudeBrokerDaemonAlive: (id) => live.has(id),
     now: () => Date.parse(T0),
-    codexTurnLiveness: (slug) => ({ bridgeTurn: bridgeTurns.has(slug), ownedSince: T0 }),
+    // Bound past the stall grace, so a Codex row with no turn would read as a stall if nothing stood it down.
+    codexTurnLiveness: (slug) => ({ bridgeTurn: bridgeTurns.has(slug), ownedSince: new Date(Date.parse(T0) - 120_000).toISOString() }),
   })
   const runtimes = () => Object.fromEntries(board.refresh().threads.map((t) => [t.id, t.runtime]))
 
@@ -1277,12 +1281,16 @@ test("a thread whose transcript is not read yet reads at rest unless something s
     // Over a dead daemon the rest decides, or the stall would queue, the queue would clear the
     // Running band's stamp, and the next build would read it at rest anyway.
     "was-running-dead": "turn-idle",
-    // A child has no last reading: its live process may be mid-turn, and only a gone daemon stands it down.
+    // A Claude child has no last reading, but it has a daemon: a live one may be mid-turn, a gone one is not.
     "child-live": "running",
     "child-hibernated": "turn-idle",
     // A live turn outranks the last reading.
     "codex-bridge-turn": "running",
     "codex-at-rest": "turn-idle",
+    // Any other child reads at rest, a Codex child unless its bridge holds a turn.
+    "opencode-child": "turn-idle",
+    "codex-child-at-rest": "turn-idle",
+    "codex-child-turn": "running",
   }
   // The same on every build while nothing has been read: each build restamps the Running band.
   for (let build = 0; build < 3; build++) assert.deepEqual(runtimes(), unread, `build ${build}`)

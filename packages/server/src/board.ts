@@ -2443,11 +2443,13 @@ function sessionThreadView(
   //
   // A live signal outranks both readings: a Codex bridge holding a turn is working, whatever the board last
   // drew. And a child thread has no last reading to go by: it is drawn under its parent, never in the
-  // Running band, so the board never stamps it, and only a gone daemon stands it down.
+  // Running band, so the board never stamps it. A Claude child has a daemon to ask, so only a gone one
+  // stands it down. Any other child reads at rest, as a top-level thread would: a Codex child is still
+  // read running by its bridge's turn, and other backends have no live signal to tell a rest from a turn.
   //
   // Only the RUNTIME reads it so: the daemon is still gone, and a send it was holding is still lost (below).
   const brokerDaemonGone = isBrokerClaudeRow(row) && !claudeBrokerDaemonAlive(row.session_id)
-  const lastDrawnAtRest = row.running_since == null && !row.parent_slug
+  const lastDrawnAtRest = row.running_since == null && !(row.parent_slug && isBrokerClaudeRow(row))
   const restUnread = tele === undefined && isHeadlessRow(row) && row.rested_at != null && !codexLive?.bridgeTurn
     && (brokerDaemonGone || lastDrawnAtRest)
   const headlessStalled =
