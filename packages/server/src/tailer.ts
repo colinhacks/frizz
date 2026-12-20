@@ -3983,7 +3983,7 @@ export interface Tailer {
    */
   start(onPrimeProgress?: (done: number, total: number) => void): void
   /**
-   * Resolves once every row the board's bands are derived from has been read (primeRank 0), and undefined
+   * Resolves once every row the board's bands are derived from has been read (primeRank), and undefined
    * when they already have been. Until then `get` answers undefined for a thread whose state is simply not
    * known yet, which the board must not publish a reading of (board.ts `unread`). Optional like its
    * neighbours: a narrow test stub has nothing to wait for.
@@ -4655,19 +4655,21 @@ export function createTailer(deps: TailerDeps): Tailer {
     return paneDead(row.slug)
   }
 
-  // WHAT A BOOT READS FIRST. Rank 0 is what the board's bands and counts are derived from, and the archive
-  // comes last. Between them are the children of an ARCHIVED parent, the only open threads that can move no
-  // row on the board: a child draws none of its own while its parent exists (shared isChildThread), and a
-  // filed-away parent neither queues for it (board.ts liftParentsOfHeldChildren) nor waits on it. Every other
-  // child is read first, stopped or not: its parent may queue for what it asked the human, or rest on a
-  // `threads:` park naming it, and whether that park still holds is in the child's transcript.
-  function primeRank(row: SessionRow): 0 | 1 | 2 {
-    if (rowIsArchived(row)) return 2
+  // WHAT A BOOT READS FIRST. The rows the board draws, then the children of its open threads: a child draws
+  // no row while its parent exists (shared isChildThread), but the parent may queue for what it asked the
+  // human (board.ts liftParentsOfHeldChildren) or rest on a `threads:` park naming it, and whether that park
+  // still holds is in the child's transcript. The board waits for both (whenBoardRowsRead), in that order, so
+  // one that cannot wait for every child still has its own rows right. The children of an ARCHIVED parent can
+  // move nothing, since it neither queues for them nor waits on them, and the archive is last.
+  function primeRank(row: SessionRow): 0 | 1 | 2 | 3 {
+    if (rowIsArchived(row)) return 3
     const parent = row.parent_slug ? deps.storage.getSession(row.parent_slug) : undefined
-    return parent && rowIsArchived(parent) ? 1 : 0
+    if (!parent) return 0
+    return rowIsArchived(parent) ? 2 : 1
   }
+  const boardDependsOn = (row: SessionRow): boolean => primeRank(row) <= 1
   function inPrimeOrder(rows: readonly SessionRow[]): readonly SessionRow[] {
-    const ranks: [SessionRow[], SessionRow[], SessionRow[]] = [[], [], []]
+    const ranks: [SessionRow[], SessionRow[], SessionRow[], SessionRow[]] = [[], [], [], []]
     for (const row of rows) ranks[primeRank(row)].push(row)
     return ranks.flat()
   }
@@ -6942,7 +6944,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     // A narrow tick can only ADD to the cold rows the poll still owes (it may defer the one it names); it
     // never saw the rest, so it cannot say they are done.
     if (!only) primeIncomplete = false
-    // Did this pass turn back a row of the first rank? If it did not, every one of them has been read.
+    // Did this pass turn back a row the board depends on? If it did not, every one of them has been read.
     let boardRowDeferred = false
     // THE PRIME BOUND. Asked at TWO gates in the loop below — once before a cold row is SET UP at all,
     // and once more where the fold itself begins — so it has to be one predicate rather than two copies
@@ -6955,7 +6957,7 @@ export function createTailer(deps: TailerDeps): Tailer {
       (primedRows > 0 && monotonicNow() - tickStartedMs > PRIME_BUDGET_MS)
     const deferPrime = (row: SessionRow): void => {
       primeIncomplete = true
-      if (primeRank(row) === 0) boardRowDeferred = true
+      if (boardDependsOn(row)) boardRowDeferred = true
     }
     for (const row of inOrder) {
       if (only && !only.has(row.slug)) continue
@@ -7503,7 +7505,7 @@ export function createTailer(deps: TailerDeps): Tailer {
   // re-arms immediately in that case so a cold board converges in a burst of short ticks rather than
   // one row-block per second.
   let primeIncomplete = false
-  // Latched by the first whole-board tick that turned back no row of the first rank (see whenBoardRowsRead).
+  // Latched by the first whole-board tick that turned back no row the board depends on (see whenBoardRowsRead).
   let boardRowsRead = false
   const boardRowsWaiting: Array<() => void> = []
   function tickWithBudget(opts?: { sweep?: boolean; scan?: boolean; only?: ReadonlySet<string> }): void {

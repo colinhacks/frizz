@@ -5083,9 +5083,9 @@ test("tailer: an archived thread's children wait behind the rows the board is de
   }
   add("filed", null, "archived")
   for (let i = 0; i < 60; i++) add(`settled-${i}`, "filed")
-  // More than one tick's worth of the rows that count, so the first tick cannot finish them.
-  for (let i = 0; i < 30; i++) add(`open-${i}`, null)
-  add("child", "on-screen")
+  // More than one tick's worth of the rows that count, so the first tick cannot finish them, with the
+  // children ahead of the board's own rows in registry order.
+  for (let i = 0; i < 30; i++) add(`child-${i}`, "on-screen")
   add("orphan", "gone")
   add("on-screen", null)
 
@@ -5097,16 +5097,16 @@ test("tailer: an archived thread's children wait behind the rows the board is de
 
   t.tick()
   await Promise.resolve()
-  assert.equal(read, false, "eight of the rows the board is derived from are still unread")
+  assert.equal(read, false, "the open thread's children are still being read")
+  assert.equal(t.get("on-screen")?.turn, "idle", "a row the board draws is read ahead of every child")
+  assert.equal(t.get("orphan")?.turn, "idle", "with its parent gone a child draws a row of its own")
   assert.equal(t.get("settled-0"), undefined, "no child of an archived thread was read ahead of them")
 
   t.tick()
   await Promise.resolve()
   assert.equal(read, true)
   assert.equal(t.whenBoardRowsRead!(), undefined, "nothing left to wait for")
-  assert.equal(t.get("on-screen")?.turn, "idle")
-  assert.equal(t.get("child")?.turn, "idle", "its parent may be waiting on it, or queue for what it asked")
-  assert.equal(t.get("orphan")?.turn, "idle", "with its parent gone it draws a row of its own")
+  assert.equal(t.get("child-29")?.turn, "idle", "its parent may be waiting on it, or queue for what it asked")
   assert.equal(t.get("settled-59"), undefined, "the archived thread's children are still being read")
 
   for (let i = 0; i < 4; i++) t.tick()
