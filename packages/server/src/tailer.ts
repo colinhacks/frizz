@@ -6921,14 +6921,13 @@ export function createTailer(deps: TailerDeps): Tailer {
     // CHILDREN GONE QUIET WAIT TOO (2026-12-20). A child thread is open until its parent files it away, so
     // a board that fans out holds far more open children than rows: 229 beside 14, which kept a row on
     // screen unread for nine seconds after a restart. See primeRank.
-    let coldRank = PRIME_RANKS
-    for (const row of rows) {
-      const known = states.get(row.slug)
-      // A row reopened since its state was let go comes back primed, from its durable copy.
-      if (known ? known.primed : dormantStubs.has(row.slug)) continue
-      coldRank = Math.min(coldRank, primeRank(row))
-      if (coldRank === 0) break
-    }
+    //
+    // So while anything is cold the rows are walked in rank order, and the bound below does the rest: a
+    // later rank is reached only with what the earlier ones left of the tick.
+    //
+    // A row reopened since its state was let go comes back primed, from its durable copy.
+    const anyCold = rows.some((row) => !(states.get(row.slug)?.primed ?? dormantStubs.has(row.slug)))
+    const inOrder = anyCold ? Array.from({ length: PRIME_RANKS }, (_, rank) => rows.filter((row) => primeRank(row) === rank)).flat() : rows
     let primed = 0
     // Newly-primed rows this tick, and whether the bound cut the pass short (see MAX_PRIME_ROWS_PER_TICK).
     let primedRows = 0
@@ -6945,20 +6944,12 @@ export function createTailer(deps: TailerDeps): Tailer {
     // `primedRows > 0` guarantees forward progress: the very first cold row of a tick always primes,
     // however expensive, so a board can never stall by being over budget on entry.
     const primeDeferred = (row: SessionRow): boolean =>
-      // Yield the slot to a still-cold row of an earlier rank — but never at the cost of the
-      // forward-progress guarantee above. `primedRows > 0` keeps the later ranks advancing by at least
-      // one row per tick even if an earlier row were somehow to stay cold indefinitely, so deferral can
-      // never become starvation.
-      (primedRows > 0 && primeRank(row) > coldRank) ||
       primedRows >= MAX_PRIME_ROWS_PER_TICK ||
       (primedRows > 0 && monotonicNow() - tickStartedMs > PRIME_BUDGET_MS)
     const deferPrime = (row: SessionRow): void => {
       primeIncomplete = true
       if (primeRank(row) === 0) boardRowDeferred = true
     }
-    // While anything is cold the ranks are walked in order, so the slot the progress guarantee hands out
-    // goes to a row of the earliest one: one long transcript behind a quiet child can spend a whole tick.
-    const inOrder = coldRank < PRIME_RANKS ? Array.from({ length: PRIME_RANKS }, (_, rank) => rows.filter((row) => primeRank(row) === rank)).flat() : rows
     for (const row of inOrder) {
       if (only && !only.has(row.slug)) continue
       if (primeProgress && primed % PRIME_PROGRESS_EVERY === 0) primeProgress(primed, rows.length)
