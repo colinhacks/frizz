@@ -75,38 +75,62 @@ export function restingBottom(el: Element): number {
 // it is left alone (a probe that grew the thread page to 2171px, scrolled it to 300 and focused the bar saw it
 // snapped to 0 before this check), and so is a zoomed page, whose offset is the reader's pinch. The layout
 // viewport is the root's `clientHeight`, which neither the keyboard nor a zoom changes on either engine.
+//
+// EXCEPT BEHIND A LAYER THAT LOCKS THE PAGE. A phone's thread, new-thread page and sheets are modal dialogs over
+// the board, and while one is up the reader cannot scroll the list behind it, so an offset away from where that
+// list stood is iOS's however tall the list is. Until 2026-12-19 a list taller than the screen was taken for the
+// reader's scroll range and the pan stayed: the thread slid up by the keyboard's height, its header and first
+// messages off the top, with the list showing between its prompt and the keyboard. It is put back to where the
+// list stood, not to 0, so closing the layer finds the list where it was left.
+
+// What Radix's scroll lock (react-remove-scroll) stamps on <body> while a modal layer is up.
+const SCROLL_LOCK_ATTR = "data-scroll-locked"
 
 /** Whether the page holds an offset iOS left while revealing a focused field. Pure. */
-export function strayPan({ scrollY, visual, page }: {
+export function strayPan({ scrollY, home, visual, page }: {
   scrollY: number
+  // Where the page stands with no pan: 0 on a page with no scroll range, else where the reader left it.
+  home: number
   visual: ViewportReading["visual"]
-  // The document's height and the layout viewport's (the root's `scrollHeight` and `clientHeight`).
-  page: { scrollHeight: number; clientHeight: number }
+  // The document's height, the layout viewport's (the root's `scrollHeight` and `clientHeight`), and whether a
+  // modal layer holds the page still.
+  page: { scrollHeight: number; clientHeight: number; locked: boolean }
 }): boolean {
   if (visual && Math.abs(visual.scale - 1) > 0.01) return false
-  if (page.scrollHeight > page.clientHeight + 1) return false
-  return scrollY > 0.5 || (visual !== null && visual.offsetTop > 0.5)
+  if (!page.locked && page.scrollHeight > page.clientHeight + 1) return false
+  return Math.abs(scrollY - home) > 0.5 || (visual !== null && visual.offsetTop > 0.5)
 }
 
-/** Scroll the page back to its top whenever iOS pans it while a field inside `ref` has the focus. */
+/** Scroll the page back to where it stood whenever iOS pans it while a field inside `ref` has the focus. */
 export function useUndoKeyboardPan(ref: RefObject<HTMLElement | null>, enabled: boolean): void {
   useLayoutEffect(() => {
     if (!enabled || typeof window === "undefined") return
     let frame = 0
+    // Where the page behind a lock stands: read as the layer mounts, and again at every scroll while no field
+    // here has the focus, since only a focused field makes iOS pan.
+    let stood = window.scrollY
+    const fieldFocused = () => {
+      const active = document.activeElement
+      return active instanceof HTMLElement && ref.current?.contains(active) === true && active.matches("textarea, input")
+    }
     const check = () => {
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
-        const el = ref.current
-        const active = document.activeElement
-        if (!el || !(active instanceof HTMLElement) || !el.contains(active) || !active.matches("textarea, input")) return
+        if (!fieldFocused()) {
+          stood = window.scrollY
+          return
+        }
         const vv = window.visualViewport
         const root = document.documentElement
+        const locked = document.body.hasAttribute(SCROLL_LOCK_ATTR)
+        const home = locked ? stood : 0
         if (strayPan({
           scrollY: window.scrollY,
+          home,
           visual: vv ? { offsetTop: vv.offsetTop, height: vv.height, scale: vv.scale } : null,
-          page: { scrollHeight: root.scrollHeight, clientHeight: root.clientHeight },
+          page: { scrollHeight: root.scrollHeight, clientHeight: root.clientHeight, locked },
         })) {
-          window.scrollTo(0, 0)
+          window.scrollTo(0, home)
         }
       })
     }
