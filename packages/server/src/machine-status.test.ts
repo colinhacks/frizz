@@ -129,7 +129,9 @@ test("macOS's sysctl reads as the kernel's free share, its pressure level, the s
     `kern.memorystatus_level: ${level}`,
     `kern.memorystatus_vm_pressure_level: ${pressure}`,
     "vm.swapusage: total = 11264.00M  used = 9717.12M  free = 1546.88M  (encrypted)",
-    "vm.compressor.swapper.swapins_total: 1000",
+    "vm.compressor.swapper.swapins_pressure: 1000",
+    "vm.compressor.swapper.swapins_total: 1400",
+    "vm.compressor.swapper.swapins_reclaim: 400",
     "vm.compressor.swapper.swapouts_pressure: 3000",
     "",
   ].join("\n")
@@ -145,6 +147,32 @@ test("macOS's sysctl reads as the kernel's free share, its pressure level, the s
   // An older macOS without the swapper's counters (sysctl prints the error on stderr and the rest here).
   const noCounter = parseDarwinMemory("hw.memsize: 8589934592\nhw.pagesize: 4096\nkern.memorystatus_level: 30\n")
   assert.deepEqual(noCounter, { memory: { freeShare: 0.3, totalBytes: 8 * GiB }, swap: {} })
+})
+
+test("macOS counts only the swap-ins pressure forced, and swap-file tidying keeps the row calm", async () => {
+  const head = "hw.memsize: 25769803776\nhw.pagesize: 16384\nkern.memorystatus_level: 50\nkern.memorystatus_vm_pressure_level: 1\n"
+  const counters = (pressure: number | undefined, total: number, reclaim: number | undefined) => head +
+    (pressure === undefined ? "" : `vm.compressor.swapper.swapins_pressure: ${pressure}\n`) +
+    `vm.compressor.swapper.swapins_total: ${total}\n` +
+    (reclaim === undefined ? "" : `vm.compressor.swapper.swapins_reclaim: ${reclaim}\n`) +
+    "vm.compressor.swapper.swapouts_pressure: 500\n"
+  // A release that names the reclaim reads but not the pressure ones: the total less the reclaim.
+  assert.deepEqual(parseDarwinMemory(counters(undefined, 1400, 400))?.swap, { in: 1000 * 16384, out: 500 * 16384 })
+  // One that names only the total: no swap-in count rather than one that includes the tidying.
+  assert.deepEqual(parseDarwinMemory(counters(undefined, 1400, undefined))?.swap, { out: 500 * 16384 })
+
+  // The swap file being tidied: 64 MiB of reclaim reads in a second, and not one page pressure forced.
+  const reads = [counters(1000, 1400, 400), counters(1000, 1400 + 4096, 400 + 4096)]
+  let at = 0
+  const sample = memorySampler(async () => {
+    const parsed = parseDarwinMemory(reads[Math.min(at / 1000, reads.length - 1)]!)!
+    const read = { ...parsed, at }
+    at += 1000
+    return read
+  })
+  const m = await sample()
+  assert.equal(m?.swapInPerSec, 0, JSON.stringify(m))
+  assert.equal(m?.swapOutPerSec, 0, JSON.stringify(m))
 })
 
 test("macOS's reading is undefined without the size or the free share", () => {

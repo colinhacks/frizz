@@ -242,11 +242,14 @@ export function parseSysBattery(packs: readonly SysPack[], mainsOnline?: boolean
 // - macOS answers in one `sysctl` (a few ms): the kernel's free percentage (`kern.memorystatus_level`, what
 //   `memory_pressure` prints), its pressure level (`kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning,
 //   4 critical, what Activity Monitor colors its graph by), the swap file (`vm.swapusage`) and the pages moved
-//   through swap since boot each way: every page read back (`vm.compressor.swapper.swapins_total`, what
-//   `vm_stat` prints as Swapins), and the pages written out because memory ran short
-//   (`vm.compressor.swapper.swapouts_pressure`). Not `swapouts_total`, which also counts what macOS writes out
-//   on a calm machine: memory nobody has touched in a long while (the scavenger), memory an app gave up
-//   itself, and the writes made during a dark wake, so a calm Mac would read as swapping.
+//   through swap since boot each way because memory ran short: the pages read back
+//   (`vm.compressor.swapper.swapins_pressure`) and the pages written out (`swapouts_pressure`). Not
+//   `swapouts_total`, which also counts what macOS writes out on a calm machine: memory nobody has touched in
+//   a long while (the scavenger), memory an app gave up itself, and the writes made during a dark wake. And
+//   not `swapins_total` (what `vm_stat` prints as Swapins), which also counts what macOS reads back while it
+//   tidies the swap file itself, moving live pages out of a file it is about to give back (`swapins_reclaim`):
+//   on a Mac two weeks into heavy swap it was a fifth of every read, and either would make a calm Mac read as
+//   swapping.
 // - Linux reads `/proc/meminfo` (MemAvailable, the kernel's own estimate of what can be had without
 //   swapping), `/proc/vmstat` (pswpin and pswpout) and, where the kernel has it, `/proc/pressure/memory`.
 // - Windows takes os.totalmem() and os.freemem(), which there is the available memory (standby pages
@@ -340,7 +343,7 @@ export function swapRates(prev: { at: number; swap: SwapCounters }, next: { at: 
   return { ...(i === undefined ? {} : { in: i }), ...(o === undefined ? {} : { out: o }) }
 }
 
-const DARWIN_MEMORY_OIDS = ["hw.memsize", "hw.pagesize", "kern.memorystatus_level", "kern.memorystatus_vm_pressure_level", "vm.swapusage", "vm.compressor.swapper.swapins_total", "vm.compressor.swapper.swapouts_pressure"]
+const DARWIN_MEMORY_OIDS = ["hw.memsize", "hw.pagesize", "kern.memorystatus_level", "kern.memorystatus_vm_pressure_level", "vm.swapusage", "vm.compressor.swapper.swapins_pressure", "vm.compressor.swapper.swapins_total", "vm.compressor.swapper.swapins_reclaim", "vm.compressor.swapper.swapouts_pressure"]
 
 async function readDarwinMemory(): Promise<MemoryRead | undefined> {
   // sysctl prints every name it knows and exits 1 when one is missing (an older macOS without the swapper's
@@ -355,15 +358,32 @@ const DARWIN_PRESSURE: Record<string, MemoryPressure> = { "1": "normal", "2": "w
 const SIZE_UNIT: Record<string, number> = { B: 1, K: 1024, M: 1024 ** 2, G: 1024 ** 3, T: 1024 ** 4 }
 
 /**
+ * The pages read back from swap because memory ran short. `swapins_pressure` where macOS splits the reads by
+ * cause; where a release names the total and the reclaim reads but not the pressure ones, the total less the
+ * reclaim; and nothing where it names only the total, since a count that includes the swap file's own
+ * tidying turns a calm Mac red, and no reading is better than that one (the swap-outs stop the same way).
+ */
+function darwinPressureSwapIns(int: (name: string) => number | undefined): number | undefined {
+  const pressure = int("vm.compressor.swapper.swapins_pressure")
+  if (pressure !== undefined) return pressure
+  const total = int("vm.compressor.swapper.swapins_total")
+  const reclaim = int("vm.compressor.swapper.swapins_reclaim")
+  return total !== undefined && reclaim !== undefined && total >= reclaim ? total - reclaim : undefined
+}
+
+/**
  * `sysctl hw.memsize hw.pagesize kern.memorystatus_level kern.memorystatus_vm_pressure_level vm.swapusage
- * vm.compressor.swapper.swapins_total vm.compressor.swapper.swapouts_pressure`, as macOS prints it:
+ * vm.compressor.swapper.swapins_pressure vm.compressor.swapper.swapins_total vm.compressor.swapper.swapins_reclaim
+ * vm.compressor.swapper.swapouts_pressure`, as macOS prints it:
  *
  *   hw.memsize: 25769803776
  *   hw.pagesize: 16384
  *   kern.memorystatus_level: 50
  *   kern.memorystatus_vm_pressure_level: 1
  *   vm.swapusage: total = 11264.00M  used = 9717.12M  free = 1546.88M  (encrypted)
- *   vm.compressor.swapper.swapins_total: 180755346
+ *   vm.compressor.swapper.swapins_pressure: 140527072
+ *   vm.compressor.swapper.swapins_total: 180751930
+ *   vm.compressor.swapper.swapins_reclaim: 40556542
  *   vm.compressor.swapper.swapouts_pressure: 269890722
  *
  * The two swap counts are in pages (16 KiB on Apple silicon, 4 KiB on Intel). Undefined without the size and the
@@ -390,7 +410,7 @@ export function parseDarwinMemory(text: string): Omit<MemoryRead, "at"> | undefi
   const swapTotalBytes = size("total")
   const swapUsedBytes = size("used")
   const pageSize = int("hw.pagesize")
-  const swapIns = int("vm.compressor.swapper.swapins_total")
+  const swapIns = darwinPressureSwapIns(int)
   const swapOuts = int("vm.compressor.swapper.swapouts_pressure")
   return {
     memory: {
