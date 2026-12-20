@@ -3011,7 +3011,13 @@ export interface BoardManagerDeps {
   /** How many of this board's threads have work moving (threadWorking), after every build and 0 once it
    *  stops: the server adds the projects up to hold the machine awake (keep-awake.ts). */
   threadsWorking?: (count: number) => void
+  /** How long the first board waits for its threads to be read; UNREAD_MAX_MS when absent. */
+  unreadMaxMs?: number
 }
+
+/** The longest a starting board is held back while its threads' transcripts are read (createBoard `unread`).
+ *  Measured at 5 to 6s on a board of 243 open threads, on a machine with a load average above 45. */
+const UNREAD_MAX_MS = 10_000
 
 // A BOARD'S WATCHER IS ENDED IN TURN, AND NOBODY WAITS FOR IT.
 //
@@ -3053,6 +3059,32 @@ export function createBoard(
   const claudeModels = deps.claudeModels ?? (() => undefined)
   const questionFaults = deps.questionFaults ?? (() => undefined)
   let cached: BoardSnapshot | null = null
+  // A BOARD NOBODY HAS READ YET IS NOT SHOWN (2026-12-20). The board starts before the tailer, and the tailer
+  // reads a bounded few transcripts a tick, so a restarted server's first builds know nothing about most
+  // threads. A thread with a live process and no telemetry reads as running, and a page that loaded then
+  // counted 31 running and 6 queued where there were 15 and 4. Its stamps and notifications were as wrong:
+  // every resting thread left the Running band as it was read, and announced itself as newly waiting.
+  //
+  // So until the rows the bands are derived from have been read (Tailer.whenBoardRowsRead), nothing is
+  // published, stamped or announced, and `snapshot` waits. A page open across the restart keeps the board
+  // it has, and a page loading draws its placeholder. Bounded, because a board that is late is better than
+  // none: past UNREAD_MAX_MS it is published as it stands and corrects itself as the rest is read.
+  let unread: Promise<void> | null = null
+  let endUnread: () => void = () => {}
+  function awaitBoardRows(): void {
+    const read = tailer.whenBoardRowsRead?.()
+    if (!read) return
+    const held = new Promise<void>((resolve) => { endUnread = resolve })
+    const late = setTimeout(() => endUnread(), deps.unreadMaxMs ?? UNREAD_MAX_MS)
+    late.unref?.()
+    void read.then(() => endUnread())
+    unread = held.then(() => {
+      clearTimeout(late)
+      unread = null
+      if (!stopped) refresh()
+    })
+    unread.catch((error) => frizzLog.warn("board", `the first board failed to build: ${error instanceof Error ? error.message : String(error)}`))
+  }
   let parcelSub: watcher.AsyncSubscription | null = null
   let watchSetup: Promise<void> | null = null
   let bootstrapWatch: FSWatcher | null = null
@@ -3084,17 +3116,22 @@ export function createBoard(
   // PRIME GUARD: the first assemble after boot records the baseline WITHOUT notifying, so a post-bounce
   // server doesn't fire a storm for every historical resting thread already in the queue.
   let notifyPrimed = false
+  // Threads whose transcript had not been read when that baseline was taken. The first build that has read
+  // one is ITS baseline: a thread found resting there has been resting since before the restart.
+  let notifyUnread = new Set<string>()
 
   // Fire a needs-decision notify for every registered session that newly enters the queue.
   // Edge-triggered + deduped; primed on the first build.
   function notifyNeedsYou(sessionThreads: ThreadView[]): void {
     const build = ++needsYouBuild
+    if (!notifyPrimed) notifyUnread = new Set(sessionThreads.filter((t) => !tailer.get(t.id)).map((t) => t.id))
     for (const t of sessionThreads) {
+      const firstReading = notifyUnread.has(t.id) && tailer.get(t.id) !== undefined && notifyUnread.delete(t.id)
       // A parent queued for its child is not notified: the child's own edge already was, and its
       // notification opens the thread that holds the gate.
       if (!t.needsYou || t.queuedByChild) continue
       const was = needsYouPrev.has(t.id)
-      if (notifyPrimed && !was) {
+      if (notifyPrimed && !was && !firstReading) {
         bus.publish({ type: "notify", slug: t.id, kind: "needs-decision", title: t.aiTitle || t.title || t.id, body: capLine(t.lastAssistant) })
       }
       needsYouPrev.set(t.id, build)
@@ -3350,15 +3387,17 @@ export function createBoard(
     const sessionThreads = buildSessionThreads(assembledAtMs)
     // Ahead of everything that reads the queue: the band stamp, the snooze wake and the notify.
     liftParentsOfHeldChildren(sessionThreads, assembledAtMs, deps.queuePinnedThreads?.())
-    stampRunningSince(sessionThreads, assembledAtMs)
-    reportThreadsWorking(sessionThreads)
+    if (!unread) {
+      stampRunningSince(sessionThreads, assembledAtMs)
+      reportThreadsWorking(sessionThreads)
+    }
     // REGISTERED ROWS ONLY reach these two, and that is the point rather than an oversight. A snooze
     // is a durable column on a row a foreign session does not have, and a needs-decision notification
     // is frizz telling you a WORKER is waiting on you — a terminal session is waiting on you in the
     // window you opened it in, and pushing a notification for it would be frizz claiming an ask it
     // neither received nor can answer.
     armSnoozeWake(sessionThreads, assembledAtMs)
-    notifyNeedsYou(sessionThreads)
+    if (!unread) notifyNeedsYou(sessionThreads)
     const threads = [...sessionThreads, ...buildForeignThreads()]
     // What this build ships, whatever it ships: a thread that left the board leaves this too.
     const shipped = new Map<string, ThreadView>()
@@ -3434,6 +3473,7 @@ export function createBoard(
   // Clients get the full board as their connect keyframe (see the /events handler), then these deltas.
   const differ = new BoardDiffer()
   function publish(snapshot: BoardSnapshot): void {
+    if (unread) return
     const d = differ.diff(snapshot)
     if (!d) return
     const event: BoardDelta = { type: "board-delta", seq: d.seq, bootId, upserts: d.upserts, removed: d.removed, ...(d.meta ? { meta: d.meta } : {}) }
@@ -3583,11 +3623,19 @@ export function createBoard(
   return {
     snapshot: async () => {
       if (stopped) throw new ProducerStoppedError("board")
+      if (unread) {
+        await unread
+        if (stopped) throw new ProducerStoppedError("board")
+      }
       return cached ?? (await rebuild())
     },
     currentSeq: () => differ.currentSeq(),
     snapshotState: async () => {
       if (stopped) throw new ProducerStoppedError("board")
+      if (unread) {
+        await unread
+        if (stopped) throw new ProducerStoppedError("board")
+      }
       if (!cached) await rebuild()
       // Both read here, in one synchronous step: `cached` and the differ move together inside
       // refresh()/rebuildOnce(), so whatever ran while the rebuild was awaited, this pair agrees.
@@ -3600,6 +3648,7 @@ export function createBoard(
     interactionChanged,
     async start() {
       if (stopped) throw new ProducerStoppedError("board")
+      awaitBoardRows()
       await rebuild()
       if (stopped) return
       // LEVEL-TRIGGERED reconciliation: a periodic full rebuild guarantees convergence even if every
@@ -3635,6 +3684,7 @@ export function createBoard(
     stop() {
       if (stopPromise) return stopPromise
       stopped = true
+      endUnread()
       stopPromise = (async () => {
         if (debounce) clearTimeout(debounce)
         debounce = null
