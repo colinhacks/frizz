@@ -10,6 +10,7 @@ import type { BoardSnapshot } from "@frizz/shared"
 import { createBoard } from "./board.ts"
 import { Bus } from "./bus.ts"
 import type { Project } from "./project.ts"
+import { ProducerStoppedError } from "./shutdown.ts"
 import { createStorage, type SessionRow } from "./storage.ts"
 import type { SessionTelemetry, Tailer } from "./tailer.ts"
 
@@ -87,10 +88,10 @@ test("a board whose threads are never all read is served anyway, once it has wai
   assert.equal((await board.snapshot()).threads.length, 2)
 })
 
-test("stopping a board releases whoever is waiting for its first snapshot", async (t) => {
+test("stopping a board refuses whoever is waiting for its first snapshot, rather than leaving or answering them", async (t) => {
   const { board } = unreadBoard(t)
   await board.start()
-  const asked = board.snapshot().then(() => "answered", () => "refused")
+  const asked = [board.snapshot(), board.snapshotState()].map((ask) => assert.rejects(ask, ProducerStoppedError))
   await board.stop()
-  assert.match(await asked, /answered|refused/)
+  await Promise.all(asked)
 })

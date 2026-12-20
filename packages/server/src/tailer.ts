@@ -14,6 +14,7 @@ import type { AskQuestion, AwaitingHint, CodexModel, LiveTool } from "@frizz/sha
 import { carriesNetworkResumeWake } from "@frizz/shared"
 import { awaitingStatus, awaitingStepItems, BURIED_ANSWERS_HEADER, COMPACT_COMMAND, DONE_FENCE_CORRECTION_LEAD, fenceWaitsOnHuman, isParkCorrection, SIGNOFF_CORRECTION_LEAD, repliesStepsDone, humanTypedMessagesIn, insideFence, isAllInjectedNoise, isHumanTypedMessage, isInterruptMarker, LOCAL_COMMAND_RECEIPT, mayHoldQuestionFence, parseAskUserQuestionInput, parseCrossSessionMessage, parseMergedWake, PermissionMode, QUESTION_FENCE_CORRECTION_LEAD, questionFenceBlocks, questionFencesLive, saysAllDone, signalFenceBlocks, signalFenceOf, unclosedSignalFence, splitAwaitingFrontmatter, splitDoneFrontmatter, splitWakeDeliveries, stepsReportOf, stripHumanGapNote, stripSignOffMarker, carriesSignOffMarker, fromOtherThreadsOnly } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
+import { reported } from "./child-threads.ts"
 import { permMarkerPath, type Project } from "./project.ts"
 import { isBrokerClaudeRow, isHeadlessRow, rowOwnedIds } from "./storage.ts"
 import type { Storage, SessionRow } from "./storage.ts"
@@ -4655,14 +4656,20 @@ export function createTailer(deps: TailerDeps): Tailer {
     return paneDead(row.slug)
   }
 
-  // WHAT A BOOT READS FIRST. Rank 0 is what the board's bands and counts are derived from: every open row
-  // the rail draws, and every child whose process is running, which its parent may be waiting on. A child
-  // with no process is doing nothing and draws no row of its own (shared isChildThread), so it comes
-  // second, and the archive last.
-  const PRIME_RANKS = 3
-  function primeRank(row: SessionRow): number {
+  // WHAT A BOOT READS FIRST. Rank 0 is what the board's bands and counts are derived from, and the archive
+  // comes last. Between them are the SETTLED children, the only open threads that can move no row on the
+  // board: one draws none of its own while its parent exists (shared isChildThread), it has no process, and
+  // its last rest was handed to that parent, so nothing in it waits on the human (a rest held for the human
+  // is never handed over, board.ts deriveChildHandoff, and queues the parent: liftParentsOfHeldChildren).
+  function primeRank(row: SessionRow): 0 | 1 | 2 {
     if (rowIsArchived(row)) return 2
-    return row.parent_slug && paneDeadForRow(row) ? 1 : 0
+    const settledChild = row.parent_slug && reported(row, row.rested_at ?? undefined) && paneDeadForRow(row) && deps.storage.getSession(row.parent_slug)
+    return settledChild ? 1 : 0
+  }
+  function inPrimeOrder(rows: readonly SessionRow[]): readonly SessionRow[] {
+    const ranks: [SessionRow[], SessionRow[], SessionRow[]] = [[], [], []]
+    for (const row of rows) ranks[primeRank(row)].push(row)
+    return ranks.flat()
   }
 
   // Default backend = this file's own corpus-verified Claude fold (identical to the injected
@@ -6918,7 +6925,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     // notify-free (it adopts history as a baseline), so a late one cannot miss an event — it only
     // delays derived telemetry for rows that are collapsed out of sight.
     //
-    // CHILDREN GONE QUIET WAIT TOO (2026-12-20). A child thread is open until its parent files it away, so
+    // SETTLED CHILDREN WAIT TOO (2026-12-20). A child thread is open until its parent files it away, so
     // a board that fans out holds far more open children than rows: 229 beside 14, which kept a row on
     // screen unread for nine seconds after a restart. See primeRank.
     //
@@ -6927,7 +6934,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     //
     // A row reopened since its state was let go comes back primed, from its durable copy.
     const anyCold = rows.some((row) => !(states.get(row.slug)?.primed ?? dormantStubs.has(row.slug)))
-    const inOrder = anyCold ? Array.from({ length: PRIME_RANKS }, (_, rank) => rows.filter((row) => primeRank(row) === rank)).flat() : rows
+    const inOrder = anyCold ? inPrimeOrder(rows) : rows
     let primed = 0
     // Newly-primed rows this tick, and whether the bound cut the pass short (see MAX_PRIME_ROWS_PER_TICK).
     let primedRows = 0

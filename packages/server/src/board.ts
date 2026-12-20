@@ -3638,13 +3638,19 @@ export function createBoard(
   return {
     snapshot: async () => {
       if (stopped) throw new ProducerStoppedError("board")
-      if (unread) await unread
+      if (unread) {
+        await unread
+        if (stopped) throw new ProducerStoppedError("board")
+      }
       return cached ?? (await rebuild())
     },
     currentSeq: () => differ.currentSeq(),
     snapshotState: async () => {
       if (stopped) throw new ProducerStoppedError("board")
-      if (unread) await unread
+      if (unread) {
+        await unread
+        if (stopped) throw new ProducerStoppedError("board")
+      }
       if (!cached) await rebuild()
       // Both read here, in one synchronous step: `cached` and the differ move together inside
       // refresh()/rebuildOnce(), so whatever ran while the rebuild was awaited, this pair agrees.

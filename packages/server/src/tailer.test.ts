@@ -5072,7 +5072,7 @@ test("tailer: cold ARCHIVED rows yield their prime slots until every visible row
 
 // A child is open until its parent files it away, so a board that fans out holds far more open children
 // than rows, and reading them all in registry order kept the rows on screen unread for seconds.
-test("tailer: a child with no process waits behind the board's own rows, and whenBoardRowsRead does not wait for it", async () => {
+test("tailer: a settled child waits behind the rows the board is derived from, and whenBoardRowsRead does not wait for it", async () => {
   const h = harness()
   const add = (slug: string, parent: string | null) => {
     h.storage.upsertSession(row({ slug, thread_name: `frizz-${slug}`, session_id: `sid-${slug}` }))
@@ -5081,8 +5081,16 @@ test("tailer: a child with no process waits behind the board's own rows, and whe
     if (parent) h.storage.setParentSlug(slug, parent)
     fixture(h.logDir, `sid-${slug}`, [IN_FLIGHT, DONE])
   }
-  for (let i = 0; i < 60; i++) add(`quiet-${i}`, "on-screen")
+  const settle = (slug: string) => {
+    h.storage.setRestedAt(slug, "2026-07-01T00:00:02.000Z")
+    h.storage.setChildReportedAt(slug, "2026-07-01T00:00:02.000Z")
+  }
+  for (let i = 0; i < 60; i++) { add(`quiet-${i}`, "on-screen"); settle(`quiet-${i}`) }
   add("working", "on-screen")
+  settle("working")
+  add("quiet-orphan", "gone")
+  settle("quiet-orphan")
+  add("quiet-held", "on-screen") // its last rest was never handed to its parent
   // More than one tick's worth of the board's own rows, so the first tick cannot finish them.
   for (let i = 0; i < 30; i++) add(`open-${i}`, null)
   add("on-screen", null)
@@ -5094,7 +5102,7 @@ test("tailer: a child with no process waits behind the board's own rows, and whe
 
   t.tick()
   await Promise.resolve()
-  assert.equal(read, false, "seven of the board's own rows are still unread")
+  assert.equal(read, false, "nine of the rows the board is derived from are still unread")
   assert.equal(t.get("quiet-0"), undefined, "no quiet child was read ahead of them")
 
   t.tick()
@@ -5103,7 +5111,9 @@ test("tailer: a child with no process waits behind the board's own rows, and whe
   assert.equal(t.whenBoardRowsRead!(), undefined, "nothing left to wait for")
   assert.equal(t.get("on-screen")?.turn, "idle")
   assert.equal(t.get("working")?.turn, "idle", "a child whose process runs is one its parent may wait on")
-  assert.equal(t.get("quiet-59"), undefined, "the quiet children are still being read")
+  assert.equal(t.get("quiet-orphan")?.turn, "idle", "with its parent gone it draws a row of its own")
+  assert.equal(t.get("quiet-held")?.turn, "idle", "a rest the parent never got may be one held for the human, which queues the parent")
+  assert.equal(t.get("quiet-59"), undefined, "the settled children are still being read")
 
   for (let i = 0; i < 4; i++) t.tick()
   assert.equal(t.get("quiet-59")?.turn, "idle", "deferred, never dropped")
