@@ -63,16 +63,16 @@ function sandbox(t: { after: (fn: () => void) => void }) {
   return { dir, storage, project }
 }
 
-test("a child's rest that would have queued is its parent's; approvals, asks, secrets and network blocks stay with the human", () => {
+test("a child's rest that would have queued is its parent's; approvals, asks, secrets, sign-in failures and network blocks stay with the human", () => {
   const base = {
     parentSlug: "parent", queuesForHuman: true, runtime: "turn-idle" as const, actionableInteraction: false,
-    pendingAsk: false, networkBlock: false, secretStanding: false,
+    pendingAsk: false, authFault: false, networkBlock: false, secretStanding: false,
   }
   assert.equal(deriveChildHandoff(base), true)
   assert.equal(deriveChildHandoff({ ...base, parentSlug: undefined }), false, "an orphan, or no child at all, queues as any thread does")
   assert.equal(deriveChildHandoff({ ...base, queuesForHuman: false }), false, "a quiet park tells nobody anything")
   for (const gate of [
-    { runtime: "perm-prompt" as const }, { actionableInteraction: true }, { pendingAsk: true }, { networkBlock: true }, { secretStanding: true },
+    { runtime: "perm-prompt" as const }, { actionableInteraction: true }, { pendingAsk: true }, { authFault: true }, { networkBlock: true }, { secretStanding: true },
   ]) assert.equal(deriveChildHandoff({ ...base, ...gate }), false, JSON.stringify(gate))
 })
 
@@ -483,7 +483,7 @@ test("the contract teaches child threads only while the experiment is on", () =>
     const prompt = buildWorkerPrompt(kind, { childThreads: true })
     assert.match(prompt, /## Child threads \(an experiment the operator switched on\)/, kind)
     assert.match(prompt, /a usage-limit stop, a stop or a crash — comes to YOU instead/, kind)
-    assert.match(prompt, /Only a permission approval, a secret it needs and a network block still reach the human directly\./, kind)
+    assert.match(prompt, /Only a permission approval, a secret it needs, a sign-in failure and a network block still reach the human directly\./, kind)
   }
 })
 
@@ -723,8 +723,10 @@ test("real-transcript end-to-end: Claude, OpenCode, Codex, and Antigravity limit
 
   storage.upsertSession(row("parent"))
   storage.setBackend("parent", "codex")
+  storage.setCodexRuntime("parent", "app-server")
   storage.upsertSession(row("replacement"))
   storage.setBackend("replacement", "codex")
+  storage.setCodexRuntime("replacement", "app-server")
   storage.setParentSlug("replacement", "parent")
 
   // 1. Real Claude synthetic rate_limit transcript
@@ -787,6 +789,8 @@ test("real-transcript end-to-end: Claude, OpenCode, Codex, and Antigravity limit
     assert.equal(byId.get(slug)?.handoffToParent, true, `${slug} hands off to parent`)
   }
   assert.equal(byId.get("parent")?.queuedByChild, undefined, "parent is not queued for any limited child")
+  assert.equal(byId.get("replacement")?.runtime, "running", "fresh Codex app-server child without transcript stays running")
+  assert.equal(byId.get("replacement")?.handoffToParent, undefined, "running Codex app-server child does not hand off")
 
   const delivered: { from: ThreadMessageSender; to: string; message: string }[] = []
   const resumes: string[] = []
@@ -824,6 +828,326 @@ test("real-transcript end-to-end: Claude, OpenCode, Codex, and Antigravity limit
   assert.equal(resumes.includes("c-opencode"), false, "taken-over child never auto-resumes")
   assert.equal(resumes.includes("c-claude"), true, "un-taken-over Claude child still auto-resumes on reset")
   assert.equal(resumes.includes("c-agy"), true, "un-taken-over Antigravity child still auto-resumes on reset")
+  await scheduler.stop()
+})
+
+test("mid-turn child crashes (turn 1, turn 2, boot noTranscript) notify the parent once and leave liveChildThreads after reporting", async (t) => {
+  const { storage, project } = sandbox(t)
+  const T3 = "2026-11-04T10:25:00.000Z"
+  const T4 = "2026-11-04T10:30:00.000Z"
+  const nowMs = Date.parse(T4)
+  storage.upsertSession(row("parent"))
+  storage.setBackend("parent", "claude")
+  storage.setClaudeRuntime("parent", "broker")
+
+  const kids = ["turn1-crash", "turn2-crash-quiet", "turn2-crash-spoke", "boot-stall", "unread-rest"] as const
+  for (const slug of kids) {
+    storage.upsertSession(row(slug, slug === "unread-rest" ? { rested_at: T1 } : {}))
+    storage.setBackend(slug, "claude")
+    storage.setClaudeRuntime(slug, "broker")
+    storage.setParentSlug(slug, "parent")
+  }
+  // Turn 2 crash had already reported Turn 1's done at T1; Turn 2 crashed before writing any prose.
+  storage.markThreadDone("turn2-crash-quiet", "- Finished turn 1.", Date.parse(T1))
+  storage.setChildReportedAt("turn2-crash-quiet", T1)
+  storage.setChildReportedAt("turn2-crash-spoke", T1)
+
+  const alive = new Set(["parent"])
+  const map = new Map<string, SessionTelemetry>([
+    ["parent", tele({ turn: "in-flight", lastUserAt: T0, lastActivityAt: T3 })],
+    ["turn1-crash", tele({ turn: "in-flight", lastUserAt: T0, lastActivityAt: T1 })],
+    ["turn2-crash-quiet", tele({ turn: "in-flight", lastUserAt: T2, lastAssistantAt: T1, lastActivityAt: T3, lastAssistant: "Finished turn 1." })],
+    ["turn2-crash-spoke", tele({ turn: "in-flight", lastUserAt: T2, lastAssistantAt: "2026-11-04T10:22:00.000Z", lastActivityAt: T3, lastAssistant: "Working on part 2..." })],
+    ["boot-stall", tele({ turn: "in-flight", noTranscript: true })],
+    // unread-rest intentionally absent from `map` (server restart before tailer primed it)
+  ])
+  const tailer = tailerOf(map)
+  const board = createBoard(project, storage, new Bus(), tailer, "boot", {
+    now: () => nowMs,
+    claudeBrokerDaemonAlive: (sid) => alive.has(sid.replace(/^sid-/, "")),
+  })
+  const snap = await board.rebuild()
+  const byId = new Map(snap.threads.map((v) => [v.id, v]))
+
+  assert.equal(byId.get("turn1-crash")?.crashed, true)
+  assert.equal(byId.get("turn1-crash")?.handoffToParent, true)
+  assert.equal(byId.get("turn1-crash")?.handoffRestAt, T1)
+  assert.equal(byId.get("turn1-crash")?.needsYou, false)
+
+  assert.equal(byId.get("turn2-crash-quiet")?.crashed, true)
+  assert.equal(byId.get("turn2-crash-quiet")?.handoffToParent, true)
+  assert.equal(byId.get("turn2-crash-quiet")?.handoffRestAt, T3)
+
+  assert.equal(byId.get("turn2-crash-spoke")?.handoffRestAt, T3)
+
+  assert.equal(byId.get("boot-stall")?.crashed, true)
+  assert.equal(byId.get("boot-stall")?.handoffToParent, true)
+  assert.equal(byId.get("boot-stall")?.handoffRestAt, T0)
+
+  // Unread rest at server restart must NEVER fabricate a crash handoff.
+  assert.equal(byId.get("unread-rest")?.handoffRestAt, undefined)
+  assert.equal(byId.get("parent")?.queuedByChild, undefined)
+
+  const delivered: { from: ThreadMessageSender; to: string; message: string }[] = []
+  const scheduler = createScheduler({
+    storage, tailer, log: () => {}, wakeQuietWindowMs: 0, now: () => nowMs,
+    resume: () => {},
+    wakeRuntimeState: (slug) => (alive.has(slug) ? "alive" : "dead"),
+    boardThreads: async () => (await board.rebuild()).threads,
+    lastAssistantText: (slug) => slug === "turn2-crash-spoke" ? "Working on part 2, full text." : "OLD TURN 1 TEXT",
+    deliverToThread: async (sent) => void delivered.push(sent),
+  })
+  await scheduler.tick()
+  const msgOf = (slug: string) => {
+    const hits = delivered.filter((d) => d.from.slug === slug)
+    assert.equal(hits.length, 1, `expected 1 delivery for ${slug}, got ${hits.length}`)
+    assert.equal(hits[0]!.to, "parent")
+    return hits[0]!.message
+  }
+
+  assert.match(msgOf("turn1-crash"), /its worker stopped mid-turn without signing off/)
+  assert.match(msgOf("turn1-crash"), /\(It wrote nothing\.\)/)
+
+  const quietMsg = msgOf("turn2-crash-quiet")
+  assert.match(quietMsg, /its worker stopped mid-turn without signing off/)
+  assert.doesNotMatch(quietMsg, /OLD TURN 1 TEXT|Finished turn 1|signed off as done/)
+
+  const spokeMsg = msgOf("turn2-crash-spoke")
+  assert.match(spokeMsg, /its worker stopped mid-turn without signing off/)
+  assert.match(spokeMsg, /Working on part 2, full text\./)
+
+  assert.match(msgOf("boot-stall"), /its worker stopped mid-turn without signing off/)
+  assert.equal(delivered.some((d) => d.from.slug === "unread-rest"), false)
+
+  // Second tick never double-delivers.
+  await scheduler.tick()
+  assert.equal(delivered.length, 4)
+
+  // Once the crash has been reported, parking the parent on the dead child is rejected by both board and evalParkIntegrity.
+  const parkedAt = new Date(nowMs - 5_000).toISOString()
+  storage.setRestedAt("parent", parkedAt)
+  map.set("parent", tele({
+    lastUserAt: T1, lastAssistantAt: parkedAt,
+    lastFence: { kind: "awaiting", body: "", hints: [{ kind: "thread", value: "turn1-crash" }, { kind: "status", value: "working" }, { kind: "for", value: "1h" }] },
+  }))
+  const corrections: string[] = []
+  const parkScheduler = createScheduler({
+    storage, tailer, log: () => {}, wakeQuietWindowMs: 0, now: () => nowMs,
+    resume: (slug) => void corrections.push(slug),
+    wakeRuntimeState: (slug) => (alive.has(slug) ? "alive" : "dead"),
+    boardThreads: async () => (await board.rebuild()).threads,
+    deliverToThread: async () => {},
+  })
+  await parkScheduler.tick()
+  assert.deepEqual(corrections, ["parent"], "evalParkIntegrity refuses parking on an already-reported crashed child")
+
+  await parkScheduler.stop()
+  await scheduler.stop()
+})
+
+test("a mid-turn child cut off by a machine reboot (evalCutOffs resuming it) does not falsely notify its parent of a crash", async (t) => {
+  const { storage, project } = sandbox(t)
+  const bootedAt = Date.parse(T2)
+  const nowMs = bootedAt + 10_000
+  storage.upsertSession(row("parent"))
+  storage.setBackend("parent", "claude")
+  storage.setClaudeRuntime("parent", "broker")
+  storage.upsertSession(row("rebooted"))
+  storage.setBackend("rebooted", "claude")
+  storage.setClaudeRuntime("rebooted", "broker")
+  storage.setParentSlug("rebooted", "parent")
+
+  const map = new Map<string, SessionTelemetry>([
+    ["parent", tele({ turn: "in-flight", lastUserAt: T0, lastActivityAt: T2 })],
+    ["rebooted", tele({ turn: "in-flight", lastUserAt: T0, lastActivityAt: T1 })],
+  ])
+  const tailer = tailerOf(map)
+  const board = createBoard(project, storage, new Bus(), tailer, "boot", {
+    now: () => nowMs,
+    claudeBrokerDaemonAlive: (sid) => sid === "sid-parent",
+  })
+  const delivered: unknown[] = []
+  const resumed: string[] = []
+  const scheduler = createScheduler({
+    storage, tailer, log: () => {}, wakeQuietWindowMs: 0, now: () => nowMs,
+    machineBootedAtMs: () => bootedAt,
+    wakeRuntimeState: (slug) => (slug === "parent" ? "alive" : "dead"),
+    resume: (slug) => void resumed.push(slug),
+    boardThreads: async () => (await board.rebuild()).threads,
+    deliverToThread: async (sent) => void delivered.push(sent),
+  })
+  await scheduler.tick()
+  assert.deepEqual(resumed, ["rebooted"], "evalCutOffs auto-resumes the pre-boot cut-off")
+  assert.equal(delivered.length, 0, "parent is not sent a false crash notice while restart resume is queued")
+  await scheduler.stop()
+})
+
+test("Codex bridge-only nativeFailure (policy error and usage limit, with lagging or absent rollout) notifies the parent once", async (t) => {
+  const { storage, project } = sandbox(t)
+  const nowMs = Date.parse(T2)
+  storage.upsertSession(row("parent"))
+  storage.setBackend("parent", "claude")
+  storage.setClaudeRuntime("parent", "broker")
+
+  for (const slug of ["codex-policy", "codex-turn1", "codex-limit"]) {
+    storage.upsertSession(row(slug))
+    storage.setBackend(slug, "codex")
+    storage.setCodexRuntime(slug, "app-server")
+    storage.setParentSlug(slug, "parent")
+  }
+  const map = new Map<string, SessionTelemetry>([
+    ["parent", tele({ turn: "in-flight", lastUserAt: T0, lastActivityAt: T2 })],
+    // Rollout still reads in-flight with no error record yet.
+    ["codex-policy", tele({ turn: "in-flight", lastUserAt: T0, lastActivityAt: T0 })],
+    // codex-turn1 deliberately has NO rollout telemetry yet at all.
+    ["codex-limit", tele({ turn: "in-flight", lastUserAt: T0, lastActivityAt: T0 })],
+  ])
+  const liveness = (slug: string) => {
+    if (slug === "codex-policy") return { bridgeTurn: false, ownedSince: T0, providerError: { code: "cyber_policy", message: "Blocked by cyber policy", details: "Request filtered.", at: T1 } }
+    if (slug === "codex-turn1") return { bridgeTurn: false, ownedSince: T0, providerError: { code: "sandbox_error", message: "Sandbox failed to start", at: T1 } }
+    if (slug === "codex-limit") return { bridgeTurn: false, ownedSince: T0, providerError: { code: "usage_limit_exceeded", message: "You've hit your usage limit.", at: T1 } }
+    return undefined
+  }
+  const tailer = tailerOf(map)
+  const board = createBoard(project, storage, new Bus(), tailer, "boot", {
+    now: () => nowMs,
+    claudeBrokerDaemonAlive: () => true,
+    codexTurnLiveness: liveness,
+  })
+  const delivered: { from: ThreadMessageSender; to: string; message: string }[] = []
+  const scheduler = createScheduler({
+    storage, tailer, log: () => {}, wakeQuietWindowMs: 0, now: () => nowMs,
+    resume: () => {},
+    codexTurnLiveness: liveness,
+    boardThreads: async () => (await board.rebuild()).threads,
+    lastAssistantText: () => "STALE EARLIER BUBBLE",
+    deliverToThread: async (sent) => void delivered.push(sent),
+  })
+  await scheduler.tick()
+  const msgOf = (slug: string) => {
+    const hits = delivered.filter((d) => d.from.slug === slug)
+    assert.equal(hits.length, 1, `expected 1 delivery for ${slug}, got ${hits.length}`)
+    assert.equal(hits[0]!.to, "parent")
+    assert.doesNotMatch(hits[0]!.message, /STALE EARLIER BUBBLE/)
+    return hits[0]!.message
+  }
+
+  assert.match(msgOf("codex-policy"), /it stopped on a provider error \(Blocked by cyber policy\)/)
+  assert.match(msgOf("codex-policy"), /Request filtered\./)
+  assert.match(msgOf("codex-turn1"), /it stopped on a provider error \(Sandbox failed to start\)/)
+  assert.match(msgOf("codex-limit"), /stopped on its Codex usage limit; Frizz auto-resume is armed once Codex capacity recovers/)
+
+  // Once the rollout catches up with the identical error (at an earlier/equal journal timestamp), never double-deliver.
+  map.set("codex-policy", tele({ turn: "idle", lastUserAt: T0, lastActivityAt: T0, lastAssistantAt: T0, apiFault: true, providerError: { code: "cyber_policy", message: "Blocked by cyber policy", details: "Request filtered.", at: T0 } }))
+  await scheduler.tick()
+  assert.equal(delivered.length, 3)
+
+  // Bridge-only non-limit error drops from liveChildThreads once reported, while bridge-only Codex limit stays live for auto-resume.
+  const parkedAt = new Date(nowMs - 5_000).toISOString()
+  storage.setRestedAt("parent", parkedAt)
+  const parkFence = (slug: string) => ({
+    kind: "awaiting" as const, body: "",
+    hints: [{ kind: "thread" as const, value: slug }, { kind: "status" as const, value: "watching" }, { kind: "for" as const, value: "6h" }],
+  })
+  const corrections: string[] = []
+  const parkScheduler = createScheduler({
+    storage, tailer, log: () => {}, wakeQuietWindowMs: 0, now: () => nowMs,
+    resume: (slug) => void corrections.push(slug),
+    codexTurnLiveness: liveness,
+    boardThreads: async () => (await board.rebuild()).threads,
+    deliverToThread: async () => {},
+  })
+  map.set("parent", tele({ lastUserAt: T1, lastAssistantAt: parkedAt, lastFence: parkFence("codex-limit") }))
+  await parkScheduler.tick()
+  assert.deepEqual(corrections, [], "bridge-only Codex limit stays parkable while auto-resume is armed")
+
+  map.set("parent", tele({ lastUserAt: T1, lastAssistantAt: new Date(nowMs - 4_000).toISOString(), lastFence: parkFence("codex-turn1") }))
+  await parkScheduler.tick()
+  assert.deepEqual(corrections, ["parent"], "reported bridge-only non-limit failure is no longer live")
+
+  await parkScheduler.stop()
+  await scheduler.stop()
+})
+
+test("real-transcript Claude authFault stays held on the human and lifts parent, while non-auth apiFault reports as a provider error to parent", async (t) => {
+  const { dir, storage, project } = sandbox(t)
+  const logDir = join(dir, "claude-logs")
+  mkdirSync(logDir, { recursive: true })
+  const claudeBackend = createClaudeBackend({ logDir })
+
+  const atErr = "2026-11-04T10:05:00.000Z"
+  const clockMs = Date.parse("2026-11-04T10:06:00.000Z")
+
+  storage.upsertSession(row("parent"))
+  storage.setBackend("parent", "codex")
+  storage.setCodexRuntime("parent", "app-server")
+
+  // 1. Claude expired sign-in (authFault) answering a peer steer from parent.
+  storage.upsertSession(row("c-auth", { session_id: "sid-auth" }))
+  storage.setBackend("c-auth", "claude")
+  storage.setClaudeRuntime("c-auth", "broker")
+  storage.setParentSlug("c-auth", "parent")
+  writeFileSync(join(logDir, "sid-auth.jsonl"), [
+    { type: "user", timestamp: T0, message: { role: "user", content: '<thread-message from-thread="parent" from-title="Parent">Continue</thread-message>' } },
+    {
+      type: "assistant", timestamp: atErr, isApiErrorMessage: true, error: "authentication_failed", apiErrorStatus: 401,
+      message: { model: "<synthetic>", stop_reason: "stop_sequence", content: [{ type: "text", text: "Invalid API key · Please run /login" }] },
+    },
+  ].map((r) => JSON.stringify(r)).join("\n") + "\n")
+
+  // 2. Claude non-auth API failure (apiFault) answering a peer steer after a prior Turn-1 registered done.
+  storage.upsertSession(row("c-api", { session_id: "sid-api" }))
+  storage.setBackend("c-api", "claude")
+  storage.setClaudeRuntime("c-api", "broker")
+  storage.setParentSlug("c-api", "parent")
+  storage.markThreadDone("c-api", "- Finished turn 1.", Date.parse(T0))
+  writeFileSync(join(logDir, "sid-api.jsonl"), [
+    { type: "user", timestamp: T0, message: { role: "user", content: '<thread-message from-thread="parent" from-title="Parent">Now do part 2</thread-message>' } },
+    {
+      type: "assistant", timestamp: atErr, isApiErrorMessage: true, error: "server_error", apiErrorStatus: 500,
+      message: { model: "<synthetic>", stop_reason: "stop_sequence", content: [{ type: "text", text: "API Error: 500 Internal server error" }] },
+    },
+  ].map((r) => JSON.stringify(r)).join("\n") + "\n")
+
+  const bus = new Bus()
+  const tailer = createTailer({
+    project, storage, bus, backendFor: () => claudeBackend, sessionLogDir: logDir,
+    onChange: () => {}, paneDead: () => false, now: () => clockMs,
+  })
+  tailer.tick()
+
+  const board = createBoard(project, storage, bus, tailer, "boot", {
+    now: () => clockMs,
+    claudeBrokerDaemonAlive: () => true,
+    codexTurnLiveness: (slug) => slug === "parent" ? { bridgeTurn: true, ownedSince: T0 } : undefined,
+  })
+  const snap = await board.rebuild()
+  const byId = new Map(snap.threads.map((v) => [v.id, v]))
+
+  // authFault stays held on the human and lifts the parent row (even on a peer-steered turn).
+  assert.equal(byId.get("c-auth")?.needsYou, true, "expired Claude login stays held on the human")
+  assert.equal(childHeldOnHuman(byId.get("c-auth")!), true, "expired login wears ! under parent")
+  assert.equal(byId.get("c-auth")?.handoffToParent, undefined)
+  assert.equal(byId.get("parent")?.needsYou, true)
+  assert.equal(byId.get("parent")?.queuedByChild, true, "parent lifts into the human queue for child's authFault")
+
+  // Non-auth apiFault hands off to the parent (even on a peer-steered turn with an older registered done).
+  assert.equal(byId.get("c-api")?.needsYou, false)
+  assert.equal(byId.get("c-api")?.handoffToParent, true)
+  assert.equal(byId.get("c-api")?.lastFence, undefined, "stale Turn-1 done is suppressed by Turn-2 apiFault")
+
+  const delivered: { from: ThreadMessageSender; to: string; message: string }[] = []
+  const scheduler = createScheduler({
+    storage, tailer, log: () => {}, wakeQuietWindowMs: 0, now: () => clockMs,
+    resume: () => {},
+    boardThreads: async () => (await board.rebuild()).threads,
+    lastAssistantText: () => "STALE OLDER BUBBLE",
+    deliverToThread: async (sent) => void delivered.push(sent),
+  })
+  await scheduler.tick()
+  assert.deepEqual(delivered.map((d) => d.from.slug), ["c-api"], "only c-api hands off to parent; c-auth stays with the human")
+  assert.match(delivered[0]!.message, /it stopped on a provider error \(API Error: 500 Internal server error\)/)
+  assert.doesNotMatch(delivered[0]!.message, /came to rest without a sign-off|signed off as done|STALE OLDER BUBBLE/)
   await scheduler.stop()
 })
 

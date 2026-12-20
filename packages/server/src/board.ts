@@ -29,7 +29,8 @@ import { runCommitTarget, runTarget } from "./github-run-ref.ts"
 import { findByPathCached, registryDisplayName } from "./project-registry.ts"
 import { jsonEqual } from "./json-value.ts"
 import { parseDeliveryLedger, ticksOnTheirWay } from "./delivery-ledger.ts"
-import { awaitedThreads, childrenByParent, liveChildThreads, steerAnswerable } from "./child-threads.ts"
+import { awaitedThreads, childStopAt, childrenByParent, liveChildThreads, steerAnswerable } from "./child-threads.ts"
+import { codexLimitFault } from "./backend/codex-usage-limit.ts"
 import { effectivePermissionMode, fallbackTitle, resolveLegacyThreadFile } from "./dispatch.ts"
 import { ProducerStoppedError } from "./shutdown.ts"
 import { log as frizzLog } from "./logging.ts"
@@ -73,12 +74,12 @@ const RECONCILE_MS = 15_000
 // impossible is the right trade.
 const STALL_GRACE_MS = 30_000
 export function appServerTurnStalled(
-  liveness: { bridgeTurn: boolean; ownedSince: string } | undefined,
+  liveness: { bridgeTurn: boolean; ownedSince?: string } | undefined,
   lastActivityAt: string | undefined,
   nowMs: number,
 ): boolean {
   // Not bridge-owned — frizz has never held this thread, so it has no standing to call the turn dead.
-  if (!liveness) return false
+  if (!liveness || !liveness.ownedSince) return false
   if (liveness.bridgeTurn) return false
   const ownedSince = Date.parse(liveness.ownedSince)
   if (!Number.isFinite(ownedSince)) return false
@@ -1216,12 +1217,13 @@ export function deriveDeliveryInFlight(
  * handoff, a bare or refused rest, a crash. The scheduler hands each such rest to the parent exactly once
  * (evalChildHandoffs); the parent decides what reaches the human.
  *
- * FOUR THINGS STILL GO TO THE HUMAN, because no thread can settle them: a permission prompt or a typed
+ * FIVE THINGS STILL GO TO THE HUMAN, because no thread can settle them: a permission prompt or a typed
  * interaction (an approval only the operator may give), a native ask on the turn, a `kind: secret`
  * question (a value only the human holds — a child's other questions are refused at the fence, see
- * question-fences.ts), and a network block (an outage on this machine's network). Usage-limit stops go to
- * the parent across all backends so an orchestrator can reassign work or wait for auto-resume without
- * lifting its row into the human queue. Orphaned children — the parent row is gone — are ordinary threads.
+ * question-fences.ts), an expired provider sign-in (`authFault`), and a network block (an outage on this
+ * machine's network). Usage-limit stops go to the parent across all backends so an orchestrator can
+ * reassign work or wait for auto-resume without lifting its row into the human queue. Orphaned children
+ * — the parent row is gone — are ordinary threads.
  */
 export function deriveChildHandoff(input: {
   parentSlug: string | undefined
@@ -1229,12 +1231,13 @@ export function deriveChildHandoff(input: {
   runtime: RuntimeState
   actionableInteraction: boolean
   pendingAsk: boolean
+  authFault: boolean
   networkBlock: boolean
   secretStanding: boolean
 }): boolean {
   if (!input.parentSlug || !input.queuesForHuman) return false
   if (input.actionableInteraction || input.runtime === "perm-prompt" || input.pendingAsk) return false
-  if (input.networkBlock || input.secretStanding) return false
+  if (input.authFault || input.networkBlock || input.secretStanding) return false
   return true
 }
 
@@ -1418,6 +1421,10 @@ export function deriveNeedsYou(
   // the network changes, and only the human can change it. The scheduler continues it once the API
   // answers again, and that continue clears the fault, which is what dequeues it.
   if (tele?.networkBlock) return true
+  // A REFUSED SIGN-IN OR FAILED API TURN QUEUES THE SAME WAY as `providerError` above: Claude writes both
+  // as synthetic assistant records without `providerError`, so without this a failed turn answering a peer
+  // steer (`peerReplyRest` below) would park silently in Snoozed instead of reaching the human or parent.
+  if (tele?.authFault || tele?.apiFault) return true
   // Completion is a handoff even when an older background registration still holds. Keep this
   // above the legacy park/CI excusals; only a newer delivery (checked above) can spend the handoff.
   if (tele?.lastFence?.kind === "done") return true
@@ -1775,7 +1782,7 @@ export function deriveAwaitingBackground(
   // deriveNeedsYou call for free (a limit pause was a queue EXCUSAL, so it returned false); now that a
   // limit fault is a hard queue MEMBER there, it would flip this fact-flag true — and with it
   // hasLiveOps client-side, spinning a dead thread — unless stopped here explicitly.
-  if (limitPause || tele?.networkBlock || tele?.providerError) return false
+  if (limitPause || tele?.networkBlock || tele?.providerError || tele?.authFault || tele?.apiFault) return false
   // Any hard human gate or completion signal outranks this reason → the thread cards as THAT, not here.
   //
   // A REGISTERED QUESTION DOES NOT (2026-11-19). From 2026-08-26 an open one did, so the human would look
@@ -2006,11 +2013,12 @@ export function resolveRecurringPrompt(
   }
 }
 
-// A thread a provider fault STOPPED: a usage-limit kill or a network block. Both queue as failed on a
-// top-level thread so a pin never quietens them (derivePlainReport). On a child thread, only a network
-// block still holds on the human — usage-limit stops hand off to the parent (deriveChildHandoff).
-function faultStopped(limitPause: ThreadView["limitPause"], tele: Pick<SessionTelemetry, "networkBlock"> | undefined): boolean {
-  return Boolean(limitPause || tele?.networkBlock)
+// A thread a provider fault STOPPED: a usage-limit kill, a network block, or an expired sign-in. All
+// queue as failed on a top-level thread so a pin never quietens them (derivePlainReport). On a child
+// thread, authFault and networkBlock stay held on the human while usage-limit stops hand off to the
+// parent (deriveChildHandoff).
+function faultStopped(limitPause: ThreadView["limitPause"], tele: Pick<SessionTelemetry, "networkBlock" | "authFault"> | undefined): boolean {
+  return Boolean(limitPause || tele?.networkBlock || tele?.authFault)
 }
 
 // The view of a network block (backend/network-block.ts). `autoResume` is the scheduler's own rule (the
@@ -2280,6 +2288,98 @@ function questionViewsOf(
   return value
 }
 
+export interface CodexTurnLiveness {
+  bridgeTurn: boolean
+  ownedSince?: string
+  providerError?: ProviderError
+}
+
+/**
+ * Overlay a Codex app-server bridge reading onto raw tailer telemetry.
+ *
+ * ONE source of truth shared by board.ts (view derivation) and scheduler.ts (limit recovery,
+ * park integrity, and child handoffs), so a bridge-only terminal failure — witnessed by the
+ * app-server before any matching rollout record exists — yields the same idle turn, providerError,
+ * apiFault, limitFault, and canonical timestamp everywhere.
+ */
+export function resolveCodexLiveTelemetry(
+  rawTele: SessionTelemetry | undefined,
+  codexLive: CodexTurnLiveness | undefined,
+): { providerError: ProviderError | undefined; nativeFailure: boolean; tele: SessionTelemetry | undefined } {
+  const nativeError = codexLive?.providerError
+  // A witnessed failed turn can arrive before the tailer's next read. Do not keep spinning on the
+  // older rollout in that gap, or resurrect a native failure after newer successful rollout output.
+  const nativeFailure = Boolean(
+    nativeError &&
+    !nativeError.retrying &&
+    !codexLive?.bridgeTurn &&
+    (!rawTele?.lastActivityAt || (nativeError.at !== undefined && nativeError.at >= rawTele.lastActivityAt)),
+  )
+  // Prefer the journal's canonical timestamp when both channels describe the same terminal error.
+  const sameError = Boolean(
+    nativeError &&
+    rawTele?.providerError?.message === nativeError.message &&
+    rawTele?.providerError?.code === nativeError.code,
+  )
+  const providerError = nativeError?.retrying
+    ? nativeError
+    : nativeFailure
+    ? (sameError ? rawTele?.providerError : nativeError)
+    : rawTele?.providerError
+  if (!nativeFailure) return { providerError, nativeFailure: false, tele: rawTele }
+  const at = providerError?.at ?? nativeError?.at
+  const limitFault = providerError ? codexLimitFault(providerError, at) : rawTele?.limitFault
+  const tele: SessionTelemetry = {
+    subAgents: [],
+    bgShells: [],
+    ...rawTele,
+    turn: "idle",
+    permPrompt: false,
+    pendingQuestion: false,
+    pendingAsk: undefined,
+    apiFault: true,
+    providerError,
+    limitFault,
+    lastAssistant: providerError?.message,
+    lastAssistantLine: firstTextLine(providerError?.message),
+    lastAssistantAt: at,
+    liveTool: undefined,
+    lastFence: undefined,
+    lastAssistantAllDone: false,
+  }
+  return { providerError, nativeFailure: true, tele }
+}
+
+/** Effective telemetry for a Codex row, honoring both an active bridge turn (`in-flight`) and a
+ *  bridge-only terminal failure (`nativeFailure`). Shared by board.ts, scheduler.ts, and router.ts. */
+export function codexEffectiveTelemetry(
+  rawTele: SessionTelemetry | undefined,
+  codexLive: CodexTurnLiveness | undefined,
+): SessionTelemetry | undefined {
+  if (codexLive?.bridgeTurn) return rawTele ? { ...rawTele, turn: "in-flight" } : undefined
+  return resolveCodexLiveTelemetry(rawTele, codexLive).tele
+}
+
+/** Derive a child's `{ crashed, exited }` state outside `sessionThreadView` (for `evalParkIntegrity`
+ *  and `frizzctl activity` fallback), using the same stall, lost-work, and boot-failure rules. */
+export function deriveChildStopState(
+  row: Pick<SessionRow, "backend" | "codex_runtime" | "claude_runtime" | "exited">,
+  rawTele: SessionTelemetry | undefined,
+  opts: { codexLive?: CodexTurnLiveness; brokerDaemonGone?: boolean; nowMs: number },
+): { crashed: boolean; exited: boolean } {
+  const codexLive = row.codex_runtime === "app-server" ? opts.codexLive : undefined
+  const { nativeFailure, tele } = resolveCodexLiveTelemetry(rawTele, codexLive)
+  const brokerGone = isBrokerClaudeRow(row) && Boolean(opts.brokerDaemonGone)
+  const stalled = row.codex_runtime === "app-server"
+    ? !nativeFailure && appServerTurnStalled(codexLive, tele?.lastActivityAt, opts.nowMs)
+    : brokerGone
+  const lostWork = isBrokerClaudeRow(row) && stalled && hasUnretiredOwnAgents(tele)
+  const bootNoTranscript = Boolean(tele?.noTranscript) && (!isHeadlessRow(row) || isBrokerClaudeRow(row))
+  const exited = row.exited === 1 || !isHeadlessRow(row) || lostWork || (tele?.turn !== "idle" && (stalled || bootNoTranscript))
+  const crashed = exited && (tele?.turn === "in-flight" || hasLiveBackgroundWork(tele) || lostWork)
+  return { crashed, exited }
+}
+
 function sessionThreadView(
   projectDir: string,
   storage: Storage,
@@ -2403,23 +2503,8 @@ function sessionThreadView(
   // presents the wait, never a finished thread that is also asking or waiting.
   const supersededDone = questions.length > 0 || armedWatches.length > 0 || armedPrWatches.length > 0 || armedTimers.length > 0 || armedCommandWatches.length > 0
   const codexLive = row.codex_runtime === "app-server" ? codexTurnLiveness(row.slug, row.session_id) : undefined
-  const nativeError = codexLive?.providerError
-  // A witnessed failed turn can arrive before the tailer's next read. Do not keep spinning on the
-  // older rollout in that gap, or resurrect a native failure after newer successful rollout output.
-  const nativeFailure = nativeError && !nativeError.retrying && !codexLive?.bridgeTurn
-    && (!rawTele?.lastActivityAt || (nativeError.at !== undefined && nativeError.at >= rawTele.lastActivityAt))
-  // Prefer the journal's canonical timestamp when both channels describe the same terminal error.
-  const sameError = rawTele?.providerError?.message === nativeError?.message && rawTele?.providerError?.code === nativeError?.code
-  const providerError = nativeError?.retrying ? nativeError
-    : nativeFailure ? (sameError ? rawTele?.providerError : nativeError) : rawTele?.providerError
-  const failedTele: SessionTelemetry | undefined = nativeFailure ? {
-    subAgents: [], bgShells: [], ...rawTele,
-    turn: "idle", permPrompt: false, pendingQuestion: false, pendingAsk: undefined, apiFault: true, providerError,
-    lastAssistant: providerError?.message, lastAssistantLine: firstTextLine(providerError?.message), lastAssistantAt: providerError?.at,
-    liveTool: undefined,
-    lastFence: undefined, lastAssistantAllDone: false,
-  } : rawTele
-  const done = supersededDone || providerError || rawTele?.limitFault ? undefined
+  const { providerError, nativeFailure, tele: failedTele } = resolveCodexLiveTelemetry(rawTele, codexLive)
+  const done = supersededDone || providerError || failedTele?.limitFault || failedTele?.apiFault ? undefined
     : registeredDoneFence(registries.done.get(row.slug), doneEndsAt(rawTele), rawTele?.lastFence?.kind === "awaiting" ? rawTele.lastAssistantAt : undefined)
   const tele: SessionTelemetry | undefined = done && failedTele ? { ...failedTele, lastFence: done } : failedTele
   // A headless thread mid-turn with nobody driving it is a crash/stall, not a rest. For codex that is
@@ -2516,6 +2601,7 @@ function sessionThreadView(
     runtime,
     actionableInteraction: interactionPresence.needsUser,
     pendingAsk: Boolean(tele?.pendingAsk),
+    authFault: Boolean(tele?.authFault),
     networkBlock: Boolean(tele?.networkBlock),
     secretStanding: questions.some((q) => q.standing && q.spec.secret === true),
   })
@@ -2658,7 +2744,7 @@ function sessionThreadView(
       ? { ...(row.forked_from_slug && storage.getSession(row.forked_from_slug) ? { slug: row.forked_from_slug } : {}), at: row.forked_at, cutAt: row.fork_cut_at }
       : undefined,
     handoffToParent: handoffToParent ? true as const : undefined,
-    handoffRestAt: handoffToParent ? tele?.lastAssistantAt : undefined,
+    handoffRestAt: handoffToParent ? childStopAt(row, tele, { crashed, exited: runtime === "exited" }) : undefined,
     // The event-snooze, as a fact the CHAT can read. `awaitingBackground` still ignores it — that flag
     // states whether the thread is waiting, which the snooze does not change — so the suppression is a
     // presentation rule the client applies, not a second opinion about the thread's state.
@@ -3281,8 +3367,18 @@ export function createBoard(
     const asksOut = storage.asksOutBySlug()
     // …of which a steer to a thread here that has since been archived or deleted is no wait at all.
     const answerable = steerAnswerable(rows, new Set([storage.projectId, findByPathCached(project.dir)?.slug ?? storage.projectId]))
-    const out: ThreadView[] = []
-    for (const row of rows) {
+    // Build child views BEFORE parent views so each parent's liveChildThreads check reads the exact
+    // crashed/exited state the board just derived for its children (children cannot start children).
+    const rowBySlug = new Map(rows.map((row) => [row.slug, row]))
+    const childTeleOf = (slug: string): SessionTelemetry | undefined => {
+      const child = rowBySlug.get(slug)
+      const raw = tailer.get(slug, child)
+      if (child?.codex_runtime !== "app-server") return raw
+      return codexEffectiveTelemetry(raw, codexTurnLiveness(slug, child.session_id))
+    }
+    const built = new Map<string, ThreadView>()
+    const buildOrder = [...rows.filter((row) => row.parent_slug), ...rows.filter((row) => !row.parent_slug)]
+    for (const row of buildOrder) {
       const cachedPresence = pendingInteractionCache.get(row.slug)
       let interactionPresence = cachedPresence?.sessionId === row.session_id ? cachedPresence.presence : undefined
       if (interactionPresence === undefined) {
@@ -3315,7 +3411,7 @@ export function createBoard(
       // so identical inputs are an eligible thread: the hit path is identity checks and nothing else.
       const memo = archivedViews.get(row.slug)
       if (memo && memoStillHolds(memo.inputs, row, tele, legacyTerminal, interactionPresence, brokerAlive, registries, github, issueBook, runBook, catalogue, faults)) {
-        out.push(memo.view)
+        built.set(row.slug, memo.view)
         continue
       }
       const inputs = archivedViewInputs(row, tele, legacyTerminal, interactionPresence, brokerAlive, registries, github, issueBook, runBook, catalogue, faults)
@@ -3334,7 +3430,22 @@ export function createBoard(
         issueBook,
         catalogue,
         faults,
-        awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], (slug) => tailer.get(slug), nowMs), steersNamedByFence(steers.get(row.slug) ?? [], tele), nowMs, answerable, threadWatches.get(row.slug) ?? [], asksOut.get(row.slug) ?? []),
+        awaitedThreads(
+          liveChildThreads(
+            children.get(row.slug) ?? [],
+            childTeleOf,
+            nowMs,
+            (child) => {
+              const childView = built.get(child.slug)
+              return childView ? { crashed: childView.crashed === true, exited: childView.runtime === "exited" } : undefined
+            },
+          ),
+          steersNamedByFence(steers.get(row.slug) ?? [], tele),
+          nowMs,
+          answerable,
+          threadWatches.get(row.slug) ?? [],
+          asksOut.get(row.slug) ?? [],
+        ),
         runBook,
       )
       // No archived view depends on this setting: only a waiting session can join the queue.
@@ -3342,8 +3453,9 @@ export function createBoard(
       const view = shippedViewOr(fresh)
       if (inputs) archivedViews.set(row.slug, { inputs, view })
       else archivedViews.delete(row.slug)
-      out.push(view)
+      built.set(row.slug, view)
     }
+    const out: ThreadView[] = rows.map((row) => built.get(row.slug)!)
     // Forget threads that are gone. Only a slug that left the registry can leave an entry behind (a
     // moved session replaces its slug's entry above), so there is nothing to sweep unless a cache holds
     // more slugs than the registry does.

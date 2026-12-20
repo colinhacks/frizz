@@ -8,11 +8,59 @@ import type { LimitFault } from "./backend/types.ts"
 import { resolveLimitAutoResume } from "./backend/usage-limit.ts"
 import type { SessionRow, ThreadAskRow, ThreadStatusWatchRow, ThreadSteerRow } from "./storage.ts"
 
-/** The tailer reading these rules need: is the child mid-turn, when did it last speak, and is it paused on a limit. */
+/** The tailer reading these rules need: turn state, timestamps, boot-failure flag, and limit fault. */
 export interface ChildTelemetry {
   turn?: string
   lastAssistantAt?: string
+  lastUserAt?: string
+  lastActivityAt?: string
+  noTranscript?: boolean
   limitFault?: LimitFault
+}
+
+/** Whether the child's runtime has crashed or exited (from board derivation or live probes). */
+export interface ChildStopState {
+  crashed?: boolean
+  exited?: boolean
+}
+
+function newestTimestamp(...candidates: (string | undefined)[]): string | undefined {
+  let best: string | undefined
+  let bestMs = Number.NEGATIVE_INFINITY
+  for (const at of candidates) {
+    if (!at) continue
+    const ms = Date.parse(at)
+    if (Number.isFinite(ms) && ms > bestMs) {
+      bestMs = ms
+      best = at
+    }
+  }
+  return best
+}
+
+/**
+ * The canonical stop/report instant of a child thread, shared by board.ts (`ThreadView.handoffRestAt`),
+ * child-threads.ts (`liveChildThreads`), and scheduler.ts (`evalChildHandoffs`).
+ *
+ * For an idle rest (including a Codex bridge-only `nativeFailure`, whose overlay puts `turn = "idle"`
+ * and `lastAssistantAt = error.at`), this is `tele.lastAssistantAt`. For a crashed or exited child
+ * whose turn never reached an idle assistant record (or whose `lastAssistantAt` belongs to an earlier
+ * turn), this is the newest timestamp recorded on the child (`lastActivityAt`, `lastUserAt`,
+ * `lastAssistantAt`, or `row.spawned_at`). Returns undefined while the child is still working or
+ * before its transcript has been read (`tele === undefined`), so an unread restart row never invents
+ * a stop.
+ */
+export function childStopAt(
+  row: Pick<SessionRow, "spawned_at">,
+  tele: ChildTelemetry | undefined,
+  state?: ChildStopState,
+): string | undefined {
+  if (!tele) return undefined
+  if (state?.crashed || (state?.exited && !tele.lastAssistantAt)) {
+    return newestTimestamp(tele.lastActivityAt, tele.lastUserAt, tele.lastAssistantAt, row.spawned_at)
+  }
+  if (tele.turn !== "idle") return undefined
+  return tele.lastAssistantAt
 }
 
 /** Every thread's children, by parent slug, from one pass over the registry. */
@@ -29,28 +77,30 @@ export function childrenByParent(rows: readonly SessionRow[]): ReadonlyMap<strin
 
 /**
  * The children a parent may still be waiting on — what a `threads: [slug]` line in its ```awaiting fence
- * is checked against. A child is LIVE while it is working, resting on a rest whose handoff has not yet
- * reached its parent (a quiet park of its own, or a handoff the scheduler has still to deliver), or paused
- * on a usage limit with Frizz auto-resume armed (even after the limit stop has been reported to the parent,
- * so a parent that chooses to wait for auto-resume can park on `threads: [slug]`). Once its latest rest has
- * been reported (child_reported_at) and nothing will wake it automatically, the parent has been woken with
- * it, so a park that still names the child is waiting on nothing.
+ * is checked against. A child is LIVE while it is working, resting on a rest or crash whose handoff has
+ * not yet reached its parent (a quiet park of its own, or a handoff the scheduler has still to deliver),
+ * or paused on a usage limit with Frizz auto-resume armed (even after the limit stop has been reported to
+ * the parent, so a parent that chooses to wait for auto-resume can park on `threads: [slug]`). Once its
+ * latest stop/rest has been reported (child_reported_at) and nothing will wake it automatically, the
+ * parent has been woken with it, so a park that still names the child is waiting on nothing.
  *
  * An archived child is never live: nothing wakes it, so nothing it does can end the wait.
  */
-export function liveChildThreads(
+export function liveChildThreads<T extends ChildTelemetry = ChildTelemetry>(
   children: readonly SessionRow[],
-  teleOf: (slug: string) => ChildTelemetry | undefined,
+  teleOf: (slug: string) => T | undefined,
   nowMs = Date.now(),
+  stopStateOf?: (child: SessionRow, tele: T | undefined) => ChildStopState | undefined,
 ): Set<string> {
   const live = new Set<string>()
   for (const child of children) {
     if (child.state === "archived" || child.archived === 1) continue
     const tele = teleOf(child.slug)
+    const stopAt = childStopAt(child, tele, stopStateOf?.(child, tele))
     const awaitingLimitResume = Boolean(
       tele?.limitFault && resolveLimitAutoResume(child.backend, tele.limitFault, nowMs, { stopped: child.exited === 1 }).autoResume,
     )
-    if (tele?.turn === "idle" && reported(child, tele.lastAssistantAt) && !awaitingLimitResume) continue
+    if (stopAt && reported(child, stopAt) && !awaitingLimitResume) continue
     live.add(child.slug)
   }
   return live

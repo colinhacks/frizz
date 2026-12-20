@@ -9,22 +9,22 @@ import { publishGithubRunStatus, runBookKey, runWatchLiveKeys, GITHUB_ISSUE_STAT
 import type { CommandWatchRow, PrWatchRow, SessionRow, Storage, ThreadAskRow, ThreadQuestionRow } from "./storage.ts"
 import { hasInboxMessages } from "./thread-inbox.ts"
 import type { CommandRunResult, CommandWatchService, MonitorEvent, MonitorProcess } from "./command-watch.ts"
-import type { Tailer } from "./tailer.ts"
-import type { SessionTelemetry } from "./tailer.ts"
+import type { Tailer, SessionTelemetry } from "./tailer.ts"
+import { firstTextLine } from "./tailer.ts"
 import type { LimitFault } from "./backend/types.ts"
 import { AntigravitySwitchBlocked, LEGACY_SWITCH_REFUSAL } from "./backend/antigravity-switch.ts"
-import { codexLimitFault, codexLimitRecovery } from "./backend/codex-usage-limit.ts"
+import { codexLimitRecovery } from "./backend/codex-usage-limit.ts"
 import { BOARD_WATCH_DEFAULT_EVENTS, BOARD_WATCH_URGENT_SETTLE_DEFAULT_MS, THREAD_WATCH_DEFAULT_EVENTS, displayTitle, storedWatchEvents, threadWatchExpiredWakeMessage, threadWatchGoneWakeMessage, threadWatchWakeMessage, type BoardChange, type ProviderError, type ThreadMessageSender, type ThreadView } from "@frizz/shared"
 import { NETWORK_PROBE_INTERVAL_MS, networkBlockAutoResumes, networkContinueNotBefore } from "./backend/network-block.ts"
 import { faultResetInstant, limitFaultIsStale, limitFaultResetKey, mayHaveLiveBackgroundWork, quotaWindowKeyFor, quotaWindowRecovered, resolveLimitAutoResume, scopedQuotaWindow, scopedQuotaWindowRecovered } from "./backend/usage-limit.ts"
 import { claudeFallbackModel, claudeModelFromLimitName, claudeProfile, normalizeObservedThreadModel } from "./backend/thread-profiles.ts"
 import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS, type WakeDelivery } from "./wake-store.ts"
-import { awaitedThreads, childrenByParent, liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
+import { awaitedThreads, childStopAt, childrenByParent, liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 // The board owns the registered-done lifetime rule, and the waker must read it by exactly the same rule
 // or the two disagree about whether a thread is finished.
 import { ASK_END_GRACE_MS, ASK_REMINDER_MAX, askThreadTitle, claimThreadAsk, neverDelivered, owedThreadAsk, threadAskEnd, threadAskerOf, unansweredAtRest, unansweredReason, type ThreadAskProject } from "./thread-asks.ts"
 import { parseDeliveryLedger } from "./delivery-ledger.ts"
-import { DELIVERY_IN_FLIGHT_SPIN_MS, answersInFlight, answersReceivedAt, doneEndsAt, registeredDoneFence, safeQuestionSpec, wakeQuestionAnswer, wakeQuestionName } from "./board.ts"
+import { DELIVERY_IN_FLIGHT_SPIN_MS, answersInFlight, answersReceivedAt, codexEffectiveTelemetry, deriveChildStopState, doneEndsAt, registeredDoneFence, safeQuestionSpec, wakeQuestionAnswer, wakeQuestionName } from "./board.ts"
 import { ProducerStoppedError } from "./shutdown.ts"
 import { completionsDueForRelay, relayMessage } from "./completion-relay.ts"
 import {
@@ -1657,14 +1657,18 @@ export function childLimitStop(
 /** How a child's rest reads to its parent, in one clause (evalChildHandoffs). */
 export function childRestOutcome(
   view: Pick<ThreadView, "crashed" | "providerError">,
-  tele: Pick<SessionTelemetry, "lastFence" | "limitFault">,
+  tele: Pick<SessionTelemetry, "lastFence" | "limitFault" | "apiFault" | "lastAssistant" | "lastAssistantLine">,
   registeredDone: boolean,
   limit?: { backend?: string | null; nowMs: number; stopped?: boolean },
 ): string {
   if (tele.limitFault) return childLimitStop(limit?.backend, tele.limitFault, limit?.nowMs ?? Date.now(), limit?.stopped).outcome
-  if (registeredDone || tele.lastFence?.kind === "done") return "it signed off as done"
   if (view.crashed) return "its worker stopped mid-turn without signing off"
   if (view.providerError) return `it stopped on a provider error (${view.providerError.message})`
+  if (tele.apiFault) {
+    const detail = tele.lastAssistantLine?.trim() || firstTextLine(tele.lastAssistant)
+    return detail ? `it stopped on a provider error (${detail})` : "it stopped on a provider error"
+  }
+  if (registeredDone || tele.lastFence?.kind === "done") return "it signed off as done"
   if (tele.lastFence?.kind === "awaiting") return "it is waiting on you"
   return "it came to rest without a sign-off"
 }
@@ -1745,7 +1749,7 @@ export interface SchedulerDeps {
     switchedSince(backend: "claude" | "codex" | "antigravity", fault: LimitFault): { atMs: number } | undefined
     requestHandover(backend: "claude" | "codex" | "antigravity", fault: LimitFault): boolean
   }
-  codexTurnLiveness?: (slug: string, sessionId: string) => { bridgeTurn: boolean; providerError?: ProviderError } | undefined
+  codexTurnLiveness?: (slug: string, sessionId: string) => { bridgeTurn: boolean; ownedSince?: string; providerError?: ProviderError } | undefined
   fetchPr?: (ref: PrRef) => Promise<PrStatus | undefined>
   // Tests may keep injecting the historical bare array/undefined result. Production uses the
   // structured result so the scheduler can distinguish auth, timeout, network, API, and shape faults.
@@ -2000,27 +2004,17 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   type DeliveryContext = "confirmed" | "superseded" | "current-idle" | "current-busy" | "unknown"
 
-  function limitTelemetry(row: SessionRow): SessionTelemetry | undefined {
-    const tele = deps.tailer.get(row.slug)
+  function effectiveTelemetry(row: SessionRow): SessionTelemetry | undefined {
+    const raw = deps.tailer.get(row.slug)
     const live = row.backend === "codex" ? deps.codexTurnLiveness?.(row.slug, row.session_id) : undefined
-    if (live?.bridgeTurn) return tele ? { ...tele, turn: "in-flight" } : undefined
-    const error = live?.providerError
-    if (!error || error.retrying || !error.at || (tele?.lastActivityAt && error.at < tele.lastActivityAt)) return tele
-    // Same canonical timestamp as the board: the app-server echo and rollout record describe ONE
-    // interruption, not two opportunities to wake it. Newer user/output records supersede either.
-    const same = tele?.providerError?.message === error.message && tele?.providerError?.code === error.code
-    const at = same ? tele?.providerError?.at ?? error.at : error.at
-    return {
-      subAgents: [], bgShells: [], ...tele, turn: "idle", permPrompt: false, pendingQuestion: false,
-      limitFault: codexLimitFault(error, at),
-    }
+    return codexEffectiveTelemetry(raw, live)
   }
 
   function deliveryContext(item: WakeDelivery): DeliveryContext {
     const row = deps.storage.getSession(item.slug)
     if (!row || row.session_id !== item.sessionId) return "superseded"
     if (row.state === "archived" || row.archived === 1) return "superseded"
-    const tele = isLimitFenceId(item.fenceId) ? limitTelemetry(row) : deps.tailer.get(item.slug)
+    const tele = isLimitFenceId(item.fenceId) ? effectiveTelemetry(row) : deps.tailer.get(item.slug)
     if (!tele) return "unknown"
     // THE TOKEN IS THE CONFIRMATION: the fold saw this wake's own token in what the worker was handed.
     // `wakeTokens` is filled on every backend; `lastUserText` is the older form of the same evidence,
@@ -2393,7 +2387,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const out: LimitCandidate[] = []
     for (const row of deps.storage.allSessions()) {
       if (row.state === "archived" || row.archived === 1) continue
-      const tele = limitTelemetry(row)
+      const tele = effectiveTelemetry(row)
       const fault = tele?.limitFault
       const spent = spentCodexResume.get(row.slug)
       if (!fault && spent && !tele?.apiFault && Date.parse(tele?.lastAssistantAt ?? "") > spent.at) {
@@ -2788,7 +2782,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   // The thread's own wall: a live fault on its tail whose recovery Frizz has not sent yet, and that still
   // credibly stands.
   function ownWall(row: SessionRow, nowMs: number): LimitFault | undefined {
-    const tele = limitTelemetry(row)
+    const tele = effectiveTelemetry(row)
     const fault = tele?.limitFault
     if (!fault || tele?.turn === "in-flight" || limitFaultIsStale(fault, nowMs)) return undefined
     if (outbox.get(wakeDeliveryId(row.slug, row.session_id, limitFenceId(fault)))) return undefined
@@ -3760,6 +3754,17 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const rows = deps.storage.allSessions()
     // CHILD THREADS: every parent's children, for a park that names them under `threads:`.
     const children = childrenByParent(rows)
+    const rowBySlug = new Map(rows.map((r) => [r.slug, r]))
+    const childTeleOf = (slug: string) => {
+      const child = rowBySlug.get(slug)
+      return child ? effectiveTelemetry(child) : deps.tailer.get(slug)
+    }
+    const childStopStateOf = (child: SessionRow) =>
+      deriveChildStopState(child, deps.tailer.get(child.slug), {
+        codexLive: child.codex_runtime === "app-server" ? deps.codexTurnLiveness?.(child.slug, child.session_id) : undefined,
+        brokerDaemonGone: child.claude_runtime === "broker" && deps.wakeRuntimeState?.(child.slug, child.session_id) === "dead",
+        nowMs,
+      })
     // …and which of its steers can still be answered: not one to a thread here since archived or deleted.
     const answerable = steerAnswerable(rows, new Set([deps.storage.projectId, findById(deps.storage.projectId)?.slug ?? deps.storage.projectId]))
     for (const row of rows) {
@@ -3801,7 +3806,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         // asks for, and a fence with no answer is judged by rules that never see the PR readings.
         awaitingNeedsInput(tele.lastFence.hints) === false ? idlePrsOf(github, Date.parse(spokeAt)) : undefined,
         // CHILD THREADS, and the threads it steered and has not heard back from (awaitedThreads).
-        awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], (slug) => deps.tailer.get(slug), nowMs), deps.storage.listThreadSteers(row.slug), nowMs, answerable, deps.storage.listThreadStatusWatches(row.slug, { armedOnly: true }), deps.storage.listAsksOut(row.slug)),
+        awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], childTeleOf, nowMs, childStopStateOf), deps.storage.listThreadSteers(row.slug), nowMs, answerable, deps.storage.listThreadStatusWatches(row.slug, { armedOnly: true }), deps.storage.listAsksOut(row.slug)),
         registeredRunWatchesOf(deps.storage, row.slug),
         armedBoardWatchIdsOf(deps.storage, row.slug),
       )
@@ -6664,7 +6669,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // An account switch is its own evidence of capacity: the reading this rechecks belongs to whichever
       // account the last quota read saw, which can still be the one the helper just left.
       if (isLimitFenceId(item.fenceId) && row?.backend === "codex" && item.hintKey !== LIMIT_ACCOUNT_SWITCH_HINT) {
-        const fault = limitTelemetry(row)?.limitFault
+        const fault = effectiveTelemetry(row)?.limitFault
         try {
           const recovery = fault && codexLimitRecovery(fault, (await deps.readQuota?.())?.codex, now())
           codexCapacity = !!recovery && recovery !== "blocked"
@@ -6868,9 +6873,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (!view.handoffToParent || !view.parentSlug || !view.handoffRestAt) continue
       const row = deps.storage.getSession(view.id)
       if (!row || row.state === "archived" || row.archived === 1) continue
-      const tele = deps.tailer.get(row.slug)
-      // The snapshot is a cache: its verdict must be about the rest the tailer sees now.
-      if (!tele || tele.turn !== "idle" || tele.lastAssistantAt !== view.handoffRestAt) continue
+      const tele = effectiveTelemetry(row)
+      const stopState = { crashed: view.crashed === true, exited: view.runtime === "exited" }
+      // The snapshot is a cache: its verdict must match the stop/rest the live sources see now.
+      const stopAt = childStopAt(row, tele, stopState)
+      if (!tele || !stopAt || stopAt !== view.handoffRestAt) continue
       if (row.child_reported_at && Date.parse(row.child_reported_at) >= Date.parse(view.handoffRestAt)) continue
       if (open.has(row.slug)) continue
       const parent = deps.storage.getSession(view.parentSlug)
@@ -6880,12 +6887,33 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // now would restart it into another refusal. The rest stays unreported, so a later tick sends it.
       if (wallHoldFor(parent, nowMs)) continue
       const limitStop = tele.limitFault ? childLimitStop(row.backend, tele.limitFault, nowMs, row.exited === 1) : undefined
-      const done = limitStop ? undefined : registeredDoneFence(deps.storage.getThreadDone(row.slug), doneEndsAt(tele))
+      const failedOrCrashed = Boolean(limitStop || view.crashed || view.providerError || tele.apiFault)
+      const done = failedOrCrashed ? undefined : registeredDoneFence(deps.storage.getThreadDone(row.slug), doneEndsAt(tele))
       let handoff: string
-      if (limitStop) {
-        // Provider-error limits project as `kind: "event"` (skipped by readLastAssistantText), so use the
-        // fault's own error/preview text rather than walking back to an unrelated earlier assistant message.
-        handoff = view.providerError?.message ?? tele.lastAssistant ?? ""
+      if (limitStop || view.providerError || tele.apiFault) {
+        // Provider-error and API-fault stops either project as `kind: "event"` (skipped by
+        // readLastAssistantText) or carry their message directly on the view/telemetry, so never walk
+        // back into an unrelated earlier assistant bubble.
+        const errMsg = view.providerError
+          ? (view.providerError.details ? `${view.providerError.message}\n\n${view.providerError.details}` : view.providerError.message)
+          : undefined
+        handoff = errMsg ?? tele.lastAssistant ?? ""
+      } else if (view.crashed) {
+        // A mid-turn crash may have produced no assistant prose on this turn (or only prose from an
+        // earlier turn before `lastUserAt`). Only read the transcript when the child actually spoke
+        // during the crashed turn; otherwise report the crash cleanly without replaying an old rest.
+        const spokeThisTurn = Boolean(
+          tele.lastAssistantAt &&
+          (!tele.lastUserAt || Date.parse(tele.lastAssistantAt) > Date.parse(tele.lastUserAt)),
+        )
+        if (spokeThisTurn) {
+          const said = await deps.lastAssistantText?.(row.slug)
+          const after = effectiveTelemetry(row)
+          if (!after || childStopAt(row, after, stopState) !== view.handoffRestAt) continue
+          handoff = said ?? tele.lastAssistant ?? ""
+        } else {
+          handoff = ""
+        }
       } else if (done) {
         handoff = deps.storage.getThreadDone(row.slug)!.body
       } else {
@@ -6893,8 +6921,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         // a child that spoke again meanwhile has a new rest: what was read may be the middle of that
         // turn, so this rest is left alone and the new one is reported when the child comes to it.
         const said = await deps.lastAssistantText?.(row.slug)
-        const after = deps.tailer.get(row.slug)
-        if (!after || after.turn !== "idle" || after.lastAssistantAt !== view.handoffRestAt) continue
+        const after = effectiveTelemetry(row)
+        if (!after || childStopAt(row, after, stopState) !== view.handoffRestAt) continue
         handoff = said ?? tele.lastAssistant ?? ""
       }
       const title = view.title || row.slug

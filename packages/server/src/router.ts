@@ -320,7 +320,7 @@ import { runtimeDownloadChips } from "./boot-view.ts"
 import { sessionTitleLocked } from "./storage.ts"
 import { mayHaveLiveBackgroundWork, needsFreshProcessForLimit } from "./backend/usage-limit.ts"
 import { compactBeforeWake } from "./cold-wake-compaction.ts"
-import { appServerTurnStalled, doneEndsAt, parseLabels, registeredDoneFence, resolveLiveWatchTarget, resolveRecurringPrompt, resolveSessionTitle, wakeQuestionName } from "./board.ts"
+import { appServerTurnStalled, codexEffectiveTelemetry, deriveChildStopState, doneEndsAt, parseLabels, registeredDoneFence, resolveLiveWatchTarget, resolveRecurringPrompt, resolveSessionTitle, wakeQuestionName } from "./board.ts"
 import { runThreadUpdate } from "./frizz.ts"
 import { repairThreadFile } from "./repair.ts"
 import { reopenArchivedThreadForFollowUp, resumeThread, RetryableDeliveryError, wakeParkedThreadForFollowUp } from "./resume.ts"
@@ -5999,7 +5999,27 @@ export function createRouter(ctx: AppContext) {
         // same liveness the park check reads (child-threads.ts), so the list and the check cannot disagree.
         const nowMs = Date.now()
         const children = ctx.storage.allSessions().filter((row) => row.parent_slug === input.slug)
-        const liveChildren = liveChildThreads(children, (slug) => ctx.tailer.get(slug), nowMs)
+        const childBySlug = new Map(children.map((row) => [row.slug, row]))
+        const boardViews = new Map((ctx.board?.refresh?.()?.threads ?? []).map((v) => [v.id, v]))
+        const liveChildren = liveChildThreads(
+          children,
+          (slug) => {
+            const child = childBySlug.get(slug)
+            const raw = ctx.tailer.get(slug)
+            if (child?.codex_runtime !== "app-server") return raw
+            return codexEffectiveTelemetry(raw, ctx.codexAppServer?.turnLiveness(slug, child.session_id))
+          },
+          nowMs,
+          (child) => {
+            const view = boardViews.get(child.slug)
+            if (view) return { crashed: view.crashed === true, exited: view.runtime === "exited" }
+            return deriveChildStopState(child, ctx.tailer.get(child.slug), {
+              codexLive: child.codex_runtime === "app-server" ? ctx.codexAppServer?.turnLiveness(child.slug, child.session_id) : undefined,
+              brokerDaemonGone: child.claude_runtime === "broker" && ctx.claudeBroker ? !ctx.claudeBroker.isDaemonAlive(child.session_id) : false,
+              nowMs,
+            })
+          },
+        )
         for (const child of children) {
           if (!liveChildren.has(child.slug)) continue
           activity.push({ kind: "thread", id: child.slug, label: threadTitleOf(child), since: child.spawned_at })

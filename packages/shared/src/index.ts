@@ -5084,8 +5084,8 @@ export const ThreadView = z.object({
   forkedFrom: z.object({ slug: z.string().optional(), at: z.string(), cutAt: z.string() }).strict().optional(),
   /** This child's rest is one that would have put it in the human's queue, so its handoff goes to its
    *  PARENT instead (board.ts deriveChildHandoff; the scheduler delivers it once per rest). Usage-limit
-   *  stops hand off to the parent too; only a permission prompt, a native ask, a secret request or a
-   *  network block holds the child on the human (`needsYou`, childHeldOnHuman), and its parent queues for it. */
+   *  stops hand off to the parent too; only a permission prompt, a native ask, a secret request, a
+   *  sign-in failure or a network block holds the child on the human (`needsYou`, childHeldOnHuman), and its parent queues for it. */
   handoffToParent: z.literal(true).optional(),
   /** The instant of the rest `handoffToParent` describes (the tailer's lastAssistantAt), so the scheduler
    *  can tell a verdict about the rest it sees from one a cached board still carries about an older rest. */
@@ -5268,7 +5268,7 @@ export function boardQueuedThread(t: Pick<ThreadView, "kind" | "foreign" | "need
 // because each runs ahead of `sectionAt`.
 //
 // NO EXCEPTION, WHATEVER THE CHILD'S STATE (maintainer 2026-12-19). A child at a gate no thread can settle
-// — a permission prompt, a native ask, a secret question, a network block — used to come out from under
+// — a permission prompt, a native ask, a secret question, a sign-in failure, a network block — used to come out from under
 // its parent as a queue card of its own (and before usage-limit stops routed to the parent, a fleet of
 // limited children filled the queue and Console). Such a child is HELD ON THE HUMAN (childHeldOnHuman:
 // the server leaves `needsYou` set for exactly those rests, board.ts deriveChildHandoff), its row under
@@ -5287,7 +5287,7 @@ export function isChildThread(t: Pick<ThreadView, "parentSlug">): boolean {
 }
 
 /** A child waiting at a gate only the human can settle — a permission prompt, a native ask, a secret
- *  question, a network block (board.ts deriveChildHandoff leaves `needsYou` set for exactly those). Its
+ *  question, a sign-in failure, a network block (board.ts deriveChildHandoff leaves `needsYou` set for exactly those). Its
  *  row under its parent wears the attention mark, and its parent queues for it. An archived child holds
  *  nothing. */
 export function childHeldOnHuman(t: Pick<ThreadView, "parentSlug" | "needsYou" | "state">): boolean {
