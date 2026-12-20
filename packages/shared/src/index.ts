@@ -6237,8 +6237,33 @@ export const Battery = z.object({
 })
 export type Battery = z.infer<typeof Battery>
 
+// How hard the machine is pressed for memory, as its kernel says: macOS's own level (what Activity Monitor's
+// pressure graph colors by), or on Linux the share of time tasks stalled waiting on memory (pressure stall
+// information). Absent where the system names none (Windows, a Linux kernel without PSI).
+export const MemoryPressure = z.enum(["normal", "warning", "critical"])
+export type MemoryPressure = z.infer<typeof MemoryPressure>
+
+// The machine's memory (server: machine-status.ts). Not the free pages alone: macOS counts its file cache as
+// used, so a healthy Mac reads near zero free. `freeShare` is the share the system itself counts as there for
+// the taking: macOS's free percentage (`memory_pressure`), Linux's MemAvailable, Windows' available memory.
+export const Memory = z.object({
+  /** 0 to 1. */
+  freeShare: z.number(),
+  totalBytes: z.number(),
+  pressure: MemoryPressure.optional(),
+  /** Swap in use and its size: absent where the platform reports no swap file (Windows here). */
+  swapUsedBytes: z.number().optional(),
+  swapTotalBytes: z.number().optional(),
+  /** Bytes read back from swap per second, between this reading and the one before it: whether it is
+   *  swapping NOW, which swap used cannot say (it stays full for days after the pressure has passed). Absent
+   *  where the platform counts none. */
+  swapInPerSec: z.number().optional(),
+})
+export type Memory = z.infer<typeof Memory>
+
 // The machine running Frizz, for Settings' computer page and its Storage row. Read on demand, only while
-// Settings is open: a statfs call and the kernel's own counters, no process and nothing kept between reads.
+// Settings is open: a statfs call, the kernel's own counters and, for the battery and the memory on macOS, a
+// command that answers in a few ms. Nothing is kept between reads but the last counters a rate is taken from.
 export const MachineStatus = z.object({
   /** Absent when the home folder's file system reports no usable size. */
   disk: DiskUsage.optional(),
@@ -6249,6 +6274,8 @@ export const MachineStatus = z.object({
   cpus: z.number(),
   /** Absent on a machine with no battery, and where the platform gives no reading. */
   battery: Battery.optional(),
+  /** Absent where the platform gives no usable reading. */
+  memory: Memory.optional(),
 })
 export type MachineStatus = z.infer<typeof MachineStatus>
 

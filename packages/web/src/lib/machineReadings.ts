@@ -1,9 +1,9 @@
-import type { Battery, DiskUsage } from "@frizz/shared"
+import type { Battery, DiskUsage, Memory } from "@frizz/shared"
 import { formatElapsedMinutes } from "./durationLabels.ts"
 import type { LevelTone } from "./levelTone.ts"
 
 // THE MACHINE'S READINGS (components/MachineRows.tsx): how full the Frizz machine's disk is and how fast that
-// is changing, and how busy its processor is. The server answers each ask from the kernel's counters and
+// is changing, how busy its processor is, and how hard its memory is pressed. The server answers each ask from the kernel's counters and
 // keeps nothing, so the rate is worked out here, from the readings this page took while Settings was open.
 
 /** How often Settings asks while it is open. */
@@ -100,4 +100,62 @@ export function batteryLine(b: Battery): string {
 export function batteryTone(b: Battery): LevelTone | undefined {
   if (b.state !== "discharging") return undefined
   return b.share <= 0.1 ? "danger" : b.share <= 0.2 ? "attention" : undefined
+}
+
+/**
+ * Memory in the binary units the system's own tools count it in, as Activity Monitor and `free -h` do: a Mac
+ * sold as 24 GB has 24 GiB, which decimal units would print as 25.8 GB. "24 GB", "9.49 GB", "512 MB".
+ */
+export function formatMemory(bytes: number): string {
+  for (const [size, unit] of [[1024 ** 4, "TB"], [1024 ** 3, "GB"], [1024 ** 2, "MB"]] as const) {
+    if (bytes >= size) return `${Number((bytes / size).toPrecision(3))} ${unit}`
+  }
+  return `${Math.round(bytes / 1024)} KB`
+}
+
+/** Swap-ins a second from which the machine reads as swapping now: below it, an old page touched now and then. */
+const SWAPPING_BYTES_PER_SEC = 1024 ** 2
+/** …and from which it is swapping hard enough to stall what it runs. */
+const HEAVY_SWAP_BYTES_PER_SEC = 16 * 1024 ** 2
+
+/** Whether the machine is reading pages back from swap right now, rather than holding old ones there. */
+export function swappingNow(m: Memory): boolean {
+  return (m.swapInPerSec ?? 0) >= SWAPPING_BYTES_PER_SEC
+}
+
+/** The share of memory in use, which the ring draws: the complement of what the system counts as free. */
+export function memoryUsed(m: Memory): number {
+  return Math.min(1, Math.max(0, 1 - m.freeShare))
+}
+
+/**
+ * The memory ring's color, from the system's pressure level and the swap-in rate, never from swap used: a
+ * swap file stays full for days after the pressure that filled it, so a calm machine with 9 GB in swap is
+ * fine. Amber while under pressure or swapping, red at critical pressure or swapping hard. Where the
+ * system names no pressure (Windows, a Linux kernel without PSI), amber with a tenth free and red with 5%.
+ */
+export function memoryTone(m: Memory): LevelTone | undefined {
+  const rate = m.swapInPerSec ?? 0
+  if (m.pressure === "critical" || rate >= HEAVY_SWAP_BYTES_PER_SEC) return "danger"
+  if (m.pressure === "warning" || rate >= SWAPPING_BYTES_PER_SEC) return "attention"
+  if (m.pressure === undefined) return m.freeShare <= 0.05 ? "danger" : m.freeShare <= 0.1 ? "attention" : undefined
+  return undefined
+}
+
+/**
+ * The line under the name. Calm, what the ring is of and the swap file: "24 GB · swap 9.49 GB of 11 GB" (the
+ * size alone with no swap in use, as the processor's line says "10 cores"). Swapping now, the rate takes the
+ * line, as the disk's trend does: "Swapping 12.5 MB a second". Under pressure the state leads and the swap
+ * file's size goes, so the line still fits a 390px phone's row uncut: "Under pressure · 9.49 GB swap",
+ * "Heavy pressure · 9.49 GB swap".
+ */
+export function memoryLine(m: Memory): string {
+  if (swappingNow(m)) return `Swapping ${formatMemory(m.swapInPerSec!)} a second`
+  const swapped = m.swapUsedBytes ? formatMemory(m.swapUsedBytes) : undefined
+  if (m.pressure === "critical" || m.pressure === "warning") {
+    const state = m.pressure === "critical" ? "Heavy pressure" : "Under pressure"
+    return swapped ? `${state} · ${swapped} swap` : state
+  }
+  const size = formatMemory(m.totalBytes)
+  return swapped && m.swapTotalBytes ? `${size} · swap ${swapped} of ${formatMemory(m.swapTotalBytes)}` : size
 }

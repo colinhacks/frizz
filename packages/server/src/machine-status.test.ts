@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { parsePmsetBatt, parseWindowsPowerStatus, parseSysBattery, readBattery, readSysBattery, readCpuBusy, readDiskUsage, readMachineStatus } from "./machine-status.ts"
+import { parseDarwinMemory, parseLinuxMemory, parsePmsetBatt, parseWindowsPowerStatus, parseSysBattery, readBattery, readMemory, readSysBattery, readCpuBusy, readDiskUsage, readMachineStatus, swapInRate } from "./machine-status.ts"
 
 test("a folder whose file system cannot be read gives no disk reading rather than an error", async () => {
   assert.equal(await readDiskUsage(join(tmpdir(), "frizz-no-such-folder", String(process.pid))), undefined)
@@ -117,4 +117,83 @@ test("Windows' power status reads as the same battery", () => {
   assert.equal(parseWindowsPowerStatus(status(1, 128, 1)), undefined)
   assert.equal(parseWindowsPowerStatus(status(255, 255, 1)), undefined)
   assert.equal(parseWindowsPowerStatus(""), undefined)
+})
+
+const MiB = 1024 ** 2
+const GiB = 1024 ** 3
+
+test("macOS's sysctl reads as the kernel's free share, its pressure level, the swap file and the swap-ins", () => {
+  const sysctl = (level = "50", pressure = "1") => [
+    "hw.memsize: 25769803776",
+    "hw.pagesize: 16384",
+    `kern.memorystatus_level: ${level}`,
+    `kern.memorystatus_vm_pressure_level: ${pressure}`,
+    "vm.swapusage: total = 11264.00M  used = 9717.12M  free = 1546.88M  (encrypted)",
+    "vm.compressor.swapper.swapins_total: 1000",
+    "",
+  ].join("\n")
+  assert.deepEqual(parseDarwinMemory(sysctl()), {
+    memory: { freeShare: 0.5, totalBytes: 24 * GiB, pressure: "normal", swapUsedBytes: 9717.12 * MiB, swapTotalBytes: 11264 * MiB },
+    swapInBytes: 1000 * 16384,
+  })
+  assert.equal(parseDarwinMemory(sysctl("18", "2"))?.memory.pressure, "warning")
+  assert.equal(parseDarwinMemory(sysctl("4", "4"))?.memory.pressure, "critical")
+  // No swap file yet: macOS prints zeros, which is an empty swap, not a missing one.
+  assert.deepEqual(parseDarwinMemory("hw.memsize: 17179869184\nkern.memorystatus_level: 81\nvm.swapusage: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)\n")?.memory,
+    { freeShare: 0.81, totalBytes: 16 * GiB, swapUsedBytes: 0, swapTotalBytes: 0 })
+  // An older macOS without the swapper's counter (sysctl prints the error on stderr and the rest here).
+  const noCounter = parseDarwinMemory("hw.memsize: 8589934592\nhw.pagesize: 4096\nkern.memorystatus_level: 30\n")
+  assert.deepEqual(noCounter, { memory: { freeShare: 0.3, totalBytes: 8 * GiB } })
+})
+
+test("macOS's reading is undefined without the size or the free share", () => {
+  assert.equal(parseDarwinMemory(""), undefined)
+  assert.equal(parseDarwinMemory("sysctl: unknown oid 'kern.memorystatus_level'\n"), undefined)
+  assert.equal(parseDarwinMemory("hw.memsize: 25769803776\n"), undefined)
+  assert.equal(parseDarwinMemory("hw.memsize: 0\nkern.memorystatus_level: 50\n"), undefined)
+  assert.equal(parseDarwinMemory("hw.memsize: 25769803776\nkern.memorystatus_level: 250\n"), undefined)
+  assert.equal(parseDarwinMemory("<html>not sysctl</html>"), undefined)
+})
+
+const MEMINFO = "MemTotal:       16314560 kB\nMemFree:          512000 kB\nMemAvailable:    4078640 kB\nBuffers:          100000 kB\nSwapTotal:       2097152 kB\nSwapFree:        1048576 kB\n"
+const psi = (some: number, full: number) => `some avg10=${some.toFixed(2)} avg60=0.00 avg300=0.00 total=1\nfull avg10=${full.toFixed(2)} avg60=0.00 avg300=0.00 total=1\n`
+
+test("Linux reads MemAvailable, the swap, pswpin and the pressure stall share", () => {
+  assert.deepEqual(parseLinuxMemory(MEMINFO, "pgpgin 1\npswpin 300\npswpout 900\n", psi(0.4, 0), 4096), {
+    memory: { freeShare: 0.25, totalBytes: 16314560 * 1024, pressure: "normal", swapUsedBytes: 1024 * MiB, swapTotalBytes: 2 * GiB },
+    swapInBytes: 300 * 4096,
+  })
+  assert.equal(parseLinuxMemory(MEMINFO, undefined, psi(22, 1), 4096)?.memory.pressure, "warning")
+  assert.equal(parseLinuxMemory(MEMINFO, undefined, psi(60, 31), 4096)?.memory.pressure, "critical")
+  // A kernel without PSI, and one with no swap configured.
+  const bare = parseLinuxMemory(MEMINFO.replace(/SwapTotal:.*\n/, "SwapTotal: 0 kB\n").replace(/SwapFree:.*\n/, "SwapFree: 0 kB\n"), "pswpin 0\n", undefined, 16384)
+  assert.deepEqual(bare, { memory: { freeShare: 0.25, totalBytes: 16314560 * 1024 }, swapInBytes: 0 })
+})
+
+test("Linux's reading is undefined without MemTotal and MemAvailable", () => {
+  assert.equal(parseLinuxMemory("", undefined, undefined, 4096), undefined)
+  assert.equal(parseLinuxMemory("MemTotal: 16314560 kB\nMemFree: 512000 kB\n", undefined, undefined, 4096), undefined)
+  assert.equal(parseLinuxMemory("garbage\n\u0000\n", "pswpin x\n", "some nonsense\n", 4096), undefined)
+})
+
+test("the swap-in rate is bytes a second between two reads, and nothing when the counter goes back", () => {
+  assert.equal(swapInRate({ at: 1_000, bytes: 0 }, { at: 3_000, bytes: 32 * MiB }), 16 * MiB)
+  assert.equal(swapInRate({ at: 1_000, bytes: 5 * MiB }, { at: 1_250, bytes: 5 * MiB }), 0)
+  // A reboot between the two reads, a clock that did not move, and a reading out of order.
+  assert.equal(swapInRate({ at: 1_000, bytes: 900 * MiB }, { at: 4_000, bytes: 1 * MiB }), undefined)
+  assert.equal(swapInRate({ at: 1_000, bytes: 0 }, { at: 1_000, bytes: MiB }), undefined)
+  assert.equal(swapInRate({ at: 2_000, bytes: 0 }, { at: 1_000, bytes: MiB }), undefined)
+})
+
+test("this machine's memory, if the platform answers, reads in range, and overlapping asks share one read", async () => {
+  const [a, b] = await Promise.all([readMemory(), readMemory()])
+  assert.deepEqual(a, b)
+  if (a) {
+    assert.ok(a.freeShare >= 0 && a.freeShare <= 1 && a.totalBytes > 0, JSON.stringify(a))
+    assert.ok(a.swapInPerSec === undefined || a.swapInPerSec >= 0, JSON.stringify(a))
+    assert.ok(a.swapUsedBytes === undefined || (a.swapTotalBytes !== undefined && a.swapUsedBytes <= a.swapTotalBytes + 1), JSON.stringify(a))
+  }
+  if (process.platform === "darwin" || process.platform === "linux") assert.ok(a, "macOS and Linux always give a reading")
+  const status = await readMachineStatus()
+  assert.deepEqual(Object.keys(status.memory ?? {}).length > 0, a !== undefined)
 })

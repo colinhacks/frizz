@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process"
 import { readdir, readFile, statfs } from "node:fs/promises"
 import { setTimeout as sleep } from "node:timers/promises"
-import { cpus, homedir, platform, uptime } from "node:os"
+import { cpus, freemem, homedir, platform, totalmem, uptime } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
-import type { Battery, BatteryState, DiskUsage, MachineStatus } from "@frizz/shared"
+import type { Battery, BatteryState, DiskUsage, MachineStatus, Memory, MemoryPressure } from "@frizz/shared"
 
 const execFileAsync = promisify(execFile)
 
@@ -229,8 +229,210 @@ export function parseSysBattery(packs: readonly SysPack[], mainsOnline?: boolean
   return { share: Math.min(1, Math.max(0, share)), state, ...(minutes ? { minutesLeft: minutes } : {}) }
 }
 
-/** The disk, the processor, the battery and how long the machine has been up, read as asked. */
+// THE MEMORY (2026-12-21), as the system itself judges it, never os.freemem(): macOS counts its file cache as
+// used, so a healthy Mac reads a few hundred MB free out of 24 GB, and a Mac deep in swap reads the same. What
+// the row needs is how hard the machine is pressed, and whether that is costing it anything right now.
+//
+// - macOS answers in one `sysctl` (a few ms): the kernel's free percentage (`kern.memorystatus_level`, what
+//   `memory_pressure` prints), its pressure level (`kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning,
+//   4 critical, what Activity Monitor colors its graph by), the swap file (`vm.swapusage`) and the pages read
+//   back from swap since boot (`vm.compressor.swapper.swapins_total`, the count `vm_stat` prints as Swapins).
+// - Linux reads `/proc/meminfo` (MemAvailable, the kernel's own estimate of what can be had without
+//   swapping), `/proc/vmstat` (pswpin) and, where the kernel has it, `/proc/pressure/memory`.
+// - Windows takes os.totalmem() and os.freemem(), which there is the available memory (standby pages
+//   included), and nothing more: swap or pressure would need PowerShell, a second per ask.
+//
+// Swap USED is not the alarm. It stays full for days after the pressure that filled it has passed, because
+// macOS reads a page back only when something touches it. Whether the machine is swapping NOW is the rate
+// of swap-ins between two reads, taken the same way as the processor's: the last ask's while Settings asks
+// every few seconds, or a quarter second's on the first ask after a pause. Asks that overlap share one read.
+const SWAP_SPAN_MS = 250
+const SWAP_FRESH_MS = 30_000
+
+/** One read of the memory: what the row shows, and the swap-in counter (bytes since boot) its rate comes from. */
+export type MemoryRead = { memory: Omit<Memory, "swapInPerSec">; swapInBytes?: number; at: number }
+
+let lastSwapIn: { at: number; bytes: number } | undefined
+let lastSwapRate: number | undefined
+let memoryRead: Promise<Memory | undefined> | undefined
+
+/** The memory as the platform judges it, or undefined where it answers nothing usable. */
+export function readMemory(): Promise<Memory | undefined> {
+  const os = platform()
+  const read = os === "darwin" ? readDarwinMemory : os === "linux" ? readLinuxMemory : os === "win32" ? readWindowsMemory : undefined
+  if (!read) return Promise.resolve(undefined)
+  memoryRead ??= sampleMemory(read).catch(() => undefined).finally(() => { memoryRead = undefined })
+  return memoryRead
+}
+
+async function sampleMemory(read: () => Promise<MemoryRead | undefined>): Promise<Memory | undefined> {
+  let now = await read()
+  if (!now) return undefined
+  if (now.swapInBytes === undefined) return now.memory
+  if (!lastSwapIn || now.at - lastSwapIn.at > SWAP_FRESH_MS) {
+    // A baseline this old says nothing about now, and neither does the rate worked out from it.
+    lastSwapIn = { at: now.at, bytes: now.swapInBytes }
+    lastSwapRate = undefined
+    await sleep(SWAP_SPAN_MS)
+    now = (await read()) ?? now
+  }
+  // An ask inside the span (a second tab a moment after the first) gets the last rate, not one over a few ms.
+  if (now.swapInBytes !== undefined && now.at - lastSwapIn.at >= SWAP_SPAN_MS) {
+    lastSwapRate = swapInRate(lastSwapIn, { at: now.at, bytes: now.swapInBytes })
+    lastSwapIn = { at: now.at, bytes: now.swapInBytes }
+  }
+  return { ...now.memory, ...(lastSwapRate === undefined ? {} : { swapInPerSec: lastSwapRate }) }
+}
+
+/**
+ * Bytes swapped in per second between two reads of the counter, `at` on the monotonic clock in ms. Undefined
+ * when the two are not in order or the counter went back (a reboot between them, or a counter that wrapped):
+ * no rate rather than a negative or enormous one.
+ */
+export function swapInRate(prev: { at: number; bytes: number }, next: { at: number; bytes: number }): number | undefined {
+  const ms = next.at - prev.at
+  const bytes = next.bytes - prev.bytes
+  if (!(ms > 0) || !(bytes >= 0) || !Number.isFinite(bytes)) return undefined
+  return (bytes / ms) * 1000
+}
+
+const DARWIN_MEMORY_OIDS = ["hw.memsize", "hw.pagesize", "kern.memorystatus_level", "kern.memorystatus_vm_pressure_level", "vm.swapusage", "vm.compressor.swapper.swapins_total"]
+
+async function readDarwinMemory(): Promise<MemoryRead | undefined> {
+  // sysctl prints every name it knows and exits 1 when one is missing (an older macOS without the swapper's
+  // counter), so the output is read either way and each value stands on its own.
+  const stdout = await execFileAsync("/usr/sbin/sysctl", DARWIN_MEMORY_OIDS, { timeout: 2_000 })
+    .then(({ stdout }) => stdout, (e: { stdout?: string }) => e.stdout ?? "")
+  const parsed = parseDarwinMemory(stdout)
+  return parsed && { ...parsed, at: performance.now() }
+}
+
+const DARWIN_PRESSURE: Record<string, MemoryPressure> = { "1": "normal", "2": "warning", "4": "critical" }
+const SIZE_UNIT: Record<string, number> = { B: 1, K: 1024, M: 1024 ** 2, G: 1024 ** 3, T: 1024 ** 4 }
+
+/**
+ * `sysctl hw.memsize hw.pagesize kern.memorystatus_level kern.memorystatus_vm_pressure_level vm.swapusage
+ * vm.compressor.swapper.swapins_total`, as macOS prints it:
+ *
+ *   hw.memsize: 25769803776
+ *   hw.pagesize: 16384
+ *   kern.memorystatus_level: 50
+ *   kern.memorystatus_vm_pressure_level: 1
+ *   vm.swapusage: total = 11264.00M  used = 9717.12M  free = 1546.88M  (encrypted)
+ *   vm.compressor.swapper.swapins_total: 180755346
+ *
+ * The swap-in count is in pages (16 KiB on Apple silicon, 4 KiB on Intel). Undefined without the size and the
+ * free percentage, the two the row cannot stand without; each of the rest is left out when it is missing.
+ */
+export function parseDarwinMemory(text: string): Omit<MemoryRead, "at"> | undefined {
+  const values = new Map<string, string>()
+  for (const line of text.split("\n")) {
+    const m = /^([\w.]+):\s*(.*)$/.exec(line.trim())
+    if (m) values.set(m[1]!, m[2]!.trim())
+  }
+  const int = (name: string) => {
+    const v = values.get(name)
+    return v !== undefined && /^\d+$/.test(v) ? Number(v) : undefined
+  }
+  const totalBytes = int("hw.memsize")
+  const level = int("kern.memorystatus_level")
+  if (!totalBytes || level === undefined || level > 100) return undefined
+  const pressure = DARWIN_PRESSURE[values.get("kern.memorystatus_vm_pressure_level") ?? ""]
+  const size = (field: string) => {
+    const m = new RegExp(`${field}\\s*=\\s*([\\d.]+)([BKMGT])`).exec(values.get("vm.swapusage") ?? "")
+    return m ? Number(m[1]) * SIZE_UNIT[m[2]!]! : undefined
+  }
+  const swapTotalBytes = size("total")
+  const swapUsedBytes = size("used")
+  const pageSize = int("hw.pagesize")
+  const swapIns = int("vm.compressor.swapper.swapins_total")
+  return {
+    memory: {
+      freeShare: level / 100,
+      totalBytes,
+      ...(pressure ? { pressure } : {}),
+      ...(swapTotalBytes !== undefined && swapUsedBytes !== undefined ? { swapUsedBytes, swapTotalBytes } : {}),
+    },
+    ...(pageSize && swapIns !== undefined ? { swapInBytes: swapIns * pageSize } : {}),
+  }
+}
+
+// Linux counts pswpin in pages of the kernel's page size: 4 KiB on x86, and 4, 16 or 64 KiB on ARM. `getconf`
+// says which, once; a machine where it does not answer is taken as 4 KiB.
+let linuxPageSize: Promise<number> | undefined
+
+async function readLinuxMemory(): Promise<MemoryRead | undefined> {
+  linuxPageSize ??= execFileAsync("getconf", ["PAGESIZE"], { timeout: 2_000 })
+    .then(({ stdout }) => Number(stdout.trim()) || 4096, () => 4096)
+  const read = (path: string) => readFile(path, "utf8").catch(() => undefined)
+  const [meminfo, vmstat, pressure, pageSize] = await Promise.all([read("/proc/meminfo"), read("/proc/vmstat"), read("/proc/pressure/memory"), linuxPageSize])
+  const parsed = meminfo === undefined ? undefined : parseLinuxMemory(meminfo, vmstat, pressure, pageSize)
+  return parsed && { ...parsed, at: performance.now() }
+}
+
+// Pressure stall information's `some` line is the share of the last ten seconds in which at least one task
+// waited on memory, and `full` the share in which every runnable task did. A few percent of `some` is a busy
+// machine reclaiming its cache; a tenth of the time is work held up, and any lasting `full` is the machine
+// stalled outright, which is when a desktop stops answering.
+const PSI_SOME_WARNING = 10
+const PSI_FULL_CRITICAL = 10
+
+/**
+ * `/proc/meminfo` (kB), `/proc/vmstat` and `/proc/pressure/memory`, as the Linux kernel writes them:
+ *
+ *   MemTotal:       16314560 kB
+ *   MemAvailable:    9208116 kB
+ *   SwapTotal:       2097148 kB
+ *   SwapFree:        1048572 kB
+ *
+ *   pswpin 81234
+ *
+ *   some avg10=0.00 avg60=0.00 avg300=0.00 total=0
+ *   full avg10=0.00 avg60=0.00 avg300=0.00 total=0
+ *
+ * Undefined without MemTotal and MemAvailable (kernels before 3.14 lack the second). No swap configured
+ * (SwapTotal 0) reads as no swap rather than an empty one, and a kernel without PSI as no pressure level.
+ */
+export function parseLinuxMemory(meminfo: string, vmstat: string | undefined, pressure: string | undefined, pageSize: number): Omit<MemoryRead, "at"> | undefined {
+  const kb = (name: string) => {
+    const m = new RegExp(`^${name}:\\s*(\\d+)\\s*kB`, "m").exec(meminfo)
+    return m ? Number(m[1]) * 1024 : undefined
+  }
+  const totalBytes = kb("MemTotal")
+  const available = kb("MemAvailable")
+  if (!totalBytes || available === undefined) return undefined
+  const swapTotal = kb("SwapTotal")
+  const swapFree = kb("SwapFree")
+  const avg10 = (kind: "some" | "full") => {
+    const m = pressure && new RegExp(`^${kind}\\s+avg10=([\\d.]+)`, "m").exec(pressure)
+    return m ? Number(m[1]) : undefined
+  }
+  const some = avg10("some")
+  const full = avg10("full")
+  const level: MemoryPressure | undefined = some === undefined ? undefined
+    : (full ?? 0) >= PSI_FULL_CRITICAL ? "critical"
+    : some >= PSI_SOME_WARNING ? "warning"
+    : "normal"
+  const pswpin = vmstat && /^pswpin\s+(\d+)/m.exec(vmstat)
+  return {
+    memory: {
+      freeShare: Math.min(1, Math.max(0, available / totalBytes)),
+      totalBytes,
+      ...(level ? { pressure: level } : {}),
+      ...(swapTotal && swapFree !== undefined ? { swapUsedBytes: Math.max(0, swapTotal - swapFree), swapTotalBytes: swapTotal } : {}),
+    },
+    ...(pswpin ? { swapInBytes: Number(pswpin[1]) * pageSize } : {}),
+  }
+}
+
+async function readWindowsMemory(): Promise<MemoryRead | undefined> {
+  const totalBytes = totalmem()
+  if (!(totalBytes > 0)) return undefined
+  return { memory: { freeShare: Math.min(1, Math.max(0, freemem() / totalBytes)), totalBytes }, at: performance.now() }
+}
+
+/** The disk, the processor, the memory, the battery and how long the machine has been up, read as asked. */
 export async function readMachineStatus(): Promise<MachineStatus> {
-  const [disk, cpuBusy, battery] = await Promise.all([readDiskUsage(), readCpuBusy(), readBattery()])
-  return { disk, uptimeSec: uptime(), cpuBusy, cpus: cpus().length, ...(battery ? { battery } : {}) }
+  const [disk, cpuBusy, battery, memory] = await Promise.all([readDiskUsage(), readCpuBusy(), readBattery(), readMemory()])
+  return { disk, uptimeSec: uptime(), cpuBusy, cpus: cpus().length, ...(battery ? { battery } : {}), ...(memory ? { memory } : {}) }
 }

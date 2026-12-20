@@ -96,7 +96,7 @@ export const REMOTE_ACCESS = {
   // Like `quota`: it runs `opencode stats`, which only reads the ledger OpenCode already keeps.
   opencodeUsage: (input: { force?: unknown } | undefined) => input?.force ? onThisMachine("Refreshing the usage") : null,
   authStatus: (input: { fresh?: unknown } | undefined) => input?.fresh ? onThisMachine("Checking the sign-in again") : null,
-  // A statfs call and the kernel's counters: a reading of the machine, starting nothing.
+  // A statfs call, the kernel's counters and a few-ms `pmset` and `sysctl`: a reading of the machine, changing nothing.
   machineStatus: "allow",
 
   // Files, confined to what remote-reads.ts allows.

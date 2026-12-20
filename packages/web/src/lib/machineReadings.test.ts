@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { batteryLine, batteryTone, busyTone, diskLine, diskTone, fillRate, formatBytes, keepReadings, usedFraction } from "./machineReadings.ts"
+import { batteryLine, batteryTone, busyTone, diskLine, diskTone, fillRate, formatBytes, formatMemory, keepReadings, memoryTone, memoryUsed, swappingNow, usedFraction } from "./machineReadings.ts"
 
 const GB = 1e9
 const reading = (freeGb: number, atSec: number, totalGb = 494.4) => ({ totalBytes: totalGb * GB, freeBytes: freeGb * GB, readAt: atSec * 1000 })
@@ -63,4 +63,33 @@ test("the battery ring turns amber with a fifth left and red with a tenth, only 
   assert.equal(batteryTone({ share: 0.2, state: "discharging" }), "attention")
   assert.equal(batteryTone({ share: 0.08, state: "discharging" }), "danger")
   assert.equal(batteryTone({ share: 0.08, state: "charging" }), undefined)
+})
+
+const GiB = 1024 ** 3
+const MiB = 1024 ** 2
+const memory = (over: Partial<import("@frizz/shared").Memory> = {}) => ({ freeShare: 0.5, totalBytes: 24 * GiB, pressure: "normal" as const, swapUsedBytes: 9.49 * GiB, swapTotalBytes: 11 * GiB, swapInPerSec: 0, ...over })
+
+test("memory counts in binary units, as the system's own tools do", () => {
+  assert.equal(formatMemory(24 * GiB), "24 GB")
+  assert.equal(formatMemory(9.49 * GiB), "9.49 GB")
+  assert.equal(formatMemory(512 * MiB), "512 MB")
+})
+
+test("swap used alone never colors the memory ring: the pressure level and the swap-in rate do", () => {
+  assert.equal(memoryTone(memory({ swapUsedBytes: 10.9 * GiB })), undefined)
+  assert.equal(memoryTone(memory({ swapInPerSec: 0.5 * MiB })), undefined)
+  assert.equal(memoryTone(memory({ swapInPerSec: 4 * MiB })), "attention")
+  assert.equal(memoryTone(memory({ swapInPerSec: 40 * MiB })), "danger")
+  assert.equal(memoryTone(memory({ pressure: "warning" })), "attention")
+  assert.equal(memoryTone(memory({ pressure: "critical" })), "danger")
+  assert.equal(swappingNow(memory({ swapInPerSec: 4 * MiB })), true)
+  assert.equal(swappingNow(memory({ swapInPerSec: undefined })), false)
+})
+
+test("with no pressure level from the system, the free share colors the ring", () => {
+  const bare = { freeShare: 0.5, totalBytes: 16 * GiB }
+  assert.equal(memoryTone(bare), undefined)
+  assert.equal(memoryTone({ ...bare, freeShare: 0.08 }), "attention")
+  assert.equal(memoryTone({ ...bare, freeShare: 0.03 }), "danger")
+  assert.equal(Math.round(memoryUsed({ ...bare, freeShare: 0.27 }) * 100), 73)
 })
