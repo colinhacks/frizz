@@ -1220,6 +1220,90 @@ test("a broker thread whose daemon died while parked on a permission request is 
   rmSync(dir, { recursive: true, force: true })
 })
 
+// A restarted server publishes its board before every transcript has been read, so a row can have no
+// telemetry yet (colinhacks/frizz#335).
+test("a thread whose transcript is not read yet reads at rest unless something says it is still working", () => {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-board-unread-"))
+  const project: Project = { dir, id: "project-ur", name: "fixture", label: "fixture", stateDir: dir, cwdSlug: "fixture" }
+  const storage = createStorage(join(dir, "ui.db"), "p")
+  const live = new Set<string>()
+  const bridgeTurns = new Set<string>()
+  const add = (slug: string, o: { backend: "claude" | "opencode" | "codex"; rested: boolean; lastRunning?: boolean; alive?: boolean; bridgeTurn?: boolean; parent?: string }) => {
+    storage.upsertSession(row({ slug, session_id: `sess-${slug}`, thread_name: `frizz-${slug}` }))
+    storage.setBackend(slug, o.backend)
+    if (o.backend === "claude") storage.setClaudeRuntime(slug, "broker")
+    if (o.backend === "codex") storage.setCodexRuntime(slug, "app-server")
+    if (o.parent) storage.setParentSlug(slug, o.parent)
+    if (o.rested) storage.setRestedAt(slug, T0)
+    if (o.lastRunning) storage.setRunningSince(slug, T0)
+    if (o.alive) live.add(`sess-${slug}`)
+    if (o.bridgeTurn) bridgeTurns.add(slug)
+  }
+  add("rested-hibernated", { backend: "claude", rested: true })
+  add("rested-live", { backend: "claude", rested: true, alive: true })
+  add("rested-opencode", { backend: "opencode", rested: true })
+  add("never-rested-dead", { backend: "claude", rested: false })
+  add("never-rested-live", { backend: "claude", rested: false, alive: true })
+  add("was-running-dead", { backend: "claude", rested: true, lastRunning: true })
+  add("was-running-live", { backend: "claude", rested: true, lastRunning: true, alive: true })
+  // A child is never stamped (it is drawn under its parent, never in the Running band).
+  add("child-live", { backend: "claude", rested: true, alive: true, parent: "rested-live" })
+  add("child-hibernated", { backend: "claude", rested: true, parent: "rested-live" })
+  add("codex-bridge-turn", { backend: "codex", rested: true, bridgeTurn: true })
+  add("codex-at-rest", { backend: "codex", rested: true })
+  add("opencode-child", { backend: "opencode", rested: true, parent: "rested-live" })
+  add("codex-child-at-rest", { backend: "codex", rested: true, parent: "rested-live" })
+  add("codex-child-turn", { backend: "codex", rested: true, bridgeTurn: true, parent: "rested-live" })
+  add("codex-was-running", { backend: "codex", rested: true, lastRunning: true })
+  const read = new Map<string, SessionTelemetry>()
+  const tailer = {
+    get: (slug: string) => read.get(slug),
+    foreignIds: () => [], subAgent: () => undefined, forget: () => {},
+    start: () => {}, stop: () => {}, tick: () => {},
+  } satisfies Tailer
+  const board = createBoard(project, storage, new Bus(), tailer, "ur", {
+    claudeBrokerDaemonAlive: (id) => live.has(id),
+    now: () => Date.parse(T0),
+    // Bound past the stall grace, so a Codex row with no turn would read as a stall if nothing stood it down.
+    codexTurnLiveness: (slug) => ({ bridgeTurn: bridgeTurns.has(slug), ownedSince: new Date(Date.parse(T0) - 120_000).toISOString() }),
+  })
+  const runtimes = () => Object.fromEntries(board.refresh().threads.map((t) => [t.id, t.runtime]))
+
+  const unread = {
+    // A rest on record, last drawn outside the Running band: at rest, whatever the process.
+    "rested-hibernated": "turn-idle",
+    "rested-live": "turn-idle",
+    "rested-opencode": "turn-idle",
+    // No rest on record is a first turn: a stall with no process, running with one.
+    "never-rested-dead": "exited",
+    "never-rested-live": "running",
+    // Last drawn running over a live process: a rest from an earlier turn does not stand it down.
+    "was-running-live": "running",
+    // Over a dead daemon the rest decides, or the stall would queue, the queue would clear the
+    // Running band's stamp, and the next build would read it at rest anyway.
+    "was-running-dead": "turn-idle",
+    // A Claude child has no last reading, but it has a daemon: a live one may be mid-turn, a gone one is not.
+    "child-live": "running",
+    "child-hibernated": "turn-idle",
+    // A live turn outranks the last reading.
+    "codex-bridge-turn": "running",
+    "codex-at-rest": "turn-idle",
+    // Any other child reads at rest, a Codex child unless its bridge holds a turn.
+    "opencode-child": "turn-idle",
+    "codex-child-at-rest": "turn-idle",
+    "codex-child-turn": "running",
+    // A bridge holding no turn says the same as a gone daemon, whatever the board last drew.
+    "codex-was-running": "turn-idle",
+  }
+  // The same on every build while nothing has been read: each build restamps the Running band.
+  for (let build = 0; build < 3; build++) assert.deepEqual(runtimes(), unread, `build ${build}`)
+
+  // Once read, the transcript decides: a turn the dead daemon left open is the stall it is.
+  read.set("rested-hibernated", tele({ turn: "in-flight" }))
+  assert.equal(runtimes()["rested-hibernated"], "exited")
+  rmSync(dir, { recursive: true, force: true })
+})
+
 test("a rested broker thread whose daemon died holding live sub-agents surfaces instead of vanishing", () => {
   const dir = mkdtempSync(join(tmpdir(), "frizz-board-deaddaemon-"))
   const project: Project = { dir, id: "project-dd", name: "fixture", label: "fixture", stateDir: dir, cwdSlug: "fixture" }
@@ -1334,6 +1418,13 @@ test("a broker thread whose daemon died still holding a follow-up returns to the
 
   const dead = createBoard(project, storage, new Bus(), tailer, "ds-dead", { claudeBrokerDaemonAlive: () => false })
   assert.equal(dead.refresh().threads.find((t) => t.id === "stranded")!.needsYou, true, "a dead daemon holds nothing — the done card is owed to the human")
+
+  // Nor before its transcript is read, when the thread itself is taken at its recorded rest rather than stalled.
+  storage.setRestedAt("stranded", T0)
+  const unread = createBoard(project, storage, new Bus(), { ...tailer, get: () => undefined }, "ds-unread", { claudeBrokerDaemonAlive: () => false, now: () => Date.parse(T0) })
+  const stranded = unread.refresh().threads.find((t) => t.id === "stranded")!
+  assert.equal(stranded.runtime, "turn-idle")
+  assert.ok(!stranded.deliveryInFlight, "no process is holding the send, read or not")
 
   storage.close()
   rmSync(dir, { recursive: true, force: true })

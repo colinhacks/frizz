@@ -2426,12 +2426,39 @@ function sessionThreadView(
   // an app-server that stopped advancing the rollout; for the broker it is a dead ownerless daemon (its
   // liveness is the daemon record, resolved live). Either way the (exited + in-flight) pair trips the
   // crash-net so the thread cards as "Stalled" instead of spinning `running` forever.
+  //
+  // NOT BEFORE THE TRANSCRIPT HAS BEEN READ. A restarted server publishes the board while it is still
+  // reading transcripts, a bounded few rows a tick (tailer.ts MAX_PRIME_ROWS_PER_TICK), so a row can have no
+  // telemetry yet, and an unknown turn read as a moving one: a thread at rest spun `running` in the Active
+  // band, on every backend, or, when its idle daemon had been retired (thread-hibernation.ts), carded as
+  // stalled, "The agent's process exited", until its turn to be read came (2026-12-19).
+  //
+  // So until then a thread with a rest on record reads at rest unless something says it is still working.
+  // A broker daemon that is gone says it is not, and so does a Codex bridge holding no turn (the reading
+  // appServerTurnStalled calls a stall). Otherwise the board's own last reading decides: one it
+  // last drew outside the Running band (`running_since` unset, stampRunningSince) is at rest, and one it
+  // last drew running keeps reading `running`. Not `rested_at` alone, which is never cleared, so it is set
+  // on every thread past its first turn, the running ones included. And not `running_since` over a dead
+  // daemon or an idle bridge: that reading is a stall, the stall queues, the queue clears `running_since`,
+  // and the next build would read the thread at rest anyway. A row with no rest yet is a fresh dispatch,
+  // read as before.
+  //
+  // A live signal outranks both readings: a Codex bridge holding a turn is working, whatever the board last
+  // drew. And a child thread has no last reading to go by: it is drawn under its parent, never in the
+  // Running band, so the board never stamps it. A Claude child has a daemon to ask, so only a gone one
+  // stands it down. Any other child reads at rest, as a top-level thread would: a Codex child is still
+  // read running by its bridge's turn, and other backends have no live signal to tell a rest from a turn.
+  //
+  // Only the RUNTIME reads it so: the daemon is still gone, and a send it was holding is still lost (below).
+  const brokerDaemonGone = isBrokerClaudeRow(row) && !claudeBrokerDaemonAlive(row.session_id)
+  const noTurnDriven = brokerDaemonGone || (codexLive !== undefined && !codexLive.bridgeTurn)
+  const lastDrawnAtRest = row.running_since == null && !(row.parent_slug && isBrokerClaudeRow(row))
+  const restUnread = tele === undefined && isHeadlessRow(row) && row.rested_at != null && !codexLive?.bridgeTurn
+    && (noTurnDriven || lastDrawnAtRest)
   const headlessStalled =
     row.codex_runtime === "app-server"
       ? !nativeFailure && appServerTurnStalled(codexLive, tele?.lastActivityAt, nowMs)
-      : isBrokerClaudeRow(row)
-      ? !claudeBrokerDaemonAlive(row.session_id)
-      : false
+      : brokerDaemonGone && !restUnread
   // App-server threads write their rollout synchronously at thread/start, so a transient "no transcript
   // yet" must not degrade a healthy headless thread to the "exited"/stalled crash affordance.
   //
@@ -2456,10 +2483,10 @@ function sessionThreadView(
   // predicate, and a rested codex thread trips it by definition, which would retire an outstanding
   // rollout send early (8 of 75 measured codex sends took over 60s to materialise; three took minutes
   // to hours). The broker arm is a direct pid probe and means what it says at rest.
-  const deliveryProcessGone = isBrokerClaudeRow(row) && headlessStalled
+  const deliveryProcessGone = brokerDaemonGone
   const runtime = degradeIfAwaitingAnswer(
     degradeIfNoTranscript(
-      deriveRuntime(row.slug, row, storage, tele?.turn, tele?.permPrompt ?? false, headlessStalled, headlessLostWork),
+      deriveRuntime(row.slug, row, storage, restUnread ? "idle" : tele?.turn, tele?.permPrompt ?? false, headlessStalled, headlessLostWork),
       isHeadlessRow(row) && !isBrokerClaudeRow(row) ? false : tele?.noTranscript,
     ),
     // OUTERMOST on purpose: a stalled/transcript-less worker is a HARDER reading than an open ask (it
@@ -2677,9 +2704,10 @@ function sessionThreadView(
     model: profile.model,
     effort: profile.effort,
     runningModelLabel: edition?.running.label,
-    // `staged` reads the daemon's liveness off the same record headlessStalled does: with no live worker,
-    // the next turn forks from the current pin and so starts on the newer edition by itself.
-    modelUpgrade: edition?.newer && isBrokerClaudeRow(row) ? { label: edition.newer.label, staged: headlessStalled } : undefined,
+    // `staged` reads the daemon's liveness: with no live worker, the next turn forks from the current pin and
+    // so starts on the newer edition by itself. The liveness itself, not headlessStalled, which an unread
+    // thread at rest holds false over a dead daemon.
+    modelUpgrade: edition?.newer && isBrokerClaudeRow(row) ? { label: edition.newer.label, staged: brokerDaemonGone } : undefined,
     // Context fullness. Emitted only when the provider has given BOTH halves — a fraction with a
     // guessed denominator is a fabricated reading, and the client's contract is that absence means no
     // dial rather than an empty one. A Claude row therefore carries no `context` until its first turn
