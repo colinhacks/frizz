@@ -48,7 +48,7 @@ export function liveChildThreads(
 }
 
 /** Has the rest at `restAt` already been handed to the parent? */
-export function reported(child: Pick<SessionRow, "child_reported_at">, restAt: string | undefined): boolean {
+function reported(child: Pick<SessionRow, "child_reported_at">, restAt: string | undefined): boolean {
   if (!child.child_reported_at || !restAt) return false
   return Date.parse(child.child_reported_at) >= Date.parse(restAt)
 }

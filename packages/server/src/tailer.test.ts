@@ -5070,53 +5070,47 @@ test("tailer: cold ARCHIVED rows yield their prime slots until every visible row
   assert.equal(t.get("archived-0")?.lastAssistant, "all done", "the archive converges behind the visible board")
 })
 
-// A child is open until its parent files it away, so a board that fans out holds far more open children
-// than rows, and reading them all in registry order kept the rows on screen unread for seconds.
-test("tailer: a settled child waits behind the rows the board is derived from, and whenBoardRowsRead does not wait for it", async () => {
+// An archived thread's children stay open, so a board that fans out gathers far more of them than rows, and
+// reading them all in registry order kept the rows on screen unread for seconds.
+test("tailer: an archived thread's children wait behind the rows the board is derived from, and whenBoardRowsRead does not wait for them", async () => {
   const h = harness()
-  const add = (slug: string, parent: string | null) => {
+  const add = (slug: string, parent: string | null, state: "open" | "archived" = "open") => {
     h.storage.upsertSession(row({ slug, thread_name: `frizz-${slug}`, session_id: `sid-${slug}` }))
-    h.storage.setState(slug, "open")
+    h.storage.setState(slug, state)
     h.storage.setClaudeRuntime(slug, "broker")
     if (parent) h.storage.setParentSlug(slug, parent)
     fixture(h.logDir, `sid-${slug}`, [IN_FLIGHT, DONE])
   }
-  const settle = (slug: string) => {
-    h.storage.setRestedAt(slug, "2026-07-01T00:00:02.000Z")
-    h.storage.setChildReportedAt(slug, "2026-07-01T00:00:02.000Z")
-  }
-  for (let i = 0; i < 60; i++) { add(`quiet-${i}`, "on-screen"); settle(`quiet-${i}`) }
-  add("working", "on-screen")
-  settle("working")
-  add("quiet-orphan", "gone")
-  settle("quiet-orphan")
-  add("quiet-held", "on-screen") // its last rest was never handed to its parent
-  // More than one tick's worth of the board's own rows, so the first tick cannot finish them.
+  add("filed", null, "archived")
+  for (let i = 0; i < 60; i++) add(`settled-${i}`, "filed")
+  // More than one tick's worth of the rows that count, so the first tick cannot finish them.
   for (let i = 0; i < 30; i++) add(`open-${i}`, null)
+  add("child", "on-screen")
+  add("orphan", "gone")
   add("on-screen", null)
 
-  const t = makeTailer(h, { monotonicNow: () => 0, brokerDaemonAlive: (id) => !id.startsWith("sid-quiet-") })
+  // No process anywhere: a stopped child of an open parent counts as much as a running one.
+  const t = makeTailer(h, { monotonicNow: () => 0, brokerDaemonAlive: () => false })
   h.clock.ms = Date.parse("2026-07-01T00:01:00.000Z")
   let read = false
   void t.whenBoardRowsRead!()!.then(() => { read = true })
 
   t.tick()
   await Promise.resolve()
-  assert.equal(read, false, "nine of the rows the board is derived from are still unread")
-  assert.equal(t.get("quiet-0"), undefined, "no quiet child was read ahead of them")
+  assert.equal(read, false, "eight of the rows the board is derived from are still unread")
+  assert.equal(t.get("settled-0"), undefined, "no child of an archived thread was read ahead of them")
 
   t.tick()
   await Promise.resolve()
   assert.equal(read, true)
   assert.equal(t.whenBoardRowsRead!(), undefined, "nothing left to wait for")
   assert.equal(t.get("on-screen")?.turn, "idle")
-  assert.equal(t.get("working")?.turn, "idle", "a child whose process runs is one its parent may wait on")
-  assert.equal(t.get("quiet-orphan")?.turn, "idle", "with its parent gone it draws a row of its own")
-  assert.equal(t.get("quiet-held")?.turn, "idle", "a rest the parent never got may be one held for the human, which queues the parent")
-  assert.equal(t.get("quiet-59"), undefined, "the settled children are still being read")
+  assert.equal(t.get("child")?.turn, "idle", "its parent may be waiting on it, or queue for what it asked")
+  assert.equal(t.get("orphan")?.turn, "idle", "with its parent gone it draws a row of its own")
+  assert.equal(t.get("settled-59"), undefined, "the archived thread's children are still being read")
 
   for (let i = 0; i < 4; i++) t.tick()
-  assert.equal(t.get("quiet-59")?.turn, "idle", "deferred, never dropped")
+  assert.equal(t.get("settled-59")?.turn, "idle", "deferred, never dropped")
 })
 
 // FRONTMATTER, THEN MARKDOWN (2026-08-17). `reason:` was one LINE, and workers were visibly straining

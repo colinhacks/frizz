@@ -3031,7 +3031,7 @@ export interface BoardManagerDeps {
 }
 
 /** The longest a starting board is held back while its threads' transcripts are read (createBoard `unread`).
- *  Measured at about a second on a board of 243 open threads, 229 of them children. */
+ *  Measured at 5 to 6s on a board of 243 open threads, on a machine with a load average above 45. */
 const UNREAD_MAX_MS = 10_000
 
 // A BOARD'S WATCHER IS ENDED IN TURN, AND NOBODY WAITS FOR IT.
