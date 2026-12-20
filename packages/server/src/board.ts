@@ -2434,12 +2434,14 @@ function sessionThreadView(
   // stalled, "The agent's process exited", until its turn to be read came (2026-12-19).
   //
   // So until then a thread with a rest on record reads at rest unless something says it is still working.
-  // A broker daemon that is gone says it is not. Otherwise the board's own last reading decides: one it
+  // A broker daemon that is gone says it is not, and so does a Codex bridge holding no turn (the reading
+  // appServerTurnStalled calls a stall). Otherwise the board's own last reading decides: one it
   // last drew outside the Running band (`running_since` unset, stampRunningSince) is at rest, and one it
   // last drew running keeps reading `running`. Not `rested_at` alone, which is never cleared, so it is set
   // on every thread past its first turn, the running ones included. And not `running_since` over a dead
-  // daemon: that reading is a stall, the stall queues, the queue clears `running_since`, and the next
-  // build would read the thread at rest anyway. A row with no rest yet is a fresh dispatch, read as before.
+  // daemon or an idle bridge: that reading is a stall, the stall queues, the queue clears `running_since`,
+  // and the next build would read the thread at rest anyway. A row with no rest yet is a fresh dispatch,
+  // read as before.
   //
   // A live signal outranks both readings: a Codex bridge holding a turn is working, whatever the board last
   // drew. And a child thread has no last reading to go by: it is drawn under its parent, never in the
@@ -2449,9 +2451,10 @@ function sessionThreadView(
   //
   // Only the RUNTIME reads it so: the daemon is still gone, and a send it was holding is still lost (below).
   const brokerDaemonGone = isBrokerClaudeRow(row) && !claudeBrokerDaemonAlive(row.session_id)
+  const noTurnDriven = brokerDaemonGone || (codexLive !== undefined && !codexLive.bridgeTurn)
   const lastDrawnAtRest = row.running_since == null && !(row.parent_slug && isBrokerClaudeRow(row))
   const restUnread = tele === undefined && isHeadlessRow(row) && row.rested_at != null && !codexLive?.bridgeTurn
-    && (brokerDaemonGone || lastDrawnAtRest)
+    && (noTurnDriven || lastDrawnAtRest)
   const headlessStalled =
     row.codex_runtime === "app-server"
       ? !nativeFailure && appServerTurnStalled(codexLive, tele?.lastActivityAt, nowMs)

@@ -1254,6 +1254,7 @@ test("a thread whose transcript is not read yet reads at rest unless something s
   add("opencode-child", { backend: "opencode", rested: true, parent: "rested-live" })
   add("codex-child-at-rest", { backend: "codex", rested: true, parent: "rested-live" })
   add("codex-child-turn", { backend: "codex", rested: true, bridgeTurn: true, parent: "rested-live" })
+  add("codex-was-running", { backend: "codex", rested: true, lastRunning: true })
   const read = new Map<string, SessionTelemetry>()
   const tailer = {
     get: (slug: string) => read.get(slug),
@@ -1291,6 +1292,8 @@ test("a thread whose transcript is not read yet reads at rest unless something s
     "opencode-child": "turn-idle",
     "codex-child-at-rest": "turn-idle",
     "codex-child-turn": "running",
+    // A bridge holding no turn says the same as a gone daemon, whatever the board last drew.
+    "codex-was-running": "turn-idle",
   }
   // The same on every build while nothing has been read: each build restamps the Running band.
   for (let build = 0; build < 3; build++) assert.deepEqual(runtimes(), unread, `build ${build}`)
