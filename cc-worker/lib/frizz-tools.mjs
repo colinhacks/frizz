@@ -734,7 +734,8 @@ const STEER = {
   description:
     "SEND A MESSAGE TO ANOTHER THREAD, on this board or another project's, running or resting, and it " +
     "reads it as its next input. A running thread reads it at its next tool boundary; a resting thread " +
-    "is WOKEN by it and starts a turn on it; a thread marked done is reopened. The receiver sees which " +
+    "is WOKEN by it and starts a turn on it, unless a usage limit has stopped it, when the message waits for the " +
+    "turn that resumes it; a thread marked done is reopened. The receiver sees which " +
     "thread sent it and can answer with this same command.\n\n" +
     "USE IT INSTEAD OF RELAYING THROUGH THE HUMAN. Whenever another thread needs what you have, send it " +
     "there yourself: results a thread is waiting on (\"when the audit is done, send the results to " +
@@ -2099,6 +2100,19 @@ function threadHref(result) {
   return result.project ? `/project/${result.project}/thread/${result.slug}` : `/thread/${result.slug}`
 }
 
+/** What a message to another thread did when it arrived, as both receipts say it (`steer`, `ask_thread`).
+ * @param {unknown} delivery @returns {string} */
+function arrival(delivery) {
+  if (delivery === "running") return "It is mid-turn, so it reads this at its next tool boundary."
+  if (delivery === "reopened") return "It had been marked done; this reopened it and started a turn."
+  // The server's wall hold (scheduler.ts THE WALL HOLD): queued, not sent.
+  if (delivery === "held") {
+    return "A usage limit has stopped it, so this was queued instead of restarting it into another refusal. " +
+      "It arrives with the turn that resumes it once the limit comes down."
+  }
+  return "It was resting; this woke it and started a turn."
+}
+
 /** The `ask_thread` handler: a question another thread has to answer before it rests.
  * @param {Record<string, unknown>} args @returns {Promise<string>} */
 async function askThread(args) {
@@ -2111,9 +2125,7 @@ async function askThread(args) {
   const head = result.alreadyOpen
     ? `You already asked «${result.title}» (\`${result.slug}\`)${where} exactly this, as \`${result.id}\`, and it has not answered yet, so nothing was sent again.`
     : `Asked «${result.title}» (\`${result.slug}\`)${where}, as \`${result.id}\`. ` +
-      (result.delivery === "running" ? "It is mid-turn, so it reads this at its next tool boundary."
-        : result.delivery === "reopened" ? "It had been marked done; this reopened it and started a turn."
-        : "It was resting; this woke it and started a turn.")
+      arrival(result.delivery)
   return (
     `${head}\n\n` +
     "It cannot come to rest until it answers, and its answer is your next input. Do what does not depend on it, then " +
@@ -2191,11 +2203,7 @@ async function steer(args) {
   // wherever it lives.
   const result = (await callRpc("steerThread", { from: threadSlug(), to, ...(project ? { project } : {}), message }))?.result
   if (!result?.slug) throw new Error(`steerThread returned no receipt: ${JSON.stringify(result)?.slice(0, 300)}`)
-  const how = result.delivery === "running"
-    ? "It is mid-turn, so it reads this at its next tool boundary."
-    : result.delivery === "reopened"
-      ? "It had been marked done; this message reopened it and started a turn."
-      : "It was resting; this message woke it and started a turn."
+  const how = arrival(result.delivery)
   const where = result.project ? ` on the \`${result.project}\` project` : ""
   const href = threadHref(result)
   // A STEER ANSWERS NO QUESTION, and a worker that replies by habit with one finds out here.
@@ -2204,7 +2212,7 @@ async function steer(args) {
     `THIS DID NOT ANSWER ${owes.map((id) => `\`${id}\``).join(", ")}, which that thread asked you and you still owe before you rest. ` +
     `If this message was the answer, settle it with \`frizzctl reply ${owes[0]} --answer-file <file|->\`, saying so in a line.\n\n`
   return (
-    `Delivered to «${result.title}» (\`${result.slug}\`)${where}. ${how}\n\n${owed}` +
+    `${result.delivery === "held" ? "Queued for" : "Delivered to"} «${result.title}» (\`${result.slug}\`)${where}. ${how}\n\n${owed}` +
     "Its reply, if it sends one, arrives as your next input and wakes you. If you need it before you can go on, " +
     `do what does not depend on it, then rest on it: \`threads: [${result.slug}]\` in your \`\`\`awaiting fence, with ` +
     "`status: watching` and a `for:`. The reply ends the park. " +

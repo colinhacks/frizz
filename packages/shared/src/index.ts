@@ -5083,9 +5083,9 @@ export const ThreadView = z.object({
    *  or before it is the inherited copy. */
   forkedFrom: z.object({ slug: z.string().optional(), at: z.string(), cutAt: z.string() }).strict().optional(),
   /** This child's rest is one that would have put it in the human's queue, so its handoff goes to its
-   *  PARENT instead (board.ts deriveChildHandoff; the scheduler delivers it once per rest). A permission
-   *  prompt, a secret request and a usage-limit stop are not handoffs: they hold the child on the human
-   *  (`needsYou`, childHeldOnHuman), and its parent queues for it. */
+   *  PARENT instead (board.ts deriveChildHandoff; the scheduler delivers it once per rest). Usage-limit
+   *  stops hand off to the parent too; only a permission prompt, a native ask, a secret request or a
+   *  network block holds the child on the human (`needsYou`, childHeldOnHuman), and its parent queues for it. */
   handoffToParent: z.literal(true).optional(),
   /** The instant of the rest `handoffToParent` describes (the tailer's lastAssistantAt), so the scheduler
    *  can tell a verdict about the rest it sees from one a cached board still carries about an older rest. */
@@ -5268,14 +5268,14 @@ export function boardQueuedThread(t: Pick<ThreadView, "kind" | "foreign" | "need
 // because each runs ahead of `sectionAt`.
 //
 // NO EXCEPTION, WHATEVER THE CHILD'S STATE (maintainer 2026-12-19). A child at a gate no thread can settle
-// — a permission prompt, a native ask, a secret question, a usage-limit stop — used to come out from
-// under its parent as a queue card of its own, and a fleet of children hitting one usage limit together
-// filled the queue and the Console with rows that belonged under one orchestrator. Such a child is HELD
-// ON THE HUMAN (childHeldOnHuman: the server leaves `needsYou` set for exactly those rests, board.ts
-// deriveChildHandoff), its row under its parent wears the attention mark, and the PARENT is what queues
-// for it (ThreadView.queuedByChild), so the gate still reaches the queue without a row of its own. A
-// second predicate that let the child's state decide its nesting is what this replaced: every reader
-// that asked it agreed with the others only while each remembered the exception.
+// — a permission prompt, a native ask, a secret question, a network block — used to come out from under
+// its parent as a queue card of its own (and before usage-limit stops routed to the parent, a fleet of
+// limited children filled the queue and Console). Such a child is HELD ON THE HUMAN (childHeldOnHuman:
+// the server leaves `needsYou` set for exactly those rests, board.ts deriveChildHandoff), its row under
+// its parent wears the attention mark, and the PARENT is what queues for it (ThreadView.queuedByChild),
+// so the gate still reaches the queue without a row of its own. A second predicate that let the child's
+// state decide its nesting is what this replaced: every reader that asked it agreed with the others only
+// while each remembered the exception.
 //
 // Rendering never reads Settings.childThreads: the setting gates spawning, and a child spawned while it
 // was on is still a child after it is turned off.
@@ -5287,7 +5287,7 @@ export function isChildThread(t: Pick<ThreadView, "parentSlug">): boolean {
 }
 
 /** A child waiting at a gate only the human can settle — a permission prompt, a native ask, a secret
- *  question, a usage-limit stop (board.ts deriveChildHandoff leaves `needsYou` set for exactly those). Its
+ *  question, a network block (board.ts deriveChildHandoff leaves `needsYou` set for exactly those). Its
  *  row under its parent wears the attention mark, and its parent queues for it. An archived child holds
  *  nothing. */
 export function childHeldOnHuman(t: Pick<ThreadView, "parentSlug" | "needsYou" | "state">): boolean {
@@ -6683,8 +6683,9 @@ export const SteerThreadResult = z.object({
   project: z.string().optional(),
   // What the target was doing when the message arrived: `running` ⇒ it reads it at its next tool
   // boundary; `resting` ⇒ the message started its next turn; `reopened` ⇒ it was marked done and this
-  // message put it back on the board.
-  delivery: z.enum(["running", "resting", "reopened"]),
+  // message put it back on the board; `held` ⇒ a usage limit stopped it (or the account it runs on is spent),
+  // so the message waits and reaches it with the turn that resumes it (server scheduler.ts THE WALL HOLD).
+  delivery: z.enum(["running", "resting", "reopened", "held"]),
   // Questions the TARGET asked the sender (`frizzctl ask-thread`) that the sender still owes it. A steer never
   // settles one, so the receipt names them: a worker that answers by habit with `steer` is told the question
   // is still open while it can still do something about it.
@@ -8994,6 +8995,16 @@ export function parseThreadMessage(text: string): (ThreadMessageSender & { body:
   return { slug, title: attributes.get("from-title") || slug, ...(project ? { project } : {}), body, ...(ask ? { ask } : {}) }
 }
 
+/** A message from another thread as the chat draws it: its body, and the sender as a transcript message's
+ *  `sessionPeer`. One mapping for the server's projection of a lone message and the chat's part of a merged
+ *  wake, so the two draw the same line. */
+export function threadMessagePeer(text: string): { body: string; peer: NonNullable<TranscriptMessage["sessionPeer"]> } | undefined {
+  const fromThread = parseThreadMessage(text)
+  if (!fromThread) return undefined
+  const { slug, title, project, ask } = fromThread
+  return { body: fromThread.body, peer: { name: title, thread: { ...(project ? { project } : {}), slug, title }, ...(ask ? { ask: ask.kind } : {}) } }
+}
+
 /** Does this user record carry only messages from other threads? The runtime can join several deliveries
  *  into one record (splitWakeDeliveries), and every one of them must be another thread's. The fold reads
  *  it to tell a turn another thread started from one the human or Frizz did (server tailer `peerTurn`). */
@@ -10419,8 +10430,8 @@ export const ProjectCard = z.object({
    *
    * Three states, not a boolean, because the two "no icon to draw right now" cases must behave
    * differently and a boolean collapses them:
-   *   · `icon`    — one is stored; draw it.
-   *   · `none`    — scanned recently, nothing found. Draw the monogram and DO NOT request the icon
+   *   · `icon`    — one is stored, and its file is there; draw it.
+   *   · `none`    — scanned recently and nothing found, or the folder is gone. Draw the monogram and DO NOT request the icon
    *                 route, which is what stops an iconless project flashing its initials and then
    *                 swapping. An OLD miss reads `unknown` again, so an icon added since is found.
    *   · `unknown` — never scanned. The monogram shows, but the request MUST still go out, because

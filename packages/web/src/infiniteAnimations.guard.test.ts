@@ -79,7 +79,21 @@ function keyframes(): Map<string, Set<string>> {
   return found
 }
 
-type Use = { where: string; name: string }
+/** A translation, whole: the `translate` property's value, or a function with its arguments, parentheses nested up to three deep. */
+const TRANSLATION = /\btranslate\s*:[^;}]*|\btranslate(?:X|Y|3d)?\((?:[^()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*\)/g
+
+/** The keyframes that move something by a percentage, which is a percentage of its own size. */
+function percentMoves(): Set<string> {
+  const names = new Set<string>()
+  for (const { text } of stylesheets) {
+    for (const [, name, body] of text.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)/g)) {
+      if ([...body.matchAll(TRANSLATION)].some(([move]) => /[1-9]\d*%/.test(move))) names.add(name)
+    }
+  }
+  return names
+}
+
+type Use = { where: string; name: string; stepped?: boolean }
 
 /** Every animation that never ends, by the keyframes it names and where it is declared. */
 function infiniteUses(names: Set<string>): Use[] {
@@ -88,7 +102,7 @@ function infiniteUses(names: Set<string>): Use[] {
     const tokens = layer.split(/\s+/)
     if (!tokens.includes("infinite")) return
     const name = tokens.find((token) => names.has(token))
-    uses.push({ where, name: name ?? `(no keyframes in "${layer}")` })
+    uses.push({ where, name: name ?? `(no keyframes in "${layer}")`, stepped: layer.includes("steps(") })
   }
   for (const { file, text } of stylesheets) {
     for (const block of text.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
@@ -128,8 +142,20 @@ test("every animation that runs forever animates only transform and opacity", ()
   assert.deepEqual(offenders, [], "an infinite animation the main thread must run every frame; animate transform or opacity instead")
 })
 
+// SAFARI ON IOS MAY KEEP THE OLD SIZE. It hands a smooth transform to its compositor as a distance in pixels, and
+// when the element's size then changes, a distance given as a percentage can stay the old one's. The working
+// shimmer slid a copy of its label by one percentage and the window round it by the opposite one; a new label
+// refreshed only one of them, and the copy slid about over the text (2026-12-19; reproduced on iOS 27.2).
+// Safari runs a stepped animation itself, reading the size as it goes, so a film strip is safe.
+test("an animation that runs forever moves by a percentage of its size only in steps", () => {
+  const moves = percentMoves()
+  assert.ok(moves.has("frizz-box-spinner-lap"), "the spinner's strip moves by a percentage; the scan missed it")
+  const offenders = infiniteUses(new Set(keyframes().keys())).filter(({ name, stepped }) => moves.has(name) && !stepped)
+  assert.deepEqual(offenders.map(({ where, name }) => `${where}: ${name}`), [], "use steps(), or a distance that does not depend on the element's size")
+})
+
 test("the scan catches what it is for", () => {
-  // The three this replaced, as they were: each must be found and refused.
+  // The three this replaced, as they were, and a smooth slide by a percentage: each must be found and refused.
   const css = `
     .a { animation: lap 1.1s linear infinite; }
     @keyframes lap { from { stroke-dashoffset: 50; } to { stroke-dashoffset: 0; } }
@@ -138,13 +164,22 @@ test("the scan catches what it is for", () => {
     .c { animation: fade 0.3s ease-out, turn 1s cubic-bezier(0, 0, 1, 1) infinite; }
     @keyframes fade { from { opacity: 0; } }
     @keyframes turn { to { --angle: 360deg; } }
+    .d { animation: slide 1s linear infinite; }
+    @keyframes slide { from { transform: translateX(0); } to { transform: translateX(120%); } }
+    .e { animation: nudge 1s linear infinite; }
+    @keyframes nudge { to { transform: translateX(12px) scale(150%); } }
+    .f { animation: nested 1s linear infinite; }
+    @keyframes nested { to { transform: translateX(calc(var(--gutter, 12px) + 50%)); } }
   `
   stylesheets.push({ file: "probe.css", text: css })
   try {
     const frames = keyframes()
     const uses = infiniteUses(new Set(frames.keys())).filter((use) => use.where.startsWith("probe.css"))
-    assert.deepEqual(uses.map((use) => use.name).sort(), ["lap", "sweep", "turn"], "the one-shot fade is not infinite")
+    assert.deepEqual(uses.map((use) => use.name).sort(), ["lap", "nested", "nudge", "slide", "sweep", "turn"], "the one-shot fade is not infinite")
     assert.deepEqual([...frames.get("turn")!], ["--angle"])
+    assert.ok(percentMoves().has("slide") && !uses.find((use) => use.name === "slide")!.stepped, "a smooth slide by a percentage")
+    assert.ok(percentMoves().has("nested"), "a percentage after a nested function")
+    assert.ok(!percentMoves().has("nudge"), "a scale's percentage is not a distance")
   } finally {
     stylesheets.pop()
   }

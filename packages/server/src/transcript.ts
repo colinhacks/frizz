@@ -18,7 +18,7 @@ import {
   isWakeDelivery,
   parseAgentMessage,
   parseCrossSessionMessage,
-  parseThreadMessage,
+  threadMessagePeer,
   parseAskUserQuestionAnswers,
   parseAskUserQuestionInput,
   parseGithubWakeSteer,
@@ -274,11 +274,8 @@ function userProjection(text: string, first: boolean): { displayText?: string; w
   // The same kind of message sent through Frizz's own `steer` tool. It names its sending thread outright
   // (formatThreadMessage), so the hairline links it without the socket lookup Claude's channel needs.
   // A sender in another project is named with its project slug, which is what points the link there.
-  const fromThread = parseThreadMessage(text)
-  if (fromThread) {
-    const { slug, title, project, ask } = fromThread
-    return { displayText: fromThread.body, sessionPeer: { name: title, thread: { ...(project ? { project } : {}), slug, title }, ...(ask ? { ask: ask.kind } : {}) } }
-  }
+  const fromThread = threadMessagePeer(text)
+  if (fromThread) return { displayText: fromThread.body, sessionPeer: fromThread.peer }
   // An UPWARD agent-to-agent message — a background child calling `SendMessage({to:"main"})` — is not
   // the human's text at all, so it is settled FIRST and returns on its own. Its body, not the
   // `<agent-message>` wrapper, is what a reader wants, and none of the projections below apply: the

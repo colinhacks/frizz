@@ -34,7 +34,7 @@ import { effectivePermissionMode, fallbackTitle, resolveLegacyThreadFile } from 
 import { ProducerStoppedError } from "./shutdown.ts"
 import { log as frizzLog } from "./logging.ts"
 import { adoptionRuntimeBinding } from "./adoption-recovery.ts"
-import { faultResetInstant, limitFaultIsStale, textResetInstant } from "./backend/usage-limit.ts"
+import { resolveLimitAutoResume } from "./backend/usage-limit.ts"
 import { networkBlockAutoResumes, workerRouteUnverifiable } from "./backend/network-block.ts"
 
 // The read model is provenance-bound to the durable session registry. A session row exists only after
@@ -1216,11 +1216,12 @@ export function deriveDeliveryInFlight(
  * handoff, a bare or refused rest, a crash. The scheduler hands each such rest to the parent exactly once
  * (evalChildHandoffs); the parent decides what reaches the human.
  *
- * THREE THINGS STILL GO TO THE HUMAN, because no thread can settle them: a permission prompt or a typed
+ * FOUR THINGS STILL GO TO THE HUMAN, because no thread can settle them: a permission prompt or a typed
  * interaction (an approval only the operator may give), a native ask on the turn, a `kind: secret`
  * question (a value only the human holds — a child's other questions are refused at the fence, see
- * question-fences.ts), and a usage-limit stop, which queues as a failed thread for the same reason it
- * does anywhere (deriveNeedsYou). Orphaned children — the parent row is gone — are ordinary threads.
+ * question-fences.ts), and a network block (an outage on this machine's network). Usage-limit stops go to
+ * the parent across all backends so an orchestrator can reassign work or wait for auto-resume without
+ * lifting its row into the human queue. Orphaned children — the parent row is gone — are ordinary threads.
  */
 export function deriveChildHandoff(input: {
   parentSlug: string | undefined
@@ -1228,12 +1229,12 @@ export function deriveChildHandoff(input: {
   runtime: RuntimeState
   actionableInteraction: boolean
   pendingAsk: boolean
-  faultStop: boolean // a usage-limit stop or a network block: see faultStopped
+  networkBlock: boolean
   secretStanding: boolean
 }): boolean {
   if (!input.parentSlug || !input.queuesForHuman) return false
   if (input.actionableInteraction || input.runtime === "perm-prompt" || input.pendingAsk) return false
-  if (input.faultStop || input.secretStanding) return false
+  if (input.networkBlock || input.secretStanding) return false
   return true
 }
 
@@ -2005,9 +2006,9 @@ export function resolveRecurringPrompt(
   }
 }
 
-// A thread a provider fault STOPPED: a usage-limit kill or a network block. Both queue as failed and only
-// the human (or the fault clearing) moves them, so neither a parent thread nor a pin may quieten one. One
-// place, so the next stopping fault joins every reader at once.
+// A thread a provider fault STOPPED: a usage-limit kill or a network block. Both queue as failed on a
+// top-level thread so a pin never quietens them (derivePlainReport). On a child thread, only a network
+// block still holds on the human — usage-limit stops hand off to the parent (deriveChildHandoff).
 function faultStopped(limitPause: ThreadView["limitPause"], tele: Pick<SessionTelemetry, "networkBlock"> | undefined): boolean {
   return Boolean(limitPause || tele?.networkBlock)
 }
@@ -2036,7 +2037,7 @@ export function resolveNetworkBlock(tele: Pick<SessionTelemetry, "networkBlock">
 // record of the limit and promises nothing, the way a stopped thread's network-block card does
 // (resolveNetworkBlock). A thread a takeover continued elsewhere draws no card (`continuedElsewhere`).
 export function resolveLimitPause(
-  row: Pick<SessionRow, "backend">,
+  row: Pick<SessionRow, "backend"> & Partial<Pick<SessionRow, "exited">>,
   tele: Pick<SessionTelemetry, "limitFault"> | undefined,
   nowMs: number,
   archived = false,
@@ -2049,29 +2050,13 @@ export function resolveLimitPause(
   // Codex has no trustworthy reset clock. Keep its provider-authored error card (not the timed
   // Claude pause card); recovery is conditional on a fresh live capacity reading in the scheduler.
   if (fault.codex) return undefined
-  const at = Date.parse(fault.at)
-  const stale = limitFaultIsStale(fault, nowMs)
-  // Resolve the clock relative to the FAULT, never to `now`. "resets 5:50pm" means the first 5:50pm
-  // after the provider said it; anchoring on `now` would silently roll the answer to TOMORROW's 5:50pm
-  // the moment the real one passed, so the promised time would run away from the reader forever.
-  // A provider that states the reset as a duration (OpenCode Go) has already been resolved to resetAt.
-  const resumesAtMs = fault.resetAt !== undefined
-    ? faultResetInstant(fault)
-    : fault.resetClock && Number.isFinite(at)
-    ? textResetInstant({ window: fault.window, resetClock: fault.resetClock }, at)
-    : undefined
+  const { autoResume, resumesAtMs } = resolveLimitAutoResume(row.backend, fault, nowMs, { archived, stopped: row.exited === 1 })
   return {
-    backend: row.backend === "codex" ? "codex" : row.backend === "opencode" ? "opencode" : "claude",
+    backend: row.backend === "codex" || row.backend === "opencode" || row.backend === "antigravity" || row.backend === "acp" ? row.backend : "claude",
     window: fault.window,
     at: fault.at,
     ...(resumesAtMs !== undefined ? { resumesAt: Math.round(resumesAtMs / 1000) } : {}),
-    // The promise must match the waker's actual reach. An "unknown" window has NO live trigger — no
-    // text clock (textResetInstant is session-only) and no usage-endpoint key (quotaWindowKeyFor) —
-    // so limitRecovered stays indeterminate forever and "Continuing automatically" would be false
-    // advertising (it WAS, until 2026-08-31: a fleet killed by an unrecognized limit phrasing sat
-    // behind that promise for 40+ minutes). session/weekly/model each have at least one trigger, and so
-    // does any fault whose reset instant is known.
-    autoResume: !archived && !stale && (fault.window !== "unknown" || resumesAtMs !== undefined),
+    autoResume,
   }
 }
 
@@ -2434,7 +2419,7 @@ function sessionThreadView(
     liveTool: undefined,
     lastFence: undefined, lastAssistantAllDone: false,
   } : rawTele
-  const done = supersededDone || providerError ? undefined
+  const done = supersededDone || providerError || rawTele?.limitFault ? undefined
     : registeredDoneFence(registries.done.get(row.slug), doneEndsAt(rawTele), rawTele?.lastFence?.kind === "awaiting" ? rawTele.lastAssistantAt : undefined)
   const tele: SessionTelemetry | undefined = done && failedTele ? { ...failedTele, lastFence: done } : failedTele
   // A headless thread mid-turn with nobody driving it is a crash/stall, not a rest. For codex that is
@@ -2511,7 +2496,7 @@ function sessionThreadView(
     runtime,
     actionableInteraction: interactionPresence.needsUser,
     pendingAsk: Boolean(tele?.pendingAsk),
-    faultStop: faultStopped(limitPause, tele),
+    networkBlock: Boolean(tele?.networkBlock),
     secretStanding: questions.some((q) => q.standing && q.spec.secret === true),
   })
   const needsYou = queuesForHuman && !handoffToParent
@@ -3291,7 +3276,7 @@ export function createBoard(
         issueBook,
         catalogue,
         faults,
-        awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], (slug) => tailer.get(slug)), steersNamedByFence(steers.get(row.slug) ?? [], tele), nowMs, answerable, threadWatches.get(row.slug) ?? [], asksOut.get(row.slug) ?? []),
+        awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], (slug) => tailer.get(slug), nowMs), steersNamedByFence(steers.get(row.slug) ?? [], tele), nowMs, answerable, threadWatches.get(row.slug) ?? [], asksOut.get(row.slug) ?? []),
         runBook,
       )
       // No archived view depends on this setting: only a waiting session can join the queue.

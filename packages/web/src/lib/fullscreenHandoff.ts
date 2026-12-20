@@ -19,8 +19,10 @@ import { innerPath } from "./base-path.ts"
 import { parseStandaloneThreadPath } from "./standaloneThreadRoute.ts"
 
 export interface FullscreenAnchorCandidate {
-  sourceId: string
-  /** Where this message's top edge sat in the WINDOW when the door was pressed. Restoring to the same
+  sourceId?: string
+  /** Fallback row key for non-message content rows (`questions:head`, anchored question stacks). */
+  rowKey?: string
+  /** Where this row's top edge sat in the WINDOW when the door was pressed. Restoring to the same
    *  absolute Y is what makes the expand read as the same page getting bigger. */
   screenTop: number
 }
@@ -65,12 +67,13 @@ function readingBox(node: HTMLElement, surface: HTMLElement): { top: number; bot
 
 export interface MessageBand {
   sourceId: string | undefined
+  rowKey?: string | undefined
   top: number
   bottom: number
 }
 
 /**
- * WHICH MESSAGES THE READER HAS, top-down — the whole decision, as arithmetic over bands, so it can be
+ * WHICH ROWS THE READER HAS, top-down — the whole decision, as arithmetic over bands, so it can be
  * tested without a browser. Empty means "no hand-off": either nothing identifiable is on screen, or the
  * reader can already see the END of the transcript, in which case the tail is what they want and /full's
  * own scroll-to-end is already right (anchoring there would also take a live thread out of tail-follow).
@@ -81,7 +84,13 @@ export function anchorCandidates(bands: readonly MessageBand[], box: { top: numb
   for (const band of bands) {
     if (band.bottom <= box.top + 1) continue
     if (band.top >= box.bottom) break
-    if (band.sourceId) candidates.push({ sourceId: band.sourceId, screenTop: band.top })
+    if (band.sourceId || band.rowKey) {
+      candidates.push({
+        ...(band.sourceId ? { sourceId: band.sourceId } : {}),
+        ...(band.rowKey ? { rowKey: band.rowKey } : {}),
+        screenTop: band.top,
+      })
+    }
     if (candidates.length >= MAX_CANDIDATES) break
   }
   return candidates
@@ -94,13 +103,18 @@ export function anchorCandidates(bands: readonly MessageBand[], box: { top: numb
 export function captureFullscreenEnterAnchor(surface: HTMLElement | null, slug: string): void {
   pending = null
   if (!surface || typeof window === "undefined") return
-  const nodes = [...surface.querySelectorAll<HTMLElement>("[data-transcript-source-id]")]
+  const nodes = [...surface.querySelectorAll<HTMLElement>("[data-transcript-prepend-anchor], [data-transcript-source-id]")]
   if (nodes.length === 0) return
   const box = readingBox(nodes[0], surface)
   const candidates = anchorCandidates(
     nodes.map((node) => {
       const rect = node.getBoundingClientRect()
-      return { sourceId: node.dataset.transcriptSourceId, top: rect.top, bottom: rect.bottom }
+      return {
+        sourceId: node.dataset.transcriptSourceId,
+        rowKey: node.dataset.transcriptRowKey,
+        top: rect.top,
+        bottom: rect.bottom,
+      }
     }),
     box,
   )

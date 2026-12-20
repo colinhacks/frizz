@@ -44,6 +44,8 @@ export interface AcpSessionHeader {
   accountDir?: string
   /** A new profile needs context until a turn carrying it succeeds. */
   accountHandoff?: true
+  /** Redacted summary of live background work in the previous process retired by an account switch. */
+  retiredWork?: string[]
 }
 
 export interface AcpNote { kind: "acp-note"; at: string; text: string }

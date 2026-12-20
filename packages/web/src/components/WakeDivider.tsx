@@ -162,6 +162,12 @@ export function WakeDividerLabel({ icon: Icon, children, at, trailing, ageWideOn
 // collapsed-rounds line, 352px of rigid text, needs 476px — with room left for a title beside it. A
 // 390px phone's column leaves the label about 230px, of which the icon and the age take 85: the narrow
 // reading has some 20 characters to say it in, which is the budget each caller's wording was cut to.
+// The divider's own link language. It is NOT the accent `CARD_LINK` the cards use: a divider is quiet
+// transcript punctuation, and an accent-gold link inside one shouts louder than the event does. This is
+// the same muted underline the sub-agent divider's drill-in title wears, so every divider's link reads
+// the same way.
+export const DIVIDER_LINK = "rounded-sm underline decoration-muted/30 underline-offset-2 outline-none transition-colors hover:text-fg hover:decoration-fg/60 focus-visible:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60"
+
 export const WAKE_DIVIDER_RULE = "h-px min-w-[50px] flex-1 bg-border/70 transition-colors group-hover/wake:bg-border"
 export const WAKE_DIVIDER_WIDE_ONLY = "@max-[34rem]/wake:hidden"
 /** The other half, for the rare label whose narrow reading needs a word the wide one does not have (a

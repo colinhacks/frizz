@@ -41,6 +41,16 @@ test("a message with no id is skipped, not carried as a blank", () => {
   assert.deepEqual(candidates.map((c) => c.sourceId), ["b"])
 })
 
+test("non-message content rows (questions:head, question stacks) carry their rowKey when filling the pane", () => {
+  const bands: MessageBand[] = [
+    { sourceId: undefined, rowKey: "questions:head", top: 60, bottom: 1400 },
+    band("m1", 1420),
+    band("m2", 2000),
+  ]
+  const candidates = anchorCandidates(bands, WINDOW)
+  assert.deepEqual(candidates, [{ rowKey: "questions:head", screenTop: 60 }])
+})
+
 test("the reading box is the drawer's pane, not the window", () => {
   // Same bands, read through a pane that starts at 120: the message ending at 100 is behind the drawer's
   // header and must not be the anchor, even though its rect is on screen.

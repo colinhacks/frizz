@@ -51,6 +51,16 @@ async function fixture(name: string): Promise<QuotaSnapshot | undefined> {
           { key: "weekly", label: "Weekly", usedPercent: 88, resetsAt: now + 6 * 24 * hour },
         ] },
       }
+    case "claude-5h-full":
+      // The 5-hour window spent, as the reading reads while Claude refuses every request on it: the
+      // gauge at 100%, and the scheduler's account wall (scheduler.ts THE WALL HOLD) on a stack.
+      return {
+        claude: { ...claudeOk, windows: [
+          { key: "5h", label: "5h", usedPercent: 100, resetsAt: now + 2 * hour },
+          { key: "weekly", label: "Weekly", usedPercent: 64, resetsAt: now + 3 * 24 * hour },
+        ] },
+        codex: codexOk,
+      }
     case "claude-unavailable":
       return { claude: { status: "unavailable", windows: [], detail: "Not logged in to Claude" }, codex: codexOk }
     case "claude-endpoint-down":

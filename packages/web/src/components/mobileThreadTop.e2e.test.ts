@@ -76,8 +76,20 @@ for (const [phone, platform] of Object.entries(PHONES)) {
       await lands(page)
       assert.equal(await requested(page), 0, "the tap asks for no earlier page")
       if (query === "whole=1") return
-      // …the reader's own touch at the top does.
-      await page.$eval(SCROLLER, (el) => el.dispatchEvent(new Event("touchstart", { bubbles: true })))
+      // A bare tap or downward drag at the top must not trigger an earlier-page load…
+      await page.$eval(SCROLLER, (el) => {
+        const touch = (y: number) => ({ identifier: 1, target: el, clientX: 180, clientY: y, pageX: 180, pageY: y, screenX: 180, screenY: y })
+        el.dispatchEvent(new TouchEvent("touchstart", { bubbles: true, touches: [new Touch(touch(300))] }))
+        el.dispatchEvent(new TouchEvent("touchmove", { bubbles: true, touches: [new Touch(touch(220))] }))
+      })
+      await sleep(150)
+      assert.equal(await requested(page), 0, "a tap or downward drag at the top asks for no earlier page")
+      // …while pulling down (scrolling up) at the top does.
+      await page.$eval(SCROLLER, (el) => {
+        const touch = (y: number) => ({ identifier: 2, target: el, clientX: 180, clientY: y, pageX: 180, pageY: y, screenX: 180, screenY: y })
+        el.dispatchEvent(new TouchEvent("touchstart", { bubbles: true, touches: [new Touch(touch(220))] }))
+        el.dispatchEvent(new TouchEvent("touchmove", { bubbles: true, touches: [new Touch(touch(320))] }))
+      })
       await page.waitForFunction(() => (window as unknown as Fixture).__scrollBack.earlierPagesServed() === 1, { timeout: 3_000 })
     }))
   }

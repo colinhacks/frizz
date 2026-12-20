@@ -27,6 +27,9 @@ interface Rig { bridge: AntigravityBridge; stateDir: string; store: InteractionS
 interface RigOptions {
   mode?: string; daemon?: boolean; stateDir?: string; installed?: boolean; quietMs?: number; idleMs?: number; cancelWaitMs?: number; contract?: string
   accountDir?: () => Promise<string | null | undefined>
+  hasLiveChildren?: (pid: number) => boolean | undefined
+  liveSubAgents?: (threadSlug: string, sessionId: string) => boolean | undefined
+  now?: () => Date
   /** The store in a file under the state directory, as the server's is: a second rig on the same
    *  directory reads what the first one journaled. */
   persistentStore?: boolean
@@ -43,6 +46,9 @@ function rig(opts: RigOptions = {}): Rig {
     projectId: "proj-1",
     stateDir,
     accountDir: opts.accountDir,
+    ...(opts.hasLiveChildren ? { hasLiveChildren: opts.hasLiveChildren } : {}),
+    ...(opts.liveSubAgents ? { liveSubAgents: opts.liveSubAgents } : {}),
+    ...(opts.now ? { now: opts.now } : {}),
     interactions: store,
     env: { ...process.env, FAKE_AGY_MODE: opts.mode ?? "", FAKE_AGY_LOG: log, FAKE_AGY_USAGE_FAIL: join(stateDir, "usage-fails") },
     bin: () => (opts.installed === false ? undefined : "/fake/bin/agy"),
@@ -531,33 +537,119 @@ test("antigravity-bridge: a hibernation waits out a turn, a card, a running back
   } finally { await teardown(r) }
 })
 
-test("antigravity-bridge: the read-only switch veto matches a refused prompt, and clears when the command finishes", async () => {
+test("antigravity-bridge: account switches do not deadlock on background dev servers, schedules, or missing resume capability, and hand off retired-work context", async () => {
   let profile: string | null = null
-  const r = rig({ daemon: true, accountDir: async () => profile })
+  const r = rig({ daemon: true, mode: "no-resume-capability", accountDir: async () => profile })
   try {
     const input = { ...base, cwd: r.stateDir }
-    const first = await r.bridge.spawnDispatch({ ...input, prompt: "go", userText: "go" })
+    const first = await r.bridge.spawnDispatch({ ...input, prompt: "ECHO opening", userText: "opening task" })
     await untilIdle(r)
     const path = antigravityTranscriptPath(r.stateDir, "s1")
-    const add = (rec: object) => appendFileSync(path, JSON.stringify({ ...rec, at: new Date().toISOString() }) + "\n")
-    add({ kind: "tool-call", id: "job", name: "Bash", input: { run_in_background: true } })
+    const add = (rec: object) => appendFileSync(path, JSON.stringify({ at: new Date().toISOString(), ...rec }) + "\n")
+    // Open IsDaemon dev server (with a bearer token to verify redaction) + active recurring schedule.
+    add({ kind: "tool-call", id: "job", name: "Bash", input: { command: "vite --port 57125; Authorization: Bearer secret-value", run_in_background: true } })
+    add({ kind: "tool-call", id: "cron", name: "schedule", input: { CronExpression: "0 */6 * * *" } })
+    add({ kind: "tool-result", id: "cron", text: "" })
+    // Unattended hibernation MUST still stay off (`no-resume-capability` -> `no-resume-handle`).
+    assert.equal(r.bridge.hibernationHold("t1", "s1", first.agySessionId), "no-resume-handle")
+    // Account switch opens `session/new` with handoff, so neither missing resume, dev servers, nor schedules block it.
+    assert.equal(r.bridge.accountSwitchHold("t1", "s1"), undefined)
     profile = "example-profile"
     const next = { ...input, agySessionId: first.agySessionId, text: "ECHO continue" }
-    const hold = r.bridge.accountSwitchHold("t1", "s1")
-    assert.deepEqual(hold, { reason: "background-shells" })
-    await assert.rejects(r.bridge.followUp(next), (err) => {
-      assert.ok(err instanceof AntigravitySwitchBlocked)
-      assert.deepEqual(err.hold, hold)
-      return true
-    })
-    assert.equal(sent(r, "session/prompt").length, 1)
-    assert.equal(sent(r, "session/new").length, 1)
-    add({ kind: "tool-result", id: "job", text: "" })
-    assert.equal(r.bridge.accountSwitchHold("t1", "s1"), undefined)
     const result = await r.bridge.followUp(next)
+    assert.equal(result.resumed, "fresh")
     assert.notEqual(result.agySessionId, first.agySessionId)
     await untilIdle(r)
     assert.equal(sent(r, "session/prompt").length, 2)
+    const switchedPrompt: string = sent(r, "session/prompt").at(-1).params.prompt[0].text
+    assert.match(switchedPrompt, /background command: vite --port 57125/)
+    assert.match(switchedPrompt, /in-process schedule/)
+    assert.doesNotMatch(switchedPrompt, /secret-value/)
+    const note = records(r).find((x) => x.kind === "acp-note" && "text" in x && /Switched Antigravity profile; retired the previous session/.test(x.text))
+    assert.ok(note, "transcript notes the retired background work")
+    const latestHeader = records(r).filter((x) => x.kind === "acp-session").at(-1) as { retiredWork?: string[] }
+    assert.ok(latestHeader.retiredWork?.some((w) => w.includes("vite --port 57125")))
+  } finally { await teardown(r) }
+})
+
+test("antigravity-bridge: live sub-agents hold unattended switches, clear via tracker, and yield to explicit human follow-ups", async () => {
+  let profile: string | null = null
+  let subAgentLive: boolean | undefined = true
+  let clock = Date.parse("2026-12-19T12:00:00.000Z")
+  const r = rig({
+    daemon: true,
+    accountDir: async () => profile,
+    liveSubAgents: () => subAgentLive,
+    now: () => new Date(clock),
+  })
+  try {
+    const input = { ...base, cwd: r.stateDir }
+    const first = await r.bridge.spawnDispatch({ ...input, prompt: "ECHO opening", userText: "opening task" })
+    await untilIdle(r)
+    const path = antigravityTranscriptPath(r.stateDir, "s1")
+    const add = (rec: object) => appendFileSync(path, JSON.stringify({ at: new Date(clock).toISOString(), ...rec }) + "\n")
+    add({ kind: "tool-call", id: "sub-1", name: "Agent", input: { description: "research" } })
+    add({ kind: "tool-result", id: "sub-1", text: "" })
+    profile = "example-profile"
+    const next = { ...input, agySessionId: first.agySessionId, text: "ECHO continue" }
+
+    // Unattended wake sees the live sub-agent and holds without sending or retiring.
+    assert.deepEqual(r.bridge.accountSwitchHold("t1", "s1"), { reason: "sub-agents" })
+    await assert.rejects(r.bridge.followUp(next), (err) => {
+      assert.ok(err instanceof AntigravitySwitchBlocked)
+      assert.deepEqual(err.hold, { reason: "sub-agents" })
+      return true
+    })
+    assert.equal(sent(r, "session/prompt").length, 1)
+
+    // Once the native tracker confirms no child is running (past the fold grace), unattended holds clear.
+    subAgentLive = false
+    clock += 15_000
+    assert.equal(r.bridge.hibernationHold("t1", "s1", first.agySessionId), undefined)
+    assert.equal(r.bridge.accountSwitchHold("t1", "s1"), undefined)
+
+    // If a child IS live again, an explicit human follow-up still switches instead of deadlocking the user.
+    subAgentLive = true
+    assert.deepEqual(r.bridge.accountSwitchHold("t1", "s1"), { reason: "sub-agents" })
+    assert.equal(r.bridge.accountSwitchHold("t1", "s1", { human: true }), undefined)
+    const result = await r.bridge.followUp({ ...next, human: true })
+    assert.equal(result.resumed, "fresh")
+    assert.notEqual(result.agySessionId, first.agySessionId)
+    await untilIdle(r)
+    assert.match(sent(r, "session/prompt").at(-1).params.prompt[0].text, /in-process sub-agent/)
+  } finally { await teardown(r) }
+})
+
+test("antigravity-bridge: stale foreground tools and dead background shells clear after turn end and reattach", async () => {
+  let childrenAlive: boolean | undefined = true
+  let r = rig({ daemon: true, hasLiveChildren: () => childrenAlive })
+  try {
+    const input = { ...base, cwd: r.stateDir }
+    const first = await r.bridge.spawnDispatch({ ...input, prompt: "ECHO opening", userText: "opening task" })
+    await untilIdle(r)
+    const path = antigravityTranscriptPath(r.stateDir, "s1")
+    const add = (rec: object) => appendFileSync(path, JSON.stringify({ at: new Date().toISOString(), ...rec }) + "\n")
+    // Write a foreground tool call whose closing frame was lost before turn-end, plus a dead background shell.
+    add({ kind: "turn-start" })
+    add({ kind: "tool-call", id: "fg-lost", name: "Bash", input: { command: "echo hi" } })
+    add({ kind: "tool-call", id: "bg-dead", name: "Bash", input: { command: "vite --port 4179", run_in_background: true } })
+    add({ kind: "turn-end", successful: true })
+
+    // Reattach after a Frizz restart: the closed-turn foreground tool must NOT seed a phantom `foreground-tool` hold.
+    await r.bridge.shutdown()
+    r = rig({ daemon: true, stateDir: r.stateDir, hasLiveChildren: () => childrenAlive })
+    await r.bridge.warmUp([{ ...input, agySessionId: first.agySessionId }])
+    // Wait for boot reattach's async `applyProfile` (`configuring`) to finish.
+    await until("reattach config", () => r.bridge.hibernationHold("t1", "s1", first.agySessionId) !== "turn-in-flight")
+
+    // While OS child check says children are alive (or unknown), hibernation still holds on the background shell.
+    assert.equal(r.bridge.hibernationHold("t1", "s1", first.agySessionId), "background-shells")
+    childrenAlive = undefined
+    assert.equal(r.bridge.hibernationHold("t1", "s1", first.agySessionId), "background-shells")
+    // Once OS confirms `agy` owns zero children, the dead background shell clears too — and no foreground-tool hold exists.
+    childrenAlive = false
+    assert.equal(r.bridge.hibernationHold("t1", "s1", first.agySessionId), undefined)
+    assert.equal(r.bridge.accountSwitchHold("t1", "s1"), undefined)
   } finally { await teardown(r) }
 })
 

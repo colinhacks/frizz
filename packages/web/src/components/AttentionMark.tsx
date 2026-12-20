@@ -1,7 +1,7 @@
 import { CHILD_THREAD_NEEDS_YOU_TITLE } from "../lib/childOps.ts"
 
 // THE "!" ON A CHILD THREAD HELD ON THE HUMAN (lib/childThreads childThreadState "attention"): a permission
-// prompt, a native ask, a secret question or a usage-limit stop, which no thread can settle. The child
+// prompt, a native ask, a secret question or a network block, which no thread can settle. The child
 // stays under its parent on every surface (shared isChildThread), so this mark is how its row says it
 // waits on the reader (maintainer 2026-12-19). It speaks the parent rows' attention language: the accent,
 // and the bold "!" the rail's [!] box draws (Sidebar Glyph).

@@ -168,7 +168,8 @@ test("a child thread has no row of its own in any state: its open parent names i
     thread("child-rested", { parentSlug: "parent", handoffToParent: true, lastFence: { kind: "done", body: "", hints: [] }, lastActivityAt: at(30_000) }),
     thread("child-archived", { parentSlug: "parent", state: "archived", archived: true, runtime: "exited", archivedAt: at(1000) }),
     thread("child-on-a-prompt", { parentSlug: "parent", runtime: "perm-prompt", needsYou: true, lastActivityAt: at(2_000) }),
-    thread("child-limited", { parentSlug: "parent", needsYou: true, limitPause: { window: "session", autoResume: true } as ThreadView["limitPause"], lastActivityAt: at(3_000) }),
+    thread("child-network-blocked", { parentSlug: "parent", needsYou: true, networkBlock: { backend: "claude", cause: "blocked", at: at(3_000), autoResume: true }, lastActivityAt: at(3_000) }),
+    thread("child-limited", { parentSlug: "parent", handoffToParent: true, limitPause: { backend: "claude", window: "session", at: at(4_000), autoResume: true }, lastActivityAt: at(4_000) }),
   ]
   const listed = listBoardThreads(board, PROJECT, { nowMs: NOW, all: true })
   assert.deepEqual(listed.threads.map((t) => t.slug), ["parent"], "the parent alone: no child rows, the held ones included")
@@ -177,7 +178,8 @@ test("a child thread has no row of its own in any state: its open parent names i
     { slug: "child-working", title: "child-working", runtime: "running" },
     { slug: "child-rested", title: "child-rested", runtime: "turn-idle" },
     { slug: "child-on-a-prompt", title: "child-on-a-prompt", runtime: "perm-prompt", needsYou: true },
-    { slug: "child-limited", title: "child-limited", runtime: "turn-idle", needsYou: true },
+    { slug: "child-network-blocked", title: "child-network-blocked", runtime: "turn-idle", needsYou: true },
+    { slug: "child-limited", title: "child-limited", runtime: "turn-idle" },
   ], "open children under isChildThread's rule, archived ones left out, the held ones marked")
   assert.equal(listed.threads[0]?.queuedByChild, true, "and the parent says it is queued for them")
 
@@ -186,14 +188,15 @@ test("a child thread has no row of its own in any state: its open parent names i
   // no parent).
   const found = findBoardThreads("child", [{ project: PROJECT, threads: board }], { nowMs: NOW })
   const bySlug = new Map(found.matches.map((m) => [m.slug, m]))
-  assert.deepEqual([...bySlug.keys()].sort(), ["child-archived", "child-limited", "child-on-a-prompt", "child-rested", "child-working"])
+  assert.deepEqual([...bySlug.keys()].sort(), ["child-archived", "child-limited", "child-network-blocked", "child-on-a-prompt", "child-rested", "child-working"])
   assert.deepEqual(bySlug.get("child-working")?.parent, { slug: "parent", title: "parent" })
   assert.equal(bySlug.get("child-working")?.band, "active")
   assert.equal(bySlug.get("child-archived")?.band, "done")
-  for (const held of ["child-on-a-prompt", "child-limited"]) {
+  for (const held of ["child-on-a-prompt", "child-network-blocked"]) {
     assert.deepEqual(bySlug.get(held)?.parent, { slug: "parent", title: "parent" }, `${held} names its parent`)
     assert.equal(bySlug.get(held)?.band, "rested", `${held}'s own state is a queued one`)
   }
+  assert.equal(bySlug.get("child-network-blocked")?.networkBlocked, true)
   assert.equal(bySlug.get("child-limited")?.limited, true)
 })
 

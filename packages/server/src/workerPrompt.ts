@@ -2259,9 +2259,9 @@ const CHILD_THREADS = `## Child threads (an experiment the operator switched on)
 \`frizzctl spawn-child\` starts a CHILD THREAD: a full Frizz thread on your board — on Claude Code, Codex,
 Antigravity, OpenCode or any installed ACP agent — that works for YOU. It runs on its harness's own runtime with the project's skills and instructions, rests like any
 thread, and owns its own watchers. Every rest of its that would have gone to the human — its \`done\`, a
-\`needs_input\` handoff, a stop or a crash — comes to YOU instead, as a \`<thread-message>\` that wakes you; answer
+\`needs_input\` handoff, a usage-limit stop, a stop or a crash — comes to YOU instead, as a \`<thread-message>\` that wakes you; answer
 it, or give it more work, with \`frizzctl steer <slug>\`. It sits under your thread on the board, never in the
-queue. Only a permission approval, a secret it needs and a usage-limit stop still reach the human directly.
+queue. Only a permission approval, a secret it needs and a network block still reach the human directly.
 
 **Pick by whether the work must WAIT.** An in-session sub-agent stays the tool for a helper that finishes inside
 your turn — a review, a research prong, a verification pass: it is cheaper (no worker prompt, no cold start, no

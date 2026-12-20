@@ -16,8 +16,7 @@
 // is fixed when the element renders, a frame or so before the animation actually starts, so it lands within
 // a frame; the start time lands exactly, which a 66-frame strip needs.
 //
-// The working shimmer is left on its own phase: two are rarely on screen at once, and its two layers are
-// already in step with each other by starting together.
+// The working shimmer is left on its own phase: two are rarely on screen at once.
 
 /** The keyframes that lap in step (styles.css). */
 const IN_STEP = new Set(["frizz-box-spinner-lap", "frizz-tile-badge-lap"])

@@ -4,12 +4,15 @@
 // A child is an ordinary thread whose row names the thread that spawned it (SessionRow.parent_slug). The
 // rest of the feature lives where its rule does: the queue rule in board.ts (deriveChildHandoff), the
 // delivery in scheduler.ts (SOURCE 17), the spawn in router.ts (`spawnChild`).
+import type { LimitFault } from "./backend/types.ts"
+import { resolveLimitAutoResume } from "./backend/usage-limit.ts"
 import type { SessionRow, ThreadAskRow, ThreadStatusWatchRow, ThreadSteerRow } from "./storage.ts"
 
-/** The tailer reading these rules need: is the child mid-turn, and when did it last speak. */
+/** The tailer reading these rules need: is the child mid-turn, when did it last speak, and is it paused on a limit. */
 export interface ChildTelemetry {
   turn?: string
   lastAssistantAt?: string
+  limitFault?: LimitFault
 }
 
 /** Every thread's children, by parent slug, from one pass over the registry. */
@@ -26,22 +29,28 @@ export function childrenByParent(rows: readonly SessionRow[]): ReadonlyMap<strin
 
 /**
  * The children a parent may still be waiting on — what a `threads: [slug]` line in its ```awaiting fence
- * is checked against. A child is LIVE while it is working, or resting on a rest whose handoff has not yet
- * reached its parent (a quiet park of its own, or a handoff the scheduler has still to deliver). Once its
- * latest rest has been reported (child_reported_at), the parent has been woken with it, so a park that
- * still names the child is waiting on nothing.
+ * is checked against. A child is LIVE while it is working, resting on a rest whose handoff has not yet
+ * reached its parent (a quiet park of its own, or a handoff the scheduler has still to deliver), or paused
+ * on a usage limit with Frizz auto-resume armed (even after the limit stop has been reported to the parent,
+ * so a parent that chooses to wait for auto-resume can park on `threads: [slug]`). Once its latest rest has
+ * been reported (child_reported_at) and nothing will wake it automatically, the parent has been woken with
+ * it, so a park that still names the child is waiting on nothing.
  *
  * An archived child is never live: nothing wakes it, so nothing it does can end the wait.
  */
 export function liveChildThreads(
   children: readonly SessionRow[],
   teleOf: (slug: string) => ChildTelemetry | undefined,
+  nowMs = Date.now(),
 ): Set<string> {
   const live = new Set<string>()
   for (const child of children) {
     if (child.state === "archived" || child.archived === 1) continue
     const tele = teleOf(child.slug)
-    if (tele?.turn === "idle" && reported(child, tele.lastAssistantAt)) continue
+    const awaitingLimitResume = Boolean(
+      tele?.limitFault && resolveLimitAutoResume(child.backend, tele.limitFault, nowMs, { stopped: child.exited === 1 }).autoResume,
+    )
+    if (tele?.turn === "idle" && reported(child, tele.lastAssistantAt) && !awaitingLimitResume) continue
     live.add(child.slug)
   }
   return live

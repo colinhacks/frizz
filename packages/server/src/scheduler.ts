@@ -16,7 +16,7 @@ import { AntigravitySwitchBlocked, LEGACY_SWITCH_REFUSAL } from "./backend/antig
 import { codexLimitFault, codexLimitRecovery } from "./backend/codex-usage-limit.ts"
 import { BOARD_WATCH_DEFAULT_EVENTS, BOARD_WATCH_URGENT_SETTLE_DEFAULT_MS, THREAD_WATCH_DEFAULT_EVENTS, displayTitle, storedWatchEvents, threadWatchExpiredWakeMessage, threadWatchGoneWakeMessage, threadWatchWakeMessage, type BoardChange, type ProviderError, type ThreadMessageSender, type ThreadView } from "@frizz/shared"
 import { NETWORK_PROBE_INTERVAL_MS, networkBlockAutoResumes, networkContinueNotBefore } from "./backend/network-block.ts"
-import { faultResetInstant, limitFaultIsStale, limitFaultResetKey, mayHaveLiveBackgroundWork, quotaWindowKeyFor, quotaWindowRecovered, scopedQuotaWindow, scopedQuotaWindowRecovered, textResetInstant } from "./backend/usage-limit.ts"
+import { faultResetInstant, limitFaultIsStale, limitFaultResetKey, mayHaveLiveBackgroundWork, quotaWindowKeyFor, quotaWindowRecovered, resolveLimitAutoResume, scopedQuotaWindow, scopedQuotaWindowRecovered } from "./backend/usage-limit.ts"
 import { claudeFallbackModel, claudeModelFromLimitName, claudeProfile, normalizeObservedThreadModel } from "./backend/thread-profiles.ts"
 import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS, type WakeDelivery } from "./wake-store.ts"
 import { awaitedThreads, childrenByParent, liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
@@ -519,6 +519,65 @@ function limitFenceId(fault: LimitFault): string {
 function isLimitFenceId(fenceId: string): boolean {
   return fenceId.startsWith(LIMIT_FENCE_PREFIX)
 }
+
+// ---- THE WALL HOLD ---------------------------------------------------------------------------------
+// A thread a usage limit stopped takes ONE automatic input while the wall stands: the resume above, once
+// the wall is credibly down (its stated reset, room on the account again, or a switch). Every other wake
+// waits behind it. Until 2026-12-19 none did: a PR's CI result, a monitor's line, a timer or a goal's beat
+// each restarted the stopped thread (a fault before its reset forks a fresh `claude`,
+// needsFreshProcessForLimit) into another 429. Across this machine's transcripts from 2026-12-01 to
+// 2026-12-19, 190 of 402 limit records answered a Frizz wake, 115 of them on a thread the same wall had
+// already stopped; one thread took 11 in one weekly window, all from a monitor. A held wake is handed back
+// unsent and uncounted, and rides the recovery resume as a companion (adoptCompanions), so the thread
+// reads everything it missed in the one turn the recovery starts.
+//
+// A MESSAGE FROM ANOTHER THREAD (`frizzctl steer`, `ask-thread`) is held the same way: it reaches the
+// receiving project's router rather than the outbox, so the router asks holdThreadMessage first, and a held
+// one becomes a wake like the rest (28 of those 402 limit records answered one).
+//
+// What it does not hold: an ANSWER, which is the human speaking (they may know something Frizz does not),
+// and the limit wake, which is the recovery. And a fault Frizz has stopped waiting on holds nothing: one
+// past its write-off (limitFaultIsStale), or one whose recovery wake exists, whether it is out carrying the
+// held wakes or ended without clearing the fault. That thread is back on ordinary delivery. Nor does a wall
+// Frizz cannot show still stands: only a stated reset still ahead, or a usage reading that shows the window
+// full (Codex: its live reading refusing), holds a thread's wakes. A fault with neither fails open, as
+// every wake did before. 484 of the 485 Claude stops in those transcripts name a reset (the other was a
+// model's cap, which names none); no Codex stop does.
+//
+// THE ACCOUNT'S WALL. A thread the limit has not stopped yet is behind it too when it shares the account:
+// its next request is refused like the others'. 75 of those 190 were a thread's FIRST bounce on a wall
+// other threads had already hit. So a resting Claude thread's wake also waits while some thread on this
+// server stands stopped on a window (a model's cap counts only for threads on that model) that no switch
+// has answered and whose stated reset has not passed, AND the usage reading of the account a fresh process
+// would sign in as still shows that window full and not rolled. All of it, so it fails open: no reading, a
+// switch since, or any room on the window, and the wake goes as before.
+export const LIMIT_WALL_HOLD = "held behind a usage limit until it comes down; not a delivery attempt"
+const LIMIT_WALL_RECHECK_MS = 60_000
+
+/** One live limit fault a scheduler reported: the thread it stopped, on which provider. */
+export interface ReportedLimitFault {
+  backend: "claude" | "codex" | "opencode" | "antigravity"
+  slug: string
+  fault: LimitFault
+}
+/** Every project's live limit faults, server-wide: a Claude account is the machine's, not a project's. */
+export interface LimitWallBook {
+  /** Replace what this owner (a project's scheduler) reported last. */
+  report(owner: string, faults: readonly ReportedLimitFault[]): void
+  faults(): readonly ReportedLimitFault[]
+}
+export function createLimitWallBook(): LimitWallBook {
+  const byOwner = new Map<string, readonly ReportedLimitFault[]>()
+  return {
+    report(owner, faults) {
+      if (faults.length === 0) byOwner.delete(owner)
+      else byOwner.set(owner, faults)
+    },
+    faults: () => [...byOwner.values()].flat(),
+  }
+}
+/** The one the server uses: shared by every project's scheduler, like the restart pacer. */
+export const sharedLimitWallBook = createLimitWallBook()
 
 // ---- THE NETWORK-BLOCK RESUME ----------------------------------------------------------------------
 // Anthropic refused the network a thread's request left from (backend/network-block.ts) — an unsupported
@@ -1128,6 +1187,15 @@ function isShellFenceId(fenceId: string): boolean {
   return fenceId.startsWith(`${SHELL_FENCE_PREFIX}:`)
 }
 
+// A MESSAGE FROM ANOTHER THREAD that a usage limit held (holdThreadMessage), keyed by its inbox id.
+const THREAD_MESSAGE_FENCE_PREFIX = "threadmsg"
+function threadMessageFenceId(inboxId: string): string {
+  return `${THREAD_MESSAGE_FENCE_PREFIX}:${inboxId}`
+}
+function isThreadMessageFenceId(fenceId: string): boolean {
+  return fenceId.startsWith(`${THREAD_MESSAGE_FENCE_PREFIX}:`)
+}
+
 /** The delivery namespace of an INTERRUPT that ended background sub-agents (SOURCE 10). Keyed on the
  *  interrupt's own instant: one interrupt, one note, however many children it took with it. The router
  *  enqueues it (followUp `interrupt` / deliverQueuedNow) once the tailer has confirmed the children are
@@ -1543,12 +1611,57 @@ const REVIEW_SEEN_CAP = 300
 // how many it did not get named individually.
 const REVIEW_STEER_CAP = 10
 
+const LIMIT_PROVIDER_LABEL: Record<string, string> = {
+  claude: "Claude",
+  codex: "Codex",
+  opencode: "OpenCode",
+  antigravity: "Antigravity",
+}
+
+function formatUtcMinute(ms: number): string {
+  return `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`
+}
+
+/** How a child thread's quota or usage-limit stop reads to its parent, and whether Frizz will auto-resume it. */
+export function childLimitStop(
+  backend: string | null | undefined,
+  fault: LimitFault,
+  nowMs: number,
+  stopped = false,
+): { outcome: string; autoResume: boolean } {
+  const provider = LIMIT_PROVIDER_LABEL[backend ?? "claude"]
+  const which = fault.codex === "credits"
+    ? "its Codex workspace credit limit"
+    : fault.codex
+    ? "its Codex usage limit"
+    : fault.window === "session"
+    ? `its ${provider ? `${provider} ` : ""}5-hour usage limit`
+    : fault.window === "weekly"
+    ? `its ${provider ? `${provider} ` : ""}weekly usage limit`
+    : fault.window === "model"
+    ? `its ${provider ? `${provider} ` : ""}${fault.model ? `${fault.model} ` : "model "}usage limit`
+    : provider
+    ? `its ${provider} usage limit`
+    : "a usage limit"
+  const resume = resolveLimitAutoResume(backend, fault, nowMs, { stopped })
+  const auto = !resume.autoResume
+    ? "Frizz auto-resume is not armed"
+    : resume.resumesAtMs !== undefined
+    ? `Frizz auto-resume is armed for ${formatUtcMinute(resume.resumesAtMs)}`
+    : fault.codex
+    ? "Frizz auto-resume is armed once Codex capacity recovers"
+    : "Frizz auto-resume is armed once the window resets"
+  return { outcome: `it stopped on ${which}; ${auto}`, autoResume: resume.autoResume }
+}
+
 /** How a child's rest reads to its parent, in one clause (evalChildHandoffs). */
 export function childRestOutcome(
   view: Pick<ThreadView, "crashed" | "providerError">,
-  tele: Pick<SessionTelemetry, "lastFence">,
+  tele: Pick<SessionTelemetry, "lastFence" | "limitFault">,
   registeredDone: boolean,
+  limit?: { backend?: string | null; nowMs: number; stopped?: boolean },
 ): string {
+  if (tele.limitFault) return childLimitStop(limit?.backend, tele.limitFault, limit?.nowMs ?? Date.now(), limit?.stopped).outcome
   if (registeredDone || tele.lastFence?.kind === "done") return "it signed off as done"
   if (view.crashed) return "its worker stopped mid-turn without signing off"
   if (view.providerError) return `it stopped on a provider error (${view.providerError.message})`
@@ -1559,14 +1672,28 @@ export function childRestOutcome(
 /** The body of the `<thread-message>` a parent receives when its child rests (evalChildHandoffs). The
  *  wrapper (formatThreadMessage) already names the child and how to answer it; this says what happened
  *  and carries the child's own words, capped so one runaway message cannot flood the parent's context. */
-export function childHandoffMessage(input: { slug: string; title: string; outcome: string; handoff: string }): string {
+export function childHandoffMessage(input: {
+  slug: string
+  title: string
+  outcome: string
+  handoff: string
+  limitStop?: { autoResume: boolean }
+}): string {
   const CAP = 24_000
   const text = input.handoff.trim()
   const handoff = text.length > CAP ? `${text.slice(0, CAP)}\n\n[… cut at ${CAP} characters; the rest is in the child's own thread]` : text
+  const guidance = input.limitStop
+    ? input.limitStop.autoResume
+      ? ` Wait for Frizz to auto-resume it (park on \`threads: [${input.slug}]\` with \`status: watching\`), ` +
+        `reassign it onto another model or backend (spawn a replacement child that runs \`frizzctl takeover ${input.slug}\`, ` +
+        `or run \`frizzctl takeover ${input.slug}\` yourself — both archive it and cancel auto-resume), or escalate to the human.`
+      : ` Reassign it onto another model or backend (spawn a replacement child that runs \`frizzctl takeover ${input.slug}\`, ` +
+        `or run \`frizzctl takeover ${input.slug}\` yourself — both archive it), steer it once quota is back with ` +
+        `\`frizzctl steer ${input.slug} --message-file <file|->\`, or escalate to the human.`
+    : " This is its handoff, which came to you instead of the human. Answer it, or send it more work, with " +
+      `\`frizzctl steer ${input.slug} --message-file <file|->\`; what it needs from the human is yours to ask.`
   return (
-    `Your child thread «${input.title}» (\`${input.slug}\`) came to rest: ${input.outcome}. This is its handoff, ` +
-    "which came to you instead of the human. Answer it, or send it more work, with " +
-    `\`frizzctl steer ${input.slug} --message-file <file|->\`; what it needs from the human is yours to ask.\n\n` +
+    `Your child thread «${input.title}» (\`${input.slug}\`) came to rest: ${input.outcome}.${guidance}\n\n` +
     (handoff || "(It wrote nothing.)")
   )
 }
@@ -1650,6 +1777,10 @@ export interface SchedulerDeps {
   // The server-wide allowance for restart resumes (createRestartPacer), shared by every project's
   // scheduler. Absent in tests that do not exercise it, where only the per-tick limit applies.
   restartPacer?: RestartPacer
+  // Every project's live limit faults (createLimitWallBook), for the account's wall: one project's thread
+  // hitting the Claude limit means the next request from any project's thread on that account is refused.
+  // Absent, the scheduler keeps a book of its own project's faults.
+  limitWalls?: LimitWallBook
   // How long a sent wake waits for its transcript token before the runtime's survival alone confirms it.
   confirmGraceMs?: number
   // The per-thread quiet window (wake-store.ts WAKE_QUIET_WINDOW_MS): how long after a wake is handed
@@ -1718,6 +1849,22 @@ export interface Scheduler {
    *  worker with why, as any other end of a monitor does. False when no armed monitor of this thread has
    *  the id. */
   stopMonitorByHuman?(slug: string, id: string): Promise<boolean>
+  /** A message another thread sent (`frizzctl steer`, `ask-thread`) to a resting thread a usage limit holds
+   *  (THE WALL HOLD): queued as a wake that rides the thread's recovery, instead of restarting it into
+   *  another refusal. Returns why it waits, or undefined when nothing holds the thread (or this scheduler
+   *  is not running to send it later), and the caller delivers the message as usual. */
+  holdThreadMessage?(input: HeldThreadMessage): string | undefined
+}
+
+/** One message from another thread, as the receiving project's router formatted it for its worker. */
+export interface HeldThreadMessage {
+  slug: string
+  sessionId: string
+  /** Its inbox id, which also keys the wake: the same message held twice is one wake. */
+  id: string
+  message: string
+  /** The sending thread, `project/slug` when it is on another project. */
+  sender: string
 }
 
 /** What registration learned in its window (Scheduler.startMonitor). */
@@ -1957,6 +2104,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     if (isShellFenceId(item.fenceId)) {
       return tele.turn === "idle" ? "current-idle" : "current-busy"
     }
+    // A held message from another thread was sent; nothing this thread writes unsends it.
+    if (isThreadMessageFenceId(item.fenceId)) {
+      return tele.turn === "idle" ? "current-idle" : "current-busy"
+    }
     // The interrupt note is the same shape: sub-agents that ended have ended, whatever the thread says next.
     if (isInterruptEndedFenceId(item.fenceId)) {
       return tele.turn === "idle" ? "current-idle" : "current-busy"
@@ -2010,7 +2161,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     // which is the case that matters: a worker that closed the loop while a bump sat in the outbox must
     // not be handed it anyway.
     if (isStopHookFenceId(item.fenceId)) {
-      if (tele.authFault || tele.apiFault) return "superseded"
+      if (tele.authFault || tele.apiFault || tele.limitFault) return "superseded"
       const armed = armedRest(row)
       if (!armed || item.fenceId !== stopHookFenceId(armed.armedAt, tele.lastAssistantAt ?? "")) return "superseded"
       if (restMessageIsSignedOff(deps.storage, item.slug, tele, registeredPrWatchesOf(deps.storage, item.slug), armedTimerIdsOf(deps.storage, item.slug), armed.armedAt)) return "superseded"
@@ -2045,7 +2196,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     // fenceless. A worker that signed off between enqueue and delivery must not then be told how to
     // sign off — which is both useless and, arriving after a ```done, actively confusing.
     if (isSignoffFenceId(item.fenceId)) {
-      if (tele.authFault || tele.apiFault) return "superseded"
+      if (tele.authFault || tele.apiFault || tele.limitFault) return "superseded"
       if (item.fenceId !== signoffFenceId(tele.lastAssistantAt ?? "")) return "superseded"
       if (tele.lastFence || tele.pendingQuestion) return "superseded"
       return tele.turn === "idle" ? "current-idle" : "current-busy"
@@ -2342,11 +2493,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }
     }
 
-    // (1) Original-window reset. Text first — exact, local, free, covers the common 5-hour session case.
-    const textAt = c.fault.resetClock
-      ? textResetInstant({ window: c.fault.window, resetClock: c.fault.resetClock }, faultAtMs)
-      : undefined
-    if (textAt !== undefined) return nowMs >= textAt + LIMIT_RESUME_GRACE_MS
+    // (1) Original-window reset. The provider's own word first — exact, local, free: the 5-hour clock, and
+    // a weekly reset stated with its date (resetAt, usage-limit.ts parseLimitResetDate).
+    const statedAt = faultResetInstant(c.fault)
+    if (statedAt !== undefined) return nowMs >= statedAt + LIMIT_RESUME_GRACE_MS
     if (!provider || provider.status !== "ok") return undefined
     // A model-scoped fault rolls with its `weekly-<model>` scoped window — same identity-roll logic,
     // resolved by name instead of a static key.
@@ -2536,7 +2686,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   async function evalLimits(nowMs: number): Promise<void> {
     const candidates = limitCandidates(nowMs)
-    if (candidates.length === 0) return
+    limitWalls.report(deps.storage.projectId, candidates.map((c) => ({ backend: c.backend, slug: c.slug, fault: c.fault })))
+    // The account's wall (THE WALL HOLD) reads the usage snapshot whenever any project has a Claude thread
+    // stopped, so this project's resting threads know whether that wall still stands.
+    const accountWalled = limitWalls.faults().some((f) => f.backend === "claude")
+    if (candidates.length === 0 && !accountWalled) {
+      wallQuota = undefined
+      return
+    }
     // Read the quota-warmed usage snapshot. The account-availability trigger needs it for EVERY
     // candidate — a session limit included, now that a fresh sign-in or raised cap can free it before
     // its own clock — and the weekly window-roll check needs it too. This is a cached read (the server
@@ -2549,6 +2706,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         log(`waker: quota read failed while checking limit resumes: ${err instanceof Error ? err.message : String(err)}`)
       }
     }
+    wallQuota = quota
     for (const c of candidates) {
       const fenceId = limitFenceId(c.fault)
       const deliveryId = wakeDeliveryId(c.slug, c.sessionId, fenceId)
@@ -2620,6 +2778,110 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       log(`waker: queued ${c.slug} — ${item.reason}`)
       checkpoint("after-enqueue", item)
     }
+  }
+
+  // ---- The wall hold (see THE WALL HOLD at the top of the file) ---------------------------------------
+  const limitWalls = deps.limitWalls ?? createLimitWallBook()
+  // The usage snapshot evalLimits last read, while any Claude thread on the server stands stopped.
+  let wallQuota: QuotaSnapshot | undefined
+
+  // The thread's own wall: a live fault on its tail whose recovery Frizz has not sent yet, and that still
+  // credibly stands.
+  function ownWall(row: SessionRow, nowMs: number): LimitFault | undefined {
+    const tele = limitTelemetry(row)
+    const fault = tele?.limitFault
+    if (!fault || tele?.turn === "in-flight" || limitFaultIsStale(fault, nowMs)) return undefined
+    if (outbox.get(wakeDeliveryId(row.slug, row.session_id, limitFenceId(fault)))) return undefined
+    return wallStands(row.backend ?? "claude", fault, nowMs) ? fault : undefined
+  }
+
+  // Before its stated reset, or while a reading shows it: the Claude window still full, or Codex's live
+  // reading still refusing. A fault that states no reset (every Codex one, some Antigravity ones) with no
+  // reading to confirm it fails open, as before the hold: waiting on it could mean the week to its write-off.
+  function wallStands(backend: string, fault: LimitFault, nowMs: number): boolean {
+    const stated = faultResetInstant(fault)
+    if (stated !== undefined && nowMs < stated + LIMIT_RESUME_GRACE_MS) return true
+    if (backend === "claude") return claudeWindowFull(fault, nowMs)
+    if (backend === "codex") return codexLimitRecovery(fault, wallQuota?.codex, nowMs) === "blocked"
+    return false
+  }
+
+  // The usage reading of the Claude account a fresh process would sign in as shows this fault's window
+  // (a model's cap: its scoped window) full and not rolled.
+  function claudeWindowFull(f: LimitFault, nowMs: number): boolean {
+    const provider = wallQuota?.claude
+    if (provider?.status !== "ok") return false
+    const key = quotaWindowKeyFor(f.window)
+    const w = key
+      ? provider.windows.find((x) => x.key === key)
+      : f.window === "model" ? scopedQuotaWindow(provider.windows, f.model) : undefined
+    if (!w || typeof w.usedPercent !== "number" || w.usedPercent < 100) return false
+    return !(typeof w.resetsAt === "number" && w.resetsAt * 1000 <= nowMs)
+  }
+
+  // The account's wall, for a resting Claude thread the limit has not stopped itself.
+  function accountWall(row: SessionRow, nowMs: number): ReportedLimitFault | undefined {
+    if ((row.backend ?? "claude") !== "claude") return undefined
+    const tele = deps.tailer.get(row.slug)
+    if (!tele || tele.turn !== "idle" || tele.limitFault) return undefined
+    for (const r of limitWalls.faults()) {
+      if (r.backend !== "claude") continue
+      const f = r.fault
+      if (limitFaultIsStale(f, nowMs)) continue
+      if (f.window === "model") {
+        const capped = f.model ? claudeModelFromLimitName(f.model) : undefined
+        const mine = row.model?.trim() || (tele.model ? normalizeObservedThreadModel("claude", tele.model) : undefined)
+        if (!capped || capped !== mine) continue
+      }
+      if (deps.accountHandover?.switchedSince("claude", f)) continue
+      const stated = faultResetInstant(f)
+      if (stated !== undefined && nowMs >= stated + LIMIT_RESUME_GRACE_MS) continue
+      if (!claudeWindowFull(f, nowMs)) continue
+      return r
+    }
+    return undefined
+  }
+
+  // Why this thread's automatic input waits, or undefined when it may go.
+  function wallHoldFor(row: SessionRow | undefined, nowMs: number): string | undefined {
+    if (!row || row.state === "archived" || row.archived === 1) return undefined
+    const own = ownWall(row, nowMs)
+    if (own) return `its ${own.window} usage limit (hit ${own.at}) has not come down`
+    const shared = accountWall(row, nowMs)
+    if (shared) return `its account's ${shared.fault.window} usage limit is still full (${shared.slug} hit it ${shared.fault.at})`
+    return undefined
+  }
+
+  function limitWallHold(item: WakeDelivery, nowMs: number): string | undefined {
+    if (isLimitFenceId(item.fenceId) || isQuestionAnswerFenceId(item.fenceId)) return undefined
+    const row = deps.storage.getSession(item.slug)
+    if (!row || row.session_id !== item.sessionId) return undefined
+    return wallHoldFor(row, nowMs)
+  }
+  const wallHoldsLogged = new Set<string>()
+
+  // A message from another thread reaches the router, not the outbox, so the router asks here first. Held,
+  // it becomes an ordinary wake: released every LIMIT_WALL_RECHECK_MS while the wall stands, adopted by the
+  // recovery, and durable across a restart. Only while this scheduler runs, since nothing else would send it.
+  function holdThreadMessage(input: HeldThreadMessage): string | undefined {
+    if (!timer || stopped) return undefined
+    const row = deps.storage.getSession(input.slug)
+    if (!row || row.session_id !== input.sessionId) return undefined
+    const wall = wallHoldFor(row, now())
+    if (!wall) return undefined
+    const fenceId = threadMessageFenceId(input.id)
+    const item = outbox.enqueue({
+      id: wakeDeliveryId(input.slug, input.sessionId, fenceId),
+      slug: input.slug,
+      sessionId: input.sessionId,
+      fenceId,
+      hintKey: `${THREAD_MESSAGE_FENCE_PREFIX}:`,
+      message: input.message,
+      reason: `a message from another thread (${input.sender})`,
+    }, now()).delivery
+    wallHoldsLogged.add(item.id)
+    log(`waker: holding ${input.slug} — ${item.reason}: ${wall}`)
+    return wall
   }
 
   // ---- The dropped-report repair pass --------------------------------------------------------------
@@ -2772,7 +3034,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // made permanent by anything that appends to the conversation, which is exactly what the nudge
       // does. Observed unbounded in the field before the cap was fixed to bind at all; both fixes are
       // needed, because the cap alone still spends two deliveries on a thread that can never use them.
-      if (tele.apiFault) continue
+      if (tele.apiFault || tele.limitFault) continue
       // ANY fence means the thread already said where it stands — including `awaiting`, which is still
       // a legitimate sign-off until the registry replaces it. Nothing to teach, AND the allowance comes
       // back: signing off is the only event that proves the nudge worked, and the only one frizz cannot
@@ -3062,7 +3324,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const spokeAt = tele.lastAssistantAt
       if (!spokeAt) continue
       if (tele.lastUserAt && Date.parse(spokeAt) <= Date.parse(tele.lastUserAt)) continue
-      if (tele.authFault || tele.apiFault) continue
+      if (tele.authFault || tele.apiFault || tele.limitFault) continue
       const instant = (at: string | undefined) => (at ? Date.parse(at) : Number.NEGATIVE_INFINITY)
       const humanAt = instant(tele.restFromAt ?? tele.lastUserAt)
       const correctedAt = instant(tele.questionCorrectedAt)
@@ -3250,7 +3512,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const spokeAt = tele.lastAssistantAt
       if (!spokeAt) continue
       if (tele.lastUserAt && Date.parse(tele.lastUserAt) >= Date.parse(spokeAt)) continue
-      if (tele.authFault || tele.apiFault) continue
+      if (tele.authFault || tele.apiFault || tele.limitFault) continue
       const blocking = questionsUnderDoneFence(row, tele, deps.storage.listThreadQuestions(row.slug))
       if (blocking.questions.length === 0) continue
       // SOURCE 14 took this rest, and its message carried this one (see there). Whatever became of that
@@ -3302,7 +3564,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const spokeAt = tele.lastAssistantAt
       if (!spokeAt || !(Date.parse(spokeAt) >= signOffRulesFromMs)) continue
       if (tele.lastUserAt && Date.parse(tele.lastUserAt) >= Date.parse(spokeAt)) continue
-      if (tele.authFault || tele.apiFault) continue
+      if (tele.authFault || tele.apiFault || tele.limitFault) continue
       if (questionFencesLive(row.spawned_at) || autonomousGoalOf(row) !== undefined || childOfRow(deps.storage, row)) continue
       const rows = deps.storage.listThreadQuestions(row.slug)
       if (answersInFlight(rows, answersReceivedAt(tele), false) !== undefined) continue
@@ -3514,7 +3776,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // A failed turn is not a rest — the same guard as SOURCES 5 and 9, in both its forms. (In practice
       // the error record's own text has already cleared `lastFence`, so this rarely binds; it is here so
       // the four passes that read "the agent spoke last" agree on what a failed turn is.)
-      if (tele.authFault || tele.apiFault) continue
+      if (tele.authFault || tele.apiFault || tele.limitFault) continue
 
       // SOURCE 21 took this rest: the worker answers, and whatever it rests on next is read then.
       if (askReminderTook(row, spokeAt)) continue
@@ -3539,7 +3801,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         // asks for, and a fence with no answer is judged by rules that never see the PR readings.
         awaitingNeedsInput(tele.lastFence.hints) === false ? idlePrsOf(github, Date.parse(spokeAt)) : undefined,
         // CHILD THREADS, and the threads it steered and has not heard back from (awaitedThreads).
-        awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], (slug) => deps.tailer.get(slug)), deps.storage.listThreadSteers(row.slug), nowMs, answerable, deps.storage.listThreadStatusWatches(row.slug, { armedOnly: true }), deps.storage.listAsksOut(row.slug)),
+        awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], (slug) => deps.tailer.get(slug), nowMs), deps.storage.listThreadSteers(row.slug), nowMs, answerable, deps.storage.listThreadStatusWatches(row.slug, { armedOnly: true }), deps.storage.listAsksOut(row.slug)),
         registeredRunWatchesOf(deps.storage, row.slug),
         armedBoardWatchIdsOf(deps.storage, row.slug),
       )
@@ -5178,7 +5440,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // A signed-out provider answers in milliseconds and every reply is a "rest", which makes it a
       // perfect loop generator for anything that re-prompts. Same guard as SOURCES 5 and 9 — and its
       // general form: ANY failed turn is written as an assistant record, so it reads as a rest here too.
-      if (tele.authFault || tele.apiFault) continue
+      if (tele.authFault || tele.apiFault || tele.limitFault) continue
       // A THREAD THAT SAID DONE IS NOT WOKEN FOR A SHELL IT WALKED AWAY FROM (2026-08-28). The contract
       // lets a worker sign off with a background process still running — a dev server, a poller it has
       // moved on from — naming it in the body. Waking that thread when the process exits hands a
@@ -6021,7 +6283,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // that failed TRANSIENTLY is no longer blind-retried by the Goal either — the operator bumps it, or
       // the next real event on the thread does — because this trigger cannot tell the two apart and an
       // unbounded retry of a terminal error is the worse failure.
-      if (tele.apiFault) continue
+      if (tele.apiFault || tele.limitFault) continue
       // WHAT THIS DELIBERATELY DOES NOT CONSULT: live sub-agents and background shells. A hold on them
       // shipped briefly and was removed the same day (maintainer 2026-08-02). The SCHEDULE trigger is the whole rate story — a
       // thread parked behind children is bumped on the same schedule as any other, which is also what
@@ -6386,6 +6648,17 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         settleSnooze(item)
         continue
       }
+      // BEHIND A USAGE LIMIT: handed back unsent and uncounted (THE WALL HOLD). The recovery resume adopts it.
+      const wall = limitWallHold(item, claimedAt)
+      if (wall) {
+        const releasedAt = now()
+        const released = outbox.release(item.id, deliveryOwner, releasedAt, releasedAt + LIMIT_WALL_RECHECK_MS, LIMIT_WALL_HOLD)
+        if (released && !wallHoldsLogged.has(item.id)) {
+          wallHoldsLogged.add(item.id)
+          log(`waker: holding ${item.slug} — ${item.reason}: ${wall}`)
+        }
+        continue
+      }
       let codexCapacity = true
       const row = deps.storage.getSession(item.slug)
       // An account switch is its own evidence of capacity: the reading this rechecks belongs to whichever
@@ -6602,10 +6875,20 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (open.has(row.slug)) continue
       const parent = deps.storage.getSession(view.parentSlug)
       if (!parent) continue
-      const done = registeredDoneFence(deps.storage.getThreadDone(row.slug), doneEndsAt(tele))
+      const nowMs = now()
+      // A parent behind a usage limit hears its child when the wall comes down (THE WALL HOLD): delivering
+      // now would restart it into another refusal. The rest stays unreported, so a later tick sends it.
+      if (wallHoldFor(parent, nowMs)) continue
+      const limitStop = tele.limitFault ? childLimitStop(row.backend, tele.limitFault, nowMs, row.exited === 1) : undefined
+      const done = limitStop ? undefined : registeredDoneFence(deps.storage.getThreadDone(row.slug), doneEndsAt(tele))
       let handoff: string
-      if (done) handoff = deps.storage.getThreadDone(row.slug)!.body
-      else {
+      if (limitStop) {
+        // Provider-error limits project as `kind: "event"` (skipped by readLastAssistantText), so use the
+        // fault's own error/preview text rather than walking back to an unrelated earlier assistant message.
+        handoff = view.providerError?.message ?? tele.lastAssistant ?? ""
+      } else if (done) {
+        handoff = deps.storage.getThreadDone(row.slug)!.body
+      } else {
         // The read can wait on a fold of the child's transcript (transcript.ts readLastAssistantText), and
         // a child that spoke again meanwhile has a new rest: what was read may be the middle of that
         // turn, so this rest is left alone and the new one is reported when the child comes to it.
@@ -6619,7 +6902,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         await deps.deliverToThread({
           from: { slug: row.slug, title },
           to: parent.slug,
-          message: childHandoffMessage({ slug: row.slug, title, outcome: childRestOutcome(view, tele, Boolean(done)), handoff }),
+          message: childHandoffMessage({
+            slug: row.slug,
+            title,
+            outcome: limitStop ? limitStop.outcome : childRestOutcome(view, tele, Boolean(done)),
+            handoff,
+            ...(limitStop ? { limitStop: { autoResume: limitStop.autoResume } } : {}),
+          }),
         })
       } catch (err) {
         log(`waker: child handoff ${row.slug} → ${parent.slug} failed, retrying next tick: ${err instanceof Error ? err.message : String(err)}`)
@@ -6929,6 +7218,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       timer = null
       const draining = activeTick
       if (draining) await draining
+      // A stopped project reports no walls: what it reported last must not hold another project's wakes.
+      limitWalls.report(deps.storage.projectId, [])
       // A check in flight is killed, group and all, and its result discarded: the row stays armed with
       // its last recorded check, so the next server runs it again on the same cadence.
       for (const run of commandRuns.values()) run.abort.abort()
@@ -6945,5 +7236,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     startMonitor,
     releaseMonitor,
     stopMonitorByHuman,
+    holdThreadMessage,
   }
 }

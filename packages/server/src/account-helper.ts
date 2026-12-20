@@ -161,14 +161,14 @@ export interface AccountSwitch {
   reset?: string
 }
 
-type FaultWall = Pick<LimitFault, "window" | "at" | "resetClock" | "model" | "antigravityProfile">
+type FaultWall = Pick<LimitFault, "window" | "at" | "resetClock" | "resetAt" | "model" | "antigravityProfile">
 export type HandoverFault = FaultWall
 
 // WHICH ACCOUNT A FAULT CAME FROM. Frizz cannot see it, and a process signed in before a switch can hit
 // the old account's wall after it: a request already in flight, or a Codex turn that keeps its app-server
 // until it goes idle. Asking again for that fault would move the helper off an account with room. So a
-// switch answers a later fault on the WALL it left: the same window and model, and the same reset clock
-// the provider named. Two accounts rarely reset at the same minute, and when they do the scheduler lets
+// switch answers a later fault on the WALL it left: the same window and model, and the same reset the
+// provider named (its clock, or for a dated weekly reset its instant). Two accounts rarely reset at the same minute, and when they do the scheduler lets
 // each thread take one switch once, so a coincidence costs one resume. A fault with no reset clock falls
 // back to a short grace after the switch.
 function wallOf(fault: FaultWall): string {
@@ -176,7 +176,7 @@ function wallOf(fault: FaultWall): string {
 }
 function resetOf(fault: FaultWall): string | undefined {
   const c = fault.resetClock
-  return c ? `${c.hour}:${c.minute}:${c.timeZone}` : undefined
+  return c ? `${c.hour}:${c.minute}:${c.timeZone}` : fault.resetAt
 }
 // Ten minutes, not two: a process signed in as the old account hits its wall on its NEXT request, which
 // waits for the tool call in flight, and a test suite or a build runs for minutes. A wrong answer costs one

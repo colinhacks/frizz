@@ -37,7 +37,7 @@ import { createSessionPeerResolver, type SessionPeerThread } from "./session-pee
 import { auditLogPathForStateDir, fileAuditLog, type AuditLog } from "./audit.ts"
 import { createTailer, defaultLogDir, hookFailureLine, type Tailer } from "./tailer.ts"
 import { createDispatcher, acpWorkerContract, antigravityContractOptions, antigravityWorkerContract, opencodeWorkerContract, claudeContractOptions, claudeWorkerSystemPrompt, claudeCliConfig, codexWorkerThreadConfig, codexWorkerBaseInstructions, resolveFrizzCli, resolveFrizzMcp, workerPluginDir, coldResumePermission, settingsContract, type ContractSettings, type Dispatcher, type FrizzMcpTarget } from "./dispatch.ts"
-import { createScheduler, sharedRestartPacer, type Scheduler, probeIssueReadable, probePrReadable, type PrRef, type PrProbe } from "./scheduler.ts"
+import { createScheduler, sharedLimitWallBook, sharedRestartPacer, type Scheduler, probeIssueReadable, probePrReadable, type PrRef, type PrProbe } from "./scheduler.ts"
 import { probeRunReadable, type RunProbe, type RunRef } from "./github-run.ts"
 import {
 resumeThread,
@@ -611,11 +611,12 @@ export function deliverAntigravityWake(deps: {
   slug: string
   deliveryMessage: string
   deliveryId: string
+  human?: boolean
 }): Promise<void> {
-  const { bridge, storage, cwd, row, slug, deliveryMessage, deliveryId } = deps
+  const { bridge, storage, cwd, row, slug, deliveryMessage, deliveryId, human } = deps
   return bridge.followUp({
     threadSlug: slug, sessionId: row.session_id, cwd, agySessionId: row.agent_session_id ?? null,
-    ...antigravityProfileOf(row), text: deliveryMessage, deliveryId,
+    ...antigravityProfileOf(row), text: deliveryMessage, deliveryId, ...(human ? { human: true } : {}),
   }).then((r) => {
     if (r.agySessionId !== row.agent_session_id) storage.setAgentSession(slug, r.agySessionId)
     if (row.exited === 1) storage.setExitedIfCurrent(slug, row.session_id, row.runtime_generation ?? 0, false)
@@ -1042,6 +1043,12 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     env: process.env,
     contractFor: (_slug, sessionId, profile) => antigravityWorkerContract(sessionId, project.dir, antigravityContractOptions(profile.permissionMode, getSettings(storage, home))),
     onStatusChange: () => board?.refresh(),
+    liveSubAgents: (slug, sessionId) => {
+      if (storage.getSession(slug)?.session_id !== sessionId) return undefined
+      const tele = resources.tailer?.get(slug)
+      if (!tele || tele.noTranscript) return undefined
+      return tele.subAgents.some((agent) => agent.state === "running")
+    },
     onSessionPinned: ({ threadSlug, sessionId, agySessionId }) => {
       if (storage.getSession(threadSlug)?.session_id === sessionId) storage.setAgentSession(threadSlug, agySessionId)
     },
@@ -1464,6 +1471,9 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     // off by the machine going down.
     machineBootedAtMs,
     restartPacer: sharedRestartPacer,
+    // Every project's live limit faults, so a Claude wall one project's thread hit holds the wakes of
+    // another project's resting threads on the same account (scheduler.ts THE WALL HOLD).
+    limitWalls: sharedLimitWallBook,
     // The only runtime that can answer is the broker: its daemon record is on disk while the daemon
     // lives and is unlinked when it dies (liveBrokerRecords checks the pid), so "did the process that
     // took this wake survive" is one directory read. Codex and any row whose session moved on answer
@@ -1517,7 +1527,10 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
       // Antigravity wake: a prompt, which joins a running turn or starts one. A fresh session id (the
       // agent could not resume the old one) is re-pinned so the next resume asks for the right one.
       if (row?.backend === "antigravity") {
-        return deliverAntigravityWake({ bridge: antigravityBridge, storage, cwd: project.dir, row, slug, deliveryMessage, deliveryId })
+        return deliverAntigravityWake({
+          bridge: antigravityBridge, storage, cwd: project.dir, row, slug, deliveryMessage, deliveryId,
+          ...(wake.answers ? { human: true } : {}),
+        })
       }
       // Broker Claude wake: no local process to inject into — deliver over the bridge (reconnect the
       // live daemon or cold-resume a dead one), exactly like the followUp RPC. Never reaches the legacy

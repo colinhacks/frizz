@@ -243,21 +243,20 @@ test("frizzctl thread reports the owning project's live Antigravity switch veto 
   let probes = 0
   const bridge = createAntigravityBridge({
     projectId: acme.id, stateDir: acme.project.stateDir,
-    env: { ...process.env, FAKE_AGY_MODE: "no-resume-capability" },
     bin: () => "/fake/bin/agy",
     spawn: (o) => spawnAcpChild({ ...o, command: process.execPath, args: [fake, ...o.args] }),
     accountDir: async () => { probes++; return null },
   })
   acme.ctx.antigravityBridge = bridge
   try {
-    await bridge.spawnDispatch({ threadSlug: CHILD, sessionId: CHILD_SESSION, cwd: acme.project.dir, prompt: "go", userText: "go" })
+    await bridge.spawnDispatch({ threadSlug: CHILD, sessionId: CHILD_SESSION, cwd: acme.project.dir, prompt: "SLOW", userText: "SLOW" })
     const before = probes
     await acme.board.rebuild()
     const args = ["thread", CHILD, "--project", acme.project.name]
     const read = await run(zeta, STRANGER, [...args, "--json"])
     assert.equal(read.code, 0, read.stderr)
-    assert.deepEqual(JSON.parse(read.stdout).antigravitySwitchHold, { reason: "resume-unsupported" })
-    assert.match((await run(zeta, STRANGER, args)).stdout, /resume-unsupported/)
+    assert.deepEqual(JSON.parse(read.stdout).antigravitySwitchHold, { reason: "turn-in-flight" })
+    assert.match((await run(zeta, STRANGER, args)).stdout, /turn-in-flight/)
     assert.equal(probes, before)
   } finally { await bridge.shutdown() }
 })

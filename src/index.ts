@@ -98,7 +98,7 @@ import {
   type ProjectLaunchTarget,
 } from "@frizz/server/project-launch";
 import { frizzPaths } from "@frizz/server/frizz-paths";
-import { registerProject } from "@frizz/server/project-registry";
+import { findById, registerProject } from "@frizz/server/project-registry";
 import { ProjectServedElsewhereError, servingRecordElsewhere } from "@frizz/server/project-serving";
 import { releaseOwnPortReservation, resolveProjectLabel } from "@frizz/server/project-identity";
 import { farewell, restartFrizz, stopLogLine } from "./restart.ts";
@@ -228,7 +228,8 @@ try {
   let hosted: Workspace | undefined;
   if (!internal) {
     if (options.restart) process.chdir(restartDirectory());
-    const intent = resolveLaunchIntent();
+    const query = Boolean(options.status || options.stop || options.link || options.sessions || options.signOut !== undefined);
+    const intent = resolveLaunchIntent(undefined, undefined, undefined, { query });
     launchIntent = intent;
     hosted = intent.workspace;
   }
@@ -857,7 +858,10 @@ async function joinRunningFrizz(): Promise<
 > {
   // A launch about no project (hosted on Frizz's own folder) joins THE server, whichever project it
   // was launched from: the one this frizz root's machine record names, proved by its boot id.
-  if (isHostWorkspace(workspace)) {
+  // So does `status` in a folder the project list does not have. It only reads, so it looks the project up
+  // where a launch registers it.
+  const listed = options.status ? findById(workspace.id)?.slug : undefined;
+  if (isHostWorkspace(workspace) || (options.status && !listed)) {
     const machine = liveMachineServer(workspace.stateDir);
     if (!machine) return undefined;
     for (const port of joinCandidatePorts()) {
@@ -866,7 +870,7 @@ async function joinRunningFrizz(): Promise<
     }
     return undefined;
   }
-  const slug = ownSlug();
+  const slug = listed ?? ownSlug();
   if (!slug) return undefined;
   const target = workspaceLaunchTarget(workspace);
   for (const port of joinCandidatePorts()) {
@@ -1216,8 +1220,10 @@ if (options.link) {
       const joined = await joinRunningFrizz();
       if (joined) {
         console.log(`running: http://127.0.0.1:${joined.port}${joined.slug ? `/project/${joined.slug}` : "/"}`);
-        console.log(`workspace: ${workspace.root}`);
-        console.log(`served by the frizz running on this machine, which this project did not start`);
+        if (joined.slug) {
+          console.log(`workspace: ${workspace.root}`);
+          console.log(`served by the frizz running on this machine, which this project did not start`);
+        }
       } else console.log(`stopped: ${workspace.root}`);
     }
     process.exit();

@@ -24,7 +24,7 @@ import { adoptionRuntimeBinding } from "./adoption-recovery.ts"
 import { normalizeObservedThreadModel, validateThreadProfile } from "./backend/thread-profiles.ts"
 import { dispatchProfileCell, observedDispatchCell } from "./subagent-profile.ts"
 import { resolveRuntimeTurn, type ClaudeRuntimeTask } from "./backend/claude-runtime-ingest.ts"
-import { classifyLimitRecord } from "./backend/usage-limit.ts"
+import { classifyLimitRecord, limitResetAt } from "./backend/usage-limit.ts"
 import { codexLimitFault } from "./backend/codex-usage-limit.ts"
 import { opencodeLimitFault } from "./backend/opencode-usage-limit.ts"
 import { claudeBrokerDiagnosticLogPath } from "./backend/claude-broker-diagnostics.ts"
@@ -3305,7 +3305,8 @@ export function applyRecord(state: TailState, rec: Record): void {
     if (rec.isApiErrorMessage === true) {
       const limit = classifyLimitRecord(rec, raw)
       if (limit && typeof rec.timestamp === "string") {
-        state.limitFault = { window: limit.window, at: rec.timestamp, resetClock: limit.resetClock, model: limit.model }
+        const resetAt = limitResetAt(limit, Date.parse(rec.timestamp))
+        state.limitFault = { window: limit.window, at: rec.timestamp, resetClock: limit.resetClock, model: limit.model, ...(resetAt ? { resetAt } : {}) }
       }
     } else if (raw !== undefined) {
       state.limitFault = undefined

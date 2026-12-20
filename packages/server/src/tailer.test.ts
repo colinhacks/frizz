@@ -4730,6 +4730,18 @@ test("apiFault: the categories the narrow classifiers DO recognise raise it too"
   assert.ok(limit.limitFault, "the specific classifier still fires beside it")
 })
 
+test("limitFault: a weekly stop that names its reset date carries the instant, and the next input clears it", () => {
+  const s = newTailState("t", "sid", "/x")
+  applyRecord(s, {
+    type: "assistant", isApiErrorMessage: true, error: "rate_limit", apiErrorStatus: 429, timestamp: "2026-12-16T10:58:41.072Z",
+    message: { model: "<synthetic>", content: [{ type: "text", text: "You've hit your weekly limit · resets Dec 20 at 4pm (America/Los_Angeles)" }] },
+  })
+  assert.equal(s.limitFault?.window, "weekly")
+  assert.equal(s.limitFault?.resetAt, "2026-12-21T00:00:00.000Z")
+  applyRecord(s, { type: "user", timestamp: "2026-12-16T11:00:00.000Z", message: { content: "Carry on." } })
+  assert.equal(s.limitFault, undefined)
+})
+
 test("apiFault: user-authored or assistant-quoted error text can NEVER set it", () => {
   const s = newTailState("t", "sid", "/x")
   applyRecord(s, { type: "user", timestamp: "2026-07-01T00:00:01.000Z", message: { content: [{ type: "text", text: ERROR_400_TEXT }] } })

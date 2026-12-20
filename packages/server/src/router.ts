@@ -1411,6 +1411,19 @@ export function createRouter(ctx: AppContext) {
     const label = sent.ask ? `${sent.ask.kind} ${sent.ask.id}: ` : ""
     const preview = tighter ? "Sender has tighter permissions; open for details" : deliverableInputText(sent.message).trim().replace(/\s+/g, " ").slice(0, 120)
     const peer = { id, sender: [sent.from.project, sent.from.slug].filter(Boolean).join("/"), preview: label + preview }
+    // BEHIND A USAGE LIMIT (scheduler.ts THE WALL HOLD): queued to ride the thread's recovery instead of
+    // restarting it into another refusal. Its inbox keeps it now, accepted, as a delivery would: the server
+    // holds it durably and sends it, under this inbox id.
+    const deliverable = deliverableInputText(message)
+    const held = delivery === "resting"
+      ? ctx.scheduler?.holdThreadMessage?.({ slug: target.slug, sessionId: target.session_id, id, message: deliverable, sender: peer.sender })
+      : undefined
+    if (held) {
+      recordInboxMessage(ctx.storage, target, { ...peer, message: deliverable, receivedAt: Date.now() })
+      finishInboxDelivery(ctx.storage, target, id, true)
+      ctx.storage.recordThreadSteerReply({ slug: target.slug, fromProject: sent.from.project ?? projectSlugOf(ctx.project.id), fromSlug: sent.from.slug, atMs: Date.now() })
+      return { slug: target.slug, title: threadTitleOf(target), delivery: "held" }
+    }
     // Marked before the send, whose reply can rest before the send returns (refileDoneAfterPeerReply).
     if (delivery === "reopened") reopenedByPeer.add(target.slug)
     try {
@@ -2129,7 +2142,7 @@ export function createRouter(ctx: AppContext) {
         if (!bridge) throw new Error("The Antigravity bridge is unavailable; cannot deliver this follow-up")
         const result = await bridge.followUp({
           threadSlug: input.slug, sessionId: row.session_id, cwd: ctx.project.dir, agySessionId: row.agent_session_id ?? null,
-          ...antigravityProfileOf(row), text: messageForWorker, ...(input.deliveryId ? { deliveryId: input.deliveryId } : {}),
+          ...antigravityProfileOf(row), text: messageForWorker, human: !fromThread, ...(input.deliveryId ? { deliveryId: input.deliveryId } : {}),
         })
         if (result.agySessionId !== row.agent_session_id) ctx.storage.setAgentSession(input.slug, result.agySessionId)
         if (row.exited === 1) ctx.storage.setExitedIfCurrent(input.slug, row.session_id, row.runtime_generation ?? 0, false)
@@ -5175,7 +5188,7 @@ export function createRouter(ctx: AppContext) {
           // system prompt (the contract) through it.
           const bridge = ctx.antigravityBridge
           if (!bridge) throw new Error("The Antigravity bridge is unavailable; cannot compact this thread")
-          const result = await bridge.followUp({ threadSlug: input.slug, sessionId: row.session_id, cwd: ctx.project.dir, agySessionId: row.agent_session_id ?? null, ...antigravityProfileOf(row), text: "/compact" })
+          const result = await bridge.followUp({ threadSlug: input.slug, sessionId: row.session_id, cwd: ctx.project.dir, agySessionId: row.agent_session_id ?? null, ...antigravityProfileOf(row), text: "/compact", human: true })
           if (result.agySessionId !== row.agent_session_id) ctx.storage.setAgentSession(input.slug, result.agySessionId)
           if (row.exited === 1) ctx.storage.setExitedIfCurrent(input.slug, row.session_id, row.runtime_generation ?? 0, false)
           ctx.board.refresh()
@@ -5984,15 +5997,15 @@ export function createRouter(ctx: AppContext) {
         }
         // CHILD THREADS still working for this one, by the slug a `threads:` fence line names them with — the
         // same liveness the park check reads (child-threads.ts), so the list and the check cannot disagree.
+        const nowMs = Date.now()
         const children = ctx.storage.allSessions().filter((row) => row.parent_slug === input.slug)
-        const liveChildren = liveChildThreads(children, (slug) => ctx.tailer.get(slug))
+        const liveChildren = liveChildThreads(children, (slug) => ctx.tailer.get(slug), nowMs)
         for (const child of children) {
           if (!liveChildren.has(child.slug)) continue
           activity.push({ kind: "thread", id: child.slug, label: threadTitleOf(child), since: child.spawned_at })
         }
         // …and the threads it steered and has not heard back from, which a `threads:` line may name too
         // (child-threads.ts awaitedThreads).
-        const nowMs = Date.now()
         const answerable = steerAnswerable(ctx.storage.allSessions(), new Set([ctx.project.id, projectSlugOf(ctx.project.id)]))
         for (const steer of ctx.storage.listThreadSteers(input.slug)) {
           if (!steerAwaitingReply(steer, nowMs) || liveChildren.has(steer.to_slug) || !answerable(steer)) continue
