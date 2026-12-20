@@ -49,8 +49,9 @@ export default defineConfig({
   // dependency cache the first page served found it late, re-bundled, and RELOADED every open page: a
   // `?scan=1` measurement taken across that reload counted the whole page booting a second time (383
   // renders and 520 KB/min of HTTP on an idle thread page whose usual reading is 22 and 5.5, 2026-12-21).
-  // Naming the script as an entry beside the HTML puts everything it imports in the first bundle.
-  optimizeDeps: { entries: ["**/*.html", RENDER_SCAN_ENTRY] },
+  // Naming the script as an entry beside the HTML puts everything it imports in the first bundle. Explicit
+  // entries drop Vite's own `coverage` and `__tests__` exclusions, so they are restored here.
+  optimizeDeps: { entries: ["**/*.html", RENDER_SCAN_ENTRY, "!**/coverage/**", "!**/__tests__/**"] },
   // The browser e2e suite (scripts/e2e-web.mjs) boots this vite over a working tree other agents are
   // often editing mid-run. With the watcher on, each of those edits becomes an HMR update or full
   // reload in the middle of a test — a fixture that mounts its root at module top level re-evaluates
