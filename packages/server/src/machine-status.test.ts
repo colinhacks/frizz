@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { parseDarwinMemory, parseLinuxMemory, parsePmsetBatt, parseWindowsPowerStatus, parseSysBattery, readBattery, readMemory, readSysBattery, readCpuBusy, readDiskUsage, readMachineStatus, swapRate, swapRates } from "./machine-status.ts"
+import { parseDarwinMemory, parseLinuxMemory, parsePmsetBatt, parseWindowsPowerStatus, parseSysBattery, readBattery, readMemory, readSysBattery, readCpuBusy, readDiskUsage, readMachineStatus, memorySampler, swapRate, swapRates, type MemoryRead } from "./machine-status.ts"
 
 test("a folder whose file system cannot be read gives no disk reading rather than an error", async () => {
   assert.equal(await readDiskUsage(join(tmpdir(), "frizz-no-such-folder", String(process.pid))), undefined)
@@ -202,10 +202,28 @@ test("this machine's memory, if the platform answers, reads in range, and overla
     assert.ok(a.swapOutPerSec === undefined || a.swapOutPerSec >= 0, JSON.stringify(a))
     assert.ok(a.swapUsedBytes === undefined || (a.swapTotalBytes !== undefined && a.swapUsedBytes <= a.swapTotalBytes + 1), JSON.stringify(a))
   }
-  if (process.platform === "darwin" || process.platform === "linux") {
-    assert.ok(a, "macOS and Linux always give a reading")
-    assert.ok(a.swapInPerSec !== undefined && a.swapOutPerSec !== undefined, `both swap rates: ${JSON.stringify(a)}`)
-  }
+  // Capacity and pressure are what every macOS and Linux answers. The swap counters are not (a container
+  // without /proc/vmstat, a macOS without the swapper's counters), so their rates are checked above only when
+  // present, and the fixture below is what requires both.
+  if (process.platform === "darwin" || process.platform === "linux") assert.ok(a, "macOS and Linux always give a reading")
   const status = await readMachineStatus()
   assert.deepEqual(Object.keys(status.memory ?? {}).length > 0, a !== undefined)
+})
+
+test("a reader that counts both ways gives both rates between its reads, and a second ask in the span reuses them", async () => {
+  const GiB24 = 24 * GiB
+  const reads: MemoryRead[] = [
+    { memory: { freeShare: 0.4, totalBytes: GiB24 }, swap: { in: 10 * MiB, out: 50 * MiB }, at: 0 },
+    { memory: { freeShare: 0.4, totalBytes: GiB24 }, swap: { in: 12 * MiB, out: 56 * MiB }, at: 1_000 },
+    { memory: { freeShare: 0.39, totalBytes: GiB24 }, swap: { in: 12 * MiB, out: 56 * MiB }, at: 1_100 },
+  ]
+  let i = 0
+  const sample = memorySampler(async () => reads[Math.min(i++, reads.length - 1)])
+  const first = await sample()
+  assert.deepEqual(first, { freeShare: 0.4, totalBytes: GiB24, swapInPerSec: 2 * MiB, swapOutPerSec: 6 * MiB })
+  // 100ms later: inside the span, so the rates are the last ones rather than zero over a sliver.
+  assert.deepEqual(await sample(), { freeShare: 0.39, totalBytes: GiB24, swapInPerSec: 2 * MiB, swapOutPerSec: 6 * MiB })
+  // A reader with no swap counters gives the capacity alone.
+  const bare = memorySampler(async () => ({ memory: { freeShare: 0.5, totalBytes: GiB24 }, swap: {}, at: 0 }))
+  assert.deepEqual(await bare(), { freeShare: 0.5, totalBytes: GiB24 })
 })

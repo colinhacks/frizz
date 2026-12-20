@@ -259,40 +259,54 @@ export type SwapCounters = { in?: number; out?: number }
 /** One read of the memory: what the row shows, and the swap counters its rates are worked out from. */
 export type MemoryRead = { memory: Omit<Memory, "swapInPerSec" | "swapOutPerSec">; swap: SwapCounters; at: number }
 
-let lastSwap: { at: number; swap: SwapCounters } | undefined
-let lastRates: { in?: number; out?: number } = {}
-let memoryRead: Promise<Memory | undefined> | undefined
+/**
+ * The memory as one reader sees it, with the swap rates worked out between its reads: each sampler keeps its
+ * own last counters, so a test can drive one over a reader of its own. Asks that overlap share one read.
+ */
+export function memorySampler(read: () => Promise<MemoryRead | undefined>): () => Promise<Memory | undefined> {
+  let lastSwap: { at: number; swap: SwapCounters } | undefined
+  let lastRates: { in?: number; out?: number } = {}
+  let inFlight: Promise<Memory | undefined> | undefined
 
-/** The memory as the platform judges it, or undefined where it answers nothing usable. */
-export function readMemory(): Promise<Memory | undefined> {
-  const os = platform()
-  const read = os === "darwin" ? readDarwinMemory : os === "linux" ? readLinuxMemory : os === "win32" ? readWindowsMemory : undefined
-  if (!read) return Promise.resolve(undefined)
-  memoryRead ??= sampleMemory(read).catch(() => undefined).finally(() => { memoryRead = undefined })
-  return memoryRead
+  async function sample(): Promise<Memory | undefined> {
+    let now = await read()
+    if (!now) return undefined
+    if (now.swap.in === undefined && now.swap.out === undefined) return now.memory
+    if (!lastSwap || now.at - lastSwap.at > SWAP_FRESH_MS) {
+      // A baseline this old says nothing about now, and neither do the rates worked out from it.
+      lastSwap = { at: now.at, swap: now.swap }
+      lastRates = {}
+      await sleep(SWAP_SPAN_MS)
+      now = (await read()) ?? now
+    }
+    // An ask inside the span (a second tab a moment after the first) gets the last rates, not ones over a few ms.
+    if (now.at - lastSwap.at >= SWAP_SPAN_MS) {
+      lastRates = swapRates(lastSwap, now)
+      lastSwap = { at: now.at, swap: now.swap }
+    }
+    return {
+      ...now.memory,
+      ...(lastRates.in === undefined ? {} : { swapInPerSec: lastRates.in }),
+      ...(lastRates.out === undefined ? {} : { swapOutPerSec: lastRates.out }),
+    }
+  }
+
+  return () => {
+    inFlight ??= sample().catch(() => undefined).finally(() => { inFlight = undefined })
+    return inFlight
+  }
 }
 
-async function sampleMemory(read: () => Promise<MemoryRead | undefined>): Promise<Memory | undefined> {
-  let now = await read()
-  if (!now) return undefined
-  if (now.swap.in === undefined && now.swap.out === undefined) return now.memory
-  if (!lastSwap || now.at - lastSwap.at > SWAP_FRESH_MS) {
-    // A baseline this old says nothing about now, and neither do the rates worked out from it.
-    lastSwap = { at: now.at, swap: now.swap }
-    lastRates = {}
-    await sleep(SWAP_SPAN_MS)
-    now = (await read()) ?? now
+let thisMachine: (() => Promise<Memory | undefined>) | null | undefined
+
+/** This machine's memory as its platform judges it, or undefined where it answers nothing usable. */
+export function readMemory(): Promise<Memory | undefined> {
+  if (thisMachine === undefined) {
+    const os = platform()
+    const read = os === "darwin" ? readDarwinMemory : os === "linux" ? readLinuxMemory : os === "win32" ? readWindowsMemory : undefined
+    thisMachine = read ? memorySampler(read) : null
   }
-  // An ask inside the span (a second tab a moment after the first) gets the last rates, not ones over a few ms.
-  if (now.at - lastSwap.at >= SWAP_SPAN_MS) {
-    lastRates = swapRates(lastSwap, now)
-    lastSwap = { at: now.at, swap: now.swap }
-  }
-  return {
-    ...now.memory,
-    ...(lastRates.in === undefined ? {} : { swapInPerSec: lastRates.in }),
-    ...(lastRates.out === undefined ? {} : { swapOutPerSec: lastRates.out }),
-  }
+  return thisMachine ? thisMachine() : Promise.resolve(undefined)
 }
 
 /**
