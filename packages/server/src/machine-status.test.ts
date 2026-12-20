@@ -130,7 +130,7 @@ test("macOS's sysctl reads as the kernel's free share, its pressure level, the s
     `kern.memorystatus_vm_pressure_level: ${pressure}`,
     "vm.swapusage: total = 11264.00M  used = 9717.12M  free = 1546.88M  (encrypted)",
     "vm.compressor.swapper.swapins_total: 1000",
-    "vm.compressor.swapper.swapouts_total: 3000",
+    "vm.compressor.swapper.swapouts_pressure: 3000",
     "",
   ].join("\n")
   assert.deepEqual(parseDarwinMemory(sysctl()), {

@@ -307,7 +307,7 @@ function ComputerPage() {
       {/* Is the computer there, and has it been running all along (a reboot is the other thing that stops a
           thread), then what it has left, each a ring: the battery first, since it is the one that runs out
           soonest. (2026-12-04) The memory sits beside the processor: a machine deep in swap reads as idle
-          cores while everything on it crawls, and the two together say which it is. (2026-12-21) */}
+          cores while everything on it crawls, and the two together say which it is. (2026-12-20) */}
       <SettingsGroup label="Connection" phone>
         <ConnectionRow />
         <UptimeRow phone />

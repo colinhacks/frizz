@@ -8,6 +8,12 @@ import type { Battery, BatteryState, DiskUsage, MachineStatus, Memory, MemoryPre
 
 const execFileAsync = promisify(execFile)
 
+// Every command here is read for its numbers, and some write them in the user's locale: under de_DE, `sysctl
+// vm.swapusage` prints "used = 9717,12M", which no parser here reads. So each one runs in the C locale.
+function run(file: string, args: string[], opts: { timeout: number; windowsHide?: boolean }) {
+  return execFileAsync(file, args, { ...opts, env: { ...process.env, LC_ALL: "C" } })
+}
+
 /**
  * How full the disk holding the home folder is: where Frizz keeps its data and where the projects usually
  * live, so it is the disk that runs out. One statfs call (about a microsecond), answered by the operating
@@ -95,7 +101,7 @@ let windowsBattery: { at: number; value: Battery | undefined } | undefined
 async function readWindowsBattery(): Promise<Battery | undefined> {
   if (windowsBattery && performance.now() - windowsBattery.at < WINDOWS_BATTERY_MS) return windowsBattery.value
   // A failed read is kept for the minute too, so a machine where it fails is not asked every few seconds.
-  const value = await execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_POWER_STATUS], { timeout: 10_000, windowsHide: true })
+  const value = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_POWER_STATUS], { timeout: 10_000, windowsHide: true })
     .then(({ stdout }) => parseWindowsPowerStatus(stdout), () => undefined)
   windowsBattery = { at: performance.now(), value }
   return value
@@ -126,7 +132,7 @@ export function parseWindowsPowerStatus(text: string): Battery | undefined {
 }
 
 async function readPmset(): Promise<Battery | undefined> {
-  const { stdout } = await execFileAsync("/usr/bin/pmset", ["-g", "batt"], { timeout: 2_000 })
+  const { stdout } = await run("/usr/bin/pmset", ["-g", "batt"], { timeout: 2_000 })
   return parsePmsetBatt(stdout)
 }
 
@@ -229,15 +235,18 @@ export function parseSysBattery(packs: readonly SysPack[], mainsOnline?: boolean
   return { share: Math.min(1, Math.max(0, share)), state, ...(minutes ? { minutesLeft: minutes } : {}) }
 }
 
-// THE MEMORY (2026-12-21), as the system itself judges it, never os.freemem(): macOS counts its file cache as
+// THE MEMORY (2026-12-20), as the system itself judges it, never os.freemem(): macOS counts its file cache as
 // used, so a healthy Mac reads a few hundred MB free out of 24 GB, and a Mac deep in swap reads the same. What
 // the row needs is how hard the machine is pressed, and whether that is costing it anything right now.
 //
 // - macOS answers in one `sysctl` (a few ms): the kernel's free percentage (`kern.memorystatus_level`, what
 //   `memory_pressure` prints), its pressure level (`kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning,
 //   4 critical, what Activity Monitor colors its graph by), the swap file (`vm.swapusage`) and the pages moved
-//   through swap since boot each way (`vm.compressor.swapper.swapins_total` and `swapouts_total`, the counts
-//   `vm_stat` prints as Swapins and Swapouts).
+//   through swap since boot each way: every page read back (`vm.compressor.swapper.swapins_total`, what
+//   `vm_stat` prints as Swapins), and the pages written out because memory ran short
+//   (`vm.compressor.swapper.swapouts_pressure`). Not `swapouts_total`, which also counts what macOS writes out
+//   on a calm machine: memory nobody has touched in a long while (the scavenger), memory an app gave up
+//   itself, and the writes made during a dark wake, so a calm Mac would read as swapping.
 // - Linux reads `/proc/meminfo` (MemAvailable, the kernel's own estimate of what can be had without
 //   swapping), `/proc/vmstat` (pswpin and pswpout) and, where the kernel has it, `/proc/pressure/memory`.
 // - Windows takes os.totalmem() and os.freemem(), which there is the available memory (standby pages
@@ -331,12 +340,12 @@ export function swapRates(prev: { at: number; swap: SwapCounters }, next: { at: 
   return { ...(i === undefined ? {} : { in: i }), ...(o === undefined ? {} : { out: o }) }
 }
 
-const DARWIN_MEMORY_OIDS = ["hw.memsize", "hw.pagesize", "kern.memorystatus_level", "kern.memorystatus_vm_pressure_level", "vm.swapusage", "vm.compressor.swapper.swapins_total", "vm.compressor.swapper.swapouts_total"]
+const DARWIN_MEMORY_OIDS = ["hw.memsize", "hw.pagesize", "kern.memorystatus_level", "kern.memorystatus_vm_pressure_level", "vm.swapusage", "vm.compressor.swapper.swapins_total", "vm.compressor.swapper.swapouts_pressure"]
 
 async function readDarwinMemory(): Promise<MemoryRead | undefined> {
   // sysctl prints every name it knows and exits 1 when one is missing (an older macOS without the swapper's
   // counter), so the output is read either way and each value stands on its own.
-  const stdout = await execFileAsync("/usr/sbin/sysctl", DARWIN_MEMORY_OIDS, { timeout: 2_000 })
+  const stdout = await run("/usr/sbin/sysctl", DARWIN_MEMORY_OIDS, { timeout: 2_000 })
     .then(({ stdout }) => stdout, (e: { stdout?: string }) => e.stdout ?? "")
   const parsed = parseDarwinMemory(stdout)
   return parsed && { ...parsed, at: performance.now() }
@@ -347,7 +356,7 @@ const SIZE_UNIT: Record<string, number> = { B: 1, K: 1024, M: 1024 ** 2, G: 1024
 
 /**
  * `sysctl hw.memsize hw.pagesize kern.memorystatus_level kern.memorystatus_vm_pressure_level vm.swapusage
- * vm.compressor.swapper.swapins_total vm.compressor.swapper.swapouts_total`, as macOS prints it:
+ * vm.compressor.swapper.swapins_total vm.compressor.swapper.swapouts_pressure`, as macOS prints it:
  *
  *   hw.memsize: 25769803776
  *   hw.pagesize: 16384
@@ -355,7 +364,7 @@ const SIZE_UNIT: Record<string, number> = { B: 1, K: 1024, M: 1024 ** 2, G: 1024
  *   kern.memorystatus_vm_pressure_level: 1
  *   vm.swapusage: total = 11264.00M  used = 9717.12M  free = 1546.88M  (encrypted)
  *   vm.compressor.swapper.swapins_total: 180755346
- *   vm.compressor.swapper.swapouts_total: 269890722
+ *   vm.compressor.swapper.swapouts_pressure: 269890722
  *
  * The two swap counts are in pages (16 KiB on Apple silicon, 4 KiB on Intel). Undefined without the size and the
  * free percentage, the two the row cannot stand without; each of the rest is left out when it is missing.
@@ -382,7 +391,7 @@ export function parseDarwinMemory(text: string): Omit<MemoryRead, "at"> | undefi
   const swapUsedBytes = size("used")
   const pageSize = int("hw.pagesize")
   const swapIns = int("vm.compressor.swapper.swapins_total")
-  const swapOuts = int("vm.compressor.swapper.swapouts_total")
+  const swapOuts = int("vm.compressor.swapper.swapouts_pressure")
   return {
     memory: {
       freeShare: level / 100,
@@ -402,7 +411,7 @@ export function parseDarwinMemory(text: string): Omit<MemoryRead, "at"> | undefi
 let linuxPageSize: Promise<number> | undefined
 
 async function readLinuxMemory(): Promise<MemoryRead | undefined> {
-  linuxPageSize ??= execFileAsync("getconf", ["PAGESIZE"], { timeout: 2_000 })
+  linuxPageSize ??= run("getconf", ["PAGESIZE"], { timeout: 2_000 })
     .then(({ stdout }) => Number(stdout.trim()) || 4096, () => 4096)
   const read = (path: string) => readFile(path, "utf8").catch(() => undefined)
   const [meminfo, vmstat, pressure, pageSize] = await Promise.all([read("/proc/meminfo"), read("/proc/vmstat"), read("/proc/pressure/memory"), linuxPageSize])
