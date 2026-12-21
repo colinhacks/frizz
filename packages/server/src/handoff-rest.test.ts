@@ -17,7 +17,8 @@ import { Bus } from "./bus.ts"
 import { createBoard } from "./board.ts"
 import type { Project } from "./project.ts"
 import { createStorage, type SessionRow } from "./storage.ts"
-import { applyEvent, applyRecord, humanStepsOf, newTailState, type SessionTelemetry, type Tailer } from "./tailer.ts"
+import { applyEvent, applyRecord, humanStepsAtOf, humanStepsOf, newTailState, type SessionTelemetry, type Tailer } from "./tailer.ts"
+import { addHumanStep, humanStepsNow } from "./human-todos.ts"
 
 const T0 = Date.now() + 7 * 86_400_000
 const at = (minute: number) => new Date(T0 + minute * 60_000).toISOString()
@@ -58,6 +59,7 @@ function world(backend: "claude" | "codex") {
     lastUserAt: s.lastUserAt, restFromAt: s.restFromAt, handoffAt: s.handoffAt, stepsDoneAt: s.stepsDoneAt, lastUserText: s.lastUserText, lastFence: s.lastFence,
     // At rest, as `turn` above says: Claude's fold settles its turn on a backstop this harness skips.
     humanSteps: humanStepsOf({ ...s, turn: "idle" }),
+    humanStepsAt: humanStepsAtOf({ ...s, turn: "idle" }),
     authFault: s.authFault, apiFault: s.apiFault, providerError: s.providerError,
   } as SessionTelemetry)
   const tailer = {
@@ -99,8 +101,14 @@ function world(backend: "claude" | "codex") {
       } as never)
     : (minute: number) => applyEvent(s, { kind: "provider-error", at: at(minute), error: { message: "unexpected status 401 Unauthorized", retrying: false } })
   const fail = (minute: number) => { failed(minute); storage.setRestedAt(slug, at(minute)) }
+  // `frizzctl todo add`, as router addOwnHumanTodo writes it: the merged list plus one step, stored whole.
+  const todo = (minute: number, text: string) => {
+    const t = tele()
+    const base = humanStepsNow(t, storage.humanStepsBySlug().get(slug))
+    storage.putHumanSteps(slug, Date.parse(at(minute)), addHumanStep(base, { text }, Date.parse(at(minute))).steps)
+  }
   return {
-    say, user, snooze, ask, midTurn, toolResult, fail,
+    say, user, snooze, ask, midTurn, toolResult, fail, todo,
     pin: () => storage.setPinnedAt(slug, at(-1)),
     answer: (id: string, minute: number) => assert.ok(storage.answerThreadQuestion(id, JSON.stringify({ [id]: "Yes" }), Date.parse(at(minute)))),
     dismiss: (id: string, minute: number) => assert.ok(storage.dismissThreadQuestion(id, Date.parse(at(minute)))),
@@ -183,6 +191,72 @@ for (const backend of ["claude", "codex"] as const) {
       assert.equal(v.needsYou, false)
       assert.equal(v.waitStatus, "watching")
       assert.equal(v.heldHandoff, undefined)
+    } finally { w.close() }
+  })
+
+  // `frizzctl todo` (2026-12-19): a step handed over with the command is a handoff with no fence, and holds
+  // a quiet park exactly as a fence's `steps:` do, until the human reaches the thread.
+  test(`${backend}: a step \`frizzctl todo\` handed over keeps a quiet park in the queue, as an ask`, () => {
+    const w = world(backend)
+    try {
+      w.user(0, "watch my inbox and hand me what needs me")
+      w.say(1, QUIET)
+      assert.equal(w.view().needsYou, false, "nothing handed over yet")
+      w.user(5, WAKE)
+      w.todo(5, "Reply to the new message from octocat")
+      w.say(6, QUIET)
+      const v = w.view()
+      assert.equal(v.needsYou, true, "the step queues the thread whatever the park says")
+      assert.equal(v.todoHandoff, true)
+      assert.equal(v.heldHandoff, undefined, "no fence to keep drawn: the tail carries the list")
+      assert.equal(needsAction(v), true, "and it counts as an ask")
+      assert.deepEqual(v.humanTodos?.map((t) => [t.text, t.done]), [["Reply to the new message from octocat", false]])
+    } finally { w.close() }
+  })
+
+  test(`${backend}: a step \`frizzctl todo\` hands over while the thread rests queues it at once`, () => {
+    const w = world(backend)
+    try {
+      w.user(0, "watch my inbox")
+      w.say(1, QUIET)
+      w.todo(3, "Approve the staging deploy")
+      assert.equal(w.view().needsYou, true, "a sub-agent's step needs no new rest to reach the queue")
+    } finally { w.close() }
+  })
+
+  test(`${backend}: the command's step stops holding the park once the human types, snoozes, or reports it done, and a report closes it`, () => {
+    for (const reach of ["typed", "snoozed", "reported", "done"] as const) {
+      const w = world(backend)
+      try {
+        w.user(0, "watch my inbox")
+        w.todo(1, "Approve the staging deploy")
+        w.say(2, QUIET)
+        assert.equal(w.view().needsYou, true, reach)
+        if (reach === "snoozed") w.snooze()
+        else {
+          w.user(5, reach === "typed" ? "I'll get to it tonight" : reach === "done" ? "Done" : "Done 1 of 1:\n- [x] Approve the staging deploy")
+          w.say(6, QUIET)
+        }
+        const v = w.view()
+        assert.equal(v.needsYou, false, `${reach}: the human reached it`)
+        assert.equal(v.todoHandoff, undefined, reach)
+        if (reach === "typed") assert.deepEqual(v.humanTodos?.map((t) => t.done), [false], "the step stays owed on the list")
+        // Typed with no box ticked, the report still closes what the command handed over, as it closes a fence's.
+        if (reach === "reported" || reach === "done") assert.deepEqual(v.humanTodos?.map((t) => t.done), [true], `${reach}: the step is done`)
+      } finally { w.close() }
+    }
+  })
+
+  test(`${backend}: a later \`steps:\` fence states the whole list, so a step only the command handed over is gone`, () => {
+    const w = world(backend)
+    try {
+      w.user(0, "own acme/app#391")
+      w.todo(1, "Reply to the new message from octocat")
+      w.say(2, MERGE)
+      const v = w.view()
+      assert.deepEqual(v.humanTodos?.map((t) => t.text), ["Merge [acme/app#391](https://github.com/acme/app/pull/391)."])
+      assert.equal(v.todoHandoff, undefined)
+      assert.equal(v.needsYou, true, "the fence's own steps hold the queue")
     } finally { w.close() }
   })
 

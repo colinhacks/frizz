@@ -18,6 +18,10 @@ import type {
   UpsertOwnLinkResult,
   DropOwnLinkInput,
   DropOwnLinkResult,
+  AddOwnHumanTodoInput,
+  RemoveOwnHumanTodosInput,
+  ListOwnHumanTodosInput,
+  OwnHumanTodosResult,
   ShareFileInput,
   ShareFileResult,
   ListSharesInput,
@@ -429,6 +433,11 @@ export interface Api {
   addOwnWatch(input: AddOwnWatchInput): Promise<AddOwnWatchResult>
   upsertOwnLink(input: UpsertOwnLinkInput): Promise<UpsertOwnLinkResult>
   dropOwnLink(input: DropOwnLinkInput): Promise<DropOwnLinkResult>
+  // THE HUMAN'S TO-DO LIST, ONE STEP AT A TIME, called by `frizzctl todo`. Declared for the drift gate;
+  // the browser ticks boxes with setHumanTodo and never calls these.
+  addOwnHumanTodo(input: AddOwnHumanTodoInput): Promise<OwnHumanTodosResult>
+  removeOwnHumanTodos(input: RemoveOwnHumanTodosInput): Promise<OwnHumanTodosResult>
+  listOwnHumanTodos(input: ListOwnHumanTodosInput): Promise<OwnHumanTodosResult>
   shareFile(input: ShareFileInput): Promise<ShareFileResult>
   listShares(input: ListSharesInput): Promise<ListSharesResult>
   revokeShare(input: RevokeShareInput): Promise<RevokeShareResult>
@@ -721,6 +730,9 @@ export const PROCEDURES = {
   addOwnWatch: "mutation",
   upsertOwnLink: "mutation",
   dropOwnLink: "mutation",
+  addOwnHumanTodo: "mutation",
+  removeOwnHumanTodos: "mutation",
+  listOwnHumanTodos: "mutation",
   shareFile: "mutation",
   listShares: "mutation",
   revokeShare: "mutation",

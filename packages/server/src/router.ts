@@ -64,6 +64,11 @@ import {
   DismissFailedFollowUpInput,
   DismissFailedFollowUpResult,
   SetHumanTodoInput,
+  AddOwnHumanTodoInput,
+  RemoveOwnHumanTodosInput,
+  ListOwnHumanTodosInput,
+  OwnHumanTodosResult,
+  type HumanTodo,
   UnqueueFollowUpResult,
   DeliverQueuedNowInput,
   CompactThreadInput,
@@ -399,6 +404,7 @@ import { clearProjectIcon, customIconPath, findById, findProjectBySegment, forge
 import { basename, dirname, relative } from "node:path"
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { SetSharedDraftInput, SharedDraft } from "@frizz/shared"
+import { addHumanStep, humanStepId, humanStepsNow, humanTodoView, removeHumanSteps, HUMAN_STEPS_MAX, type HumanStep } from "./human-todos.ts"
 import { sharedDrafts } from "./shared-drafts.ts"
 import { activeBandThread, boardAskThread, COMMAND_WATCH_FALLBACK, defaultAgentProfile, MONITOR_FALLBACK, ProjectCard, ProjectRailCounts, PROJECT_ICON_EXTENSIONS, PROJECT_ICON_MAX_BASE64_CHARS, ProjectIconChoices, boardQueuedThread } from "@frizz/shared"
 import { imageDimensions } from "./image-header.ts"
@@ -3252,6 +3258,33 @@ export function createRouter(ctx: AppContext) {
     })
   }
 
+  /** THE HUMAN'S TO-DO LIST AS ITS OWN WORKER EDITS IT (`frizzctl todo`, human-todos.ts). The list both
+   *  writers made, merged as the board merges it, and the view the human sees. `catchUp` reads the
+   *  transcript first, as catchUpQuestionFences does: a worker that rested on a `steps:` fence a second ago,
+   *  or a sub-agent editing the list while its parent rests on one, must edit the list that fence made.
+   *
+   *  `steps` is what an edit starts from: the list as the human sees it, so a step a sign-off retired (a
+   *  ```done or `frizzctl done`, which the view hides) is off it for good, as the board's own comment on
+   *  retirement says, and an add that clears the done row cannot bring it back. */
+  function ownHumanList(slug: string, catchUp: boolean): { steps: HumanStep[]; todos: HumanTodo[] } {
+    if (catchUp) {
+      try {
+        ctx.tailer.tick()
+      } catch {
+        // the tailer reports its own tick failures; the list is then what it already folded
+      }
+    }
+    const tele = ctx.tailer.get(slug)
+    const merged = humanStepsNow(tele, ctx.storage.humanStepsBySlug().get(slug))
+    const todos = humanTodoView(merged, ctx.storage.humanTodoTicksBySlug().get(slug), {
+      finished: tele?.lastFence?.kind === "done",
+      retiredAt: ctx.storage.getThreadDone(slug)?.doneAt,
+    })
+    const shown = new Set(todos.map((todo) => todo.id))
+    const steps = (merged ?? []).map((step) => (step.listed && !shown.has(step.id) ? { ...step, listed: false } : step))
+    return { steps, todos }
+  }
+
   /** A question by the id the worker knows it by: its own fence id (a follow-up's resolves to the root it
    *  rides in), or the `qst_…` an `ask` minted. The NEWEST row carrying it: an id is free again once its
    *  question settles (question-fences.ts), so the older rows under it are settled history. */
@@ -6051,6 +6084,7 @@ export function createRouter(ctx: AppContext) {
           links: ctx.storage.listThreadLinks(input.slug).map(threadLinkView),
           worktrees: ownWorktrees(input.slug),
           ...(asks.length ? { asks } : {}),
+          todos: ownHumanList(input.slug, false).todos,
         }
       },
     }),
@@ -6249,6 +6283,78 @@ export function createRouter(ctx: AppContext) {
         if (dropped) ctx.board.refresh()
         return { dropped }
       },
+    }),
+
+    // ---- THE HUMAN'S TO-DO LIST, ONE STEP AT A TIME: `frizzctl todo` (2026-12-19, human-todos.ts) ------
+    // The worker's own thread only, by slug, like every `Own` procedure. Each edit reads the list both
+    // writers made, makes its one change and stores the whole result as the command's half; the fence half
+    // is the transcript's and is never written here. Every answer is the list as the human now sees it.
+    addOwnHumanTodo: mutation({
+      input: AddOwnHumanTodoInput,
+      output: OwnHumanTodosResult,
+      handler: async ({ input }) => {
+        const row = ctx.storage.getSession(input.slug)
+        if (!row) throw new RpcRefusal(`thread ${input.slug} is not registered`)
+        if (row.state === "archived" || row.archived === 1) throw new RpcRefusal("Reopen this thread before handing the human a step")
+        // A title is one paragraph, as a fence's is (shared readStep): its words are its identity.
+        const text = input.text.replace(/\s+/g, " ").trim()
+        const id = humanStepId(text)
+        const own = ownHumanList(input.slug, true)
+        const known = own.steps.find((step) => step.id === id)
+        if (!known && own.steps.filter((step) => step.listed).length >= HUMAN_STEPS_MAX) {
+          throw new RpcRefusal(`the list already holds ${HUMAN_STEPS_MAX} steps the human has not finished with: remove one first`)
+        }
+        const done = own.todos.find((todo) => todo.id === id)?.done === true
+        const atMs = Date.now()
+        const { steps, outcome } = addHumanStep(own.steps, { text, body: input.body }, atMs, { done, reopen: input.reopen })
+        if (outcome !== "unchanged" && outcome !== "done") ctx.storage.putHumanSteps(input.slug, atMs, steps)
+        // A REGISTRATION TRUMPS A DONE, as for a timer: a thread that has just handed the human something
+        // to do is not finished, and a done standing over it would hide the step (humanTodoView `finished`).
+        if (outcome === "added" || outcome === "reopened") ctx.storage.clearThreadDone(input.slug)
+        ctx.board.refresh()
+        return { todos: ownHumanList(input.slug, false).todos, added: { id, outcome } }
+      },
+    }),
+    removeOwnHumanTodos: mutation({
+      input: RemoveOwnHumanTodosInput,
+      output: OwnHumanTodosResult,
+      handler: async ({ input }) => {
+        if (!input.all && !input.items?.length) throw new RpcRefusal("name the steps to remove (by id, number or title), or pass `all`")
+        const own = ownHumanList(input.slug, true)
+        // Numbers count down the list as the human sees it, which is the list `list` prints.
+        const key = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase()
+        const unknown: string[] = []
+        const picked = new Map<string, HumanTodo>()
+        const find = (item: string) => own.todos.find((todo) => todo.id === item)
+          ?? (/^\d+$/.test(item) ? own.todos[Number(item) - 1] : undefined)
+          ?? own.todos.find((todo) => key(todo.text) === key(item))
+        for (const item of input.all ? [] : input.items ?? []) {
+          // `todo remove 2 3` arrives comma-joined (frizzctl's `rest`), and a title may hold a comma: the
+          // whole text first, and its comma-separated parts only when it names nothing.
+          const whole = find(item)
+          const parts = whole || !item.includes(",") ? [item] : item.split(",").map((part) => part.trim()).filter(Boolean)
+          for (const part of parts) {
+            const hit = part === item ? whole : find(part)
+            if (hit) picked.set(hit.id, hit)
+            else unknown.push(part)
+          }
+        }
+        const removing = input.all ? own.todos : [...picked.values()]
+        const listed = new Set(own.steps.filter((step) => step.listed).map((step) => step.id))
+        const taken = removing.filter((todo) => listed.has(todo.id))
+        if (taken.length > 0) ctx.storage.putHumanSteps(input.slug, Date.now(), removeHumanSteps(own.steps, taken.map((todo) => todo.id)))
+        ctx.board.refresh()
+        return {
+          todos: ownHumanList(input.slug, false).todos,
+          removed: taken.map((todo) => ({ id: todo.id, text: todo.text })),
+          ...(unknown.length ? { unknown } : {}),
+        }
+      },
+    }),
+    listOwnHumanTodos: mutation({
+      input: ListOwnHumanTodosInput,
+      output: OwnHumanTodosResult,
+      handler: async ({ input }) => ({ todos: ownHumanList(input.slug, true).todos }),
     }),
 
     // `frizzctl share`: one local file as a public link until it expires (share-links.ts). One list for the

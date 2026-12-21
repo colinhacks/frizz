@@ -14,7 +14,7 @@ import type { Bus } from "./bus.ts"
 import type { Project } from "./project.ts"
 import { isHeadlessRow, isBrokerClaudeRow, sessionTitleLocked, type ThreadQuestionRow } from "./storage.ts"
 import type { Storage, SessionRow, PrWatchRow, ThreadTimerRow, ThreadWatchRow, ThreadLinkRow, CommandWatchRow, BoardWatchRow, ThreadHumanTodoRow } from "./storage.ts"
-import { humanTodoView } from "./human-todos.ts"
+import { commandHandoffAt, humanStepsNow, humanTodoView, type RegisteredHumanSteps } from "./human-todos.ts"
 import { monitorStatusOf } from "./command-watch.ts"
 import { threadLinkView } from "./thread-links.ts"
 import { normalizeObservedThreadModel } from "./backend/thread-profiles.ts"
@@ -1350,6 +1350,9 @@ export function deriveNeedsYou(
   // When the human last settled a registered question (questionSettledByHumanAt), which reaches a standing
   // handoff (handoffStands). The caller's for the same reason `openQuestions` is.
   questionSettledAt?: number,
+  // When `frizzctl todo` last handed the human a step they still owe (human-todos commandHandoffAt), a
+  // handoff the fence's `handoffAt` cannot see. The caller's, because the list's other half is in storage.
+  todoHandoffAt?: number,
 ): boolean {
   // Snooze is explicit operator lifecycle state. It must be checked before provider/question/crash
   // gates so choosing Snooze from any queue card actually parks that card until its exact deadline.
@@ -1431,7 +1434,7 @@ export function deriveNeedsYou(
   // A REPLY TO ANOTHER THREAD IS NOT A HANDOFF (2026-12-17) — see peerReplyRest. Below every hard gate and
   // the done above, which a reply can still carry to the human; above the per-wait rules, which guess at
   // a rest whose reader is known: the thread that wrote.
-  if (peerReplyRest(row, tele, runtime, questionSettledAt)) return false
+  if (peerReplyRest(row, tele, runtime, questionSettledAt, todoHandoffAt)) return false
   // THE WORKER'S OWN ANSWER (2026-10-01). A thread dispatched at or after NEEDS_INPUT_REQUIRED_AT says
   // with `status:` (2026-10-05; `needs_input:` before it, still read) whether its rest needs the human,
   // and every per-wait rule below is the guess that answer replaces — so none of them is consulted for
@@ -1445,7 +1448,7 @@ export function deriveNeedsYou(
   // the legacy park rule would have excused it. The cut decides only whether the answer is REQUIRED.
   const answered = tele?.lastFence?.kind === "awaiting" && awaitingNeedsInput(tele.lastFence.hints) !== null
   if (answered || needsInputRequired(row.spawned_at)) {
-    return needsInputQueues(row, tele, runtime, nowMs, excuseLiveOwnWork, registeredPrWatches, armedTimerIds, github, queuedBy, liveChildren, questionSettledAt)
+    return needsInputQueues(row, tele, runtime, nowMs, excuseLiveOwnWork, registeredPrWatches, armedTimerIds, github, queuedBy, liveChildren, questionSettledAt, todoHandoffAt)
   }
   // Declared parks are STRONGER excusals than the awaiting-background card below, so they are checked
   // first: a worker that declared an awaiting-human fence stays held even if a child of its is still
@@ -1578,18 +1581,23 @@ function needsInputQueues(
   queuedBy?: QueuedBy,
   liveChildren: ReadonlySet<string> = new Set(),
   questionSettledAt?: number,
+  todoHandoffAt?: number,
 ): boolean {
   const holds = excuseLiveOwnWork && quietParkHolds(tele, runtime, nowMs, registeredPrWatches, armedTimerIds, github, liveChildren)
-  const held = holds && handoffStands(row, tele, questionSettledAt)
+  // A step `frizzctl todo` handed over holds the park as a fence's `steps:` do, but only a fence's handoff
+  // has a fence for the surfaces to keep drawn (queuedBy.heldHandoff): the command's steps are on the
+  // to-do list the tail carries at every rest.
+  const fenceHeld = holds && handoffStands(row, tele, questionSettledAt)
+  const held = fenceHeld || (holds && todoHandoffStands(row, tele, questionSettledAt, todoHandoffAt))
   if (holds && !held) return false
   // RULE 1, REFUSED: the worker said the rest is not for the human, Frizz could not honour the park, and
   // the scheduler is correcting it. Out of the queue while that correction is owed — unless an earlier
   // handoff the human has not reached is standing, which a refused fence never takes back.
-  if (excuseLiveOwnWork && !holds && !handoffStands(row, tele, questionSettledAt) && deriveParkInCorrection(row, tele, runtime, nowMs, registeredPrWatches, armedTimerIds, github, liveChildren)) return false
+  if (excuseLiveOwnWork && !holds && !handoffStands(row, tele, questionSettledAt) && !todoHandoffStands(row, tele, questionSettledAt, todoHandoffAt) && deriveParkInCorrection(row, tele, runtime, nowMs, registeredPrWatches, armedTimerIds, github, liveChildren)) return false
   const queued = runtime !== "exited" && tele?.lastFence?.kind !== "done" && (hasLiveOwnWork(tele, registeredPrWatches) || hasParkedTimerWatch(tele, armedTimerIds))
     ? !bgSnoozeArmed(row)
     : true
-  if (held && queued && queuedBy) queuedBy.heldHandoff = true
+  if (fenceHeld && queued && queuedBy) queuedBy.heldHandoff = true
   return queued
 }
 
@@ -1697,12 +1705,13 @@ export function peerReplyRest(
   tele: SessionTelemetry | undefined,
   runtime: RuntimeState,
   questionSettledAt?: number,
+  todoHandoffAt?: number,
 ): boolean {
   if (runtime !== "turn-idle" || tele?.peerTurn !== true) return false
   if (tele.lastFence || tele.strayFence || tele.unclosedFence || tele.pendingQuestion || tele.pendingAsk) return false
   // The worker must have spoken last: a message delivered since is the next turn's.
   if (!tele.lastAssistantAt || (tele.lastUserAt && Date.parse(tele.lastUserAt) >= Date.parse(tele.lastAssistantAt))) return false
-  return !handoffStands(row, tele, questionSettledAt)
+  return !handoffStands(row, tele, questionSettledAt) && !todoHandoffStands(row, tele, questionSettledAt, todoHandoffAt)
 }
 
 // Whether the newest handoff is still unreached: the human has not typed to the thread since it
@@ -1727,8 +1736,25 @@ function handoffStands(row: Pick<SessionRow, "bg_snooze_rested_at">, tele: Sessi
   if (!Number.isFinite(handoffMs)) return false
   // A rest on an empty `steps:` says nothing on the list is owed any more: no steps to hold the thread for.
   if (tele?.lastFence?.clearsSteps) return false
+  return !reachedSince(row, tele, questionSettledAt, handoffMs)
+}
+
+// THE SAME RULE FOR A STEP `frizzctl todo` HANDED OVER (2026-12-19, human-todos commandHandoffAt): it stands
+// until the human reaches the thread by any of the same four acts. Nothing here reads the fence, because
+// the command hands a step over in no message: the list it lands on already says whether it is still owed
+// (a newer fence that dropped it, or `steps:` written empty, leaves `todoHandoffAt` undefined).
+export function todoHandoffStands(row: Pick<SessionRow, "bg_snooze_rested_at">, tele: SessionTelemetry | undefined, questionSettledAt: number | undefined, todoHandoffAt: number | undefined): boolean {
+  return todoHandoffAt !== undefined && !reachedSince(row, tele, questionSettledAt, todoHandoffAt)
+}
+
+function reachedSince(row: Pick<SessionRow, "bg_snooze_rested_at">, tele: SessionTelemetry | undefined, questionSettledAt: number | undefined, handoffMs: number): boolean {
   const reached = [tele?.restFromAt ?? tele?.lastUserAt, row.bg_snooze_rested_at, tele?.stepsDoneAt].map((at) => Date.parse(at ?? ""))
-  return ![...reached, questionSettledAt ?? Number.NaN].some((ms) => ms >= handoffMs)
+  return [...reached, questionSettledAt ?? Number.NaN].some((ms) => ms >= handoffMs)
+}
+
+function finiteMs(iso: string | undefined): number | undefined {
+  const ms = Date.parse(iso ?? "")
+  return Number.isFinite(ms) ? ms : undefined
 }
 
 // Whether a thread is resting while its own background work is still live — the signal the client keys
@@ -2183,6 +2209,7 @@ interface ThreadRegistries {
   watches: ReadonlyMap<string, readonly ThreadWatchRow[]>
   done: ReadonlyMap<string, { readonly body: string; readonly doneAt: number }>
   humanTodos: ReadonlyMap<string, readonly ThreadHumanTodoRow[]>
+  humanSteps: ReadonlyMap<string, RegisteredHumanSteps>
 }
 
 function readThreadRegistries(storage: Storage, previous?: ThreadRegistries): ThreadRegistries {
@@ -2196,6 +2223,7 @@ function readThreadRegistries(storage: Storage, previous?: ThreadRegistries): Th
     watches: storage.armedThreadWatchesBySlug(),
     done: storage.threadDoneBySlug(),
     humanTodos: storage.humanTodoTicksBySlug(),
+    humanSteps: storage.humanStepsBySlug(),
   }
   // The storage hands back the same map while its table is unchanged, so "nothing in any registry
   // moved" is seven identity checks — and then the previous object, which the archived-view memo
@@ -2210,7 +2238,8 @@ function readThreadRegistries(storage: Storage, previous?: ThreadRegistries): Th
     previous.questions === next.questions &&
     previous.watches === next.watches &&
     previous.done === next.done &&
-    previous.humanTodos === next.humanTodos
+    previous.humanTodos === next.humanTodos &&
+    previous.humanSteps === next.humanSteps
   ) return previous
   return next
 }
@@ -2590,7 +2619,23 @@ function sessionThreadView(
   // Only the questions STANDING at this rest queue the thread (`standingIds`, above).
   const standingCount = standingIds.size
   const queuedBy: QueuedBy = {}
-  const queuesForHuman = archived ? false : deriveNeedsYou(row, tele, runtime, interactionPresence.needsUser, nowMs, limitPause, true, deliveryProcessGone, github, registeredPrWatches, armedTimerIds, armedWatches, standingCount, answerInFlight, queuedBy, liveChildren, questionSettledByHumanAt(questionRows))
+  const questionSettledAt = questionSettledByHumanAt(questionRows)
+  // THE HUMAN'S TO-DO LIST, from both its writers: the transcript's `steps:` fences and `frizzctl todo`,
+  // whichever wrote last (human-todos.ts humanStepsNow). Not on an archived thread, which owes nobody
+  // anything and whose transcript keeps the record. That is also what keeps ticks out of the
+  // archived-view memo's inputs. A worker's sign-off closes the list while it stands, and retires what it
+  // found owed for good: a fenced done in the fold, a registered one here, off its row whether or not it
+  // still stands (the human typing again does not re-owe a step the worker gave up on when it signed off).
+  const humanSteps = archived ? undefined : humanStepsNow(tele, registries.humanSteps.get(row.slug))
+  const humanTodos = archived ? [] : humanTodoView(humanSteps, registries.humanTodos.get(row.slug), {
+    finished: tele?.lastFence?.kind === "done",
+    retiredAt: registries.done.get(row.slug)?.doneAt,
+    onTheirWay: ticksOnTheirWay(row.delivery_ledger),
+  })
+  // A step `frizzctl todo` handed over since the newest fence handoff is a handoff of its own, which the
+  // fence's `handoffAt` cannot see (human-todos commandHandoffAt): it holds the thread in the queue the same way.
+  const todoHandoffAt = commandHandoffAt(humanSteps, humanTodos, finiteMs(tele?.handoffAt))
+  const queuesForHuman = archived ? false : deriveNeedsYou(row, tele, runtime, interactionPresence.needsUser, nowMs, limitPause, true, deliveryProcessGone, github, registeredPrWatches, armedTimerIds, armedWatches, standingCount, answerInFlight, queuedBy, liveChildren, questionSettledAt, todoHandoffAt)
   // CHILD THREADS: a rest that would have queued a child for the human is its PARENT's to read instead —
   // see deriveChildHandoff. Everything below reads the result, so a child handing off is out of the
   // queue on every surface and in every count, the same way a quiet park is.
@@ -2613,7 +2658,7 @@ function sessionThreadView(
   const awaitingBackground = archived ? false : deriveAwaitingBackground(row, tele, runtime, interactionPresence.needsUser, nowMs, limitPause, deliveryProcessGone, github, registeredPrWatches, armedTimerIds, armedWatches, liveChildren)
   // hasFreshDelivery rather than deliveryInFlight: the spin stops after a minute, and a message still on
   // its way past that keeps its row where it was rather than parking it in Snoozed.
-  const peerReply = !archived && !needsYou && peerReplyRest(row, tele, runtime, questionSettledByHumanAt(questionRows))
+  const peerReply = !archived && !needsYou && peerReplyRest(row, tele, runtime, questionSettledAt, todoHandoffAt)
   const waitStatus = archived ? undefined : deriveWaitStatus(tele, runtime, needsYou, awaitingBackground, answerInFlight || parkInCorrection || hasFreshDelivery(row, deliveryProcessGone), nowMs, github, registeredPrWatches, armedWatches, liveChildren, peerReply)
   // A worker that exited with work still outstanding — a turn in flight, OR a sub-agent still reading
   // "running" (its parent is gone, so it cannot actually be live) — is a crash/stall, not a clean
@@ -2627,16 +2672,8 @@ function sessionThreadView(
   // carded as a stall and then silently become an ordinary bare rest — same lost work, no longer
   // mentioned. See hasUnretiredOwnAgents.
   const crashed = runtime === "exited" && (tele?.turn === "in-flight" || hasLiveBackgroundWork(tele) || headlessLostWork)
-  // Not on an archived thread, which owes nobody anything and whose transcript keeps the record. That is
-  // also what keeps ticks out of the archived-view memo's inputs. A worker's sign-off closes the list
-  // while it stands, and retires what it found owed for good: a fenced done in the fold, a registered one
-  // here, off its row whether or not it still stands (the human typing again does not re-owe a step the
-  // worker gave up on when it signed off).
-  const humanTodos = archived ? [] : humanTodoView(tele?.humanSteps, registries.humanTodos.get(row.slug), {
-    finished: tele?.lastFence?.kind === "done",
-    retiredAt: registries.done.get(row.slug)?.doneAt,
-    onTheirWay: ticksOnTheirWay(row.delivery_ledger),
-  })
+  // The command's handoff, while it is part of what the thread is queued for (ThreadView.todoHandoff).
+  const todoHandoff = needsYou && todoHandoffStands(row, tele, questionSettledAt, todoHandoffAt)
   const plainReport = derivePlainReport({
     needsYou,
     runtime,
@@ -2649,7 +2686,7 @@ function sessionThreadView(
     // Read off the last fence alone, a pinned thread holding its steps behind a `status: watching` re-park
     // came out a plain report, and the board and the Console drop those for a pinned row (2026-11-11).
     // The shared predicate needsAction reads, over the fields this view carries, so the two cannot drift.
-    humanSteps: restsOnOwedSteps({ lastFence: tele?.lastFence, heldHandoff: queuedBy.heldHandoff, humanTodos }),
+    humanSteps: restsOnOwedSteps({ lastFence: tele?.lastFence, heldHandoff: queuedBy.heldHandoff, todoHandoff, humanTodos }),
     crashed,
     faultStop: faultStopped(limitPause, tele),
     failedTurn: tele?.apiFault === true,
@@ -2755,6 +2792,7 @@ function sessionThreadView(
     wakesOnItsOwn: (!archived && runtime !== "exited" && wakesOnItsOwn(row, tele, registeredPrWatches, armedTimerIds, liveChildren)) || undefined,
     // Only where the handoff is what queued it: the park would otherwise have held (QueuedBy).
     heldHandoff: queuedBy.heldHandoff || undefined,
+    todoHandoff: todoHandoff || undefined,
     claudeRuntime: row.claude_runtime === "broker" ? "broker" as const : undefined,
     // The recurring prompt — the same projection the worker's own `action: "get"` reads back.
     recurringPrompt: resolveRecurringPrompt(row),

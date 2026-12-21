@@ -1061,6 +1061,67 @@ const UNLINK = {
   },
 }
 
+// THE HUMAN'S TO-DO LIST, ONE STEP AT A TIME (2026-12-19). A fence's `steps:` states the whole list, so a
+// thread handing acts over as they came had to copy every open step back, word for word, at every rest.
+// The server keeps the rest now: packages/server/src/human-todos.ts "THE LIST, ONE STEP AT A TIME".
+const TODO = {
+  name: "todo",
+  description:
+    "THE HUMAN'S TO-DO LIST, ONE STEP AT A TIME. A thread has one list of acts only the human can perform " +
+    "(sign in, approve, reply, press a button you may not), drawn as boxes they tick; their send comes back " +
+    "to you as `Done 2 of 3` over a checklist. An ```awaiting fence's `steps:` states that list WHOLE. This " +
+    "command edits it ONE ITEM at a time, and Frizz carries the rest over. Use it whenever steps arrive one " +
+    "by one (a monitor meeting a new message, a release meeting a new approval), and whenever you no longer " +
+    "know what the list holds (after a compaction): you never have to copy it back.\n\n" +
+    "  add      Hand the human one step. Its title is the item: the same words name the same item, however it\n" +
+    "           was handed over. Naming a step already on the list updates its body (`--body`/`--body-file`)\n" +
+    "           and hands nothing over again; naming one the human already did changes nothing unless you\n" +
+    "           pass `--reopen`.\n" +
+    "  remove   Take steps off when they are no longer needed, by id, number or exact title. What the human\n" +
+    "           ticked stays as the record.\n" +
+    "  clear    Take every step off, as `steps: []` does.\n" +
+    "  list     The list as the human sees it, numbered, with each step's id and whether it is done.\n\n" +
+    "A STEP YOU ADD IS A HANDOFF, as `steps:` are: once you rest, the thread waits in the human's queue for " +
+    "it, whatever your fence's `status:` says, until they write to the thread, snooze it, or report the step " +
+    "done. So rest as you otherwise would (a quiet park is fine) and do not restate the step in a fence: the " +
+    "list is drawn at the end of the thread at every rest.\n\n" +
+    "ONE LIST, TWO WRITERS. A later `steps:` fence still states the WHOLE list, so it drops every step it " +
+    "leaves out, these included. A thread that keeps its list with this command hands steps over with this " +
+    "command alone. A decision is a ```question, never a step, and a value only the human holds is a " +
+    "`kind: secret` question.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      action: {
+        type: "string",
+        enum: ["add", "remove", "clear", "list"],
+        description: "`add` hands over one step, `remove` takes steps off, `clear` takes them all off, `list` reads the list. Each answers with the list as it now stands.",
+      },
+      text: {
+        type: "string",
+        description:
+          "Required for `add`. The step's title, the line the human ticks: one act, written to be followed cold, " +
+          "with every link, value and button it needs. Markdown. Its words are the item's identity.",
+      },
+      body: {
+        type: "string",
+        description:
+          "For `add`: Markdown drawn under the title, for what one line cannot hold (a command to paste, what the " +
+          "page shows, what to do when it fails). Replaces the step's body; leave it out to keep the one it has.",
+      },
+      reopen: {
+        type: "boolean",
+        description: "For `add`: hand over again a step the human already did (it did not take, or it is needed again).",
+      },
+      item: {
+        type: "string",
+        description: "For `remove`: the step to take off, by id, number on the list, or exact title. Several are comma-separated.",
+      },
+    },
+    required: ["action"],
+  },
+}
+
 // A PUBLIC LINK TO ONE LOCAL FILE, FOR SOMEONE WITH NO FRIZZ (2026-12-14). The server keeps the links and
 // answers `/s/<token>`, which the launcher lets past its sign-in gate: packages/server/src/share-links.ts.
 const SHARE = {
@@ -2007,7 +2068,7 @@ const MANAGE = {
   },
 }
 
-const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD, PROJECTS, ARCHIVE, PIN, RENAME, SNOOZE, ANSWER, MANAGE, LABEL, WATCH_THREAD, SHARE, ASK_THREAD, REPLY, DECISIONS, SEARCH, INBOX]
+const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD, PROJECTS, ARCHIVE, PIN, RENAME, SNOOZE, ANSWER, MANAGE, LABEL, WATCH_THREAD, SHARE, ASK_THREAD, REPLY, DECISIONS, SEARCH, INBOX, TODO]
 
 /** @type {Record<string, (args: Record<string, unknown>) => Promise<string>>} */
 const HANDLERS = {
@@ -2029,6 +2090,7 @@ const HANDLERS = {
   [ACTIVITY.name]: activity,
   [LINK.name]: link,
   [UNLINK.name]: unlink,
+  [TODO.name]: todo,
   [SHARE.name]: share,
   [WORKTREE.name]: worktree,
   [MCP.name]: mcp,
@@ -2854,6 +2916,66 @@ async function unlink(args) {
   return result?.dropped ? `Removed registration ${id}. No file was deleted and no server was stopped.` : `No registration ${id} on this thread.`
 }
 
+/** The human's to-do list as a worker reads it: numbered as `remove` counts, each step's id, and where its
+ *  box stands. @param {unknown} todos */
+function todoListText(todos) {
+  const list = Array.isArray(todos) ? todos : []
+  if (list.length === 0) return "The human's to-do list is empty."
+  const owed = list.filter((t) => !t?.done).length
+  const rows = list.map((t, i) => {
+    const state = t?.done
+      ? (t?.staged ? "  (ticked, not sent to you yet)" : "  (done)")
+      : (t?.staged ? "  (unticked since they reported it, not sent to you yet)" : "")
+    return `  ${i + 1}. [${t?.done ? "x" : " "}] ${String(t?.text ?? "").replace(/\s+/g, " ")}  \`${t?.id}\`${state}`
+  })
+  return `The human's to-do list, ${owed} still owed:\n${rows.join("\n")}`
+}
+
+/** @param {Record<string, unknown>} args @returns {Promise<string>} */
+async function todo(args) {
+  const slug = threadSlug()
+  const action = actionOf("todo", args.action)
+  if (action === "list") return todoListText((await callRpc("listOwnHumanTodos", { slug }))?.result?.todos)
+  if (action === "clear") {
+    const result = (await callRpc("removeOwnHumanTodos", { slug, all: true }))?.result
+    const n = result?.removed?.length ?? 0
+    return `${n === 0 ? "Nothing was listed, so nothing was taken off." : `Took ${n} step${n === 1 ? "" : "s"} off the list.`}\n\n${todoListText(result?.todos)}`
+  }
+  if (action === "remove") {
+    const raw = typeof args.item === "string" ? args.item.trim() : ""
+    if (!raw) throw new Error("name the step to remove: its id, its number on the list, or its exact title (`frizzctl todo list` shows all three). `frizzctl todo clear` takes them all off")
+    // As written: the server reads a title holding a comma as one step, and splits only when that names nothing.
+    const result = (await callRpc("removeOwnHumanTodos", { slug, items: [raw] }))?.result
+    const taken = Array.isArray(result?.removed) ? result.removed : []
+    const lines = [
+      taken.length === 0 ? "Nothing was taken off." : `Took off: ${taken.map((/** @type {any} */ t) => `«${t.text}»`).join(", ")}.`,
+      ...(Array.isArray(result?.unknown) && result.unknown.length ? [`No step on the list matches ${result.unknown.map((/** @type {string} */ u) => `\`${u}\``).join(", ")}.`] : []),
+    ]
+    return `${lines.join(" ")}\n\n${todoListText(result?.todos)}`
+  }
+  if (action !== "add") throw new Error("`action` must be one of \"add\", \"remove\", \"clear\" or \"list\"")
+  const text = typeof args.text === "string" ? args.text.trim() : ""
+  if (!text) throw new Error("`text` is required to add a step: the line the human ticks, one act, with every link and value it needs")
+  const result = (await callRpc("addOwnHumanTodo", {
+    slug,
+    text,
+    ...(typeof args.body === "string" && args.body.trim() ? { body: args.body } : {}),
+    ...(args.reopen === true ? { reopen: true } : {}),
+  }))?.result
+  const id = result?.added?.id ?? "(unknown)"
+  const now = (Array.isArray(result?.todos) ? result.todos : []).find((/** @type {any} */ t) => t?.id === id)
+  const head = {
+    added: `Handed the human a new step (\`${id}\`). Once you rest, the thread waits in their queue for it until they reach it, so rest as you otherwise would and do not restate it in a fence.`,
+    updated: `That step was already on the list: its body is updated, and nothing was handed over again.`,
+    unchanged: `That step is already on the list as written: nothing changed, and nothing was handed over again.`,
+    reopened: now?.done
+      ? `The human has that step ticked and has not sent it to you yet, so it stays ticked until they send or untick it.`
+      : `Handed that step over again (\`${id}\`): it is open on the list, and the thread waits on it as on a new step.`,
+    done: `The human already did that step, so nothing changed. Pass \`--reopen\` to hand it over again.`,
+  }[String(result?.added?.outcome)] ?? "Frizz did not say what it did with that step."
+  return `${head}\n\n${todoListText(result?.todos)}`
+}
+
 /** About how long a link has left, in the house duration grammar, two units at most: `1h 30m`. It is a
  *  glance, so every line that states it also states the exact instant (shareExpiry), which is the truth.
  * @param {number} ms */
@@ -3027,6 +3149,11 @@ async function activity() {
   const items = Array.isArray(result?.activity) ? result.activity : []
   const questions = Array.isArray(result?.questions) ? result.questions : []
   const links = Array.isArray(result?.links) ? result.links : []
+  // THE HUMAN'S TO-DO LIST, when anything on it still waits on them: not running work either, and the
+  // one place besides `frizzctl todo list` a worker that lost it to a compaction reads it back.
+  const todos = Array.isArray(result?.todos) ? result.todos : []
+  const todosBlock = !todos.some((t) => !t?.done || t?.staged) ? "" :
+    `\n\n${todoListText(todos)}\n\nNot running work: the steps wait on the human. \`frizzctl todo\` edits the list one step at a time.`
   const worktrees = Array.isArray(result?.worktrees) ? result.worktrees : []
   const linksBlock = (links.length === 0 ? "" : "\n\nSaved links and files (not running work; remove with `frizzctl unlink <id>`):\n" +
     links.map((link) => `  ${link.id}  ${link.kind}: ${link.label}\n    ${link.target}`).join("\n")) +
@@ -3058,14 +3185,14 @@ async function activity() {
         "Nothing is RUNNING on this thread — no background shells, no sub-agents, no armed timers, no " +
         "registered PRs. Your open questions are not running work: they need no ```awaiting fence, and a " +
         "rest that still needs an answer references its question instead." +
-        askedBlock + owedBlock + linksBlock
+        askedBlock + owedBlock + todosBlock + linksBlock
       )
     }
     return (
       "Nothing is running on this thread — no background shells, no sub-agents, no armed timers, no " +
       "registered PRs, and no open questions.\n\nSo there is nothing to wait on: an ```awaiting fence " +
       "would have nothing to name, and a fence naming nothing is not a park. End with ```done, or " +
-      "ask a ```question if you need the human." + owedBlock + linksBlock
+      "ask a ```question if you need the human." + owedBlock + todosBlock + linksBlock
     )
   }
   const lines = items.map((i) => {
@@ -3104,7 +3231,7 @@ async function activity() {
     "— and change `status:` if it names the wrong place." +
     "\n\nA `frizzctl watch` registration (marked `[watched as …]` above) keeps the WAKE across a compaction and a " +
     "restart, but it does not replace the fence: name the work in the fence all the same." +
-    askedBlock + owedBlock + linksBlock
+    askedBlock + owedBlock + todosBlock + linksBlock
   )
 }
 
@@ -5179,6 +5306,23 @@ const CLI = {
     summary: "Save a link or a file on this thread for the human",
     positional: ["label", "target"],
     examples: ['frizzctl link "Dev server" http://localhost:5173', 'frizzctl link "Audit report" /abs/path/report.md'],
+  },
+  todo: {
+    group: "This thread",
+    summary: "Hand the human steps one at a time, or take them off, without restating the list",
+    positional: ["action"],
+    alias: { rm: "remove", drop: "remove", ls: "list" },
+    then: { add: ["text"], remove: ["item"] },
+    text: "text",
+    rest: "item",
+    examples: [
+      'frizzctl todo add "Approve the [staging deploy](https://example.com/deploys/42) with the release account"',
+      "frizzctl todo add \"Reply to the new message from octocat\" --body-file - <<'EOF'\nThe message asks for the invoice number; it is `INV-1042`.\nEOF",
+      "frizzctl todo list",
+      "frizzctl todo remove 2",
+      "frizzctl todo add \"Sign in to npm\" --reopen   # the human did it, and it did not take",
+      "frizzctl todo clear",
+    ],
   },
   unlink: {
     group: "This thread",

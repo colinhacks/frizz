@@ -36,6 +36,9 @@ function plausible(procedure: string, body: any): unknown {
     case "spawnChild": return { slug: "spawned-child", sessionId: "sid-spawned-child" }
     case "upsertOwnLink": return { link: { id: "lnk_1", kind: "url", label: body.label, target: body.target } }
     case "dropOwnLink": return { dropped: true }
+    case "addOwnHumanTodo": return { todos: [{ id: "a1b2c3d4e5f60718", text: body.text, done: false, staged: false }], added: { id: "a1b2c3d4e5f60718", outcome: "added" } }
+    case "removeOwnHumanTodos": return { todos: [], removed: [] }
+    case "listOwnHumanTodos": return { todos: [] }
     case "shareFile": return { id: "shr_000000000001", path: body.path, createdAt: Date.now(), expiresAt: Date.now() + body.ttlMs, url: `https://board.example/s/${"x".repeat(43)}` }
     case "listShares": return { shares: [] }
     case "revokeShare": return { revoked: true }
@@ -191,8 +194,8 @@ test("`frizzctl --help` is the short index; a command's own `--help` is the full
     assert.ok(!top.stdout.includes(tool.description.slice(0, 60)), `${tool.name}'s description is in the top-level help`)
   }
   // One line per command plus the framing: 60 lines after the orchestrator commands and `label` (2026-12-08),
-  // 65 after `decisions` (2026-12-17), 66 after `search` (2026-12-17).
-  assert.ok(top.stdout.split("\n").length <= 66, "the top-level help is meant to be read whole")
+  // 65 after `decisions` (2026-12-17), 66 after `search` (2026-12-17), 67 after `todo` (2026-12-19).
+  assert.ok(top.stdout.split("\n").length <= 67, "the top-level help is meant to be read whole")
   assert.equal((await run([])).stdout, top.stdout, "no arguments at all prints the same index")
 
   const one = await run(["watch-pr", "--help"])
@@ -572,6 +575,57 @@ test("`threads` lists a board by band, marks the caller, reads a project out of 
     const json = await run(["threads", "--json"], { env: { FRIZZ_STATE_DIR: fake.stateDir } })
     assert.equal(json.code, 0, json.stderr)
     assert.deepEqual(JSON.parse(json.stdout), listing)
+  } finally {
+    fake.close()
+  }
+})
+
+// `todo` edits the human's to-do list one step at a time (human-todos.ts). Unquoted words are one title, as
+// `search` takes its query; several steps to take off ride comma-joined, which the server splits.
+test("`todo` adds a step from bare words, reopens on request, takes steps off by number, clears, and lists with ids", async () => {
+  const listed = [
+    { id: "aaaaaaaaaaaaaaaa", text: "Sign in to npm", done: true, staged: false },
+    { id: "bbbbbbbbbbbbbbbb", text: "Approve the staging deploy", done: false, staged: false },
+    { id: "cccccccccccccccc", text: "Reply to octocat", done: true, staged: true },
+  ]
+  const fake = await fakeFrizz((procedure, body) => {
+    if (procedure === "listOwnHumanTodos") return { result: { todos: listed } }
+    if (procedure === "addOwnHumanTodo") return { result: { todos: listed, added: { id: "aaaaaaaaaaaaaaaa", outcome: body.reopen ? "reopened" : "done" } } }
+    if (procedure === "removeOwnHumanTodos") return { result: { todos: listed, removed: body.all ? listed.map(({ id, text }) => ({ id, text })) : [{ id: "bbbbbbbbbbbbbbbb", text: "Approve the staging deploy" }], unknown: body.all ? undefined : ["9"] } }
+    return undefined
+  })
+  try {
+    const env = worker(fake)
+    const add = await run(["todo", "add", "Sign", "in", "to", "npm", "--body", "Use the release account."], { env })
+    assert.equal(add.code, 0, add.stderr)
+    assert.deepEqual(fake.seen.at(-1), { url: "/_frizz/proj-1/rpc/addOwnHumanTodo", body: { slug: "the-caller", text: "Sign in to npm", body: "Use the release account." } })
+    assert.match(add.stdout, /--reopen/, "a done step points at the way to hand it over again")
+
+    const reopen = await run(["todo", "add", "Sign in to npm", "--reopen"], { env })
+    assert.equal(reopen.code, 0, reopen.stderr)
+    assert.deepEqual(fake.seen.at(-1)?.body, { slug: "the-caller", text: "Sign in to npm", reopen: true })
+
+    const remove = await run(["todo", "rm", "2", "9"], { env })
+    assert.equal(remove.code, 0, remove.stderr)
+    assert.deepEqual(fake.seen.at(-1), { url: "/_frizz/proj-1/rpc/removeOwnHumanTodos", body: { slug: "the-caller", items: ["2,9"] } })
+    assert.match(remove.stdout, /«Approve the staging deploy»[^]*`9`/)
+
+    const clear = await run(["todo", "clear"], { env })
+    assert.equal(clear.code, 0, clear.stderr)
+    assert.deepEqual(fake.seen.at(-1)?.body, { slug: "the-caller", all: true })
+
+    const list = await run(["todo", "list"], { env })
+    assert.equal(list.code, 0, list.stderr)
+    assert.deepEqual(fake.seen.at(-1)?.body, { slug: "the-caller" })
+    const rows = list.stdout.split("\n").filter((line) => /^\s+\d+\. \[/.test(line))
+    assert.deepEqual(rows.map((line) => line.match(/^\s+(\d+)\. \[(.)\] (.*?)  `([0-9a-f]+)`/)?.slice(1)), [
+      ["1", "x", "Sign in to npm", "aaaaaaaaaaaaaaaa"],
+      ["2", " ", "Approve the staging deploy", "bbbbbbbbbbbbbbbb"],
+      ["3", "x", "Reply to octocat", "cccccccccccccccc"],
+    ])
+
+    const bare = await run(["todo", "remove"], { env })
+    assert.equal(bare.code, 1, "nothing named to take off")
   } finally {
     fake.close()
   }

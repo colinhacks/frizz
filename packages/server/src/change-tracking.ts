@@ -49,6 +49,7 @@ export const TRACKED_REGISTRY_TABLES = [
   "thread_watch",
   "thread_done",
   "thread_human_todo",
+  "thread_human_steps",
   "board_watch",
   "thread_status_watch",
 ] as const

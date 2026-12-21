@@ -4,7 +4,7 @@ import { takeLoopTurn } from "./loop-turns.ts"
 import { boardWatchExpiredWakeMessage, boardWatchWakeMessage, boardWatchedViews, diffThreads, parseBoardWatchCursor, type WatchEntry } from "./board-watch.ts"
 import { readSignOffFaults } from "./signoff-completeness.ts"
 import { autonomousGoalOf, childOfRow, questionFenceCorrection, QUESTION_FAULTS_OUTLIVE_HUMAN_FROM, QUESTION_FENCES_REGISTER_FROM, standingQuestions, syncQuestionFences, type QuestionFaultBook } from "./question-fences.ts"
-import { humanTodoView } from "./human-todos.ts"
+import { humanStepsNow, humanTodoView } from "./human-todos.ts"
 import { publishGithubRunStatus, runBookKey, runWatchLiveKeys, GITHUB_ISSUE_STATUS_SETTING, GITHUB_STATUS_SETTING, githubStatusKey, idlePrsOf, liveActivityOf, PARK_BUMP_MAX, parkCapSpent, parkExpiresAt, parkIsHonoured, parkOnHuman, parkWaitsOnThisSide, readAwaitingPark, readGithubStatusBook, threadFenceKey, unaccountedItems, type AwaitingPark, type GithubStatusBook } from "./awaiting.ts"
 import type { CommandWatchRow, PrWatchRow, SessionRow, Storage, ThreadAskRow, ThreadQuestionRow } from "./storage.ts"
 import { hasInboxMessages } from "./thread-inbox.ts"
@@ -3465,9 +3465,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
    *  Matches `standingQuestions`: while steps are still unticked, a worker woken by a parallel CI/watch
    *  finishing can rest on `status: needs_input` without re-pasting the `steps:` fence. */
   function hasOwedSteps(row: SessionRow, tele: SessionTelemetry): boolean {
-    if (!tele.humanSteps?.length) return false
+    // Both writers of the list, as the board merges them (human-todos humanStepsNow).
+    const steps = humanStepsNow(tele, deps.storage.humanStepsBySlug?.().get(row.slug))
+    if (!steps?.length) return false
     const ticks = deps.storage.humanTodoTicksBySlug?.().get(row.slug)
-    const todos = humanTodoView(tele.humanSteps, ticks, {
+    const todos = humanTodoView(steps, ticks, {
       finished: tele.lastFence?.kind === "done",
       retiredAt: deps.storage.getThreadDone(row.slug)?.doneAt,
     })

@@ -7,8 +7,9 @@ import { detached } from "./detached-string.ts"
 // Two sources, joined only when the board reads them:
 //
 //   · WHAT IS ON THE LIST is a pure fold over the transcript (HumanStep, carried in the tail state): every
-//     ```awaiting fence that handed the human `steps:` and that the thread really rested on. So nothing
-//     is registered, as `steps:` never was (maintainer 2026-10-03), and a worker gains no new verb.
+//     ```awaiting fence that handed the human `steps:` and that the thread really rested on. Since
+//     2026-12-19 `frizzctl todo` writes it one item at a time as well; see "THE LIST, ONE STEP AT A
+//     TIME" below for how the two writers make one list.
 //   · WHAT IS TICKED is the one thing a transcript cannot hold: the thread_human_todo row, written the
 //     moment the box is clicked, so every surface and every device agree before anything is sent.
 //
@@ -80,11 +81,196 @@ export function foldHumanSteps(list: readonly HumanStep[], steps: readonly Await
     next.push({ ...open, text: detached(text), ...(body ? { body: detached(body) } : {}), listedAt: atMs, listed: true })
     next.push(...(after.get(id) ?? []))
   }
-  while (next.length > HUMAN_STEPS_MAX) {
-    const oldest = next.findIndex((step) => !step.listed)
-    next.splice(oldest === -1 ? 0 : oldest, 1)
+  return capHumanSteps(next)
+}
+
+/** Past HUMAN_STEPS_MAX the oldest items nothing lists any more go first, then the oldest of all. In place. */
+function capHumanSteps(list: HumanStep[]): HumanStep[] {
+  while (list.length > HUMAN_STEPS_MAX) {
+    const oldest = list.findIndex((step) => !step.listed)
+    list.splice(oldest === -1 ? 0 : oldest, 1)
   }
-  return next
+  return list
+}
+
+// ── THE LIST, ONE STEP AT A TIME: `frizzctl todo` (2026-12-19) ───────────────────────────────────────
+//
+// A fence states the WHOLE list, so a thread that hands the human acts as they come (a pinned monitor
+// meeting a new message, a release thread meeting a new approval) had to read the list back, copy every
+// open step word for word (the text is the item's id) and leave out what was done, at every rest, and a
+// compaction in between lost the list it was copying. So the list has a second writer: `frizzctl todo
+// add|remove|clear` edits one item, and the server, not the worker, carries the rest over.
+//
+// ONE LIST, TWO WRITERS, AND WHICHEVER WROTE LAST HOLDS IT. The fence half stays a pure fold over the
+// transcript (above, and tailer settleHumanSteps), which now also says when a fence last REPLACED the list
+// (NormalizedTail.humanStepsAt). The command's half is the whole list as the last command left it, and
+// when (storage thread_human_steps): each command reads the list as it stands, both halves merged, makes
+// its one edit and stores the result. Nothing is copied from one half to the other, so neither can drift
+// from what the other says; the two are joined only by `humanStepsNow`, by time.
+//
+//   · A command after the newest fence: the command's list is the list. It was made from everything the
+//     fence had listed, so nothing is lost; a close a typed Done made since is carried onto it, and a
+//     typed Done closes what the command handed over too (closedByDone, below).
+//   · A fence after the newest command: the fence states the whole list, as it always did, so what the
+//     command had listed that the fence leaves out is dropped the way a fence drops anything it omits
+//     (unticked goes, ticked stays as the record).
+//
+// The ticks stay where they were (thread_human_todo), keyed by the same id, so an item handed over by
+// one writer and ticked is the same box when the other writer lists it.
+
+/** The command's half of the list: the whole list as the last `frizzctl todo` left it, and when (ms). */
+export interface RegisteredHumanSteps {
+  at: number
+  steps: readonly HumanStep[]
+}
+
+/** The fence half, as the tail carries it (NormalizedTail): the folded list, when a fence last replaced it
+ *  (ms), and when the human last reported every step done. One object, so no reader merges without the
+ *  Done. */
+export interface FoldedHumanSteps {
+  humanSteps?: readonly HumanStep[]
+  humanStepsAt?: number
+  stepsDoneAt?: string
+}
+
+// One merged list per set of inputs, so the board's memos see the same array on every read of a thread
+// whose list has not moved (tailer humanStepsOf keeps the fold's array stable the same way).
+const mergedSteps = new WeakMap<RegisteredHumanSteps, { fold: readonly HumanStep[] | undefined; foldAt: number | undefined; doneAt: number | undefined; steps: HumanStep[] | undefined }>()
+
+/** The thread's list now: the fold's (`tail`) and the command's (`registered`), whichever was written last. */
+export function humanStepsNow(tail: FoldedHumanSteps | undefined, registered: RegisteredHumanSteps | undefined): HumanStep[] | undefined {
+  const fold = tail?.humanSteps
+  if (!registered) return fold as HumanStep[] | undefined
+  const foldAt = tail?.humanStepsAt
+  const doneAt = Date.parse(tail?.stepsDoneAt ?? "")
+  const done = Number.isFinite(doneAt) ? doneAt : undefined
+  const memo = mergedSteps.get(registered)
+  if (memo && memo.fold === fold && memo.foldAt === foldAt && memo.doneAt === done) return memo.steps
+  const steps = mergeHumanSteps(fold, foldAt, registered, done)
+  mergedSteps.set(registered, { fold, foldAt, doneAt: done, steps })
+  return steps
+}
+
+function mergeHumanSteps(fold: readonly HumanStep[] | undefined, foldAt: number | undefined, registered: RegisteredHumanSteps, doneAt: number | undefined): HumanStep[] | undefined {
+  // No fence has replaced the list since the command wrote it (a fold with no instant has never been
+  // replaced at all), so the command's list is the list.
+  if (foldAt === undefined || registered.at > foldAt) {
+    // A typed Done answering a fence's rest closes that fence's steps in the fold alone, stamped with the
+    // fence's own instant, which can be older than the command's write: a sub-agent adds a step while its
+    // parent rests on the fence, then the human types Done. So a close carries onto the listing it closed,
+    // judged by when the step was listed, never by when the command wrote; `--reopen` lists it later.
+    const closed = new Map((fold ?? []).flatMap((step) => (step.closedAt !== undefined ? [[step.id, step.closedAt]] : [])))
+    return registered.steps.map((step) => {
+      const at = closed.get(step.id)
+      if (step.closedAt === undefined && at !== undefined && at >= step.listedAt) return { ...step, closedAt: at }
+      return closedByDone(step, doneAt)
+    })
+  }
+  const named = new Set((fold ?? []).map((step) => step.id))
+  const omitted = registered.steps.filter((step) => !named.has(step.id)).map((step) => (step.listed ? { ...step, listed: false } : step))
+  if (omitted.length === 0) return fold as HumanStep[] | undefined
+  // What the fence left out is older than everything it listed, so it is the record above them.
+  return capHumanSteps([...omitted, ...(fold ?? [])])
+}
+
+// A TYPED DONE CLOSES WHAT THE COMMAND HANDED OVER, as it closes a fence's steps (tailer settleHumanSteps).
+// The fold knows only the steps a fence listed, so a bare "Done" typed at a monitor's quiet rest answered
+// the handoff (board todoHandoffStands reads stepsDoneAt) and left every step the command listed open, drawn
+// again at each later rest. Here every owed step listed before the Done is closed at it; one listed after
+// (a new add, or `--reopen`) is not. A tick the human set or cleared still outranks a close (humanTodoView).
+function closedByDone(step: HumanStep, doneAt: number | undefined): HumanStep {
+  if (doneAt === undefined || !step.listed || step.closedAt !== undefined || step.listedAt > doneAt) return step
+  return { ...step, closedAt: doneAt }
+}
+
+/** A stored list read back (storage thread_human_steps), or undefined when it is not one: an unreadable row
+ *  reads as no command list at all, which leaves the fold's. */
+export function parseHumanSteps(raw: string): HumanStep[] | undefined {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+  if (!Array.isArray(parsed)) return undefined
+  const steps: HumanStep[] = []
+  for (const item of parsed) {
+    if (!item || typeof item !== "object") return undefined
+    const { id, text, body, listedAt, listed, closedAt } = item as Record<string, unknown>
+    if (typeof id !== "string" || typeof text !== "string" || typeof listedAt !== "number" || typeof listed !== "boolean") return undefined
+    steps.push({
+      id,
+      text,
+      ...(typeof body === "string" && body ? { body } : {}),
+      listedAt,
+      listed,
+      ...(typeof closedAt === "number" ? { closedAt } : {}),
+    })
+  }
+  return steps
+}
+
+/** What one `frizzctl todo add` did. */
+export type HumanStepAdded = "added" | "updated" | "unchanged" | "reopened" | "done"
+
+/** Hand the human one step. NEW TEXT IS A NEW ITEM, appended and handed over now. TEXT ALREADY ON THE LIST
+ *  IS THAT ITEM: its body is updated and nothing else, because restating an open step after a wake or a
+ *  compaction is not a new handoff, and a step the human already did is not undone by naming it again.
+ *  `reopen` hands a done step over again, as a fence listing it after the human's report does (the view's
+ *  rule: a tick its worker heard about is dropped, one it has not heard about stands). `done` says the
+ *  human has the step ticked or closed now (humanTodoView). */
+export function addHumanStep(
+  list: readonly HumanStep[] | undefined,
+  step: { text: string; body?: string },
+  atMs: number,
+  options: { done?: boolean; reopen?: boolean } = {},
+): { steps: HumanStep[]; outcome: HumanStepAdded } {
+  const id = humanStepId(step.text)
+  const steps = [...(list ?? [])]
+  const at = steps.findIndex((known) => known.id === id)
+  const body = step.body?.trim() ? detached(step.body) : undefined
+  if (at === -1) {
+    steps.push({ id, text: detached(step.text.trim()), ...(body ? { body } : {}), listedAt: atMs, listed: true })
+    return { steps: capHumanSteps(steps), outcome: "added" }
+  }
+  const known = steps[at]
+  const withBody = body !== undefined && body !== known.body ? { ...known, body } : known
+  // Handed over again: a step nobody can see any more (the worker took it off unticked), or a done one
+  // the worker says is owed again. A typed Done's close goes with it, as a fence listing it again drops it.
+  if ((!known.listed && !options.done) || (options.done && options.reopen)) {
+    const { closedAt: _closed, ...open } = withBody
+    steps[at] = { ...open, listedAt: atMs, listed: true }
+    return { steps, outcome: options.done ? "reopened" : "added" }
+  }
+  steps[at] = withBody.listed ? withBody : { ...withBody, listed: true }
+  return { steps, outcome: options.done ? "done" : withBody === known ? "unchanged" : "updated" }
+}
+
+/** Take steps off the list by id: the worker no longer needs them, as a fence leaving them out says. What
+ *  the human never ticked goes, and what they ticked stays as the record (humanTodoView). */
+export function removeHumanSteps(list: readonly HumanStep[] | undefined, ids: readonly string[]): HumanStep[] {
+  const gone = new Set(ids)
+  return (list ?? []).map((step) => (gone.has(step.id) && step.listed ? { ...step, listed: false } : step))
+}
+
+/** The newest instant `frizzctl todo` handed the human a step they still owe, in ms, when it is later than
+ *  the newest fence handoff (`fenceHandoffAt`). A fenced step is listed at its fence's own handoff, so only
+ *  a step the command handed over can be later: this is the handoff the fence's `handoffAt` cannot see,
+ *  and the board holds the thread in the queue for it the same way (board handoffStands). */
+export function commandHandoffAt(
+  steps: readonly HumanStep[] | undefined,
+  todos: readonly HumanTodo[],
+  fenceHandoffAt: number | undefined,
+): number | undefined {
+  if (!steps?.length || todos.length === 0) return undefined
+  const owed = new Set(todos.filter((todo) => !todo.done).map((todo) => todo.id))
+  let newest: number | undefined
+  for (const step of steps) {
+    if (!step.listed || !owed.has(step.id)) continue
+    if (fenceHandoffAt !== undefined && step.listedAt <= fenceHandoffAt) continue
+    if (newest === undefined || step.listedAt > newest) newest = step.listedAt
+  }
+  return newest
 }
 
 /** A reply said `Done` to the rest that listed `steps`. */

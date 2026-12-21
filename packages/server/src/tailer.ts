@@ -1508,6 +1508,7 @@ function dropForkInheritance(state: TailState): void {
   state.ownedToolUseIds.clear()
   state.retiredShells.clear()
   state.humanSteps = undefined
+  state.humanStepsAt = undefined
   // The copy's last fence too: the fork's first message would otherwise settle its `steps:` onto the
   // fork's list as owed (settleHumanSteps).
   state.lastFence = undefined
@@ -3568,6 +3569,10 @@ function settleHumanSteps(state: FoldState, replyText: string): void {
   // …AND SO IS ONE WHOSE FENCE WROTE `steps:` EMPTY: the worker saying nothing on the list is owed any more.
   if (state.lastFence?.kind === "done" || state.lastFence?.clearsSteps) {
     state.humanSteps = unlistSteps(state.humanSteps)
+    // Each states the whole list (empty), so it is a replacement whether or not anything was on it: a
+    // list `frizzctl todo` wrote before it is over too (human-todos humanStepsNow).
+    const replacedAt = Date.parse(state.lastAssistantAt ?? "")
+    if (Number.isFinite(replacedAt)) state.humanStepsAt = replacedAt
     // Nothing owed answers the handoff that listed them, after this rest as during it (board handoffStands).
     if (state.lastFence.clearsSteps && state.lastAssistantAt) state.stepsDoneAt = state.lastAssistantAt
     return
@@ -3575,6 +3580,7 @@ function settleHumanSteps(state: FoldState, replyText: string): void {
   const steps = state.lastFence?.kind === "awaiting" ? awaitingStepItems(state.lastFence.hints) : []
   const atMs = Date.parse(state.handoffAt ?? "")
   const listed = steps.length > 0 && Number.isFinite(atMs) ? foldHumanSteps(state.humanSteps ?? [], steps, atMs) : state.humanSteps
+  if (listed !== state.humanSteps) state.humanStepsAt = atMs
   if (!listed?.length) return
   const closeAt = Number.isFinite(atMs) ? atMs : Date.parse(state.lastAssistantAt ?? "") || Date.now()
   if (steps.length > 0 && repliesStepsDone(replyText)) {
@@ -3600,6 +3606,21 @@ function unlistSteps(steps: HumanStep[] | undefined): HumanStep[] | undefined {
 }
 
 const unlistedAtRest = new WeakMap<HumanStep[], HumanStep[] | undefined>()
+
+/** When a fence last replaced the list `humanStepsOf` reads, in ms: the fence the thread is resting on, when
+ *  it is one that replaces the list, else the newest settled one (FoldState.humanStepsAt). */
+export function humanStepsAtOf(state: FoldState): number | undefined {
+  const fence = state.turn === "idle" ? state.lastFence : undefined
+  if (fence?.clearsSteps) {
+    const at = Date.parse(state.lastAssistantAt ?? "")
+    if (Number.isFinite(at)) return at
+  }
+  if (fence?.kind === "awaiting" && awaitingStepItems(fence.hints).length > 0) {
+    const at = Date.parse(state.handoffAt ?? "")
+    if (Number.isFinite(at)) return at
+  }
+  return state.humanStepsAt
+}
 
 // Exported for tests that build telemetry by hand (handoff-rest.test.ts), so they read the list the board does.
 export function humanStepsOf(state: FoldState): HumanStep[] | undefined {
@@ -7744,7 +7765,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     // thread has no row and reads as legacy, which is what `questionFencesLive` does with unknown.
     const pendingQuestion = s.lastAssistantHasQuestion && questionFencesLive(row?.spawned_at)
     const nowMs = now()
-    return { turn: s.turn, permPrompt: s.permPrompt, permPolicy: s.permPolicy, permDenies: s.permDenies, model: s.model, effort: s.effort, profileAt: s.profileAt, profileRevision: s.profileRevision, permissionMode: s.permissionMode, permissionModeAt: s.permissionModeAt, permissionModeRevision: s.permissionModeRevision, lastActivityAt: s.lastActivityAt, wakeTokens: s.wakeTokens, lastAssistantAt: s.lastAssistantAt, lastAssistant: s.lastAssistant, lastAssistantLine: s.lastAssistantLine, liveTool: newestLiveTool(s), aiTitle: s.aiTitle, customTitle: s.customTitle, customTitleRevision: s.customTitleRevision, subAgents: subAgentViews(s, nowMs, sidecarDirOnGrain(s, row)), droppedReports: [...s.queuedReports.values()], bgShells: [...bgShellViews(s), ...codexBgShellViews(s)], retiredShells: retiredShellViews(s), retiredSubAgents: retiredSubAgentViews(s), questionSightings: s.questionSightings, pendingAsk: s.pendingAsk, pendingQuestion, lastAssistantAllDone: s.lastAssistantAllDone, lastAssistantFenceAlone: s.lastAssistantFenceAlone, lastAssistantMarked: s.lastAssistantMarked, lastAssistantFencesOnly: s.lastAssistantFencesOnly, lastUserAt: s.lastUserAt, lastMidTurnDeliveryAt: s.lastMidTurnDeliveryAt, peerTurn: s.peerTurn, restFromAt: heldTypedAt(s, row), handoffAt: s.handoffAt, stepsDoneAt: s.stepsDoneAt, humanSteps: humanStepsOf(s), questionCorrectedAt: s.questionCorrectedAt, repairAskedAt: s.repairAskedAt, lastUserText: s.lastUserText, firstUserText: s.firstUserText, lastFence: s.lastFence, strayFence: s.strayFence, unclosedFence: s.unclosedFence, noTranscript: s.noTranscript, authFault: s.authFault, apiFault: s.apiFault, providerError: s.providerError, limitFault: s.limitFault, unconfirmedLimitResume: s.unconfirmedLimitResume, networkBlock: s.networkBlock, contextTokens: s.contextTokens, contextWindow: s.contextWindow, lastCompactionAt: s.lastCompactionAt }
+    return { turn: s.turn, permPrompt: s.permPrompt, permPolicy: s.permPolicy, permDenies: s.permDenies, model: s.model, effort: s.effort, profileAt: s.profileAt, profileRevision: s.profileRevision, permissionMode: s.permissionMode, permissionModeAt: s.permissionModeAt, permissionModeRevision: s.permissionModeRevision, lastActivityAt: s.lastActivityAt, wakeTokens: s.wakeTokens, lastAssistantAt: s.lastAssistantAt, lastAssistant: s.lastAssistant, lastAssistantLine: s.lastAssistantLine, liveTool: newestLiveTool(s), aiTitle: s.aiTitle, customTitle: s.customTitle, customTitleRevision: s.customTitleRevision, subAgents: subAgentViews(s, nowMs, sidecarDirOnGrain(s, row)), droppedReports: [...s.queuedReports.values()], bgShells: [...bgShellViews(s), ...codexBgShellViews(s)], retiredShells: retiredShellViews(s), retiredSubAgents: retiredSubAgentViews(s), questionSightings: s.questionSightings, pendingAsk: s.pendingAsk, pendingQuestion, lastAssistantAllDone: s.lastAssistantAllDone, lastAssistantFenceAlone: s.lastAssistantFenceAlone, lastAssistantMarked: s.lastAssistantMarked, lastAssistantFencesOnly: s.lastAssistantFencesOnly, lastUserAt: s.lastUserAt, lastMidTurnDeliveryAt: s.lastMidTurnDeliveryAt, peerTurn: s.peerTurn, restFromAt: heldTypedAt(s, row), handoffAt: s.handoffAt, stepsDoneAt: s.stepsDoneAt, humanSteps: humanStepsOf(s), humanStepsAt: humanStepsAtOf(s), questionCorrectedAt: s.questionCorrectedAt, repairAskedAt: s.repairAskedAt, lastUserText: s.lastUserText, firstUserText: s.firstUserText, lastFence: s.lastFence, strayFence: s.strayFence, unclosedFence: s.unclosedFence, noTranscript: s.noTranscript, authFault: s.authFault, apiFault: s.apiFault, providerError: s.providerError, limitFault: s.limitFault, unconfirmedLimitResume: s.unconfirmedLimitResume, networkBlock: s.networkBlock, contextTokens: s.contextTokens, contextWindow: s.contextWindow, lastCompactionAt: s.lastCompactionAt }
   }
 
   // ---- telemetryMemo: the SAME object while nothing about the thread changed ---------------------------
