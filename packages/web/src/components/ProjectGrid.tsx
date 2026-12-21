@@ -37,8 +37,12 @@ import { Tooltip } from "./Tooltip.tsx"
 import { SettingsDrawer } from "./SettingsDrawer.tsx"
 import { PhoneSettingsButton } from "./PhoneSettingsButton.tsx"
 import { FOLDER_PROJECTS, homeDirOf, MobileProjectRows, shortPath } from "./MobileProjectRows.tsx"
+import { NewThreadDialog } from "./NewThreadModal.tsx"
+import { FAB_CLEARANCE, PhoneNewThreadFab } from "./PhoneNewThreadSheet.tsx"
 import { HEADER_ROW_PX } from "../lib/phoneHeader.ts"
 import { projectsPageFrom } from "../lib/phoneScope.ts"
+import { pageHasScrollRange, pageScrollY } from "../lib/pageScrollLock.ts"
+import { SheetPresence } from "../lib/sheetMotion.tsx"
 
 /**
  * The mark, at the size where it is legible AS a mark.
@@ -402,11 +406,35 @@ function PhantomCard({ hero, add }: { hero?: boolean; add: AddProject }) {
  * it, and <App/> does not render on `/`.
  */
 function MobileProjectList({ projects, home }: { projects: readonly ProjectCard[]; home: string | undefined }) {
-  const { showSettings } = useSnapshot(store)
+  const { showSettings, showNewThread } = useSnapshot(store)
   const counts = useProjectCounts()
   const readAndAnswerHost = useReadAndAnswerHost()
   const navigate = useNavigate()
   const from = projectsPageFrom(useLocation().state)
+  const [browsing, setBrowsing] = useState(false)
+  // Starting a thread needs at least one open project to target, and stays out of the inline folder browser.
+  const canStartThread = !browsing && projects.some((p) => !p.stale)
+  // Lock the page scroll while the full-screen new-thread page is up, as App.tsx does on a board.
+  useEffect(() => {
+    if (!showNewThread || !pageHasScrollRange()) return
+    const y = pageScrollY()
+    const path = location.pathname
+    const body = document.body
+    body.style.position = "fixed"
+    body.style.top = `-${y}px`
+    body.style.left = "0"
+    body.style.right = "0"
+    body.style.width = "100%"
+    return () => {
+      const held = pageScrollY()
+      body.style.position = ""
+      body.style.top = ""
+      body.style.left = ""
+      body.style.right = ""
+      body.style.width = ""
+      if (location.pathname === path) window.scrollTo(0, Math.max(0, held))
+    }
+  }, [showNewThread])
   return (
     // No viewport height: a phone page is as tall as its rows (MobileBoard EmptyStage says why).
     <div data-mobile-projects-page className="bg-bg">
@@ -417,8 +445,8 @@ function MobileProjectList({ projects, home }: { projects: readonly ProjectCard[
           <PhoneSettingsButton />
         </div>
       </header>
-      <div className="pb-[env(safe-area-inset-bottom)]">
-        <MobileProjectRows projects={projects} home={home} counts={counts.data} current={from || undefined} onPickCurrent={from ? () => navigate(-1) : undefined} />
+      <div style={{ paddingBottom: canStartThread ? `calc(${FAB_CLEARANCE}px + env(safe-area-inset-bottom))` : "env(safe-area-inset-bottom)" }}>
+        <MobileProjectRows projects={projects} home={home} counts={counts.data} current={from || undefined} onPickCurrent={from ? () => navigate(-1) : undefined} onBrowsingChange={setBrowsing} />
         {/* An empty machine shows the add row alone. A read-and-answer session has no add row, so it is told
             where adding happens. */}
         {projects.length === 0 && readAndAnswerHost ? (
@@ -427,7 +455,9 @@ function MobileProjectList({ projects, home }: { projects: readonly ProjectCard[
           </p>
         ) : null}
       </div>
+      {canStartThread ? <PhoneNewThreadFab /> : null}
       {showSettings ? <SettingsDrawer /> : null}
+      <SheetPresence>{showNewThread && <NewThreadDialog onClose={() => { store.showNewThread = false }} />}</SheetPresence>
     </div>
   )
 }

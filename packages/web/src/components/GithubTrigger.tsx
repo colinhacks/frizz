@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { Github } from "lucide-react"
 import { openGithubPicker } from "../store.ts"
 import { isConsolePath } from "../lib/base-path.ts"
+import { isProjectsPage } from "../lib/router.ts"
 import { scopedKey, useProjectScope, useRpc } from "../lib/projectScope.tsx"
 import { STATUS_ROW_ACTION, STATUS_ROW_ICON } from "../lib/statusRow.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
@@ -26,7 +27,7 @@ export const GITHUB_PICKER_TITLE = "Start threads from issues and PRs"
 // stayed absent for 15s and through focus/visibility events, and only a reload brought it back.
 // `staleTime` throttles the refetch so a burst of tab switches can't spawn a `gh` per switch.
 // (Signing in from frizz's OWN terminal never blurs the window — that one still needs a reload.)
-export function useGithubStatus() {
+export function useGithubStatus(enabled = true) {
   const project = useProjectScope()
   const api = useRpc()
   const readAndAnswerHost = useReadAndAnswerHost()
@@ -35,7 +36,7 @@ export function useGithubStatus() {
     queryFn: () => api.githubStatus(),
     // The Console belongs to no repo: it asks only for a surface that names its project. A read-and-answer
     // session starts no thread, so it has no use for the picker this drives, and the server refuses the read.
-    enabled: !readAndAnswerHost && (project !== undefined || !isConsolePath()),
+    enabled: enabled && !readAndAnswerHost && (project !== undefined || !isConsolePath()),
     staleTime: 30_000,
     refetchOnWindowFocus: true,
     // A NO IS NEVER FINAL — re-ask on a slow interval until it turns yes, then stop.
@@ -61,12 +62,13 @@ export function useGithubStatus() {
 }
 
 function useGithubTriggerVisible(): boolean {
-  const status = useGithubStatus()
+  // Not on the Console or the Projects page: the picker it opens is one project's issues and PRs, mounted by the board.
+  const multiProject = isConsolePath() || isProjectsPage()
+  const status = useGithubStatus(!multiProject)
   // Signed-out counts: it opens the sign-in. Hidden while signed out until 2026-11-05, when Frizz
   // stopped borrowing `gh`'s sign-in and every install started signed out, so the button would have
   // vanished for everyone with nothing to say why.
-  // Not on the Console: the picker it opens is one project's issues and PRs, mounted by the page.
-  return Boolean(status.data?.inRepo) && !isConsolePath()
+  return !multiProject && Boolean(status.data?.inRepo)
 }
 
 // The door into the GitHub picker — a bare GitHub mark in the line above the new-thread box, beside the

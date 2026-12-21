@@ -27,11 +27,13 @@ import { useBoard } from "../hooks.ts"
 import { projectDisplayName } from "../lib/projectName.ts"
 import { X } from "lucide-react"
 import { isConsolePath } from "../lib/base-path.ts"
+import { isProjectsPage } from "../lib/router.ts"
 import { ProjectScope, scopedKey, useProjectScope } from "../lib/projectScope.tsx"
 import { runtimeDownloadNote } from "../lib/signIn.ts"
 import { beginDispatch, dispatchAnswered, dispatchedThreadId, dispatchFailed } from "../lib/pendingDispatch.ts"
-import { openStartedThread, screenNow } from "../lib/openStartedThread.ts"
+import { openStartedThread, openStartedThreadOnProject, screenNow } from "../lib/openStartedThread.ts"
 import { rememberDispatchedPrompt } from "../lib/dispatchedPrompt.ts"
+import { bareSlug } from "../lib/threadKey.ts"
 import { PhoneProjectList, PhoneProjectTitle, useConsoleDispatchTarget } from "./ConsoleProjectChip.tsx"
 import { pickConsoleDispatchProject } from "../lib/consoleDispatchProject.ts"
 import { useProjectsList } from "../lib/projectsQueries.ts"
@@ -57,11 +59,13 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
   // A settings write still in flight — a compaction window picked in the model picker a moment ago —
   // must land before a dispatch that would read it.
   const savingSettings = useIsMutating({ mutationKey: [...SETTINGS_WRITE_KEY] }) > 0
-  // On the Console the prompt box is pointed at a project by its chip (ConsoleSidebar.tsx), and the
-  // dispatch goes to that project. Its draft is the Console's own: the words stay put while the chip moves.
+  // On the Console and the phone's Projects page the prompt box is pointed at a project by its picker, and
+  // the dispatch goes to that project. Its draft is shared under `@console`: the words stay put while the
+  // picker moves, and a draft started on either surface is the same draft on the other.
   const project = useProjectScope()
   const projectDir = useProjectDir()
-  const promptKey = draftKey.dispatch(isConsolePath() ? "@console" : projectDir)
+  const onProjects = isProjectsPage()
+  const promptKey = draftKey.dispatch(isConsolePath() || onProjects ? "@console" : projectDir)
   // Queue and modal are the same semantic new-thread composer.
   // The box reads and writes the words itself (Composer, `draftKey` without a `value`), so a keystroke
   // renders the box and not the form: this hook reads them where it acts on them, at submit.
@@ -132,18 +136,30 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
       return {
         pendingKey: beginDispatch({ project, backend: input.backend ?? "claude", model: input.model ?? "" }, new Set((store.board?.threads ?? []).map((t) => t.id))),
         screen: screenNow(),
+        fromProjects: isProjectsPage(),
+        project,
       }
     },
     onSuccess: (res, input, context) => {
       if (context) dispatchAnswered(context.pendingKey, res.slug)
+      const slug = bareSlug(res.slug)
       // The thread opens with these words as its first message and the Working row under them, before
       // the session has written them (lib/dispatchedPrompt). Dated now rather than at the click: a first
       // thread can wait minutes on its runtime's download, and the session writes its own copy after this.
-      rememberDispatchedPrompt(dispatchedThreadId(project, res.slug), input.prompt, new Date().toISOString())
+      // Started from the Projects page, the thread opens on its own project's board (which keys prompts by
+      // bare slug), not on the Console.
+      rememberDispatchedPrompt(context?.fromProjects ? slug : dispatchedThreadId(project, res.slug), input.prompt, new Date().toISOString())
       // The board stream now owns the durable thread row. Drop our local bridge as soon as the
       // server acknowledges it, preventing an optimistic card + server card duplicate.
       setPendingDispatch(null)
       onDispatched?.()
+      if (context?.fromProjects && context.project) {
+        // Still on the Projects page: open the new thread on its project's board. Moved away meanwhile:
+        // leave the screen where it is and link the started thread in a toast.
+        if (openStartedThreadOnProject(context.project, slug)) store.toast = null
+        else showToast("Thread started", { link: { label: "Open thread", slug, project: context.project } })
+        return
+      }
       // The thread opening is the confirmation, so the spinning toast simply goes.
       if (context && openStartedThread(dispatchedThreadId(project, res.slug), context.screen)) store.toast = null
       else showToast("Thread started", { link: { label: "Open thread", slug: res.slug } })
@@ -198,7 +214,7 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
 
   function submit() {
     const prompt = draftStore.get(promptKey)
-    if (!prompt.trim() || !resolved || savingSettings) return
+    if (!prompt.trim() || !resolved || savingSettings || (onProjects && !project)) return
     // `/login` and `/logout` are frizz-owned aliases for the typed provider account actions — they
     // invoke the sign-in / sign-out flow for the SELECTED backend and never become prompt text.
     const alias = parseAccountAlias(prompt)
@@ -478,7 +494,7 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: {
   const projectName = projectDisplayName(titleProject, board) ?? ""
   const [uploading, setUploading] = useState(false)
   // Whether there are words, not the words: Start re-renders the page when it arms, not on every keystroke.
-  const canStart = useDraftHasText(form.promptKey) && !form.busy && !uploading
+  const canStart = useDraftHasText(form.promptKey) && !form.busy && !uploading && (!consoleTarget || consoleTarget.project !== undefined)
   const [listOpen, setListOpen] = useState(false)
   const closeList = useCallback(() => setListOpen(false), [])
   // Typing goes on into the prompt under the list, so a keystroke puts the list away.
@@ -590,7 +606,9 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: {
 export function NewThreadDialog({ onClose }: { onClose: () => void }) {
   const isMobile = useIsMobile()
   const onConsole = isConsolePath()
-  const target = useConsoleDispatchTarget(onConsole)
+  const onProjects = isProjectsPage()
+  const pickProject = onConsole || onProjects
+  const target = useConsoleDispatchTarget(pickProject, { all: onProjects })
   const contentRef = useRef<HTMLDivElement>(null)
   // A PHONE'S PAGE SLIDES UP OVER THE BOARD AND BACK DOWN (lib/sheetMotion.tsx), as an iOS modal page
   // does; App.tsx holds it in <SheetPresence> while it leaves, whatever closed it: ×, Escape, or Start.
@@ -626,7 +644,7 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
     typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null,
   )
   const form = isMobile ? (
-    <PhoneNewThreadPage onDispatched={onClose} consoleTarget={onConsole ? { project: target.project, projects: target.projects } : undefined} escapeFirst={escapeFirst} />
+    <PhoneNewThreadPage onDispatched={onClose} consoleTarget={pickProject ? { project: target.project, projects: target.projects } : undefined} escapeFirst={escapeFirst} />
   ) : (
     <>
       {/* No status row here, so the GitHub picker's door takes the title's line. */}
@@ -691,7 +709,7 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
             ? `phone-page fixed inset-0 ${Z_MODAL} flex flex-col bg-bg pt-[env(safe-area-inset-top)] outline-none`
             : `fixed left-1/2 top-1/2 ${Z_MODAL} w-[640px] max-w-[86vw] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-panel p-5 shadow-2xl shadow-shadow-ink/50 outline-none phone:top-[calc(env(safe-area-inset-top)+56px)] phone:w-[calc(100vw-24px)] phone:max-w-none phone:translate-y-0`}
         >
-          {onConsole ? <ProjectScope project={target.project?.slug}>{form}</ProjectScope> : form}
+          {pickProject ? <ProjectScope project={target.project?.slug}>{form}</ProjectScope> : form}
         </RadixDialog.Content>
       </RadixDialog.Portal>
     </RadixDialog.Root>

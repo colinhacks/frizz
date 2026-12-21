@@ -49,6 +49,11 @@ export function isGridAddress(pathname: string, search: string): boolean {
   return pathname === "/" && threadParam(search) === null
 }
 
+/** Is this document currently on the Projects page (the all-projects grid/list at `/`)? Safe in node tests. */
+export function isProjectsPage(): boolean {
+  return typeof location !== "undefined" && isGridAddress(location.pathname, currentSearch())
+}
+
 /**
  * `search` with the thread parameter set to `slug` (or removed, for null), every other parameter kept.
  *

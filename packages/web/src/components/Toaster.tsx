@@ -4,6 +4,8 @@ import { Loader2 } from "lucide-react"
 import { store, pushDrawer, toastLifeMs } from "../store.ts"
 import { Z_TOAST } from "../lib/layers.ts"
 import { bottomCovered, subscribeBottomCovered } from "../lib/queueDockInset.ts"
+import { projectSlug } from "../lib/base-path.ts"
+import { boardThreadHref, spaNavigate } from "../lib/router.ts"
 import { TopLayer } from "./ui/TopLayer.tsx"
 import { AppLink, threadLinkHref } from "./AppLink.tsx"
 
@@ -74,10 +76,12 @@ export function Toaster() {
           {toast.text}
           {toast.link && (
             <AppLink
-              href={threadLinkHref(toast.link.slug)}
+              href={toast.link.project ? boardThreadHref(toast.link.slug, toast.link.project) : threadLinkHref(toast.link.slug)}
               onNavigate={() => {
-                pushDrawer("thread", toast.link!.slug)
+                const link = toast.link!
                 store.toast = null
+                if (link.project && projectSlug() !== link.project) spaNavigate(boardThreadHref(link.slug, link.project))
+                else pushDrawer("thread", link.slug)
               }}
               // A link is inline, where a button centres its own label: the phone's taller pill needs it said.
               className={`pointer-events-auto inline-flex items-center ${TOAST_BUTTON}`}

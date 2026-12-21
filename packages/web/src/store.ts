@@ -15,6 +15,7 @@ import { isMobileViewport } from "./lib/mobile.ts"
 import { holdKeyboard } from "./lib/focusInTap.ts"
 import { FileIntakeHandle } from "./lib/fileDrop.ts"
 import { bareSlug, splitThreadKey } from "./lib/threadKey.ts"
+import { isAwaitingDispatch, onDispatchSettled } from "./lib/pendingDispatch.ts"
 import { setGithubRepo } from "./lib/githubAutolink.ts"
 import { resetGithubCards } from "./lib/githubHovercards.ts"
 import { setLocalPathBase } from "./lib/localPathBase.ts"
@@ -133,7 +134,7 @@ export const store = proxy({
   vtReturnTarget: null as string | null,
   // Transient bottom-center toast (e.g. "Steer failed …" when an eager reply is rejected). `id` bumps per call so
   // repeat toasts re-trigger the fade. Rendered by <Toaster>; null when nothing is showing.
-  toast: null as { id: number; text: string; spinner?: boolean; sticky?: boolean; duration?: number; link?: { label: string; slug: string }; action?: ToastAction } | null,
+  toast: null as { id: number; text: string; spinner?: boolean; sticky?: boolean; duration?: number; link?: { label: string; slug: string; project?: string }; action?: ToastAction } | null,
   // The aside just asked (lib/aside.ts): the question as it was sent, and the aside's id once the server
   // has taken it. One at a time; null when none is. The rail beside the thread draws it at the top of its
   // Asides (FocusRail), and with no rail in sight it comes up over the prompt box (AsideAnswer).
@@ -210,7 +211,7 @@ export interface ToastAction {
   run: () => void
 }
 
-export function showToast(text: string, opts?: { spinner?: boolean; sticky?: boolean; duration?: number; link?: { label: string; slug: string }; action?: ToastAction }) {
+export function showToast(text: string, opts?: { spinner?: boolean; sticky?: boolean; duration?: number; link?: { label: string; slug: string; project?: string }; action?: ToastAction }) {
   store.toast = { id: ++toastSeq, text, ...opts }
   toastUntil = opts?.sticky ? Number.POSITIVE_INFINITY : Date.now() + toastLifeMs(opts ?? {})
 }
@@ -429,6 +430,8 @@ export function setBoardPendingCheck(check: (project?: string) => boolean): void
 // openThread's doc-routing), so this pushes the thread layer rather than delegating: the pane on a
 // desktop board, a drawer elsewhere. `routed` so a cold page paints the sheet already open instead of
 // animating a phantom backdrop in.
+let stopAwaitingDispatch: (() => void) | null = null
+
 export function resolveRoutedThread(): void {
   const routed = store.routeThreadSlug
   if (!routed || !store.board) return
@@ -455,6 +458,20 @@ export function resolveRoutedThread(): void {
     })
     return
   }
+  // A thread this tab just dispatched can land on a warm board a beat ahead of its WebSocket delta
+  // (starting a thread from the phone's Projects page for the project already held in the store): keep it
+  // parked while the dispatch's landing window is open instead of calling it missing.
+  if (route.kind === "missing" && isAwaitingDispatch(store.board.projectSlug, slug)) {
+    stopAwaitingDispatch?.()
+    stopAwaitingDispatch = onDispatchSettled(() => {
+      stopAwaitingDispatch?.()
+      stopAwaitingDispatch = null
+      if (store.routeThreadSlug === routed) resolveRoutedThread()
+    })
+    return
+  }
+  stopAwaitingDispatch?.()
+  stopAwaitingDispatch = null
   store.routeThreadSlug = null
   // A slug THIS project does not have. Since one server started serving every project that is usually
   // a thread another project has — a link a worker wrote names its slug alone, so it is not a rare

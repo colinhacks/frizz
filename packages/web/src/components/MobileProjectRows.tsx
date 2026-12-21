@@ -54,12 +54,13 @@ const ROW_FOLDER_INSET = 3
  * `current` is the board the page was opened from: its row wears a check where its badge would be
  * (CurrentCheck), and picking it calls `onPickCurrent`, which goes back to that board as it was left.
  */
-export function MobileProjectRows({ projects, home, counts, current, onPickCurrent }: {
+export function MobileProjectRows({ projects, home, counts, current, onPickCurrent, onBrowsingChange }: {
   projects: readonly ProjectCard[]
   home: string | undefined
   counts: Record<string, ProjectRailCounts> | undefined
   current?: PhoneScope
   onPickCurrent?: () => void
+  onBrowsingChange?: (browsing: boolean) => void
 }) {
   const pickCurrent = (scope: PhoneScope) => (e: React.MouseEvent) => {
     if (scope !== current || !onPickCurrent) return
@@ -70,6 +71,9 @@ export function MobileProjectRows({ projects, home, counts, current, onPickCurre
   const order = useRowReorder(projects, sheet.close)
   const add = useAddProject({ inline: true })
   const browsing = add?.browsing ?? false
+  useEffect(() => {
+    onBrowsingChange?.(browsing)
+  }, [browsing, onBrowsingChange])
   const panes = usePaneSwap(browsing ? "browser" : "projects")
   const pane = (name: Pane, body: ReactNode) => {
     const role = panes.current === name ? "current" : panes.leaving === name ? "leaving" : null

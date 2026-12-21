@@ -2,6 +2,7 @@ import { useMemo, type ReactNode } from "react"
 import { ChevronDown } from "lucide-react"
 import type { ProjectCard } from "@frizz/shared"
 import { useConsoleProjectList } from "../lib/consoleProjects.ts"
+import { useProjectsList } from "../lib/projectsQueries.ts"
 import { consoleDispatchProject, pickConsoleDispatchProject, useConsoleDispatchPick } from "../lib/consoleDispatchProject.ts"
 import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
 import { ProjectMenu } from "./ProjectMenu.tsx"
@@ -22,11 +23,21 @@ import { CheckRow } from "./ui/CheckRow.tsx"
 // from 2026-11-06 it stood just outside the box, in the status row's crumb. Its menu is the breadcrumb's
 // (ProjectMenu.tsx, 2026-12-08): a plain click on a row picks that project, and ⌘-click opens it in a new tab.
 
-/** `enabled` false (a project's own page) reads nothing and names no project. `chip` stands inline in a prompt
- *  box. The phone's new-thread page draws no chip: its header's title is the project (PhoneProjectTitle and
+/** `enabled` false (a project's own page) reads nothing and names no project. `all` true (the phone's Projects
+ *  page) reads every non-stale project from the registry rather than only projects the server has already
+ *  opened, so an unprimed project listed on that page is pickable too. `chip` stands inline in a prompt box.
+ *  The phone's new-thread page draws no chip: its header's title is the project (PhoneProjectTitle and
  *  PhoneProjectList below), so it takes the list and the pick. */
-export function useConsoleDispatchTarget(enabled = true): { project: ProjectCard | undefined; projects: ProjectCard[]; chip: ReactNode } {
-  const { projects } = useConsoleProjectList(enabled)
+export function useConsoleDispatchTarget(
+  enabled = true,
+  { all = false }: { all?: boolean } = {},
+): { project: ProjectCard | undefined; projects: ProjectCard[]; chip: ReactNode } {
+  const openList = useConsoleProjectList(enabled && !all)
+  const allList = useProjectsList({ enabled: enabled && all })
+  const projects = useMemo(
+    () => (all ? (allList.data ?? []).filter((project) => !project.stale) : openList.projects),
+    [all, allList.data, openList.projects],
+  )
   const project = consoleDispatchProject(projects, useConsoleDispatchPick())
   // Memoized: the form's footer is memoized on it, and a fresh element per keystroke would rebuild it.
   const chip = useMemo(

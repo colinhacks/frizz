@@ -1,6 +1,7 @@
 import { subscribe } from "valtio"
 import { openThread, store, threadSnapshotBySlug, topThreadSlug } from "../store.ts"
 import { DISPATCH_LANDING_MS } from "./pendingDispatch.ts"
+import { boardThreadHref, isProjectsPage, spaNavigate } from "./router.ts"
 
 // THE THREAD THE HUMAN STARTS IS THE THREAD THEY ARE LOOKING AT (maintainer 2026-11-17). Until then a dispatch left the screen as it stood: beside the queue's cards
 // that was the point, and the new thread was a Running row and a toast's "Open thread". It opens where a
@@ -54,5 +55,16 @@ export function openStartedThread(id: string, screenAtClick: string): boolean {
     clearTimeout(timer)
     unsubscribe()
   }
+  return true
+}
+
+/**
+ * Open a thread started from a page with no board of its own (the phone's Projects page): go straight to
+ * that project's board with the thread open, unless the human has already left the page while the dispatch
+ * was in flight.
+ */
+export function openStartedThreadOnProject(project: string, slug: string): boolean {
+  if (!isProjectsPage()) return false
+  spaNavigate(boardThreadHref(slug, project))
   return true
 }

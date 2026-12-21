@@ -1,7 +1,8 @@
 import { useMemo } from "react"
 import { proxy, useSnapshot } from "valtio"
 import { windowableDone, type ThreadView } from "@frizz/shared"
-import { keyProject, splitThreadKey, threadKey } from "./threadKey.ts"
+import { createListeners } from "./listeners.ts"
+import { bareSlug, keyProject, splitThreadKey, threadKey } from "./threadKey.ts"
 
 // A DISPATCH THE SERVER HAS NOT SHOWN YET — the thread a prompt box just started, between the click and
 // the board delta that carries its row.
@@ -50,6 +51,7 @@ const pending = proxy({ list: [] as PendingDispatchEntry[] })
 // valtio should wrap, and nothing renders from it directly.
 const knownAt = new Map<number, ReadonlySet<string>>()
 const expiries = new Map<number, ReturnType<typeof setTimeout>>()
+const settledListeners = createListeners()
 let nextKey = 1
 
 // How long an ANSWERED dispatch may stay pending for a board delta that has not come. The delta is
@@ -62,8 +64,22 @@ function drop(key: number): void {
   if (timer !== undefined) { clearTimeout(timer); expiries.delete(key) }
   knownAt.delete(key)
   const at = pending.list.findIndex((entry) => entry.key === key)
-  if (at >= 0) pending.list.splice(at, 1)
+  if (at >= 0) {
+    pending.list.splice(at, 1)
+    settledListeners.notify()
+  }
 }
+
+/** Whether `slug` in `project` is an answered dispatch whose board delta is still on its way. */
+export function isAwaitingDispatch(project: string | undefined, slug: string): boolean {
+  const bare = bareSlug(slug)
+  return pending.list.some(
+    (entry) => entry.slug !== undefined && bareSlug(entry.slug) === bare && (entry.project === undefined || project === undefined || entry.project === project),
+  )
+}
+
+/** Notified when an answered dispatch's landing window ends, so a parked route can finish resolving. */
+export const onDispatchSettled = settledListeners.subscribe
 
 /** A dispatch call is going out. `known` is every thread id the board holds right now. */
 export function beginDispatch(entry: Omit<PendingDispatchEntry, "key" | "slug">, known: ReadonlySet<string>): number {

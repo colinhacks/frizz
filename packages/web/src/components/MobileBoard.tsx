@@ -1,15 +1,14 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
-import { PhoneNewThreadSheet } from "./PhoneNewThreadSheet.tsx"
-import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
+import { FAB_CLEARANCE, PhoneNewThreadFab } from "./PhoneNewThreadSheet.tsx"
 import { useSnapshot } from "valtio"
 import { Link, useLocation, useParams } from "react-router"
 import { useQueryClient } from "@tanstack/react-query"
 import { prefetchUsage } from "../lib/usage.ts"
 import { holdKeyboard } from "../lib/focusInTap.ts"
-import { Activity, AlarmClock, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Inbox, Plus, Search, type LucideIcon } from "lucide-react"
+import { Activity, AlarmClock, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Inbox, Search, type LucideIcon } from "lucide-react"
 import { activeBandThread, boardAskThread, boardQueuedThread, displayTitle, type ProjectCard, type ThreadView } from "@frizz/shared"
-import { openNewThread, openThread, store } from "../store.ts"
+import { openThread, store } from "../store.ts"
 import { useBoard, useBoardThreads, useChildThreads, useProjectDir } from "../hooks.ts"
 import { childThreadState } from "../lib/childThreads.ts"
 import { ChildAttentionMark } from "./AttentionMark.tsx"
@@ -884,19 +883,6 @@ const BarTab = memo(function BarTab({ tab, label, icon: Icon, active, badge, onS
   )
 })
 
-// THE + (2026-12-02, colinhacks/frizz#175): New, floating over the list's bottom-right corner above the bar,
-// where a thumb rests. It was the bar's center slot from colinhacks/frizz#91 until then. NOT the accent: a
-// permanent yellow disc would out-shout every ask in the list, and the accent means exactly one thing in this
-// product. The app's primary-button fill, as the slot's pill was. 56px, 16px clear of the bar and of the
-// screen's right edge; the list pads its foot by FAB_CLEARANCE so its last row's right-hand reading scrolls
-// out from under it. Its TARGET is bigger than the disc: down to the bar, out to the screen's edge, and
-// FAB_HALO_PX on the two sides that face the list, so a thumb that just misses the + does not open the thread
-// in the gap around it.
-const FAB_PX = 56
-const FAB_GAP_PX = 16
-const FAB_HALO_PX = 8
-const FAB_CLEARANCE = FAB_PX + FAB_GAP_PX + FAB_HALO_PX
-
 /**
  * THE LISTS, EACH THE SAME ARRAY UNTIL ITS ROWS MOVE. Every delta re-cuts every list from the whole board, so
  * each was a new array on each one, and the open list measured every row's box and diffed its rows for motion
@@ -1079,23 +1065,11 @@ export function MobileBoard() {
   const [openSwipe, setOpenSwipe] = useState<string | null>(null)
   // The thread whose actions sheet a long-press opened, if any.
   const [actionsFor, setActionsFor] = useState<string | null>(null)
-  // The bar and the + hold the bottom edge, which is the toaster's too: publish both, so a toast rides above
-  // them instead of over a tab or the + (lib/queueDockInset.ts), and a control focused under them is
-  // scrolled clear.
+  // The bar holds the bottom edge, which is the toaster's too: publish it (PhoneNewThreadFab publishes the +),
+  // so a toast rides above them instead of over a tab or the + (lib/queueDockInset.ts), and a control focused
+  // under them is scrolled clear.
   const barRef = useRef<HTMLElement>(null)
   useEffect(() => (barRef.current ? trackBottomFloat("phone-bottom-bar", barRef.current) : undefined), [])
-  const fabRef = useRef<HTMLButtonElement>(null)
-  useEffect(() => (fabRef.current ? trackBottomFloat("phone-new-thread", fabRef.current) : undefined), [])
-  // A HOLD ON THE + starts a thread with a picture (PhoneNewThreadSheet): a tap is still a blank one. Not on a
-  // read-and-answer session, whose page draws no prompt box to take the picture.
-  const [attachSheet, setAttachSheet] = useState(false)
-  const readAndAnswer = useReadAndAnswerHost() !== null
-  const fabPress = useLongPress(() => { if (!readAndAnswer) setAttachSheet(true) })
-  const fabPressRef = fabPress.ref
-  const fabRefs = useCallback((el: HTMLButtonElement | null) => {
-    fabRef.current = el
-    fabPressRef(el)
-  }, [fabPressRef])
   // Both optimistic overlays, exactly as the rail composes them: a just-sent steer pulls a row into the
   // running reading and a just-clicked Mark-as-done drops it into Done, each folded in BEFORE any band
   // is derived — so a row's appearance and its band always land together. The phone adds a just-swiped
@@ -1455,20 +1429,7 @@ export function MobileBoard() {
         <PhoneBoardSkeleton rows={placeholderRows} />
       </SkeletonExit>
 
-      <button
-        {...fabPress}
-        ref={fabRefs}
-        type="button"
-        data-mobile-new-thread
-        aria-label="New thread"
-        onClick={() => openNewThread()}
-        // No callout, no text selection: a hold on the + is the attach gesture.
-        style={{ WebkitTouchCallout: "none", WebkitUserSelect: "none", userSelect: "none", right: FAB_GAP_PX, bottom: `calc(${BAR_PX + FAB_GAP_PX}px + env(safe-area-inset-bottom))`, width: FAB_PX, height: FAB_PX }}
-        className={`button-outline fixed ${Z_CHROME} flex items-center justify-center rounded-full bg-fg text-bg shadow-[0_6px_18px_rgb(0_0_0/0.22)] active:brightness-90`}
-      >
-        <span aria-hidden className="absolute" style={{ inset: `${-FAB_HALO_PX}px ${-FAB_GAP_PX}px ${-FAB_GAP_PX}px ${-FAB_HALO_PX}px` }} />
-        <Plus size={26} strokeWidth={2.2} />
-      </button>
+      <PhoneNewThreadFab bottomOffset={BAR_PX} />
 
       {/* THE BAR. Fixed to the bottom edge and never moved by a script: no scroll listener hides it, and
           `env(safe-area-inset-bottom)` lifts its slots over the home indicator. Chrome's layer, the header's
@@ -1501,7 +1462,6 @@ export function MobileBoard() {
           <ThreadSkeleton phone onClose={() => spaNavigate(queueDestination("/"), { replace: true })} />
         </SkeletonExit>
       )}
-      <SheetPresence>{attachSheet ? <PhoneNewThreadSheet onClose={() => setAttachSheet(false)} /> : null}</SheetPresence>
       <SheetPresence>{actionsFor ? <ThreadActionsSheet slug={actionsFor} onClose={() => setActionsFor(null)} /> : null}</SheetPresence>
       {projectSheet.element}
     </div>

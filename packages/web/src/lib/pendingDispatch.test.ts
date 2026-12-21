@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { ThreadView } from "@frizz/shared"
-import { dispatchMatchIds, unlandedDispatches, type PendingDispatchEntry } from "./pendingDispatch.ts"
+import { beginDispatch, dispatchAnswered, dispatchFailed, dispatchMatchIds, isAwaitingDispatch, onDispatchSettled, unlandedDispatches, type PendingDispatchEntry } from "./pendingDispatch.ts"
 
 const entry = (key: number, slug?: string): PendingDispatchEntry => ({ key, project: undefined, backend: "claude", model: "opus", slug })
 const board = (...ids: string[]) => new Set(ids)
@@ -73,4 +73,19 @@ test("on the Console two dispatches to two projects each wait for their own proj
   const entries = [toProject(1, "alpha"), toProject(2, "beta")]
   assert.deepEqual(unlandedDispatches(entries, board("alpha~a", "beta~first"), known).map((e) => e.key), [1], "beta's thread lands beta's dispatch, though alpha's was sent first")
   assert.deepEqual(unlandedDispatches(entries, board("alpha~a", "beta~first", "alpha~second"), known), [])
+})
+
+test("isAwaitingDispatch matches an answered dispatch for its own project and notifies when cleared", () => {
+  const key = beginDispatch({ project: "beta", backend: "claude", model: "opus" }, new Set())
+  assert.equal(isAwaitingDispatch("beta", "new-thread"), false, "not answered yet")
+  dispatchAnswered(key, "new-thread")
+  assert.equal(isAwaitingDispatch("beta", "new-thread"), true)
+  assert.equal(isAwaitingDispatch("alpha", "new-thread"), false, "another project does not match")
+  assert.equal(isAwaitingDispatch("beta", "other-thread"), false, "another slug does not match")
+  let settled = 0
+  const unsub = onDispatchSettled(() => { settled++ })
+  dispatchFailed(key)
+  unsub()
+  assert.equal(isAwaitingDispatch("beta", "new-thread"), false)
+  assert.equal(settled, 1)
 })
