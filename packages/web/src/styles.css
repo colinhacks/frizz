@@ -880,10 +880,10 @@ a[href] {
    (`overflow-x-auto`) don't grow a permanent bottom gutter, and `.scrollbar-none` surfaces — which
    have no scrollbar — reserve nothing. */
 @media not (pointer: coarse) {
-  .overflow-y-auto,
-  .overflow-y-scroll,
-  .overflow-auto,
-  .overflow-scroll {
+  .overflow-y-auto:not(.scrollbar-none),
+  .overflow-y-scroll:not(.scrollbar-none),
+  .overflow-auto:not(.scrollbar-none),
+  .overflow-scroll:not(.scrollbar-none) {
     scrollbar-gutter: stable;
   }
 }

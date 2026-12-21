@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react"
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react"
 import { QueryClientContext } from "@tanstack/react-query"
 import { Plus, Tag } from "lucide-react"
 import { normalizeThreadLabel, sortThreadLabels, threadLabelProblem, type ThreadView } from "@frizz/shared"
@@ -18,31 +18,125 @@ import { Popover, PopoverContent, PopoverTrigger } from "./ui/Popover.tsx"
 // take it off, and Enter on a name nobody has used yet creates it on this thread.
 
 /** One label as a pill: its name on a wash of its color. */
-export function LabelPill({ name }: { name: string }) {
+export function LabelPill({ name, className = "" }: { name: string; className?: string }) {
   const labelStyle = useLabelStyle()
   return (
     <span
       data-label-pill={name}
-      className="label-pill inline-flex h-[17px] shrink-0 items-center rounded-full px-[7px] text-[11px] font-medium leading-none"
+      className={`label-pill inline-flex h-[17px] max-w-full shrink-0 items-center rounded-full px-[7px] text-[11px] font-medium leading-none ${className}`}
       style={labelStyle(name)}
     >
-      {name}
+      <span className="truncate">{name}</span>
     </span>
   )
 }
+
+/**
+ * How many whole pills from `widths` fit inside `available` px with `gap` px between pills; if not all
+ * fit, reserve room for a trailing `+N` pill of width `moreWidth` so no trailing pill is ever sliced in half.
+ */
+export function fitLabelPillCount(widths: readonly number[], available: number, gap: number, moreWidth: number): number {
+  const n = widths.length
+  if (n === 0 || available <= 0) return n
+  let total = 0
+  for (let i = 0; i < n; i++) total += widths[i]! + (i > 0 ? gap : 0)
+  if (total <= available + 0.5) return n
+  if (n === 1) return 1
+  let used = 0
+  let fit = 0
+  for (let i = 0; i < n - 1; i++) {
+    const nextUsed = used + (i > 0 ? gap : 0) + widths[i]!
+    if (nextUsed + gap + moreWidth <= available + 0.5) {
+      used = nextUsed
+      fit = i + 1
+    } else {
+      break
+    }
+  }
+  return fit
+}
+
+const HEADER_PILL_GAP_PX = 4
 
 /** The pills a thread's facts line ends on. Nothing at all for a thread with no labels. */
 export function ThreadLabelPills({ thread }: { thread: ThreadView }) {
   const labels = useShownLabels(thread)
   // Labels are an experiment: off, the header draws none (lib/threadLabels.ts useLabelsEnabled).
   const enabled = useLabelsEnabled()
+  const labelStyle = useLabelStyle()
+  const containerRef = useRef<HTMLSpanElement>(null)
+  const probeRef = useRef<HTMLSpanElement>(null)
+  const labelsKey = labels.join("\0")
+  const [visibleCount, setVisibleCount] = useState(labels.length)
+
+  useLayoutEffect(() => {
+    setVisibleCount(labels.length)
+  }, [labelsKey, labels.length])
+
+  useLayoutEffect(() => {
+    if (!enabled || labels.length === 0) return
+    const container = containerRef.current
+    const probe = probeRef.current
+    if (!container || !probe) return
+    const measure = () => {
+      const avail = container.clientWidth
+      if (avail <= 0) return
+      const widths = [...probe.querySelectorAll<HTMLElement>("[data-pill-probe]")].map((el) => el.getBoundingClientRect().width)
+      const moreWidth = probe.querySelector<HTMLElement>("[data-more-probe]")?.getBoundingClientRect().width ?? 26
+      const next = fitLabelPillCount(widths, avail, HEADER_PILL_GAP_PX, moreWidth)
+      setVisibleCount((prev) => (prev === next ? prev : next))
+    }
+    measure()
+    if (typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(measure)
+    observer.observe(container)
+    return () => observer.disconnect()
+  }, [enabled, labelsKey, labels.length])
+
   if (!enabled || labels.length === 0) return null
+  const shown = labels.slice(0, visibleCount)
+  const hidden = labels.slice(visibleCount)
   return (
-    // Centered on the facts line as it is: a pill's word sits within 0.4px of the baseline of the words beside
-    // it, and its box 0.6px above their cap band (measured 2026-12-08, sans 11px, both themes). A 1px lift
-    // put the word 1.4px high.
-    <span data-thread-labels className="flex min-w-0 shrink items-center gap-1 overflow-hidden">
-      {labels.map((name) => <LabelPill key={name} name={name} />)}
+    <span
+      ref={containerRef}
+      data-thread-labels
+      className="relative ml-1 flex min-w-0 flex-1 translate-y-px items-center gap-1 overflow-hidden first:ml-0"
+    >
+      {shown.map((name) => <LabelPill key={name} name={name} className={shown.length === 1 && hidden.length === 0 ? "shrink" : ""} />)}
+      {hidden.length > 0 ? (
+        <Tooltip label={hidden.join(", ")}>
+          <span
+            data-thread-labels-more
+            className="inline-flex h-[17px] shrink-0 items-center rounded-full border border-border/70 bg-panel-2 px-[6px] text-[10.5px] font-medium leading-none tabular-nums text-muted-75"
+          >
+            +{hidden.length}
+          </span>
+        </Tooltip>
+      ) : null}
+      {/* Hidden full-width probe row inside this overflow-hidden container so every pill's real rendered
+          width is measured before deciding how many whole pills fit beside `+N`. */}
+      <span
+        ref={probeRef}
+        aria-hidden
+        className="pointer-events-none invisible absolute left-0 top-0 flex items-center gap-1 whitespace-nowrap"
+      >
+        {labels.map((name) => (
+          <span
+            key={name}
+            data-pill-probe
+            className="label-pill inline-flex h-[17px] shrink-0 items-center rounded-full px-[7px] text-[11px] font-medium leading-none"
+            style={labelStyle(name)}
+          >
+            {name}
+          </span>
+        ))}
+        <span
+          data-more-probe
+          className="inline-flex h-[17px] shrink-0 items-center rounded-full border border-border/70 bg-panel-2 px-[6px] text-[10.5px] font-medium leading-none tabular-nums"
+        >
+          +{labels.length}
+        </span>
+      </span>
     </span>
   )
 }
@@ -123,21 +217,21 @@ export function LabelPickerButton({ thread }: { thread: ThreadView }) {
 
 /** A label menu's row, the sidebar filter's (RailViewChips.tsx) and the header picker's: a checkbox, the label's dot, its name. */
 export const LABEL_ROW =
-  "group flex w-full cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-left text-[12.5px] outline-none hover:bg-panel-2 hover:text-fg data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg focus-visible:bg-panel-2"
+  "group flex w-full cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-left text-[12.5px] leading-5 outline-none hover:bg-panel-2 hover:text-fg data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg focus-visible:bg-panel-2"
 
-// A LABEL ROW'S MARKS, MEASURED 2026-12-08 (sans 12.5px, dark and light, ink-align and ink gaps): centered on
-// the row, the checkbox's ink sat 0.94px below the name's cap band and the dot's 0.38px, so each is lifted that
-// much. On one `gap-2` the dot stood 8.6px of ink from its name and 8.0px from the checkbox, reading as a third
-// thing between them, so it takes 2px back from its name and reads as the name's.
+// A LABEL ROW'S MARKS, calibrated on real lowercase labels (normalizeThreadLabel enforces lowercase everywhere):
+// whole-pixel `leading-5` gives 28px rows so every row snaps identically. On one `gap-2` the dot stood 8.6px
+// of ink from its name and 8.0px from the checkbox, reading as a third thing between them, so it takes 2px
+// back from its name (`-mr-0.5`) and reads as the name's.
 
 /** A label row's checkbox. */
 export function LabelRowCheck({ checked }: { checked: boolean }) {
-  return <Checkbox checked={checked} className="-translate-y-[0.94px]" />
+  return <Checkbox checked={checked} />
 }
 
 /** The label's color, between a menu row's checkbox and its name. */
 export function LabelRowDot({ name, labelStyle }: { name: string; labelStyle: (name: string) => CSSProperties }) {
-  return <span aria-hidden className="label-dot -mr-0.5 h-2 w-2 shrink-0 -translate-y-[0.38px] rounded-full" style={labelStyle(name)} />
+  return <span aria-hidden className="label-dot -mr-0.5 h-2 w-2 shrink-0 translate-y-[0.5px] rounded-full" style={labelStyle(name)} />
 }
 
 /**
@@ -193,9 +287,9 @@ function LabelPicker({ thread }: { thread: ThreadView }) {
         data-label-picker-input
         spellCheck={false}
         autoComplete="off"
-        className="mb-1 h-7 w-full rounded-md border border-border/70 bg-transparent px-2 text-[12.5px] text-fg outline-none placeholder:text-muted-60 focus:border-fg/30"
+        className="mb-1.5 h-7 w-full rounded-md border border-border/70 bg-transparent px-1.5 pb-px text-[12.5px] leading-5 text-fg outline-none placeholder:text-muted-60 focus:border-fg/30"
       />
-      <div data-scroll-view="one" className="max-h-[260px] overflow-y-auto">
+      <div data-scroll-view="one" className="max-h-[260px] overflow-y-auto scrollbar-none">
         {names.map((name) => {
           const checked = on.includes(name)
           return (
@@ -222,11 +316,11 @@ function LabelPicker({ thread }: { thread: ThreadView }) {
             className={`${LABEL_ROW} text-fg/80`}
           >
             <span className="flex w-[15px] shrink-0 items-center justify-center text-muted-70">
-              {/* 0.88px below "Create"'s cap band when centered (measured 2026-12-08). */}
-              <Plus aria-hidden size={13} className="-translate-y-[0.75px]" />
+              <Plus aria-hidden size={13} />
             </span>
-            <span className="min-w-0 flex-1 truncate">
-              Create <span className="label-pill ml-0.5 rounded-full px-[6px] py-[1px] text-[11px] font-medium" style={labelStyle(typed)}>{typed}</span>
+            <span className="flex min-w-0 flex-1 items-center gap-1.5">
+              <span className="shrink-0">Create</span>
+              <LabelPill name={typed} className="shrink translate-y-[0.5px]" />
             </span>
           </button>
         ) : null}
@@ -268,7 +362,7 @@ const STACK_MAX = 5
  * since the chip's fill is translucent and a painted ring would never match what shows through it. `dot` is each
  * dot's diameter, `step` how far right of the last one the next starts, and `gap` the clear ring cut round it.
  */
-export function LabelDotStack({ names, labelStyle, dot = 8, step = 6, gap = 1, max = STACK_MAX, className = "" }: {
+export function LabelDotStack({ names, labelStyle, dot = 8, step = 6, gap = 1, max = STACK_MAX, className = "", bareEndClass = "" }: {
   names: readonly string[]
   labelStyle: (name: string) => CSSProperties
   dot?: number
@@ -276,13 +370,16 @@ export function LabelDotStack({ names, labelStyle, dot = 8, step = 6, gap = 1, m
   gap?: number
   max?: number
   className?: string
+  /** Applied only when every picked label fits as dots (no trailing `+N` counter). */
+  bareEndClass?: string
 }) {
   const shown = names.slice(0, max)
+  const hasMore = names.length > shown.length
   const cut = dot / 2 + gap
   const mask = `radial-gradient(circle at calc(50% + ${step}px) 50%, transparent ${cut}px, #000 ${cut + 0.5}px)`
-  const moreSize = dot <= 7 ? "text-[10px]" : dot === 8 ? "text-[11px]" : "text-[12px]"
+  const moreSize = dot <= 7 ? "text-[10px]" : dot === 8 ? "text-[11px] -translate-y-[0.5px]" : "text-[12px]"
   return (
-    <span className={`flex shrink-0 items-center gap-1 ${className}`} data-label-dot-stack>
+    <span className={`flex shrink-0 items-center gap-1 ${className} ${hasMore ? "" : bareEndClass}`} data-label-dot-stack>
       <span className="flex items-center" style={{ width: dot + (shown.length - 1) * step }}>
         {shown.map((name, i) => (
           <span
@@ -299,7 +396,7 @@ export function LabelDotStack({ names, labelStyle, dot = 8, step = 6, gap = 1, m
           />
         ))}
       </span>
-      {names.length > shown.length ? <span className={`leading-none tabular-nums text-muted-70 ${moreSize}`}>+{names.length - shown.length}</span> : null}
+      {hasMore ? <span className={`-mr-[1.5px] leading-none tabular-nums text-muted-70 ${moreSize}`}>+{names.length - shown.length}</span> : null}
     </span>
   )
 }

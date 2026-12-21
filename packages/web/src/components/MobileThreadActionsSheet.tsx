@@ -665,10 +665,10 @@ function ActionRow({ icon, label, mark, value, chevron, trailing, onClick, disab
           value sits on the same band (the snooze presets' check is `CheckMark beside`). A chevron alone has no
           text to sit on and stays centred. */}
       {(value || chevron || trailing || mark) && (
-        <span className={`ml-auto flex shrink-0 gap-1 text-[14px] text-muted ${value ? "items-baseline" : "items-center"}`}>
+        <span className={`ml-auto flex shrink-0 text-[14px] text-muted ${value ? "items-baseline gap-1" : "items-center gap-1.5"}`}>
           {mark}
           {value}
-          {chevron && <ChevronRight size={15} className={value ? "shrink-0 self-baseline translate-y-[calc(7.5px_-_0.5cap)] text-muted-70" : "text-muted-70"} />}
+          {chevron && <ChevronRight size={15} className={value ? "shrink-0 self-baseline translate-y-[calc(7.5px_-_0.5cap)] text-muted-70" : "shrink-0 translate-y-[0.5px] text-muted-70"} />}
           {trailing}
         </span>
       )}
