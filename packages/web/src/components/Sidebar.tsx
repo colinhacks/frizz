@@ -12,7 +12,7 @@ import { prefs } from "../lib/prefs.ts"
 import { BAND_FOLD, setBandFolded, useBandFolds } from "../lib/sidebarBands.ts"
 import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
 import { useThreadRename, type ThreadRename } from "../hooks/useThreadRename.ts"
-import { sectionThreads, externalThreads, orderByInteraction, partitionActive, needsAction, titleIsProvisional, SPINNING_UP_TITLE, isPinned, shelfOnly, isSnoozed, parkedAwaitingHint, sessionIndicatorKind, offersRetry, futureSnoozedUntil, lastActiveLabelAt, waitNamesPr, awaitingMonitor, prChecksRunning, restingOnSubAgents, restIsWorking, workingWithOpenQuestion, isActivelyRunning } from "../groups.ts"
+import { sectionThreads, externalThreads, orderByInteraction, partitionActive, needsAction, titleIsProvisional, SPINNING_UP_TITLE, isPinned, shelfOnly, rowDimmed, parkedAwaitingHint, sessionIndicatorKind, offersRetry, futureSnoozedUntil, lastActiveLabelAt, waitNamesPr, awaitingMonitor, prChecksRunning, restingOnSubAgents, restIsWorking, workingWithOpenQuestion, isActivelyRunning } from "../groups.ts"
 import { ageSpan, relativeAge } from "../lib/activityTime.ts"
 import { limitPauseLabel, limitResumeWhen, networkBlockLabel, networkResumeWhen, stallReason } from "../lib/stopReason.ts"
 import { useNowMs } from "../lib/liveClock.ts"
@@ -1027,17 +1027,9 @@ export const ThreadRow = memo(function ThreadRow({
   const title = rename.shown
   const editing = rename.editing
   const foreign = !legacy && t.foreign === true
-  // Snoozed rows are uniformly grayed as a whole; provisional titles retain their local dim treatment.
-  // A thread awaiting its OWN live sub-agent/Monitor is not Snoozed and stays fully active — unless its
-  // worker called that rest `watching` (2026-10-05), which parks it here like any other watcher.
-  const snoozed = !legacy && isSnoozed(t)
-  // A DONE THREAD IS GRAYED WHEREVER IT ROWS — the Done band, and the pinned band just the same
-  // (maintainer 2026-09-11). The pin freezes a row's PLACE, never its state, so the dim has to ride the ROW rather than
-  // the band it happens to sit in; the two dims share one treatment so the rail has exactly one way of
-  // saying "nothing here is moving". Read off the indicator's own predicate, so a running-yet-archived
-  // thread — which sectionOf files under Active with its spinner — keeps its full weight there too.
-  const done = !legacy && sessionIndicatorKind(t) === "archived"
-  const dim = snoozed || done
+  // A SNOOZED OR DONE ROW IS GRAYED wherever it rows, the pinned band included: groups.ts rowDimmed,
+  // which every phone list reads too. Provisional titles retain their local dim treatment.
+  const dim = !legacy && rowDimmed(t)
   const dimLabel = !legacy && titleIsProvisional(t)
   // The rows with an obvious single next action carry that verb INLINE, instead of making you open the
   // thread to find it. offersRetry (groups.ts) picks them: a STALLED row (the [!] mark — process

@@ -13,7 +13,7 @@
 //   nub scripts/adhoc-stack.mjs --port=<port> --project=<repo a> --also-project=<repo b> > stack.log 2>&1
 //   nub scripts/seed-phone-board.mjs --home=<home> --project=<launcher.id>=<launcher.dir>=4,3,5,4,3,12 \
 //     --project=<tenants[0].id>=<tenants[0].dir>=2,1,0,1,0,3 --pin=ask-1,resting-2,running-1
-// `--pin` pins those slugs in the FIRST project, top first. It prints the pid of the one stand-in daemon
+// `--pin` pins those slugs in the FIRST project, top first (a `done-<n>` too). It prints the pid of the one stand-in daemon
 // every row points at; kill it with the stack.
 import { spawn, execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -105,7 +105,8 @@ projects.forEach((project, p) => {
   })
   for (let i = 0; i < project.running; i++) seed(project, { slug: `running-${i}`, title: RUN_TITLES[i % RUN_TITLES.length], closing: "", minutesAgo: 5 + i, running: true, pinnedAt: pinnedAt(`running-${i}`) })
   for (let i = 0; i < project.snoozed; i++) seed(project, { slug: `snoozed-${i}`, title: SNOOZE_TITLES[i % SNOOZE_TITLES.length], closing: "Parked until later.", minutesAgo: 400 + i, snoozedUntil: LATER })
-  for (let i = 0; i < project.done; i++) seed(project, { slug: `done-${i}`, title: DONE_TITLES[(i + 3) % DONE_TITLES.length], closing: doneText, minutesAgo: 600 + i * 11, archived: true })
+  // A done thread can be pinned too: the pin outranks Done, so it stands on the Pinned shelf.
+  for (let i = 0; i < project.done; i++) seed(project, { slug: `done-${i}`, title: DONE_TITLES[(i + 3) % DONE_TITLES.length], closing: doneText, minutesAgo: 600 + i * 11, archived: true, pinnedAt: pinnedAt(`done-${i}`) })
   console.log(`seeded ${project.id}: ${JSON.stringify(project)}`)
 })
 console.log(JSON.stringify({ daemonPid: daemon.pid }))

@@ -626,6 +626,19 @@ export function sessionIndicatorKind(t: ThreadView): SessionIndicatorKind {
   return "rest"
 }
 
+// WHETHER A THREAD'S ROW IS GRAYED, on every surface that rows it: the desktop rail and the Console
+// (Sidebar ThreadRow) and every phone list (MobileBoard MobileThreadRow). A row is grayed when nothing
+// on it is moving: it is snoozed, or it is done (maintainer 2026-09-11: "a done thread is grayed
+// wherever it rows"). The dim rides the ROW's own state, never the band it sits in, because the pin
+// lifts a row out of Done and Snoozed without changing what it is. Read off the mark's own kind for
+// Done, so a running-yet-archived thread, which keeps its spinner under Active, keeps its full weight.
+// The phone decided this for itself until 2026-12-21, off the mark alone (`kind === "snoozed"`), so a
+// done thread pinned with "Leave pinned" stood at full weight on the Pinned shelf atop the phone's Queue
+// tab, a row the reader could not tell from the queued handoffs under it.
+export function rowDimmed(t: ThreadView): boolean {
+  return isSnoozed(t) || sessionIndicatorKind(t) === "archived"
+}
+
 // Whether a thread offers the Retry verb — on EVERY surface: the sidebar rail row, the queue card,
 // AND the full thread drawer's header. The load-bearing invariant is that all three surfaces read
 // THIS ONE predicate, so no two of them can ever drift apart about a single thread (each time a

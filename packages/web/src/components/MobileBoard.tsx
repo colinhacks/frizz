@@ -15,7 +15,7 @@ import { childThreadState } from "../lib/childThreads.ts"
 import { ChildAttentionMark } from "./AttentionMark.tsx"
 import { prefs } from "../lib/prefs.ts"
 import { BAR_PX, BAR_SLOTS_PX, HEADER_PX, HEADER_ROW_PX, UNDER_HEADER } from "../lib/phoneHeader.ts"
-import { needsAction, sectionThreads, sessionIndicatorKind, shelfOnly } from "../groups.ts"
+import { needsAction, rowDimmed, sectionThreads, sessionIndicatorKind, shelfOnly } from "../groups.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
 import { useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
@@ -352,7 +352,7 @@ interface RowListProps {
  * row renders every 15s on a project's Queue with 12 threads running, and ~4,300 on All projects.
  * phoneBoardPush.e2e.test.ts pins it on both.
  */
-const MobileThreadRow = memo(function MobileThreadRow({
+export const MobileThreadRow = memo(function MobileThreadRow({
   t,
   list,
   last,
@@ -398,7 +398,9 @@ const MobileThreadRow = memo(function MobileThreadRow({
   // What follows the line, kept whole while the line ellipsizes: the list's wake, then the agent count.
   const tail = [line?.tail, agentSuffix(liveAgentCount(t), childThreads.filter((c) => childThreadState(c) === "running").length)].filter(Boolean).join(" · ")
   return (
-    <div className={kind === "snoozed" ? "mobile-row-dim" : undefined}>
+    // GRAYED BY THE RAIL'S OWN RULE (groups.ts rowDimmed): a snoozed or done row, on every list, so a done
+    // thread left pinned reads as done on the Pinned shelf rather than as one more handoff in the Queue.
+    <div className={rowDimmed(t) ? "mobile-row-dim" : undefined}>
       <SwipeRow
         open={openSwipe}
         leaving={leaving}
