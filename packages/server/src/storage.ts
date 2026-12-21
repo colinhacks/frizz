@@ -5,6 +5,7 @@ import { createInteractionStore, type InteractionStore } from "./interaction-sto
 import { scopeDatabase, type ProjectScope } from "./project-scope.ts"
 import { ensureChangeTracking, pruneSessionChanges, registryRevision, sessionChangesSince, sessionLogHead, trackingIntact, type TrackedRegistryTable } from "./change-tracking.ts"
 import { log } from "./logging.ts"
+import { parseHumanSteps, type HumanStep, type RegisteredHumanSteps } from "./human-todos.ts"
 
 // The UI-state store (never .frizz/): session registry + settings. ONE SQLite file for the whole
 // machine, `<data>/ui.db` (frizz-db.ts), every row tagged with its project and every statement here
@@ -1240,6 +1241,10 @@ export interface Storage {
    *  its own tick request. */
   reportHumanTodos(slug: string, todos: readonly { id: string; done: boolean }[], atMs: number): void
   humanTodoTicksBySlug(): ReadonlyMap<string, readonly ThreadHumanTodoRow[]>
+  /** Store the human's to-do list as `frizzctl todo` leaves it, whole (human-todos.ts). */
+  putHumanSteps(slug: string, atMs: number, steps: readonly HumanStep[]): void
+  /** Every thread's list as `frizzctl todo` last left it. */
+  humanStepsBySlug(): ReadonlyMap<string, RegisteredHumanSteps>
   /** Register a watch, or return the armed one already covering this (thread, kind, target). Idempotent
    *  by that triple, so a worker re-registering the same wait after a wake gets one row, not two. */
   armThreadWatch(watch: { id: string; slug: string; kind: "shell" | "agent"; target: string; createdAtMs: number; expiresAtMs: number }): ThreadWatchRow
@@ -1900,6 +1905,17 @@ export const STORAGE_SCHEMA = `
       reported_at INTEGER,
       PRIMARY KEY (project_id, thread_slug, item_id)
     );
+    -- The human's to-do list as frizzctl todo last left it (2026-12-19, human-todos.ts "THE LIST, ONE
+    -- STEP AT A TIME"): the whole list, as JSON HumanStep[], and the instant it was written. One row per
+    -- thread. The fold of the transcript's steps: fences is the list's other writer, and the board
+    -- holds whichever of the two wrote last (human-todos humanStepsNow); the ticks stay above.
+    CREATE TABLE IF NOT EXISTS thread_human_steps (
+      project_id  TEXT NOT NULL,
+      thread_slug TEXT NOT NULL,
+      at          INTEGER NOT NULL,
+      steps       TEXT NOT NULL,
+      PRIMARY KEY (project_id, thread_slug)
+    );
     -- A worker's registered WATCHES on its own running work (2026-08-26). See
     -- plans/rest-by-registration.md: a wait stops being a line the worker re-writes at every rest and
     -- becomes a row it creates once, which the human sees in the queue and which wakes the thread itself.
@@ -2073,7 +2089,7 @@ export const STORAGE_SCHEMA = `
 export const STORAGE_TABLES = [
   "session", "settings", "tombstone", "adoption_claim", "adoption_retired_attempt", "retired_op",
   "thread_timer", "pr_watch", "thread_watch", "thread_question", "thread_done", "subagent_steer", "thread_link",
-  "command_watch", "thread_human_todo", "thread_worktree", "thread_steer", "thread_human_interaction",
+  "command_watch", "thread_human_todo", "thread_human_steps", "thread_worktree", "thread_steer", "thread_human_interaction",
   "thread_aside", "board_watch", "thread_status_watch", "thread_ask", "thread_inbox",
 ] as const
 
@@ -2925,6 +2941,14 @@ export function createStorage(source: string | Database, projectId: string): Sto
     "SELECT thread_slug, item_id, done_at, reported_at FROM thread_human_todo WHERE project_id = @project_id ORDER BY thread_slug, item_id",
   )
   const delHumanTodos = scope.prepare("DELETE FROM thread_human_todo WHERE project_id = @project_id AND thread_slug = ?")
+  const putHumanStepsStmt = scope.prepare<[string, number, string]>(`
+    INSERT INTO thread_human_steps (project_id, thread_slug, at, steps) VALUES (@project_id, ?, ?, ?)
+    ON CONFLICT (project_id, thread_slug) DO UPDATE SET at = excluded.at, steps = excluded.steps
+  `)
+  const humanStepsStmt = scope.prepare<[], { thread_slug: string; at: number; steps: string }>(
+    "SELECT thread_slug, at, steps FROM thread_human_steps WHERE project_id = @project_id",
+  )
+  const delHumanSteps = scope.prepare("DELETE FROM thread_human_steps WHERE project_id = @project_id AND thread_slug = ?")
   const insertHumanInteractionStmt = scope.prepare<{ id: string; slug: string; kind: ThreadHumanInteractionKind; at: string }, ThreadHumanInteractionRow>(`
     INSERT INTO thread_human_interaction (project_id, id, thread_slug, kind, at)
     VALUES (@project_id, @id, @slug, @kind, @at)
@@ -3194,6 +3218,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     delThreadAsides.run(existing.slug)
     delThreadWorktrees.run(existing.slug)
     delHumanTodos.run(existing.slug)
+    delHumanSteps.run(existing.slug)
     delHumanInteractions.run(existing.slug)
     delThreadQuestions.run(existing.slug)
     delThreadDone.run(existing.slug)
@@ -4238,6 +4263,17 @@ export function createStorage(source: string | Database, projectId: string): Sto
       for (const todo of todos) reportHumanTodoStmt.run(slug, todo.id, todo.done ? atMs : null, todo.done ? atMs : null)
     }),
     humanTodoTicksBySlug: () => registryBySlug("thread_human_todo", () => groupBySlug(humanTodoTicksStmt.all()), sameRows),
+    putHumanSteps: (slug, atMs, steps) => void putHumanStepsStmt.run(slug, atMs, JSON.stringify(steps)),
+    // Parsed once per change: a row that did not move keeps its object, so the board's merge memo
+    // (human-todos humanStepsNow) holds across reads.
+    humanStepsBySlug: () => registryBySlug("thread_human_steps", () => {
+      const bySlug = new Map<string, RegisteredHumanSteps & { raw: string }>()
+      for (const row of humanStepsStmt.all()) {
+        const steps = parseHumanSteps(row.steps)
+        if (steps) bySlug.set(row.thread_slug, { at: row.at, steps, raw: row.steps })
+      }
+      return bySlug
+    }, (a, b) => a.at === b.at && a.raw === b.raw),
     // IDEMPOTENT BY (thread, kind, target), which is what the partial unique index enforces. A worker
     // woken by an expiry re-registers the same wait, and a worker that simply calls twice must not end
     // up with two rows to drop — so an existing armed row is RETURNED rather than replaced. Replacing

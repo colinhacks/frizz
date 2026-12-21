@@ -134,6 +134,9 @@ export interface NormalizedTail {
   // What the worker has handed the human to do across the thread — see FoldState.humanSteps. Includes the
   // fence the thread is resting on now, which the fold has not settled yet.
   humanSteps?: HumanStep[]
+  // When a fence last REPLACED that list, in ms — see FoldState.humanStepsAt. `frizzctl todo` is the list's
+  // other writer, and this is what tells the board which of the two wrote last (human-todos humanStepsNow).
+  humanStepsAt?: number
   // When Frizz last delivered a ```question fence correction — see FoldState.questionCorrectedAt.
   questionCorrectedAt?: string
   /** When Frizz last delivered a correction asking for a fence REPAIR (tailer carriesRepairCorrection). */
@@ -295,6 +298,11 @@ export interface FoldState {
   // that is over. The ticks live in the thread_human_todo table. Absent on a tail cached before the list
   // existed, which reads as no history: only the fences after it count.
   humanSteps?: HumanStep[]
+  // WHEN A FENCE LAST REPLACED THE LIST, in ms (2026-12-19): the instant of the newest settled rest whose
+  // fence listed `steps:`, wrote them empty, or signed off ```done — each of which states the whole list.
+  // A typed Done closing steps moves it not at all: that edits the list, it does not restate it. Read
+  // against when `frizzctl todo` last wrote the list (human-todos humanStepsNow): whichever is later holds it.
+  humanStepsAt?: number
   // The human messages QUEUED and not yet seen delivered, oldest first — so the record that delivers one
   // does not move `restFromAt` a second time, to an instant later than the human wrote it. Bounded.
   queuedHumanTexts?: string[]

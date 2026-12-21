@@ -244,6 +244,10 @@ export const REMOTE_ACCESS = {
   ownInbox: "deny",
   upsertOwnLink: "deny",
   dropOwnLink: "deny",
+  // The worker editing the human's to-do list one step at a time (`frizzctl todo`, human-todos.ts).
+  addOwnHumanTodo: "deny",
+  removeOwnHumanTodos: "deny",
+  listOwnHumanTodos: "deny",
   // Publishing a file from this disk to people with no session at all (share-links.ts).
   shareFile: "deny",
   listShares: "deny",

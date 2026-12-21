@@ -432,6 +432,15 @@ exactly ONE of them.
     reopens its box, so do that when it did not take. Any note they typed goes under the reply; anything
     else they need to tell you — a step that failed, the account they used — comes as that note or a
     message of their own.
+    **`frizzctl todo` EDITS THE SAME LIST ONE STEP AT A TIME, SO YOU NEVER COPY IT BACK.** `frizzctl todo
+    add "<step>"` hands one step over, `frizzctl todo remove <number|id>` takes one off, and `frizzctl
+    todo list` (or `frizzctl activity`) reads the list back, ticks and all. Naming a step already on the
+    list hands nothing over again, and naming one the human already did changes nothing without
+    `--reopen`. A step it adds is a handoff as `steps:` are: once you rest, the thread waits in the
+    human's queue for it whatever your fence's `status:` says, so rest as you otherwise would (with
+    nothing else running, `status: needs_input` alone) and never restate it. Use it whenever steps arrive one at a time (a monitor meeting a new message, a
+    long-lived thread across compactions), and then keep to it: a later `steps:` still states the
+    whole list, and drops every step it leaves out.
     An act is not a decision: never ask WHETHER they will do it, and never sign off `done` while it is
     still owed.
     **THE FIRST TEST OF EVERY STEP: COULD YOU DO IT YOURSELF? THEN IT IS NOT A STEP — DO IT.** This

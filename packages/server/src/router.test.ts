@@ -36,7 +36,8 @@ import { createStorage, type AdoptionClaimRow, type SessionRow } from "./storage
 import type { AdoptionPaneLookup, PaneIdentity, PaneIdentity as PaneSnapshot } from "./adoption-recovery.ts"
 import type { AppContext } from "./context.ts"
 import type { Project } from "./project.ts"
-import type { Tailer } from "./tailer.ts"
+import type { SessionTelemetry, Tailer } from "./tailer.ts"
+import { foldHumanSteps, humanStepId } from "./human-todos.ts"
 const noopTailer: Tailer = {
   get: () => undefined,
   foreignIds: () => [],
@@ -247,6 +248,58 @@ function harness(tailer: Tailer = noopTailer, acpBridge?: unknown) {
   // construction; createRouter closes over the object and reads those fields per-call, not at build time.
   return { dir, ctx, storage, board, snapshot, router: createRouter(ctx), addExitedThread, refreshes: () => refreshes, adoptCalls: () => adoptCalls, endContext }
 }
+
+// `frizzctl todo` (2026-12-19, human-todos.ts): the worker edits the human's to-do list one step at a time,
+// and every edit starts from the list both writers made: the transcript's fences and the command's own.
+test("`frizzctl todo` hands one step over beside the fence's, restates nothing, reopens only when asked, and takes steps off", async () => {
+  const SIGN_IN = "Sign in to npm"
+  let tele: Partial<SessionTelemetry> = {}
+  const h = harness({ ...noopTailer, get: () => tele as SessionTelemetry, tick: () => {} } as Tailer)
+  try {
+    const slug = "worker"
+    h.storage.upsertSession(row(slug))
+    // The fence half: a rest that handed over one step, settled a minute ago.
+    const fencedAt = Date.now() - 60_000
+    tele = { turn: "idle", humanSteps: foldHumanSteps([], [{ text: SIGN_IN }], fencedAt), humanStepsAt: fencedAt }
+    const view = (todos: readonly { text: string; done: boolean }[]) => todos.map((t) => [t.text, t.done])
+
+    const added = await h.router.addOwnHumanTodo.handler({ input: { slug, text: "Reply to  the new\nmessage", body: "Ask for the invoice." } })
+    assert.equal(added.added?.outcome, "added")
+    assert.deepEqual(view(added.todos), [[SIGN_IN, false], ["Reply to the new message", false]], "the fence's step is kept, and the title is one paragraph")
+    assert.equal(added.todos[1].body, "Ask for the invoice.")
+    assert.equal((await h.router.addOwnHumanTodo.handler({ input: { slug, text: "Reply to the new message" } })).added?.outcome, "unchanged")
+
+    // The human ticks the fence's step and sends it: naming it again changes nothing, and `reopen` hands it back.
+    h.storage.reportHumanTodos(slug, [{ id: humanStepId(SIGN_IN), done: true }], Date.now() - 1000)
+    assert.equal((await h.router.addOwnHumanTodo.handler({ input: { slug, text: SIGN_IN } })).added?.outcome, "done")
+    const reopened = await h.router.addOwnHumanTodo.handler({ input: { slug, text: SIGN_IN, reopen: true } })
+    assert.equal(reopened.added?.outcome, "reopened")
+    assert.deepEqual(view(reopened.todos), [[SIGN_IN, false], ["Reply to the new message", false]])
+
+    // Off by number, by a comma-joined pair (`todo remove 2 3`), and by a title holding a comma.
+    const comma = "Approve the deploy, then the release"
+    await h.router.addOwnHumanTodo.handler({ input: { slug, text: comma } })
+    const removed = await h.router.removeOwnHumanTodos.handler({ input: { slug, items: [comma] } })
+    assert.deepEqual(removed.removed?.map((r) => r.text), [comma], "the whole title first")
+    const pair = await h.router.removeOwnHumanTodos.handler({ input: { slug, items: ["2,nope"] } })
+    assert.deepEqual([pair.removed?.map((r) => r.text), pair.unknown], [["Reply to the new message"], ["nope"]])
+    assert.deepEqual(view((await h.router.listOwnHumanTodos.handler({ input: { slug } })).todos), [[SIGN_IN, false]])
+    assert.deepEqual(view((await h.router.listOwnThreadActivity.handler({ input: { slug } })).todos ?? []), [[SIGN_IN, false]], "activity reads it back too")
+
+    // A sign-off retires what it found owed for good: a step added after it clears the done, and the
+    // retired step does not come back with it.
+    h.storage.markThreadDone(slug, "- **Shipped** it.", Date.now())
+    assert.deepEqual((await h.router.listOwnHumanTodos.handler({ input: { slug } })).todos, [])
+    const after = await h.router.addOwnHumanTodo.handler({ input: { slug, text: "Merge the follow-up" } })
+    assert.equal(h.storage.getThreadDone(slug), undefined, "a step handed over is a thread with something owed")
+    assert.deepEqual(view(after.todos), [["Merge the follow-up", false]])
+
+    await assert.rejects(h.router.removeOwnHumanTodos.handler({ input: { slug } }), /name the steps/)
+  } finally {
+    h.storage.close()
+    rmSync(h.dir, { recursive: true, force: true })
+  }
+})
 
 // `archived` is a LEGACY column, and writing it is not archiving. `effectiveSessionState` (board.ts)
 // reads it only when `state` is NULL — "an explicit state write wins" — and every row the dispatch path

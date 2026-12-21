@@ -4797,6 +4797,45 @@ export const SetHumanTodoInput = z.object({
 })
 export type SetHumanTodoInput = z.infer<typeof SetHumanTodoInput>
 
+// THE LIST, ONE STEP AT A TIME (2026-12-19): `frizzctl todo add|remove|clear|list`, the worker editing the
+// human's to-do list one item at a time instead of restating it whole in a fence (server human-todos.ts).
+// Keyed on the caller's own slug, like every other `Own` procedure. Each answers with the list as it now
+// stands, so the worker never needs a second call to see it.
+export const AddOwnHumanTodoInput = z.object({
+  slug: ThreadSlug,
+  /** The title the human ticks: one paragraph of Markdown, and the item's identity (the same words are the
+   *  same item, whichever writer lists them). */
+  text: z.string().trim().min(1).max(AWAITING_STEP_VALUE_MAX),
+  /** How to do it, drawn under the title. Given, it replaces the body; absent, an existing body stays. */
+  body: z.string().max(AWAITING_STEP_BODY_MAX).optional(),
+  /** Hand over again a step the human already did. Without it, naming a done step changes nothing. */
+  reopen: z.boolean().optional(),
+}).strict()
+export type AddOwnHumanTodoInput = z.infer<typeof AddOwnHumanTodoInput>
+
+export const RemoveOwnHumanTodosInput = z.object({
+  slug: ThreadSlug,
+  /** Each by its id, its 1-based number on the list, or its exact title. */
+  items: z.array(z.string().trim().min(1).max(AWAITING_STEP_VALUE_MAX)).max(AWAITING_STEPS_MAX).optional(),
+  /** Every step still listed, instead of `items`. */
+  all: z.boolean().optional(),
+}).strict()
+export type RemoveOwnHumanTodosInput = z.infer<typeof RemoveOwnHumanTodosInput>
+
+export const ListOwnHumanTodosInput = z.object({ slug: ThreadSlug }).strict()
+export type ListOwnHumanTodosInput = z.infer<typeof ListOwnHumanTodosInput>
+
+export const OwnHumanTodosResult = z.object({
+  /** The list as the human now sees it (ThreadView.humanTodos). */
+  todos: z.array(HumanTodo),
+  /** `add` only: the item it named, and what it did with it (server human-todos addHumanStep). */
+  added: z.object({ id: z.string(), outcome: z.enum(["added", "updated", "unchanged", "reopened", "done"]) }).strict().optional(),
+  /** `remove` only: what it took off, and what it could not find. */
+  removed: z.array(z.object({ id: z.string(), text: z.string() }).strict()).optional(),
+  unknown: z.array(z.string()).optional(),
+}).strict()
+export type OwnHumanTodosResult = z.infer<typeof OwnHumanTodosResult>
+
 export const UpsertOwnLinkInput = z.object({
   slug: ThreadSlug,
   label: z.string().trim().min(1).max(240).regex(/^[^\x00-\x1f\x7f]+$/),
@@ -5123,6 +5162,10 @@ export const ThreadView = z.object({
    *  handoff's fence drawn (web lib/fenceBlocks heldHandoffIndex), since it is what the thread is in the
    *  queue for. Set only while it is what queued the thread. */
   heldHandoff: z.boolean().optional(),
+  /** A STEP `frizzctl todo` HANDED THE HUMAN is still owed and the human has not reached the thread since
+   *  (board todoHandoffStands): the command's twin of a fence's `steps:` handoff, with no fence to draw. Its
+   *  steps are on `humanTodos`, which the tail carries at every rest. Set only while the thread is queued. */
+  todoHandoff: z.boolean().optional(),
   // Which Claude transport serves this thread. "broker" — a session-broker-owned Agent SDK session with
   // a typed control channel — is the only one there is; ABSENT means a row dispatched before the broker
   // became the sole transport, which frizz can no longer reach that way. Only the broker can be asked to
@@ -5805,8 +5848,9 @@ export function owesHumanSteps(t: { readonly humanTodos?: readonly { readonly do
 
 /**
  * Whether this rest is waiting on steps the human still owes, by the server's own queue reason: the
- * last fence lists `steps:` (board.ts hasHumanSteps), or a steps handoff still stands under a later quiet
- * park (`heldHandoff`, board.ts handoffStands). Owed steps alone are not enough: a human who did the act
+ * last fence lists `steps:` (board.ts hasHumanSteps), a steps handoff still stands under a later quiet
+ * park (`heldHandoff`, board.ts handoffStands), or a step `frizzctl todo` handed over still stands
+ * (`todoHandoff`, board.ts todoHandoffStands). Owed steps alone are not enough: a human who did the act
  * and answered in words, without ticking the box, ends the handoff while the step stays listed, and
  * every later rest would have counted as an ask the server no longer queues for (Pullfrog on
  * colinhacks/frizz#174).
@@ -5816,9 +5860,9 @@ export function owesHumanSteps(t: { readonly humanTodos?: readonly { readonly do
  * ask, not a report" and the board's `needsAction` cannot disagree about steps again: they did until
  * 2026-12-02, when the server queued a steps rest as an ask and this predicate's caller left it out.
  */
-export function restsOnOwedSteps(t: Pick<ThreadView, "lastFence" | "heldHandoff" | "humanTodos">): boolean {
+export function restsOnOwedSteps(t: Pick<ThreadView, "lastFence" | "heldHandoff" | "todoHandoff" | "humanTodos">): boolean {
   if (!owesHumanSteps(t)) return false
-  return (t.lastFence?.kind === "awaiting" && awaitingSteps(t.lastFence.hints).length > 0) || t.heldHandoff === true
+  return (t.lastFence?.kind === "awaiting" && awaitingSteps(t.lastFence.hints).length > 0) || t.heldHandoff === true || t.todoHandoff === true
 }
 
 // Moved here from web/src/groups.ts (which re-exports it) on 2026-09-30 so the SERVER can count a
@@ -7211,6 +7255,9 @@ export const OwnThreadActivityResult = z.object({
   questions: z.array(RegisteredQuestionView).default([]),
   /** Questions OTHER THREADS asked this one, each owed an answer before it may rest (`frizzctl reply`). */
   asks: z.array(OwedThreadAskView).optional(),
+  /** The human's to-do list as they see it (ThreadView.humanTodos), so a worker that lost it to a
+   *  compaction reads it back here, beside everything else it has out. */
+  todos: z.array(HumanTodo).optional(),
 }).strict()
 export type OwnThreadActivityResult = z.infer<typeof OwnThreadActivityResult>
 

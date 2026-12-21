@@ -209,7 +209,7 @@ const ENDINGS = (ref: string) => [["takeover", ref], ["manage", "forget", ref]]
 /** Commands that take no thread: their own registrations, a project, an ask id, or nothing. */
 const NO_THREAD = new Set([
   "ask", "unask", "secret", "done", "activity", "watch", "unwatch", "watch_pr", "watch_issue", "watch_run",
-  "watch_board", "monitor", "watch_command", "timer", "title", "link", "unlink", "share", "worktree", "mcp",
+  "watch_board", "monitor", "watch_command", "timer", "title", "link", "unlink", "todo", "share", "worktree", "mcp",
   "decisions", "search", "reply", "inbox", "spawn_thread", "spawn_child", "models", "projects",
 ])
 
