@@ -84,15 +84,25 @@ test("a selection is the slug and the thinking level, which rides the profile's 
 })
 
 test("native Gemini models are abbreviated to <Family> <edition>, matching Claude Code's readout", () => {
-  assert.deepEqual(abbreviateGeminiModelLabel("Gemini 4 Neon"), { label: "Neon 4", edition: "4" })
-  assert.deepEqual(abbreviateGeminiModelLabel("Gemini 4 Carbon"), { label: "Carbon 4", edition: "4" })
-  assert.deepEqual(abbreviateGeminiModelLabel("Gemini 4 Argon"), { label: "Argon 4", edition: "4" })
-  assert.deepEqual(abbreviateGeminiModelLabel("Gemini 4 Hydrogen"), { label: "Hydrogen 4", edition: "4" })
-  assert.deepEqual(abbreviateGeminiModelLabel("Gemini 3.8 Flash"), { label: "Flash 3.8", edition: "3.8" })
-  assert.deepEqual(abbreviateGeminiModelLabel("Gemini 2.5 Flash Lite"), { label: "Flash Lite 2.5", edition: "2.5" })
-  assert.deepEqual(abbreviateGeminiModelLabel("Gemini 3.8 Flash (Thinking)"), { label: "Flash 3.8 (Thinking)" })
-  assert.deepEqual(abbreviateGeminiModelLabel("Gemini 4"), { label: "Gemini 4", edition: "4" })
-  assert.deepEqual(abbreviateGeminiModelLabel("Gemini Pro"), { label: "Gemini Pro" })
+  const cases: [id: string, name: string, expected: { label: string; edition?: string }][] = [
+    // The version in the name, as agy wrote it up to 1.5.16.
+    ["gemini-4-neon", "Gemini 4 Neon", { label: "Neon 4", edition: "4" }],
+    ["gemini-3.8-flash", "Gemini 3.8 Flash", { label: "Flash 3.8", edition: "3.8" }],
+    ["gemini-2.5-flash-lite", "Gemini 2.5 Flash Lite", { label: "Flash Lite 2.5", edition: "2.5" }],
+    ["gemini-3.8-flash-thinking", "Gemini 3.8 Flash (Thinking)", { label: "Flash 3.8 (Thinking)" }],
+    ["gemini-4", "Gemini 4", { label: "Gemini 4", edition: "4" }],
+    // The version in the id alone, as agy 1.6.1 lists them.
+    ["gemini-4-neon", "Gemini Neon", { label: "Neon 4", edition: "4" }],
+    ["gemini-4-hydrogen", "Gemini Hydrogen", { label: "Hydrogen 4", edition: "4" }],
+    ["gemini-3.8-flash-thinking", "Gemini Flash (Thinking)", { label: "Flash 3.8 (Thinking)" }],
+    ["gemini-4-neon", "Neon", { label: "Neon 4", edition: "4" }],
+    // In neither.
+    ["gemini-helium", "Gemini Helium", { label: "Helium" }],
+    ["gemini-pro", "Gemini Pro", { label: "Pro" }],
+    // Where the two disagree, the name is what the vendor calls it.
+    ["gemini-4-neon", "Gemini 4.1 Neon", { label: "Neon 4.1", edition: "4.1" }],
+  ]
+  for (const [id, name, expected] of cases) assert.deepEqual(abbreviateGeminiModelLabel({ id, name }), expected, `${id} "${name}"`)
 })
 
 test("regular Gemini models sit in the effort grid while Orchestrator and third-party models live in Other models", () => {

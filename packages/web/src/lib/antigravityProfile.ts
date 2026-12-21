@@ -6,7 +6,7 @@ import type { ProfileGridGroup, ProfileGridOption, ProfileGridSelection } from "
 // everything behind a nested dropdown hid the Gemini models that map cleanly onto the effort grid.
 //
 // The group is therefore a GRID group, like Claude Code and Codex:
-//   - Regular Gemini models (Gemini 4 Neon, Carbon, Argon, Hydrogen, 3.8 Flash, …) sit directly in the
+//   - Regular Gemini models (Neon, Carbon, Helium, Hydrogen, Flash, …) sit directly in the
 //     effort matrix with their concrete thinking levels (low..xhigh). As with Claude Code ("Opus 5.5",
 //     not "Claude Opus 5.5"), their readout drops the "Gemini" prefix and trails the version in the
 //     edition ink ("Neon 4 › High", "Flash 3.8 › Medium").
@@ -20,25 +20,26 @@ import type { ProfileGridGroup, ProfileGridOption, ProfileGridSelection } from "
 // valid on native Gemini rows via `allowDefaultEffort` so existing threads and preferences saved without
 // an explicit level still resolve cleanly.
 
-const GEMINI_VARIANT_PATTERN = /^Gemini\s+(\d+(?:\.\d+)*)\s+([^()]+?)(?:\s+(\([^()]+\)))?$/i
+const GEMINI_NAME_PATTERN = /^(?:Gemini\s+)?(?:(\d+(?:\.\d+)*)\s+)?([^()]+?)(?:\s+(\([^()]+\)))?$/i
 const GEMINI_BARE_VERSION_PATTERN = /^Gemini\s+(\d+(?:\.\d+)*)$/i
+const GEMINI_ID_VERSION_PATTERN = /^gemini-(\d+(?:\.\d+)*)(?:-|$)/i
 
-/** Abbreviate a native Gemini model's display name to match Claude Code's `<Family> <edition>` form:
- *  "Gemini 4 Neon" → `{ label: "Neon 4", edition: "4" }`, "Gemini 3.8 Flash" → `{ label: "Flash 3.8", edition: "3.8" }`.
- *  Unrecognised shapes keep their original name untouched. */
-export function abbreviateGeminiModelLabel(name: string): { label: string; edition?: string } {
-  const trimmed = name.trim()
-  const variant = GEMINI_VARIANT_PATTERN.exec(trimmed)
-  if (variant) {
-    const version = variant[1]!
-    const family = variant[2]!.trim()
-    const suffix = variant[3]
-    if (suffix) return { label: `${family} ${version} ${suffix}` }
-    return { label: `${family} ${version}`, edition: version }
-  }
-  const bare = GEMINI_BARE_VERSION_PATTERN.exec(trimmed)
-  if (bare) return { label: trimmed, edition: bare[1]! }
-  return { label: trimmed }
+/** Abbreviate a native Gemini model to match Claude Code's `<Family> <edition>` form: "Gemini 4 Neon" and
+ *  "Gemini Neon" (id `gemini-4-neon`) → `{ label: "Neon 4", edition: "4" }`. The version is the name's own,
+ *  else the id's: `agy` 1.6.1 stopped writing it in the names, and the whole "Gemini Hydrogen" was cut off
+ *  in the menu's model column. A model with no version in either (`gemini-helium`) is its family alone. */
+export function abbreviateGeminiModelLabel(model: Pick<AntigravityModel, "id" | "name">): { label: string; edition?: string } {
+  const name = model.name.trim()
+  const bare = GEMINI_BARE_VERSION_PATTERN.exec(name)
+  if (bare) return { label: name, edition: bare[1]! }
+  const parts = GEMINI_NAME_PATTERN.exec(name)
+  if (!parts) return { label: name }
+  const family = parts[2]!.trim()
+  const version = parts[1] ?? GEMINI_ID_VERSION_PATTERN.exec(model.id.trim())?.[1]
+  const label = version ? `${family} ${version}` : family
+  // The edition is only ever the label's tail, so a suffixed label has none.
+  if (parts[3]) return { label: `${label} ${parts[3]}` }
+  return { label, ...(version ? { edition: version } : {}) }
 }
 
 /** Whether a model listed by `agy` is a regular Gemini model shown directly in the effort grid.
@@ -84,7 +85,7 @@ export function antigravityProfileGroup({ models, loading = false, saved, onRequ
   for (const model of listed) {
     const slug = antigravityModelSlug(model.id)
     if (isAntigravityNativeModel(model)) {
-      const { label, edition } = abbreviateGeminiModelLabel(model.name)
+      const { label, edition } = abbreviateGeminiModelLabel(model)
       options.push({
         model: slug,
         label,
@@ -113,7 +114,7 @@ export function antigravityProfileGroup({ models, loading = false, saved, onRequ
   // list arrives (or on error), keep a visible fallback row only when needed (error, or bare slug saved).
   if (defaultListed) {
     const nativeDefault = isAntigravityNativeModel(defaultListed)
-    const nativeNamed = nativeDefault ? abbreviateGeminiModelLabel(defaultListed.name) : undefined
+    const nativeNamed = nativeDefault ? abbreviateGeminiModelLabel(defaultListed) : undefined
     const alias: ProfileGridOption = {
       model: ANTIGRAVITY_MODEL_PREFIX,
       label: nativeNamed?.label ?? defaultListed.name,

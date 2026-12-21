@@ -131,7 +131,7 @@ test("Antigravity lists regular Gemini models in the effort grid and keeps Orche
     assert.deepEqual(geminiRows.map((r) => [r.model, r.text, r.edition]), [
       ["antigravity:gemini-4-neon", "Neon 4", "4"],
       ["antigravity:gemini-4-carbon", "Carbon 4", "4"],
-      ["antigravity:gemini-4-argon", "Argon 4", "4"],
+      ["antigravity:gemini-helium", "Helium", null],
       ["antigravity:gemini-4-hydrogen", "Hydrogen 4", "4"],
       ["antigravity:gemini-3.8-flash", "Flash 3.8", "3.8"],
     ])
@@ -177,7 +177,7 @@ test("on a phone Antigravity shows regular Gemini rows first and collapses Other
     assert.deepEqual(initial, [
       "antigravity:gemini-4-neon",
       "antigravity:gemini-4-carbon",
-      "antigravity:gemini-4-argon",
+      "antigravity:gemini-helium",
       "antigravity:gemini-4-hydrogen",
       "antigravity:gemini-3.8-flash",
     ])

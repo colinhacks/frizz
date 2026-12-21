@@ -127,15 +127,17 @@ const antigravityMode = params.get("antigravity")
 const antigravityModels: AntigravityModels | undefined = antigravityMode === "ultra"
   ? {
       available: true,
-      version: "1.5.16",
+      version: "1.6.1",
       defaultModel: "gemini-4-neon",
       tier: "Google AI Ultra",
       models: [
-        { id: "gemini-4-neon", name: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "high" },
-        { id: "gemini-4-carbon", name: "Gemini 4 Carbon", efforts: ["low", "medium", "high"], defaultEffort: "high" },
-        { id: "gemini-4-argon", name: "Gemini 4 Argon", efforts: ["low", "medium", "high"], defaultEffort: "high" },
+        // agy 1.6.1 names these four without a version (1.5.16 said "Gemini 4 Neon"). Flash, below, keeps the
+        // older spelling, so both are drawn here.
+        { id: "gemini-4-neon", name: "Gemini Neon", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "high" },
+        { id: "gemini-4-carbon", name: "Gemini Carbon", efforts: ["low", "medium", "high"], defaultEffort: "high" },
+        { id: "gemini-helium", name: "Gemini Helium", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "high" },
         // No defaultEffort: agy reported no current level for it, so "" (its own default) names no step.
-        { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", efforts: ["low", "medium", "high", "xhigh"] },
+        { id: "gemini-4-hydrogen", name: "Gemini Hydrogen", efforts: ["low", "medium", "high", "xhigh"] },
         { id: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)", efforts: [] },
         { id: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)", efforts: [] },
         { id: "gemini-pro-orchestrator-argon", name: "Orchestrator (Argon)", efforts: [] },
