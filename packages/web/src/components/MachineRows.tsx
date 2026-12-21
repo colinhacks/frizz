@@ -1,7 +1,7 @@
-import { Battery, BatteryCharging, Clock, Cpu, HardDrive, type LucideIcon } from "lucide-react"
+import { Battery, BatteryCharging, Clock, Cpu, HardDrive, MemoryStick, type LucideIcon } from "lucide-react"
 import { useMachineStatus } from "../api/machineStatus.ts"
 import { formatRuntimeElapsed } from "../lib/durationLabels.ts"
-import { batteryLine, batteryTone, busyTone, coresLine, diskLine, diskTone, usedFraction } from "../lib/machineReadings.ts"
+import { batteryLine, batteryTone, busyTone, coresLine, diskLine, diskTone, memoryLine, memoryTone, memoryUsed, usedFraction } from "../lib/machineReadings.ts"
 import { LEVEL_TEXT, type LevelTone } from "../lib/levelTone.ts"
 import { SettingsRow } from "./SettingsParts.tsx"
 
@@ -45,6 +45,26 @@ export function ProcessorRow({ phone }: { phone: boolean }) {
       label="Processor"
       description={<span data-processor-line className="block truncate tabular-nums">{status && status.cpus > 0 ? coresLine(status.cpus) : NO_READING}</span>}
       control={share === undefined ? undefined : <Ring share={share} tone={busyTone(share)} phone={phone} label="busy" data="data-processor-meter" />}
+    />
+  )
+}
+
+/**
+ * How much of the memory is in use, as the system judges it (server: machine-status.ts), as the same ring, with
+ * the swap file under the name. The color is the pressure and whether it is swapping now, not the swap file:
+ * that stays full for days after the pressure that filled it has gone (lib/machineReadings.ts memoryTone).
+ */
+export function MemoryRow({ phone }: { phone: boolean }) {
+  const { status } = useMachineStatus()
+  const m = status?.memory
+  return (
+    <SettingsRow
+      phone={phone}
+      setting="memory"
+      leading={<RowMark phone={phone} icon={MemoryStick} />}
+      label="Memory"
+      description={<span data-memory-line className="block truncate tabular-nums">{m ? memoryLine(m) : NO_READING}</span>}
+      control={m ? <Ring share={memoryUsed(m)} tone={memoryTone(m)} phone={phone} label="in use" data="data-memory-meter" /> : undefined}
     />
   )
 }
