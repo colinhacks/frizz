@@ -4,7 +4,7 @@ import { prefersReducedMotion } from "./sheet.ts"
 // A NUMBER THAT GLIDES TO ITS NEW VALUE instead of jumping. The usage card's rows and the fuel gauge read a
 // quota percentage through it (2026-12-01): the card opens on the reading this device kept, and when the fresh
 // one landed the numbers, bars, tones and the dial all jumped in one frame. The four options are compared in
-// the thread that chose "glide with a trail" (UsageCard.tsx WindowRow has the trail).
+// the thread that chose "glide with a trail" (UsageCard.tsx WindowMeter has the trail).
 //
 // ONE tween drives the number, the bar and the dial, so they never disagree mid-flight, and the tone is read
 // from the gliding value, so it turns amber the moment the number passes the threshold. It glides only when

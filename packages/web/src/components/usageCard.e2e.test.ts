@@ -31,21 +31,21 @@ test("the phone's Usage group keeps one height while its readings land", { skip:
     const page = await browser.newPage()
     const errors: string[] = []
     page.on("pageerror", (error) => errors.push(String(error)))
-    // The readings answer READING_DELAY_MS late; the sign-in state and the new-thread default answer at
-    // once, as they do on a board that asked for them when it opened.
-    let readingDelayMs = 0
+    // Hold even the board's prefetch until the sheet is measured. A fixed delay can expire before
+    // Settings opens on a busy machine, skipping the kept reading entirely.
+    let readingsReady: Promise<void>
     let quotaNote: string | undefined = NOTE
     let readingsAnswered = 0
     await page.setRequestInterception(true)
-    page.on("request", (request) => {
+    page.on("request", async (request) => {
       const name = new URL(request.url()).pathname.match(/\/rpc\/([A-Za-z]+)$/)?.[1]
       const body = name === "quota" ? { ...QUOTA, claude: { ...QUOTA.claude, detail: quotaNote } } : name === "authStatus" ? AUTH : name === "opencodeUsage" ? OPENCODE : name === "dispatchPreferencesGet" && request.method() === "GET" ? PREFS : undefined
       if (!body) return request.continue()
-      const reading = name === "quota" || name === "opencodeUsage"
-      setTimeout(() => {
-        if (reading) readingsAnswered++
-        void request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ result: body }) })
-      }, reading ? readingDelayMs : 0)
+      if (name === "quota" || name === "opencodeUsage") {
+        await readingsReady
+        readingsAnswered++
+      }
+      return request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ result: body }) })
     })
     await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
 
@@ -59,31 +59,29 @@ test("the phone's Usage group keeps one height while its readings land", { skip:
       blocks: [...el.querySelectorAll<HTMLElement>("[data-usage-provider]")].map((b) => b.dataset.usageProvider),
     }))
     const openSettingsAndMeasure = async () => {
+      let release!: () => void
+      readingsReady = new Promise<void>((resolve) => { release = resolve })
       readingsAnswered = 0
       await page.goto(url!, { waitUntil: "domcontentloaded" })
       await page.waitForSelector("[data-mobile-board]")
       await page.click("[data-mobile-settings]")
       await page.waitForSelector(group)
-      // Where the sheet lands (420ms), long before the readings answer: a box measured mid-rise carries
-      // the transform's float noise.
+      // A box measured mid-rise carries the transform's float noise.
       await page.waitForFunction(() => {
         const sheet = document.querySelector<HTMLElement>("[data-settings-sheet]")!
         return sheet.style.transform === "translateY(0%)" && sheet.getAnimations().length === 0
       })
       const first = await reading()
-      await page.waitForFunction(() => !document.querySelector("[data-usage-placeholder]"), { timeout: 20_000 })
-      await new Promise((resolve) => setTimeout(resolve, readingDelayMs + 400))
+      release()
+      await page.waitForFunction((note) =>
+        !document.querySelector("[data-usage-placeholder]") &&
+        document.querySelector('[data-usage-provider="claude"] [data-quota-detail]')?.getAttribute("data-quota-detail") === note,
+      { timeout: 20_000 }, quotaNote ? "" : "checked")
       assert.ok(readingsAnswered > 0, "the readings were asked for and answered")
       return { first, last: await reading() }
     }
 
-    // A device that has kept nothing: a placeholder, then the reading, at one height.
-    // Long enough that the board's own prefetch has not answered by the time the sheet lands, so every
-    // block opens on its placeholder, the two-window one included. Set before the page that clears the
-    // kept reading loads, or its own answers would keep one again behind the clear.
-    readingDelayMs = 5000
-    await page.goto(url!, { waitUntil: "domcontentloaded" })
-    await page.evaluate(() => localStorage.removeItem("frizz.usage.v1"))
+    // The fresh browser profile has nothing kept: a placeholder, then the reading, at one height.
     const fresh = await openSettingsAndMeasure()
     assert.equal(fresh.first.placeholder, true, "nothing kept, so the card opens on its placeholder")
     assert.equal(fresh.first.placeholders, fresh.first.blocks.length, `every block is a placeholder: ${JSON.stringify(fresh.first)}`)
@@ -99,7 +97,6 @@ test("the phone's Usage group keeps one height while its readings land", { skip:
       for (const entry of Object.values(saved)) if (entry && typeof entry.at === "number") entry.at -= 60_000
       localStorage.setItem("frizz.usage.v1", JSON.stringify(saved))
     })
-    readingDelayMs = 2500
     quotaNote = undefined
     const kept = await openSettingsAndMeasure()
     assert.equal(kept.first.placeholder, false, "the kept reading is drawn at once")

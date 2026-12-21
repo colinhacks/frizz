@@ -28,8 +28,7 @@ import { ProviderLogo } from "./ProviderMark.tsx"
 // number turn amber when a window runs low and red when it is nearly empty (lib/quotaGauge.ts HEALTHY_MIN).
 // OpenCode reports no limits, so its block is a bill: today's cost and tokens (backend/opencode-usage.ts).
 //
-// Labels truncate rather than wrapping. In a narrow account list the address gets its own line above
-// the two windows, so a change of reading never decides the line break.
+// Account lists use a table on desktop and a pair of meters under each address in phone Settings.
 
 /** The surface's scale: the phone's Settings rows, or the desktop panel's 11px. */
 interface Scale {
@@ -256,7 +255,7 @@ function LimitsBlock({ provider, phone, quota, checkedAt, signedIn, email, inact
       <>
         <AccountsBlock list={accounts} family={modelFamily(provider, activeModel ?? defaultModel)} scale={scale} />
         {(quota.detail || scale.reserveNote) && (
-          <ul className={`m-0 mt-1.5 grid list-none p-0 ${scale.grid}`}>
+          <ul className={`m-0 grid list-none p-0 ${phone ? "mt-2.5" : "mt-1.5"} ${scale.grid}`}>
             {quota.detail
               ? <li data-quota-detail="" className={`col-span-4 truncate text-muted ${scale.note}`} title={quota.detail}>{quota.detail}</li>
               : <CheckedLine at={checkedAt} scale={scale} />}
@@ -300,7 +299,7 @@ function LimitsBlock({ provider, phone, quota, checkedAt, signedIn, email, inact
       {/* Phone Settings has no hover tooltip, so the signed-in account stays visible there; desktop carries
           it on the header's title to keep the hover popover scannable. An account list says it with its tick. */}
       {phone && email && signedIn !== "signed-out" && !accounts && <div data-quota-account="" className={`truncate text-muted select-text ${UNDER_NAME} ${scale.note}`} title={email}>{email}</div>}
-      <div className="mt-2">{body}</div>
+      <div className={phone && accounts ? "mt-[11px]" : "mt-2"}>{body}</div>
     </div>
   )
 }
@@ -344,9 +343,8 @@ export function accountCells(windows: readonly QuotaWindow[], family: string | u
 
 /**
  * THE ACCOUNT HELPER'S ACCOUNTS (docs/account-helper.md): every account the operator's helper can sign this
- * provider in as, read on BOTH its 5h and its weekly window, side by side, so the list answers "which account
- * has the most left" without hiding either. In each row the window that would stop that account first, by the
- * gauge's own rule, is in full foreground and the other is muted, so the rule is shown, not applied unseen.
+ * provider in as, read on BOTH its 5h and its weekly window. The desktop table emphasizes the binding
+ * window by the gauge's own rule. Phone Settings gives each window a meter under the address instead.
  * The heading named ONE window until 2026-12-06, the one the gauge would pick: it flipped from 5h to Weekly
  * when a weekly cap fell to 25%, with nothing on screen saying why, and the other window could not be read.
  * The one in use is in full foreground with a tick in the last column, and the helper's reason for an account
@@ -357,6 +355,7 @@ export function accountCells(windows: readonly QuotaWindow[], family: string | u
  */
 function AccountsBlock({ list, family, scale }: { list: AccountList; family: string | undefined; scale: Scale }) {
   const now = useNowMs()
+  const phone = scale === PHONE
   const read = list.accounts.map((account) => accountCells(account.windows, family))
   // A column no account reports is left out (a provider with no weekly cap); with none reported yet, both stay,
   // each row a dash, so the list keeps its shape until the first reading lands. An account the helper says has
@@ -365,19 +364,20 @@ function AccountsBlock({ list, family, scale }: { list: AccountList; family: str
   const columns = reported.length > 0 ? reported : ACCOUNT_COLUMNS
   // The address takes the spare width. Each window shares TWO tracks across accounts so the numbers
   // line up on the % and the countdowns start together, even with a mix of 0%, 100% and missing resets.
-  // A single window still fits beside an address on a phone. With two, give the address its own line
-  // and put the labels beside the pairs, or above them when even "100% (23h 59m)" must fit at 320px.
+  // The phone grid belongs to each account instead: both meters share the same start and end.
   const grid = columns.length === 1
     ? "grid-cols-[minmax(0,1fr)_max-content_max-content_1.5em]"
     : "grid-cols-[minmax(0,1fr)_repeat(2,max-content_max-content)_1.5em] @max-[24rem]/accounts:grid-cols-[repeat(2,max-content_max-content_minmax(max-content,1fr))] @max-[19rem]/accounts:grid-cols-[repeat(2,max-content_minmax(0,1fr))]"
   return (
-    <div data-helper-accounts={list.helper} className={columns.length === 2 ? "@container/accounts" : undefined}>
-      <div className={`grid whitespace-nowrap tabular-nums ${grid} ${scale.row}`}>
-        <div className="col-span-full mb-1 grid grid-cols-subgrid items-baseline font-medium text-muted @max-[24rem]/accounts:hidden">
-          <span>Accounts</span>
-          {columns.map((c) => <span key={c.span} data-helper-column={c.span} className="col-span-2 pl-3">{c.label}</span>)}
-        </div>
-        <ul className={`col-span-full m-0 grid list-none grid-cols-subgrid p-0 ${scale === DESKTOP ? "gap-y-1" : "gap-y-1.5"} @max-[24rem]/accounts:gap-y-3`}>
+    <div data-helper-accounts={list.helper} className={!phone && columns.length === 2 ? "@container/accounts" : undefined}>
+      <div className={`whitespace-nowrap tabular-nums ${phone ? scale.note : `grid ${grid} ${scale.row}`}`}>
+        {!phone && (
+          <div className="col-span-full mb-1 grid grid-cols-subgrid items-baseline font-medium text-muted @max-[24rem]/accounts:hidden">
+            <span>Accounts</span>
+            {columns.map((c) => <span key={c.span} data-helper-column={c.span} className="col-span-2 pl-3">{c.label}</span>)}
+          </div>
+        )}
+        <ul className={`m-0 list-none p-0 ${phone ? "divide-y divide-border" : "col-span-full grid grid-cols-subgrid gap-y-1 @max-[24rem]/accounts:gap-y-3"}`}>
           {list.accounts.map((account, i) => {
             const active = account.id === list.active
             const cells = read[i]!
@@ -386,24 +386,36 @@ function AccountsBlock({ list, family, scale }: { list: AccountList; family: str
             // reads whether it is back in hours or at the week's reset. With no such reading, the helper's word.
             const numbers = account.state === "ok" || (account.state === "spent" && Object.values(cells).some((w) => remainingPercent(w) === 0))
             return (
-              <li key={account.id} data-helper-account={account.id} aria-current={active || undefined} className="col-span-full grid grid-cols-subgrid items-baseline gap-y-0.5 @max-[19rem]/accounts:gap-y-0">
+              <li
+                key={account.id}
+                data-helper-account={account.id}
+                aria-current={active || undefined}
+                className={`grid items-baseline ${phone
+                  ? "grid-cols-[47px_minmax(0,1fr)_max-content_max-content] gap-y-1 py-[11px] first:pt-0 last:pb-0"
+                  : "col-span-full grid-cols-subgrid gap-y-0.5 @max-[19rem]/accounts:gap-y-0"}`}
+              >
                 {/* An address spanning the readings must not widen their max-content tracks. */}
-                <span className={`min-w-0 truncate select-text @max-[24rem]/accounts:col-span-full @max-[24rem]/accounts:row-start-1 @max-[24rem]/accounts:[contain:inline-size] ${active ? "text-fg @max-[24rem]/accounts:pr-5" : "text-muted"}`} title={account.detail ? `${account.label} — ${account.detail}` : account.label}>{account.label}</span>
+                <span
+                  className={`min-w-0 truncate select-text ${phone
+                    ? `col-span-full row-start-1 mb-0.5 [contain:inline-size] text-fg ${scale.row} ${active ? "pr-5 font-medium" : ""}`
+                    : `@max-[24rem]/accounts:col-span-full @max-[24rem]/accounts:row-start-1 @max-[24rem]/accounts:[contain:inline-size] ${active ? "text-fg @max-[24rem]/accounts:pr-5" : "text-muted"}`}`}
+                  title={account.detail ? `${account.label} — ${account.detail}` : account.label}
+                >{account.label}</span>
                 {numbers
                   ? columns.map((c) => (
                     <Fragment key={c.span}>
-                      <span className="sr-only text-muted @max-[24rem]/accounts:not-sr-only @max-[19rem]/accounts:col-span-2 @max-[19rem]/accounts:row-start-2 @max-[19rem]/accounts:text-[12.5px]">{c.label}</span>
-                      <AccountCell column={c} window={cells[c.span]} binding={binding} unlimited={account.unlimited?.includes(c.span)} now={now} />
+                      <span className={phone ? "text-muted" : "sr-only text-muted @max-[24rem]/accounts:not-sr-only @max-[19rem]/accounts:col-span-2 @max-[19rem]/accounts:row-start-2 @max-[19rem]/accounts:text-[12.5px]"}>{c.label}</span>
+                      <AccountCell column={c} window={cells[c.span]} binding={binding} account={account} now={now} phone={phone} />
                     </Fragment>
                   ))
                   : (
-                    <span className="col-[2/-2] pl-3 @max-[24rem]/accounts:col-span-full @max-[24rem]/accounts:pl-0">
+                    <span className={phone ? "col-span-full" : "col-[2/-2] pl-3 @max-[24rem]/accounts:col-span-full @max-[24rem]/accounts:pl-0"}>
                       <span className={account.state === "needs-login" || account.state === "error" ? "text-danger" : "text-muted"}>{ACCOUNT_STATE_WORDS[account.state as Exclude<HelperAccount["state"], "ok">]}</span>
                     </span>
                   )}
                 {/* The desktop check's ink sits 0.02em above its box's center. At 13.5px the same
                     offset sat 0.5px below the address's cap band (sans, 6×). */}
-                <span className={`col-start-[-2] row-start-1 justify-self-end text-fg/70 ${scale === PHONE ? "translate-y-[calc(0.485em_-_0.5cap)]" : "translate-y-[calc(0.52em_-_0.5cap)]"}`} title={active ? "In use" : undefined}>
+                <span className={`col-start-[-2] row-start-1 justify-self-end text-fg/70 ${phone ? `${scale.row} translate-y-[calc(0.485em_-_0.5cap)]` : "translate-y-[calc(0.52em_-_0.5cap)]"}`} title={active ? "In use" : undefined}>
                   {active && (
                     <>
                       <Check aria-hidden size="1em" className="block" />
@@ -420,16 +432,18 @@ function AccountsBlock({ list, family, scale }: { list: AccountList; family: str
   )
 }
 
-function AccountCell({ column, window: w, binding, unlimited, now }: {
+function AccountCell({ column, window: w, binding, account, now, phone }: {
   column: (typeof ACCOUNT_COLUMNS)[number]
   window: QuotaWindow | undefined
   binding: QuotaWindow | undefined
-  unlimited: boolean | undefined
+  account: HelperAccount
   now: number
+  phone: boolean
 }) {
-  const cell = "col-span-2 pl-3 @max-[24rem]/accounts:pl-1.5 @max-[19rem]/accounts:pl-0"
+  const cell = phone ? "col-span-3 text-right" : "col-span-2 pl-3 @max-[24rem]/accounts:pl-1.5 @max-[19rem]/accounts:pl-0"
   // An explicit no-cap reading is different from a missing reading. A real window wins over either.
   if (!w) {
+    const unlimited = account.unlimited?.includes(column.span)
     return (
       <span data-helper-cell={column.span} data-unlimited={unlimited || undefined} className={`${cell} text-muted`} title={`No ${column.label.toLowerCase()} ${unlimited ? "limit" : "reading"} on this account`}>
         {unlimited ? "No limit" : "—"}
@@ -444,10 +458,10 @@ function AccountCell({ column, window: w, binding, unlimited, now }: {
     <span
       data-helper-cell={column.span}
       data-binding={w === binding || undefined}
-      className={`${cell} grid grid-cols-subgrid items-baseline text-right font-medium ${tone}`}
+      className={`${cell} grid grid-cols-subgrid items-baseline font-medium ${phone ? "" : `text-right ${tone}`}`}
       title={`${w.label}: ${pct}% left${reset ? `, resets ${reset}` : ""}`}
     >
-      {pct}%
+      {phone ? <WindowMeter window={w} account={account.id} variant="account" /> : <>{pct}%</>}
       <WindowReset window={w} now={now} />
     </span>
   )
@@ -468,19 +482,35 @@ function WindowRow({ window: w, account, current, emphasized, inactive, scale }:
   inactive: boolean
   scale: Scale
 }) {
+  const now = useNowMs()
+  const reset = resetText(w)
+  return (
+    <li data-quota-window-row={w.key} className={`col-span-4 grid grid-cols-subgrid items-baseline ${scale.row}`} title={reset ? `Resets ${reset}` : undefined}>
+      <span className={`max-w-[96px] truncate ${current ? (emphasized ? "font-medium text-fg" : "text-fg") : "text-muted"}`}>{w.label}</span>
+      <WindowMeter window={w} account={account} variant={inactive ? "inactive" : "active"} />
+      <WindowReset window={w} now={now} />
+    </li>
+  )
+}
+
+function WindowMeter({ window: w, account, variant }: {
+  window: QuotaWindow
+  account: string
+  variant: "active" | "inactive" | "account"
+}) {
   const left = remainingPercent(w)
   // A FRESH READING GLIDES IN (2026-12-01): the number, the bar and the tone follow one tween, so the tone
   // turns amber the moment the number passes the threshold. See lib/glide.ts for when it does not glide.
   const identity = `${account}:${w.key}`
   const shown = useGlide(left, identity)
   const shownPct = Math.round(shown)
-  const now = useNowMs()
-  const reset = resetText(w)
   const tone = quotaTone(shownPct)
+  const compact = variant === "account"
+  const fill = compact ? "bg-fg/65" : variant === "inactive" ? "bg-fg/35" : "bg-fg/75"
+  const ink = compact ? "text-fg" : variant === "inactive" ? "text-muted" : "font-medium text-fg/85"
   return (
-    <li data-quota-window-row={w.key} className={`col-span-4 grid grid-cols-subgrid items-baseline ${scale.row}`} title={reset ? `Resets ${reset}` : undefined}>
-      <span className={`max-w-[96px] truncate ${current ? (emphasized ? "font-medium text-fg" : "text-fg") : "text-muted"}`}>{w.label}</span>
-      <span className="relative mx-2 block h-1 translate-y-[calc(2px_-_0.5cap)] overflow-hidden rounded-full bg-border" aria-hidden>
+    <>
+      <span className={`relative ${compact ? "ml-[7px] mr-[11px]" : "mx-2"} block h-1 translate-y-[calc(2px_-_0.5cap)] overflow-hidden rounded-full bg-border`} aria-hidden>
         {/* THE TRAIL: what the drop spent stays in a faint fill for a moment while the bar glides down, then
             drains after it, so how much went still reads once the number has settled. It follows the reading
             itself, not the glide, on a CSS delay, so under a rising bar it trails behind out of sight. Keyed
@@ -493,24 +523,19 @@ function WindowRow({ window: w, account, current, emphasized, inactive, scale }:
         />
         <span
           className={`relative block h-full rounded-full transition-colors duration-200 motion-reduce:transition-none ${
-            tone ? LEVEL_FILL[tone] : inactive ? "bg-fg/35" : "bg-fg/75"
+            tone ? LEVEL_FILL[tone] : fill
           }`}
           style={{ width: `${shown}%` }}
         />
       </span>
       <span
         className={`text-right tabular-nums transition-colors duration-200 motion-reduce:transition-none ${
-          tone
-            ? `font-medium ${LEVEL_TEXT[tone]}`
-            : inactive
-                ? "text-muted"
-                : "font-medium text-fg/85"
+          tone ? `font-medium ${LEVEL_TEXT[tone]}` : ink
         }`}
       >
         {shownPct}%
       </span>
-      <WindowReset window={w} now={now} />
-    </li>
+    </>
   )
 }
 

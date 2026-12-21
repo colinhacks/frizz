@@ -127,7 +127,7 @@ test("accountCells reads the 5h and weekly windows, folding in a per-model weekl
   assert.equal(accountCells(spanned, "fable").weekly?.key, "weekly-fable", "and a Fable box the Fable cap")
 })
 
-test("the account list shows every account's 5h and weekly side by side, the window that binds each in full fg", () => {
+test("the desktop account list shows 5h and weekly side by side, the window that binds each in full fg", () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(["dispatchPreferencesGet"], { backend: "claude", claude: { model: "opus" }, codex: {} })
   client.setQueryData(["authStatus"], { claude: "authed", codex: "signed-out", emails: { claude: "c@example.com" } })
@@ -154,7 +154,7 @@ test("the account list shows every account's 5h and weekly side by side, the win
     },
     codex: { status: "unavailable", windows: [] },
   })
-  const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(UsageCard, { phone: true })))
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(UsageCard, { phone: false, lead: "claude" })))
   assert.doesNotMatch(html, /data-quota-window-row=/, "the list replaces the gauge's rows for the account in use")
   assert.doesNotMatch(html, /data-quota-account=/, "and its tick replaces the address line")
   const row = (id: string) => html.slice(html.indexOf(`data-helper-account="${id}"`), html.indexOf("</li>", html.indexOf(`data-helper-account="${id}"`)))
@@ -192,6 +192,7 @@ test("an empty gauge after a switch still lists the helper's accounts, each on i
           { id: "a", label: "a@example.com", state: "spent", windows: [{ key: "weekly", label: "Weekly", usedPercent: 100 }] },
           { id: "b", label: "b@example.com", state: "ok", windows: [] },
           { id: "c", label: "c@example.com", state: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 38 }] },
+          { id: "d", label: "d@example.com", state: "needs-login", windows: [{ key: "5h", label: "5h", usedPercent: 7 }] },
         ],
       },
     },
@@ -200,10 +201,12 @@ test("an empty gauge after a switch still lists the helper's accounts, each on i
   const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(UsageCard, { phone: true })))
   const row = (id: string) => html.slice(html.indexOf(`data-helper-account="${id}"`), html.indexOf("</li>", html.indexOf(`data-helper-account="${id}"`)))
   assert.match(html, /data-helper-accounts="accounts-helper"/, "the list is drawn")
-  assert.match(row("a"), /data-helper-cell="weekly"[^>]*text-danger[^>]*>0%/, "another account's spent window")
+  assert.match(row("a"), /data-helper-cell="weekly".*data-quota-trail="".*text-danger[^>]*>0%</, "another account's spent window still has a meter")
   assert.match(row("b"), /aria-current="true"/, "the account in use is marked")
-  assert.doesNotMatch(row("b"), /%</, "and shows no percentage, having no reading")
+  assert.doesNotMatch(row("b"), /%<|data-quota-trail/, "and shows no percentage or meter, having no reading")
   assert.match(row("c"), />62%</, "an account with a reading shows it")
+  assert.match(row("d"), />Needs sign-in</)
+  assert.doesNotMatch(row("d"), /data-quota-trail/, "a stale reading cannot masquerade as usable quota")
 })
 
 test("each remaining percentage counts down its own window, regardless of which binds", () => {
@@ -271,13 +274,13 @@ test("an account the helper says has no cap on a window says so in place of the 
   const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(UsageCard, { phone: true })))
   const cell = (id: string, span: string) => {
     const r = html.slice(html.indexOf(`data-helper-account="${id}"`), html.indexOf("</li>", html.indexOf(`data-helper-account="${id}"`)))
-    const at = r.indexOf(`data-helper-cell="${span}"`)
-    return at < 0 ? "" : r.slice(at, r.indexOf("</span>", at))
+    return r.split("data-helper-cell=").find((part) => part.startsWith(`"${span}"`)) ?? ""
   }
-  assert.match(html, /data-helper-column="5h"/, "an unlimited marker keeps its column")
+  assert.match(html, /data-helper-cell="5h"/, "an unlimited marker keeps its window")
   assert.match(cell("a", "5h"), /data-unlimited/, "no cap, no window: marked unlimited")
-  assert.doesNotMatch(cell("a", "5h"), /%|—/)
-  assert.match(cell("b", "5h"), />—$/, "no marker, no window: still the dash")
+  assert.doesNotMatch(cell("a", "5h"), /%|—|data-quota-trail/)
+  assert.match(cell("b", "5h"), />—</, "no marker, no window: still the dash")
+  assert.doesNotMatch(cell("b", "5h"), /data-quota-trail/)
   assert.doesNotMatch(cell("c", "weekly"), /data-unlimited/, "a window of that span wins over the marker")
-  assert.match(cell("c", "weekly"), />75%$/)
+  assert.match(cell("c", "weekly"), /data-quota-trail=""[^>]*width:75%.*>75%</)
 })

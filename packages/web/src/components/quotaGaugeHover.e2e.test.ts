@@ -107,7 +107,7 @@ test("hovering the fuel gauge opens its breakdown at once, and only a click rech
   }
 })
 
-test("both countdowns fit beside each account on desktop and below its address on narrow phones", {
+test("account countdowns fit side by side on desktop and beside two aligned meters in phone Settings", {
   skip: !baseUrl,
   timeout: 90_000,
 }, async () => {
@@ -120,21 +120,42 @@ test("both countdowns fit beside each account on desktop and below its address o
     const fixture = `${baseUrl}/status-row-fixture.html?state=accounts`
     // The long address and two 100% readings with compound countdowns compete for the same width.
     const row = '[data-helper-account="c"]'
-    const checkRow = async (stacked: boolean) => {
+    const checkRow = async (phone: boolean) => {
       await page.waitForSelector(`${row} [data-quota-reset]`)
       const layout = await page.$eval(row, (el) => {
         const list = el.closest("[data-helper-accounts]")!
-        const address = el.firstElementChild!.getBoundingClientRect()
+        const box = (node: Element) => {
+          const { top, bottom, left, right } = node.getBoundingClientRect()
+          return { top, bottom, left, right }
+        }
         const resets = [...el.querySelectorAll("[data-quota-reset]")]
-        const [short, week] = resets.map((r) => r.getBoundingClientRect())
         return {
-          count: resets.length,
+          address: box(el.firstElementChild!),
+          resets: resets.map(box),
+          tracks: [...el.querySelectorAll("[data-quota-trail]")].map((t) => box(t.parentElement!)),
           fits: list.scrollWidth <= list.clientWidth && resets.every((r) => r.clientWidth > 0 && r.scrollWidth <= r.clientWidth),
-          stacked: resets.every((r) => r.getBoundingClientRect().top >= address.bottom),
-          sideBySide: short && week && short.right < week.left && short.top === week.top,
         }
       })
-      assert.deepEqual(layout, { count: 2, fits: true, stacked, sideBySide: true })
+      assert.ok(layout.fits, "neither countdown clips or pushes the list sideways")
+      const [short, week] = layout.resets
+      assert.ok(short && week)
+      assert.equal(layout.resets.length, 2)
+      assert.equal(layout.tracks.length, phone ? 2 : 0)
+      if (!phone) {
+        assert.equal(short.top, layout.address.top)
+        assert.equal(week.top, short.top)
+        assert.ok(short.right < week.left)
+        return
+      }
+      assert.ok(layout.address.bottom <= short.top && short.bottom <= week.top, "one row per window below the address")
+      const [first, second] = layout.tracks
+      assert.ok(first && second && first.right > first.left)
+      assert.equal(first.left, second.left)
+      assert.equal(first.right, second.right)
+      for (const [i, track] of layout.tracks.entries()) {
+        const reset = layout.resets[i]!
+        assert.ok(track.top >= reset.top && track.bottom <= reset.bottom && track.right < reset.left, "meter beside its own countdown")
+      }
     }
 
     await page.setViewport({ width: 1200, height: 800 })
@@ -147,7 +168,7 @@ test("both countdowns fit beside each account on desktop and below its address o
     assert.ok(panel.width > 384, "even the second provider's accounts widen the panel")
     assert.equal(await page.$$eval('[data-usage-provider="codex"] [data-quota-window-row] [data-quota-reset]', (rows) => rows.length), 2)
 
-    for (const width of [390, 320]) {
+    for (const width of [600, 390, 320]) {
       await page.setViewport({ width, height: 844, isMobile: true, hasTouch: true })
       await page.goto(`${fixture}&view=settings&width=${width - 32}`)
       await checkRow(true)
