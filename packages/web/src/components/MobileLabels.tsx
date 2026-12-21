@@ -1,5 +1,5 @@
 import { useRef, useState, type CSSProperties } from "react"
-import { Plus, Tag } from "lucide-react"
+import { Plus, Tag, X } from "lucide-react"
 import type { BoardLabel, ThreadView } from "@frizz/shared"
 import { useBackDismiss } from "../lib/backDismiss.ts"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
@@ -27,12 +27,9 @@ function PhoneLabelRow({ name, checked, count, onToggle, labelStyle }: {
 }) {
   return (
     <button type="button" role="checkbox" aria-checked={checked} data-phone-label-option={name} onClick={onToggle} className={PHONE_LABEL_ROW}>
-      {/* MEASURED 2026-12-08 (dsf 8, sans 15.5px, dark and light): centered on the row, the checkbox's ink sits
-          on the name's cap band and the dot's 0.5px above it, so the dot is dropped that much. The dot stands 11.4px
-          of ink from its name and 14 from the checkbox, so it reads as the name's. */}
       <Checkbox size={19} checked={checked} />
       <span className="flex min-w-0 flex-1 items-center gap-2.5">
-        <span aria-hidden className="label-dot h-2.5 w-2.5 shrink-0 translate-y-[0.5px] rounded-full" style={labelStyle(name)} />
+        <span aria-hidden className="label-dot h-2.5 w-2.5 shrink-0 translate-y-[0.375px] rounded-full" style={labelStyle(name)} />
         <span className="min-w-0 truncate">{name}</span>
       </span>
       {count !== undefined && <span className="shrink-0 tabular-nums text-[14px] text-muted">{count}</span>}
@@ -88,11 +85,13 @@ export function ThreadLabelsPage({ thread, back }: { thread: ThreadView; back: (
       {creates && typed !== null ? (
         <button type="submit" data-phone-label-create className={PHONE_LABEL_ROW}>
           <span aria-hidden className="flex w-[19px] shrink-0 items-center justify-center text-muted">
-            {/* 1px below "Create"'s cap band when centered (measured 2026-12-08, dsf 8, sans 15.5px). */}
-            <Plus size={19} className="-translate-y-px" />
+            <Plus size={19} />
           </span>
-          <span className="min-w-0 flex-1 truncate">
-            Create <span className="label-pill ml-1 rounded-full px-2 py-[2px] text-[13px] font-medium" style={labelStyle(typed)}>{typed}</span>
+          <span className="flex min-w-0 flex-1 items-center gap-1.5">
+            <span className="shrink-0">Create</span>
+            <span className="label-pill inline-flex h-[22px] max-w-full min-w-0 translate-y-[0.5px] items-center rounded-full px-2.5 text-[13px] font-medium leading-none" style={labelStyle(typed)}>
+              <span className="truncate">{typed}</span>
+            </span>
           </span>
         </button>
       ) : null}
@@ -131,7 +130,7 @@ export function PhoneLabelFilter() {
         className={`relative flex h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 -mr-[8px] rounded-full px-[11.5px] text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} ${PHONE_HEADER_HIT_SPLIT} before:left-0 before:right-[3px]`}
       >
         <Tag size={21} strokeWidth={1.9} />
-        {filter.length ? <LabelDotStack names={filter} labelStyle={labelStyle} dot={9} step={7} className="mr-[0.75px]" /> : null}
+        {filter.length ? <LabelDotStack names={filter} labelStyle={labelStyle} dot={9} step={7} bareEndClass="mr-[0.75px]" /> : null}
       </button>
       <SheetPresence>{open ? <LabelFilterSheet catalog={catalog} filter={filter} onClose={() => setOpen(false)} /> : null}</SheetPresence>
     </>
@@ -182,7 +181,10 @@ function LabelFilterSheet({ catalog, filter, onClose }: { catalog: readonly Boar
             }}
             className={PHONE_LABEL_ROW}
           >
-            Show every thread
+            <span aria-hidden className="flex w-[19px] shrink-0 items-center justify-center text-muted">
+              <X size={18} />
+            </span>
+            <span className="min-w-0 flex-1 truncate">Show every thread</span>
           </button>
         </>
       ) : null}

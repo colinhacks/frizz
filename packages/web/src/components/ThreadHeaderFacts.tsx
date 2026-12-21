@@ -86,7 +86,7 @@ export function HeaderFacts({
           <span aria-hidden className="shrink-0 text-muted-45">·</span>
         </>
       ) : null}
-      <LastActive at={lastActiveAt} fallbackAt={fallbackAt} className="min-w-0 truncate" />
+      <LastActive at={lastActiveAt} fallbackAt={fallbackAt} className="shrink-0 whitespace-nowrap" />
       {reading ? (
         <>
           {/* The separator shows only after a "Last active" that rendered — LastActive draws nothing for a

@@ -1,7 +1,7 @@
 import * as RadixDropdown from "@radix-ui/react-dropdown-menu"
 import { memo, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
-import { ArrowDownNarrowWide, ArrowDownWideNarrow, Check, ChevronDown, Folders, Rows3, Tag } from "lucide-react"
+import { ArrowDownNarrowWide, ArrowDownWideNarrow, Check, ChevronDown, Folders, Rows3, Tag, X } from "lucide-react"
 import type { BoardLabel } from "@frizz/shared"
 import type { QueueDirection } from "../groups.ts"
 import { prefs } from "../lib/prefs.ts"
@@ -39,7 +39,7 @@ import { OPAQUE_PORTAL_SURFACE_CLASS } from "../lib/overlaySurface.ts"
  * `focus-visible` ring stood round the chip after every pick made with the mouse.
  */
 const CHIP =
-  "group inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md border border-border/50 bg-transparent py-1 pl-[3.5px] pr-2 text-left text-[12px] leading-4 text-fg/90 outline-none transition-colors hover:bg-hover-strong data-[state=open]:bg-hover-strong"
+  "group inline-flex h-[26px] max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md border border-border/50 bg-transparent pl-[3.5px] pr-[3px] text-left text-[12px] leading-4 text-fg/90 outline-none transition-colors hover:bg-hover-strong data-[state=open]:bg-hover-strong"
 
 interface Choice<V extends string> {
   value: V
@@ -68,7 +68,7 @@ export const RailViewChips = memo(function RailViewChips({ group, queued, labels
   const order = useSnapshot(prefs).queueOrder
   if (!group && !queued && !labels) return null
   return (
-    <div role="group" aria-label="Arrange the list" data-rail-view-chips className="mb-3 flex min-w-0 shrink-0 items-center gap-1.5 pl-5">
+    <div role="group" aria-label="Arrange the list" data-rail-view-chips className="mb-3 flex min-w-0 shrink-0 flex-wrap items-center gap-1.5 pl-5">
       {group ? <ViewChip kind="group" name="Group" value={group} choices={GROUP_CHOICES} onPick={setConsoleGroup} /> : null}
       {/* THE LABEL FILTER (lib/threadLabels.ts) goes first, so the order chip after it can come and go with the
           queue without moving it. */}
@@ -96,17 +96,11 @@ function LabelFilterChip({ catalog, filter }: { catalog: readonly BoardLabel[]; 
       data-filtered={filter.length > 0 || undefined}
       className={`${CHIP} data-[filtered]:border-fg/25 data-[filtered]:bg-hover-strong`}
     >
-      {/* MEASURED 2026-12-08 (sans, dark and light): lucide's Tag paints nearer its box's edges than the order
-          chip's arrows, so it takes no `-mr-[1.5px]` (tag → word 7.0px of ink, as theirs read), and its ink sat
-          0.75px below the word's cap band, so it is lifted that much. */}
       <span className="flex shrink-0 items-center text-muted-70">
-        <Tag size={13} aria-hidden className="-translate-y-[0.75px]" />
+        <Tag size={13} aria-hidden />
       </span>
-      {/* The stack, MEASURED 2026-12-08 (sans, dark and light): on the chip's `gap-1.5` it stands 6.5px of ink
-          from the tag, as the order chip's arrows from their word, and stood 6.6px from the chevron, where the
-          other chips read 8.4 word → chevron, so it takes 1.75px more there (8.6). Its ink centers on the chip,
-          0.25px below the tag's. */}
-      {filter.length === 0 ? <span className="min-w-0 truncate">Labels</span> : <LabelDotStack names={filter} labelStyle={labelStyle} className="mr-[1.75px]" />}
+      {/* `bareEndClass` pads only bare dots against the chevron; when `+N` renders, digits keep the text gap. */}
+      {filter.length === 0 ? <span className="min-w-0 truncate">Labels</span> : <LabelDotStack names={filter} labelStyle={labelStyle} bareEndClass="mr-[1.75px]" />}
       <ChevronDown aria-hidden size={13} className="-ml-[1.5px] shrink-0 text-fg/65 transition-transform group-data-[state=open]:rotate-180" />
     </button>
   )
@@ -121,7 +115,7 @@ function LabelFilterChip({ catalog, filter }: { catalog: readonly BoardLabel[]; 
           collisionPadding={8}
           data-label-filter-menu
           data-scroll-view="one"
-          className={`${OPAQUE_PORTAL_SURFACE_CLASS} max-h-[min(420px,var(--radix-dropdown-menu-content-available-height))] min-w-[200px] overflow-y-auto rounded-lg p-1.5`}
+          className={`${OPAQUE_PORTAL_SURFACE_CLASS} max-h-[min(420px,var(--radix-dropdown-menu-content-available-height))] min-w-[200px] overflow-y-auto scrollbar-none rounded-lg p-1.5`}
         >
           {listed.map((label) => {
             const on = filter.includes(label.name)
@@ -150,6 +144,9 @@ function LabelFilterChip({ catalog, filter }: { catalog: readonly BoardLabel[]; 
                 data-label-filter-clear
                 className={`${LABEL_ROW} text-fg/80`}
               >
+                <span className="flex w-[15px] shrink-0 items-center justify-center text-muted-70">
+                  <X aria-hidden size={13} />
+                </span>
                 <span className="min-w-0 flex-1 truncate">Show every thread</span>
               </RadixDropdown.Item>
             </>
