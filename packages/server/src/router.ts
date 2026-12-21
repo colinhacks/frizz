@@ -7705,7 +7705,7 @@ export function createRouter(ctx: AppContext) {
       handler: async ({ input }) => withHelperAccounts(await readQuota({ claudeBin: ctx.claudeBin, codexBin: ctx.codexBin, force: input?.force }), ctx.accountHelper),
     }),
 
-    // This machine's disk, uptime and load, for Settings' computer page and Storage row. Asked only while
+    // This machine's disk, uptime, processor, memory and battery, for Settings' computer page and Storage row. Asked only while
     // Settings is open.
     machineStatus: query({
       input: z.object({}).strict().optional(),
