@@ -811,36 +811,34 @@ function EmptyBand({ label, inset }: { label: string; inset?: number }) {
 
 /**
  * A HEAD OVER A PART OF THE QUEUE TAB, drawn only while the tab has a Pinned shelf: "Pinned", which folds the
- * shelf, then "Queue", which folds the rest (2026-12-17, as the rail's Queue band does). The rail's band
- * headers in the phone's measure (Sidebar SectionHeader is the desktop's): the label on the rows' 16px
- * gutter, in the second line's muted ink, and the fold's chevron after it, turned down while its part is
- * open. No counts: the bar's Queue badge already counts the Queue, and a second number beside it would
- * disagree with it by the pinned asks. Folded, a head wears the asks it hides in the accent, the one thing
- * that has to show through a fold.
+ * shelf, then "Queue", which folds the rest (2026-12-17, as the rail's Queue band does). No counts: the bar's
+ * Queue badge already counts the Queue, and a second number beside it would disagree with it by the pinned
+ * asks. Folded, a head wears the asks it hides in the accent, the one thing that has to show through a fold.
+ *
+ * A FILLED BAND, THE CHEVRON FIRST (maintainer 2026-12-21, from a mockup of four). The chevron used to follow the
+ * name at 4.75px of ink, turned down while its part was open, and "Pinned ⌄" is how a menu looks, so an open
+ * section read as a dropdown. It leads now, as on the rail (Sidebar SectionHeader), centered in the rows' 18px
+ * column of marks, and the name stands over their titles. Measured in sans at dsf 4, open and folded, light and
+ * dark: the chevron's ink is centered on the marks' (25px in) and 0.13px off the name's cap band.
  *
  * Not sticky: the shelf is a few rows, and a head stuck under the header would cover the row the reader is on.
  * Memoized, as the rows are: the board re-renders on every delta.
  */
-const ShelfHead = memo(function ShelfHead({ label, folded, asks = 0, onToggle }: { label: string; folded?: boolean; asks?: number; onToggle?: () => void }) {
-  const inner = (
-    <>
+const ShelfHead = memo(function ShelfHead({ label, folded, asks, onToggle }: { label: string; folded: boolean; asks: number; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      data-mobile-section-header={label.toLowerCase()}
+      aria-expanded={!folded}
+      onClick={onToggle}
+      className="flex h-8 w-full items-center gap-3 bg-hover-strong px-4 text-left text-[13px] font-semibold leading-[18px] text-muted active:opacity-70"
+    >
+      <span className="flex w-[18px] shrink-0 justify-center">
+        <ChevronRight size={15} strokeWidth={2.2} className={folded ? undefined : "rotate-90"} />
+      </span>
       <span>{label}</span>
-      {/* -5px: the chevron paints 7.5 of its 15 box px, so on the row's 4px gap its ink stood 7.75px off the
-          label's and floated loose of it. Pulled in, the ink gap is 4.75px, and the chevron reads as the
-          label's handle (dsf 8, sans, 2026-12-02). */}
-      {onToggle ? <ChevronRight size={15} strokeWidth={2.2} className={`-ml-[5px] shrink-0 text-faint ${folded ? "" : "rotate-90"}`} /> : null}
       {folded && asks > 0 ? <CountBadge count={asks} size="tile" label={asksLabel(asks)} className="ml-auto" data-mobile-shelf-asks /> : null}
-    </>
-  )
-  // 17px in, not the rows' 16: a capital's side bearing put the label's ink 0.9–1.25px left of the marks'
-  // ink below it (18px in); at 17 the two edges meet.
-  const cls = "flex h-[38px] w-full items-center gap-1 pl-[17px] pr-4 pt-1.5 text-left text-[13.5px] font-semibold leading-[19px] text-muted"
-  return onToggle ? (
-    <button type="button" data-mobile-section-header={label.toLowerCase()} aria-expanded={!folded} onClick={onToggle} className={`${cls} active:opacity-70`}>
-      {inner}
     </button>
-  ) : (
-    <div data-mobile-section-header={label.toLowerCase()} className={cls}>{inner}</div>
   )
 })
 
@@ -1399,7 +1397,9 @@ export function MobileBoard() {
         ) : tab === "queue" ? (
           <>
             {shelfShown ? (
-              <section aria-label="Pinned" data-mobile-pinned-shelf={pinnedFolded ? "folded" : "open"}>
+              // 1px under it, or a folded shelf's band runs into the Queue's as one slab. 4px over it under the
+              // Threads | Questions switch, whose own 6px left the band closer to it than the header is (10px).
+              <section aria-label="Pinned" data-mobile-pinned-shelf={pinnedFolded ? "folded" : "open"} className={`mb-px ${queueSwitch ? "mt-1" : ""}`}>
                 <ShelfHead label="Pinned" folded={pinnedFolded} asks={shelfOnlyAsks} onToggle={togglePinnedFold} />
                 {/* Its own rows, in the rail's pin order, reading their rest time as the rail's Pinned band
                     does. Folded, not mounted: a fold is not every row leaving. */}
