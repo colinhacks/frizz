@@ -49,6 +49,7 @@ import { openThreadFocused, useInPaneSidebar } from "../lib/threadPane.ts"
 import { AppLink, threadLinkHref } from "./AppLink.tsx"
 import { QuestionsRow } from "./QuestionsRow.tsx"
 import { RailViewChips } from "./RailViewChips.tsx"
+import { RailLabelDots } from "./ThreadLabels.tsx"
 import { matchesShortcut } from "../lib/shortcuts.ts"
 import { ACTIVE_ROW_MARKER, FOCUSED_FOLD_HEADER, FOCUSED_ROW } from "../lib/railControls.ts"
 import { registerSidebarRevealer } from "../lib/arrowNav.ts"
@@ -1076,6 +1077,8 @@ export const ThreadRow = memo(function ThreadRow({
   return (
     <div
       data-sidebar-item={t.id}
+      data-sidebar-legacy={legacy || undefined}
+      data-sidebar-editing={editing || undefined}
       className={`group relative flex min-w-0 items-start rounded-md transition-[color,opacity] after:pointer-events-none after:absolute after:inset-0 after:bg-hover after:transition-[opacity,background-color] hover:after:opacity-100 ${FOCUSED_ROW} ${active ? "after:rounded-r-md after:opacity-100" : "after:rounded-md after:opacity-0"} ${legacy ? "opacity-80" : dim ? "sidebar-row-dim" : ""}`}
     >
       {/* The reading position owns a real, in-row rail rather than borrowing the status-icon column.
@@ -1135,18 +1138,14 @@ export const ThreadRow = memo(function ThreadRow({
         {leading}
         {/* h-[19px] so the indicator centers on the title's FIRST line, not the middle of a wrapped row. */}
         <span className="w-4 h-[19px] shrink-0 flex items-center justify-center">
-          <ThreadIndicator t={t} legacy={legacy} />
+          <ThreadIndicator t={t} legacy={legacy} tooltip={false} />
         </span>
         <span className="min-w-0 flex-1 flex flex-col">
-          {/* items-BASELINE, not items-center: the rest time is a smaller type size sitting beside the
-              title, and the eye reads the two as one line only when their baselines agree. On a WRAPPED
-              title flex aligns the FIRST baseline, so the label stays on the title's first line where
-              the row's other right-edge affordance (RowRetryButton) also lives. */}
-          {/* gap-3, not gap-2. The measured gap is usually 20–40px of ink (ragged-right titles rarely
-              reach their box edge), but the case that decides the number is the line that DOES fill:
-              8px is ~2 word spaces at 13px, which reads as the title running into its own timestamp.
-              12px is a gutter, and it costs the title 4px it does not miss. */}
-          <span className="flex min-w-0 items-baseline gap-3">
+          {/* items-start with a h-[19px] right-edge cluster keeps the dot stack and RestedAge pinned
+              to the title's FIRST line on wrapped rows without adding a single pixel to row height
+              (27px across Queue, Running, Snoozed, Done). `empty:hidden` collapses the cluster and gap
+              completely on unlabeled Running and Done rows. */}
+          <span className="flex min-w-0 items-start gap-2.5">
             <span className={`min-w-0 flex-1 break-words text-[13px] leading-[19px] ${dimLabel ? "text-provisional" : dim ? "text-fg/75" : "text-fg/90 group-has-[[data-arrow-nav]:focus-visible]:text-fg"}`}>
               {editing ? <RowTitleEditor rename={rename} trailers={<ProviderMark backend={t.backend} model={t.model} className="ml-1 sidebar-provider-mark" />} /> : (
               <TitleWithTrailers title={title}>
@@ -1175,10 +1174,13 @@ export const ThreadRow = memo(function ThreadRow({
               )}
             </span>
             {/* The hover actions are an OVERLAY pinned to this same right edge, so on a row that has
-                any the two would collide — a 19px opaque button landing halfway across "20s", which
-                reads as a rendering fault rather than an affordance. The label gives way to them on
-                hover instead: the buttons are why you pointed at the row. */}
-            {restedAge && <RestedAge t={t} yieldsToActions={hoverActions} />}
+                any the two would collide — a 19px opaque button landing halfway across the dots or "20s".
+                Both yield cleanly on hover while the whole-row hover popover surfaces full label pills,
+                status/snooze details, model, and context out to the right of the rail. */}
+            <span className="flex h-[19px] shrink-0 items-center gap-[7px] empty:hidden">
+              {!legacy && <RailLabelDots thread={t} yieldsToActions={hoverActions} />}
+              {restedAge && <RestedAge t={t} yieldsToActions={hoverActions} />}
+            </span>
           </span>
         </span>
       </RowBox>
@@ -1295,7 +1297,7 @@ function RestedAge({ t, yieldsToActions }: { t: ThreadView; yieldsToActions?: bo
       // the bands moved 1px on every send and back on every rest — the whole queue too, in the stacked
       // layout. At 15px the box is 7-22, inside the title's line; the ink does not move, the baseline
       // being what places it.
-      className={`shrink-0 tabular-nums text-[10.5px] leading-[15px] text-muted-55 ${
+      className={`shrink-0 translate-y-px tabular-nums text-[10.5px] leading-[15px] text-muted-55 ${
         yieldsToActions ? "transition-opacity group-hover:opacity-0 group-focus-within:opacity-0" : ""
       }`}
     >
@@ -1476,24 +1478,31 @@ export function awaitingReason(t: Pick<ThreadView, "lastFence">): string | null 
 const INDICATOR = 7
 const ATTENTION = 9
 
-// Each indicator carries a terse hover tooltip naming the state it signals. The faint "at rest" dot
-// gets none. A plain wrapper <span> is the tooltip trigger (a real DOM node Radix can ref).
-export function ThreadIndicator({ t, legacy }: { t: ThreadView; legacy?: boolean }) {
+/** Resolve a thread's status glyph and hover copy — shared by ThreadIndicator and SidebarRowHovercards. */
+export function threadIndicatorFor(t: ThreadView, legacy?: boolean): { node: ReactElement; tip: string | null } {
+  return legacy ? legacyIndicatorFor(t) : sessionIndicatorFor(t)
+}
+
+// Each indicator carries a terse hover tooltip naming the state it signals. Inside ThreadRow, the
+// whole-row hover popover (SidebarRowHovercards) carries that copy instead (`tooltip={false}`), so
+// hovering the status box never pops two competing surfaces at once.
+export function ThreadIndicator({ t, legacy, tooltip = true }: { t: ThreadView; legacy?: boolean; tooltip?: boolean }) {
   // No steer special-case here anymore: Sidebar overlays a just-sent steer onto the thread itself
   // (useOptimisticallySteered), so `t` already reads as running and the ordinary derivation returns
   // the spinner — the same one decision that put the row in the running band. When this hook consulted
   // the hint on its own, the glyph and the placement were two rules and drifted apart on every steer.
-  const { node, tip } = legacy ? legacyIndicatorFor(t) : sessionIndicatorFor(t)
+  const { node, tip } = threadIndicatorFor(t, legacy)
   // The resolved kind, on the shipped markup. Cheap, and it is what lets the rail's own glyphs be
   // measured where they actually render (scripts/verify-rail-status-glyphs.mjs holds the family to one
   // weight band) instead of against a reconstruction that can drift from the real thing.
   const mark = legacy ? undefined : sessionIndicatorKind(t)
-  if (!tip) return mark ? <span data-rail-glyph={mark} className="flex items-center justify-center">{node}</span> : node
+  const glyph = mark ? <span data-rail-glyph={mark} className="flex items-center justify-center">{node}</span> : node
+  if (!tip || !tooltip) return glyph
   return (
     // A live row that is ALSO snoozed stacks its park under its state ("Working" / "Snoozed until …"),
     // so the tooltip has to keep that newline rather than reflowing the two into one sentence.
     <Tooltip label={tip} side="left" multiline={tip.includes("\n")}>
-      <span data-rail-glyph={mark} className="flex items-center justify-center">{node}</span>
+      {glyph}
     </Tooltip>
   )
 }

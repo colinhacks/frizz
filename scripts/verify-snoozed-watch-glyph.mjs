@@ -77,11 +77,9 @@ try {
     await page.mouse.move(box.x, box.y)
     let text = ""
     try {
-      await page.waitForSelector("[data-radix-popper-content-wrapper]", { timeout: 4000 })
-      // The VISIBLE content div, not the `[role="tooltip"]` element — that one is Radix's 1x1
-      // visually-hidden a11y mirror, and it is `white-space: nowrap`, so reading it collapses the
-      // newline and makes a correctly two-line tooltip look like one run-on line.
-      text = await page.$eval("[data-radix-popper-content-wrapper] > div", (el) => {
+      await page.waitForSelector("[data-sidebar-hover-card], [data-radix-popper-content-wrapper]", { timeout: 4000 })
+      text = await page.$eval("[data-sidebar-hover-card], [data-radix-popper-content-wrapper] > div", (el) => {
+        if (el.hasAttribute("data-sidebar-hover-card")) return el.innerText
         const copy = el.cloneNode(true)
         for (const mirror of copy.querySelectorAll('[role="tooltip"]')) mirror.remove()
         return copy.textContent

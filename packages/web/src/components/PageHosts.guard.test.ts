@@ -21,7 +21,7 @@ const isComment = (line: string) => /^\s*(?:\/\/|\/?\*|\{\/\*)/.test(line)
 const filesWith = (needle: string) => [...sources].filter(([, text]) => text.split("\n").some((line) => line.includes(needle) && !isComment(line))).map(([file]) => file).sort()
 
 test("the page-level hosts are mounted by PageHosts alone, and once, by the router's layout", () => {
-  for (const host of ["<Toaster", "<LightboxHost", "<GithubHovercards"]) {
+  for (const host of ["<Toaster", "<LightboxHost", "<GithubHovercards", "<SidebarRowHovercards"]) {
     assert.deepEqual(filesWith(host), ["components/PageHosts.tsx"], `${host} is PageHosts' to mount`)
   }
   // The keyboard's pan guard covers every text box on every page from here; a second copy on one

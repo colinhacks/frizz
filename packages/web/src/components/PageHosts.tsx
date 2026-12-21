@@ -1,5 +1,6 @@
 import { GithubHovercards } from "./GithubHovercards.tsx"
 import { LightboxHost } from "./lazySurfaces.tsx"
+import { SidebarRowHovercards } from "./SidebarRowHovercards.tsx"
 import { Toaster } from "./Toaster.tsx"
 import { useKeyboardPanGuard } from "../lib/touchPanGuard.ts"
 import { useEdgeSwipePassThrough } from "../lib/edgeSwipe.ts"
@@ -38,6 +39,10 @@ export function PageHosts() {
           one delegated listener at the document covers all three. Inert until a pointer rests on a
           reference. */}
       <GithubHovercards />
+      {/* Hovering any thread row in a project board or All projects rail opens its preview card out to
+          the right with status/snooze details, full label pills, model, and context. One delegated
+          listener so rail rows keep zero hover state. */}
+      <SidebarRowHovercards />
     </>
   )
 }
