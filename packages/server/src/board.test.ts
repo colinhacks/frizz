@@ -911,6 +911,12 @@ test("board: native Codex failures settle a lagging rollout, converge without du
     assert.equal(thread.crashed, false)
     assert.equal(thread.needsYou, true)
     assert.deepEqual(thread.providerError, error)
+    live = { ...live, providerError: { ...error, code: "usage_limit_exceeded" } }
+    thread = board.refresh().threads[0]!
+    assert.equal(thread.limitPause, undefined, "Codex keeps its provider error card")
+    assert.equal(thread.codexLimit?.at, LATER)
+    assert.equal(thread.providerError?.code, "usage_limit_exceeded")
+    live = { ...live, providerError: error }
     const journalError = { ...error, at: T0 }
     current = tele({ providerError: journalError, apiFault: true, lastActivityAt: T0 })
     thread = board.refresh().threads[0]!
@@ -2436,10 +2442,10 @@ test("resolveNetworkBlock: promises the continue only while the scheduler would 
   assert.equal(resolveNetworkBlock(tele({ networkBlock: { cause: "blocked", at, since: at, bounces: 0 } }), NOW, false, true)?.autoResume, false, "a stopped thread promises nothing")
 })
 
-test("resolveLimitPause: Codex recovery preserves the provider error card rather than promising a timed reset", () => {
-  assert.equal(resolveLimitPause({ backend: "codex" }, tele({ limitFault: {
+test("resolveLimitPause: Codex waits for capacity rather than promising a timed reset", () => {
+  assert.deepEqual(resolveLimitPause({ backend: "codex" }, tele({ limitFault: {
     window: "unknown", at: "2026-01-15T12:00:00.000Z", codex: "credits",
-  } }), Date.parse("2026-01-15T12:00:10.000Z")), undefined)
+  } }), Date.parse("2026-01-15T12:00:10.000Z")), { backend: "codex", window: "unknown", at: "2026-01-15T12:00:00.000Z", autoResume: true })
 })
 
 test("resolveLimitPause: the auto-resume promise matches the waker's actual reach", () => {

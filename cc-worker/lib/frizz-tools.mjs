@@ -2467,6 +2467,12 @@ const plural = (/** @type {number} */ n, /** @type {string} */ one, many = `${on
 /** @param {any} t */
 function limitReading(t) {
   if (t.unconfirmedLimitResume) return "task notification after a usage limit; resume unconfirmed"
+  const pause = t.limitPause
+  if (pause) {
+    const scope = pause.window === "unknown" ? "" : ` ${pause.window}`
+    const reset = pause.resumesAt ? `; resets ${new Date(pause.resumesAt * 1000).toISOString()}` : ""
+    return `stopped by a usage limit (${pause.backend}${scope}${reset}; ${pause.autoResume ? "auto-resume armed" : "no auto-resume"})`
+  }
   return t.limited ? "stopped by a usage limit" : undefined
 }
 
@@ -2486,7 +2492,7 @@ function threadFacts(t, nowMs) {
     const busy = (/** @type {any} */ c) => c.runtime === "running" || c.runtime === "spawning"
     // A child held on the human is what queues its parent (it has no queue row of its own), so it says so.
     facts.push(`child threads: ${t.children.map((/** @type {any} */ c) => {
-      const status = c.needsYou ? "needs the human" : limitReading(c) ?? (busy(c) ? "turn in flight" : "")
+      const status = [limitReading(c) ?? (busy(c) ? "turn in flight" : ""), c.needsYou && "needs the human"].filter(Boolean).join(", ")
       return status ? `${c.slug} (${status})` : c.slug
     }).join(", ")}`)
   }

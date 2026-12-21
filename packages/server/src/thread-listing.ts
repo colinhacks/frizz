@@ -47,7 +47,8 @@ function listingRuntime(t: ThreadView) {
   if (t.runtime === "running" && t.unconfirmedLimitResume) {
     return { runtime: "unconfirmed" as const, unconfirmedLimitResume: t.unconfirmedLimitResume }
   }
-  return { runtime: t.runtime, ...(t.limitPause ? { limited: true as const } : {}) }
+  const limitPause = t.limitPause ?? t.codexLimit
+  return { runtime: t.runtime, ...(limitPause ? { limited: true as const, limitPause } : {}) }
 }
 
 /** One open child as its parent's listing names it. A child held on the human says so: it is what its

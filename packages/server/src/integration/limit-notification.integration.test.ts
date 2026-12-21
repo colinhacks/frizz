@@ -37,6 +37,7 @@ function reads(h: ReturnType<typeof createIntegrationHarness>, slug: string) {
   for (const row of [found, ...rows]) {
     assert.equal(row.runtime, direct.runtime)
     assert.equal(row.limited, direct.limited)
+    assert.deepEqual(row.limitPause, direct.limitPause)
     assert.deepEqual(row.unconfirmedLimitResume, direct.unconfirmedLimitResume)
   }
   return direct
@@ -64,6 +65,8 @@ test("a task notice after a Claude limit is not proof of a resume or permission 
     const stopped = reads(h, s.slug)
     assert.equal(stopped.runtime, "turn-idle")
     assert.equal(stopped.limited, true)
+    assert.equal(stopped.limitPause?.window, "session")
+    assert.ok(stopped.limitPause?.resumesAt)
     assert.equal(stopped.subAgents, 1)
     assert.equal(mayHaveLiveBackgroundWork(h.telemetry(s.slug)), true)
   }

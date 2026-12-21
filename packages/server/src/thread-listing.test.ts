@@ -22,6 +22,13 @@ import { findBoardThreads, listBoardThreads, nameMatch, queryWords } from "./thr
 const NOW = Date.parse("2026-11-03T12:00:00.000Z")
 const at = (msAgo: number) => new Date(NOW - msAgo).toISOString()
 
+test("Codex capacity stops reach worker listings without a timed card", () => {
+  const codexLimit = { backend: "codex", window: "unknown", at: at(1000), autoResume: true } as const
+  const listing = listBoardThreads([thread("limited", { codexLimit })], PROJECT, { nowMs: NOW })
+  assert.equal(listing.threads[0]?.limited, true)
+  assert.deepEqual(listing.threads[0]?.limitPause, codexLimit)
+})
+
 function thread(id: string, over: Partial<ThreadView> = {}): ThreadView {
   return {
     id, title: id, status: "active", mechanism: null, humanBlocked: false, ready: false, dependsOn: [],
@@ -179,7 +186,7 @@ test("a child thread has no row of its own in any state: its open parent names i
     { slug: "child-rested", title: "child-rested", runtime: "turn-idle" },
     { slug: "child-on-a-prompt", title: "child-on-a-prompt", runtime: "perm-prompt", needsYou: true },
     { slug: "child-network-blocked", title: "child-network-blocked", runtime: "turn-idle", needsYou: true },
-    { slug: "child-limited", title: "child-limited", runtime: "turn-idle", limited: true },
+    { slug: "child-limited", title: "child-limited", runtime: "turn-idle", limited: true, limitPause: board.at(-1)?.limitPause },
   ], "open children under isChildThread's rule, archived ones left out, the held ones marked")
   assert.equal(listed.threads[0]?.queuedByChild, true, "and the parent says it is queued for them")
 

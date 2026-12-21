@@ -108,7 +108,7 @@ export function restClause(t: ThreadView): string {
   if (asks) parts.push(`asks ${asks === 1 ? "a question" : `${asks} questions`}`)
   if (steps) parts.push(`hands over ${steps === 1 ? "a step" : `${steps} steps`}`)
   if (parts.length) return parts.join(", ")
-  if (t.limitPause) return "stopped on a usage limit"
+  if (t.limitPause || t.codexLimit) return "stopped on a usage limit"
   if (t.crashed) return "stopped mid-turn without signing off"
   if (t.providerError || t.providerFault) return "stopped on a provider error"
   if (t.lastFence?.kind === "done") return "signed off done"
@@ -137,7 +137,8 @@ function atRest(t: ThreadView): boolean {
  *  undefined when it is not stuck. */
 export function stuckOf(t: ThreadView): { key: string; at?: string; what: string } | undefined {
   if (t.runtime === "perm-prompt") return { key: "perm-prompt", at: t.lastActivityAt ?? t.lastAssistantAt, what: "it waits on a permission prompt" }
-  if (t.limitPause) return { key: `limit:${t.limitPause.at}`, at: t.limitPause.at, what: "it stopped on a usage limit" }
+  const limit = t.limitPause ?? t.codexLimit
+  if (limit) return { key: `limit:${limit.at}`, at: limit.at, what: "it stopped on a usage limit" }
   if (t.crashed) return { key: `crash:${t.lastActivityAt ?? t.lastAssistantAt ?? ""}`, at: t.lastActivityAt ?? t.lastAssistantAt, what: "it stopped mid-turn without signing off" }
   if (t.providerError && !t.providerError.retrying) {
     const at = t.providerError.at ?? t.lastActivityAt

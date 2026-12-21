@@ -2055,9 +2055,6 @@ export function resolveLimitPause(
 ): ThreadView["limitPause"] {
   const fault = tele?.limitFault
   if (!fault || continuedElsewhere) return undefined
-  // Codex has no trustworthy reset clock. Keep its provider-authored error card (not the timed
-  // Claude pause card); recovery is conditional on a fresh live capacity reading in the scheduler.
-  if (fault.codex) return undefined
   const { autoResume, resumesAtMs } = resolveLimitAutoResume(row.backend, fault, nowMs, { archived, stopped: row.exited === 1 })
   return {
     backend: row.backend === "codex" || row.backend === "opencode" || row.backend === "antigravity" || row.backend === "acp" ? row.backend : "claude",
@@ -2585,7 +2582,9 @@ function sessionThreadView(
   // would start it again beside the thread doing its work. Asked only of an archived row with a limit
   // fault standing, so the board's rebuild pays the lookup for almost no row.
   const continuedElsewhere = archived && tele?.limitFault !== undefined && storage.threadContinuations(row.slug).into.length > 0
-  const limitPause = resolveLimitPause(row, tele, nowMs, archived, continuedElsewhere)
+  const stop = resolveLimitPause(row, tele, nowMs, archived, continuedElsewhere)
+  // Only the timed pause card affects queueing. A Codex stop keeps its provider-authored card.
+  const limitPause = tele?.limitFault?.codex ? undefined : stop
   const answerInFlight = answerAwaitingDelivery(questionRows, answersReceivedAt(rawTele), nowMs)
   // Only the questions STANDING at this rest queue the thread (`standingIds`, above).
   const standingCount = standingIds.size
@@ -2719,6 +2718,7 @@ function sessionThreadView(
     // Subscription window exhausted mid-turn — the credential is fine, so this is a WAIT, not a
     // sign-in. Drives the pause card and (while an auto-resume is promised) the queue excusal above.
     limitPause,
+    ...(stop && !limitPause ? { codexLimit: stop } : {}),
     ...(tele?.unconfirmedLimitResume ? { unconfirmedLimitResume: tele.unconfirmedLimitResume } : {}),
     networkBlock: resolveNetworkBlock(tele, nowMs, tele?.networkBlock ? workerRouteUnverifiable(projectDir, nowMs) : false, row.exited === 1),
     providerError,

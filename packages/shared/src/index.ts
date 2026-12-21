@@ -4709,15 +4709,13 @@ export type LimitWindow = z.infer<typeof LimitWindow>
 
 // A thread whose turn was cut off mid-work by an exhausted subscription window, plus what frizz will
 // do about it. `resumesAt` is a unix-seconds instant resolved from the provider's own reset clock (or
-// its usage endpoint) — absent when neither source could supply one, in which case `autoResume` is
-// false and the thread stays a normal human handoff.
+// its usage endpoint) — absent for a recovery that waits on capacity rather than a clock.
 export const LimitPause = z.object({
   backend: Backend,
   window: LimitWindow,
   at: z.string(), // ISO8601 of the limit record — "when the agent got cut off"
   resumesAt: z.number().optional(), // unix seconds the window rolls
-  // Whether frizz intends to deliver its own "continue" once `resumesAt` passes. False when the
-  // setting is off, the instant is unresolvable, or the pause is too old to safely resume.
+  // Whether Frizz intends to deliver its own continue once capacity recovers.
   autoResume: z.boolean(),
 })
 export type LimitPause = z.infer<typeof LimitPause>
@@ -5033,6 +5031,8 @@ export const ThreadView = z.object({
   // is to WAIT and continue — not to sign in. Same discipline as providerFault: only typed data
   // travels, never the provider's own error text. Optional so old snapshots/servers parse.
   limitPause: LimitPause.optional(),
+  // Codex keeps its provider error card, not a timed pause card. Workers still need the stop.
+  codexLimit: LimitPause.optional(),
   unconfirmedLimitResume: UnconfirmedLimitResume.optional(),
   // Anthropic refused the network this thread's last request came from (NetworkBlock). Optional so old
   // snapshots/servers parse.
@@ -7259,6 +7259,7 @@ function bandOfSection(t: ThreadView, section: SectionKey | null): ThreadBand | 
 const listingRuntime = {
   runtime: RuntimeState.or(z.literal("unconfirmed")),
   limited: z.literal(true).optional(),
+  limitPause: LimitPause.optional(),
   unconfirmedLimitResume: UnconfirmedLimitResume.optional(),
 }
 
