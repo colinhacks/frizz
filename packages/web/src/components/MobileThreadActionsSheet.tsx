@@ -21,6 +21,7 @@ import {
   snoozePresetInstant,
   type SnoozePreset,
 } from "../lib/snooze.ts"
+import { undoSnoozeAction } from "../lib/mobileTriage.ts"
 import { threadLifecycleAvailability } from "../lib/threadLifecycle.ts"
 import { aiRenameAvailability, manualThreadTitleSeed, THREAD_TITLE_MAX_LENGTH, threadTitleToCommit } from "../lib/threadTitle.ts"
 import { copyTextToClipboard } from "../lib/clipboard.ts"
@@ -82,10 +83,11 @@ export interface ThreadActionsSheetProps {
   slug: string
   /** The sheet has closed — by Back, a scrim tap, Escape, or an action that finishes it. Unmount it. */
   onClose: () => void
-  /** Mark as done landed. The thread page closes itself here; a board caller can leave it out. Runs
-   *  after `onClose` and after the sheet's history entry is gone, so a navigation it starts replaces
-   *  the right entry. */
-  onArchived?: () => void
+  /** The thread is off the reader's plate: marked done, or snoozed, from any row of the sheet. The thread
+   *  page moves on here (lib/mobileTriage `leaveFiledThread`); the board has nothing to leave and leaves it
+   *  out. Runs after `onClose` and after the sheet's history entry is gone, so a navigation it starts
+   *  replaces the right entry. */
+  onFiled?: () => void
   /** Where the sheet opens. The board's long-press opens the list; a caller that wants one sub-view
    *  straight away (a "files" affordance, say) can name it. */
   initialView?: ThreadActionsView
@@ -94,7 +96,7 @@ export interface ThreadActionsSheetProps {
   underHeader?: { modelInView: boolean }
 }
 
-export function ThreadActionsSheet({ slug, onClose, onArchived, initialView = "actions", underHeader }: ThreadActionsSheetProps) {
+export function ThreadActionsSheet({ slug, onClose, onFiled, initialView = "actions", underHeader }: ThreadActionsSheetProps) {
   const snap = useSnapshot(store)
   const thread = threadBySlug(snap.board as BoardSnapshot | null, slug)
   const [view, setView] = useState<ThreadActionsView>(initialView)
@@ -119,11 +121,11 @@ export function ThreadActionsSheet({ slug, onClose, onArchived, initialView = "a
       footer={view === "rename" ? <RenameSave /> : undefined}
     >
       {view === "actions" ? (
-        <ActionsList thread={thread} title={title} underHeader={underHeader} setView={setView} startRename={startRename} dismiss={dismiss} closeNow={() => flushSync(onClose)} onArchived={onArchived} />
+        <ActionsList thread={thread} title={title} underHeader={underHeader} setView={setView} startRename={startRename} dismiss={dismiss} closeNow={() => flushSync(onClose)} onFiled={onFiled} />
       ) : view === "snooze" ? (
-        <SnoozeView thread={thread} back={() => setView("actions")} custom={() => setView("snooze-custom")} dismiss={dismiss} />
+        <SnoozeView thread={thread} back={() => setView("actions")} custom={() => setView("snooze-custom")} dismiss={dismiss} onFiled={onFiled} />
       ) : view === "snooze-custom" ? (
-        <CustomSnoozeView thread={thread} back={() => setView("snooze")} dismiss={dismiss} />
+        <CustomSnoozeView thread={thread} back={() => setView("snooze")} dismiss={dismiss} onFiled={onFiled} />
       ) : view === "goal" ? (
         <GoalView thread={thread} back={() => setView("actions")} />
       ) : view === "labels" ? (
@@ -141,7 +143,7 @@ export function ThreadActionsSheet({ slug, onClose, onArchived, initialView = "a
 
 // ── the list ──────────────────────────────────────────────────────────────────────────────────────
 
-function ActionsList({ thread, title, underHeader, setView, startRename, dismiss, closeNow, onArchived }: {
+function ActionsList({ thread, title, underHeader, setView, startRename, dismiss, closeNow, onFiled }: {
   thread: ThreadView
   title: string
   underHeader: { modelInView: boolean } | undefined
@@ -150,7 +152,7 @@ function ActionsList({ thread, title, underHeader, setView, startRename, dismiss
   dismiss: (then?: () => void) => void
   /** Unmount the sheet in this tap, for a row that then focuses a field outside it (QueuedMessageSheet). */
   closeNow: () => void
-  onArchived?: () => void
+  onFiled: (() => void) | undefined
 }) {
   const queryClient = useQueryClient()
   const devBuild = useDevFrizzBuild()
@@ -229,8 +231,8 @@ function ActionsList({ thread, title, underHeader, setView, startRename, dismiss
           thread={thread}
           iconSize={19}
           iconClassName="shrink-0 text-muted"
-          onArchived={() => dismiss(onArchived)}
-          onSnoozed={() => dismiss(onArchived)}
+          onArchived={() => dismiss(onFiled)}
+          onSnoozed={() => dismiss(onFiled)}
           className={`${ROW_CLASS} !gap-[14px] !font-normal`}
         />
       )}
@@ -284,7 +286,25 @@ function ActionsList({ thread, title, underHeader, setView, startRename, dismiss
 // The desktop header's snooze menu, as a list: the same presets, the same `setThreadSnooze` and the same
 // toasts. Unlike that menu it keeps the phone's "Snooze length" preference: the preset picked here
 // becomes the default the board's swipe uses, which is the one gesture with no menu to choose from.
-function useSnoozeApply(thread: ThreadView, dismiss: (then?: () => void) => void) {
+interface SnoozePageProps {
+  thread: ThreadView
+  back: () => void
+  dismiss: (then?: () => void) => void
+  /** Required, so a snooze page cannot be mounted without saying whether its thread page moves on. */
+  onFiled: (() => void) | undefined
+}
+
+/** Close the sheet on a snooze that landed. Over the thread page the triage loop moves on, as at the bar's
+ *  Snooze, and the toast carries the way back; over the board the row leaves the list and that is all. */
+function snoozeLanded({ thread, dismiss, onFiled }: Omit<SnoozePageProps, "back">, message: string): void {
+  dismiss(() => {
+    onFiled?.()
+    showToast(message, onFiled ? { action: undoSnoozeAction(thread) } : undefined)
+  })
+}
+
+function useSnoozeApply(page: Omit<SnoozePageProps, "back">) {
+  const { thread, dismiss } = page
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   async function apply(until: string | null, prompt: string | null = null): Promise<void> {
@@ -292,7 +312,8 @@ function useSnoozeApply(thread: ThreadView, dismiss: (then?: () => void) => void
     setError("")
     try {
       await rpc.setThreadSnooze({ slug: thread.id, sessionId: thread.sessionId ?? "", until, prompt: until ? prompt : null })
-      dismiss(() => showToast(until ? `${prompt ? "Bump scheduled" : "Snoozed"} · ${formatSnoozeWake(until)}` : "Snooze cleared"))
+      if (until) snoozeLanded(page, `${prompt ? "Bump scheduled" : "Snoozed"} · ${formatSnoozeWake(until)}`)
+      else dismiss(() => showToast("Snooze cleared"))
     } catch (err) {
       const message = err instanceof Error ? err.message : "Snooze failed"
       showToast(message.slice(0, 100))
@@ -304,10 +325,10 @@ function useSnoozeApply(thread: ThreadView, dismiss: (then?: () => void) => void
   return { busy, error, setError, apply }
 }
 
-function SnoozeView({ thread, back, custom, dismiss }: { thread: ThreadView; back: () => void; custom: () => void; dismiss: (then?: () => void) => void }) {
+function SnoozeView({ thread, back, custom, dismiss, onFiled }: SnoozePageProps & { custom: () => void }) {
   const selected = useSnapshot(prefs).snoozePreset
   const snoozedUntil = futureSnoozedUntil(thread)
-  const { busy, apply } = useSnoozeApply(thread, dismiss)
+  const { busy, apply } = useSnoozeApply({ thread, dismiss, onFiled })
   const pick = (preset: SnoozePreset) => {
     prefs.snoozePreset = preset
     void apply(snoozePresetInstant(preset))
@@ -327,7 +348,7 @@ function SnoozeView({ thread, back, custom, dismiss }: { thread: ThreadView; bac
     setActivityBusy(true)
     try {
       await rpc.snoozeAwaitingBackground({ slug: thread.id, sessionId: thread.sessionId ?? "" })
-      dismiss(() => showToast("Snoozed until activity"))
+      snoozeLanded({ thread, dismiss, onFiled }, "Snoozed until activity")
     } catch (error) {
       showToast((error instanceof Error ? error.message : "Snooze failed").slice(0, 100))
       setActivityBusy(false)
@@ -367,10 +388,10 @@ function SnoozeView({ thread, back, custom, dismiss }: { thread: ThreadView; bac
   )
 }
 
-function CustomSnoozeView({ thread, back, dismiss }: { thread: ThreadView; back: () => void; dismiss: (then?: () => void) => void }) {
+function CustomSnoozeView({ thread, back, dismiss, onFiled }: SnoozePageProps) {
   const selected = useSnapshot(prefs).snoozePreset
   const snoozedUntil = futureSnoozedUntil(thread)
-  const { busy, error, setError, apply } = useSnoozeApply(thread, dismiss)
+  const { busy, error, setError, apply } = useSnoozeApply({ thread, dismiss, onFiled })
   // Opens on the snooze already set, else on the selected preset — the desktop dialog's seed.
   const [value, setValue] = useState(() => localDateTimeInputValue(new Date(snoozedUntil ?? snoozePresetInstant(selected))))
   const [prompt, setPrompt] = useState(thread.snoozePrompt ?? "")
