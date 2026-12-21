@@ -16,7 +16,8 @@ function decision(toolInput: Record<string, unknown>, worker = true, webFetchAge
   const result = spawnSync(process.execPath, [hook], {
     input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Agent", tool_input: toolInput }),
     encoding: "utf8",
-    env: { ...process.env, FRIZZ_THREAD: worker ? "thread-under-test" : "", CLAUDE_CODE_WEB_FETCH_AGENT: webFetchAgent },
+    env: { ...process.env, FRIZZ_STATE_DIR: "", FRIZZ_SERVER_LOCK: "", FRIZZ_PERM_DIR: "", FRIZZ_THREAD_SLUG: "",
+      FRIZZ_THREAD: worker ? "thread-under-test" : "", CLAUDE_CODE_WEB_FETCH_AGENT: webFetchAgent },
   })
   assert.equal(result.status, 0, result.stderr)
   return JSON.parse(result.stdout || "{}")

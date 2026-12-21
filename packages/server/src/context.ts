@@ -28,7 +28,8 @@ import { clearSecrets, rearmSecretsIn } from "./secret-files.ts"
 import type Database from "./sqlite.ts"
 import { getSettings, onQueuePinnedThreads, setSettings, resetSettings } from "./settings.ts"
 import { getDispatchPreferences, hasSavedDispatchPreferences, setDispatchPreference } from "./dispatch-preferences.ts"
-import { readQuota } from "./quota.ts"
+import { cachedSpawnQuota, readQuota } from "./quota.ts"
+import type { SpawnQuota } from "./spawn-quota.ts"
 import { sharedAnthropicProbe, workerRouteUnverifiable } from "./backend/network-block.ts"
 import { accountHelper, onAccountSwitch, type AccountHelper } from "./account-helper.ts"
 import { refreshClaudeQuotaInBackground } from "./backend/claude-quota.ts"
@@ -216,6 +217,7 @@ export interface AppContext {
   // The operator's account helper for this server's home (account-helper.ts). The quota RPC lists its
   // accounts beside each provider's reading; absent in hand-built test contexts.
   accountHelper?: AccountHelper
+  spawnQuota?: SpawnQuota
   // The generic Agent Client Protocol bridge: any ACP agent the operator has installed, one stdio child
   // per thread (backend/acp-bridge.ts, plans/acp-backend.md). Always constructed; a dispatch fails with
   // an actionable message when the chosen agent is not installed.
@@ -916,7 +918,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
         frizzCli: resolveFrizzCli(frizzMcpTarget),
         // The rest of a worker thread's config — hooks and reasoning summaries — sent with the start
         // and every resume, so a thread that comes back under this server runs on this server's.
-        workerConfig: (_slug, sessionId) => codexWorkerThreadConfig(sessionId),
+        workerConfig: (slug, sessionId) => codexWorkerThreadConfig(sessionId, { ...frizzMcpTarget, slug }),
         // The worker contract, rebuilt for every resume exactly as dispatch builds it for the start —
         // see codexWorkerBaseInstructions for why a resume that sends none can lose it.
         workerBaseInstructions: (_slug, sessionId) => codexWorkerBaseInstructions(sessionId, project.dir, settingsContract(getSettings(storage, home))),
@@ -1672,6 +1674,11 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     interactions: storage.interactions,
     codexAppServer,
     accountHelper: accountHelper(home),
+    spawnQuota: {
+      walls: sharedLimitWallBook,
+      helper: accountHelper(home),
+      read: async (backend) => backend === "antigravity" ? antigravityBridge.cachedQuota() : cachedSpawnQuota(backend),
+    },
     acpBridge,
     opencodeBridge,
     antigravityBridge,

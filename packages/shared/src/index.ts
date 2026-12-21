@@ -6176,6 +6176,7 @@ export const QuotaWindow = z.object({
   key: z.string(), // stable id: "5h" | "weekly" (provider-neutral)
   label: z.string(), // short human label for the chip ("5h", "Weekly") — house duration grammar
   usedPercent: z.number(), // 0..100
+  rejected: z.boolean().optional(), // whether Claude actually rejected a request at a reported 100%
   resetsAt: z.number().optional(), // unix seconds; absent when the source doesn't report it
   // The models this window meters, when the provider says so by LIST rather than by key: Antigravity's
   // model ids as a thread's slug carries them, with "" for its configured model (the bare slug). Absent
@@ -6241,6 +6242,7 @@ export const ProviderQuota = z.object({
     accountKey: z.string().optional(),
     creditsAvailable: z.boolean().optional(),
     ordinaryUsageAllowed: z.boolean().nullable().optional(), // null is explicitly unavailable
+    ordinaryLimitReached: z.literal(true).optional(),
     blocked: z.boolean().optional(), // explicit workspace/spend-control denial beats apparent headroom
   }).optional(),
   // Every account an operator-configured ACCOUNT HELPER can sign this provider in as (account-helper.ts

@@ -842,6 +842,7 @@ test("antigravity-bridge: quota is agy's own usage report, each limit naming the
     })
     assert.deepEqual(frames(r).find((f) => f.argv?.[0] === "-p")!.argv, ["-p", "/usage", "--output-format", "json"])
     // A reading is held: the gauge's poll starts nothing, and its click does.
+    assert.deepEqual((await r.bridge.cachedQuota())?.windows, quota.windows)
     await r.bridge.quota(r.stateDir)
     assert.equal(usageRuns(), 1)
     await r.bridge.quota(r.stateDir, { force: true })

@@ -762,6 +762,11 @@ When the human names a thread ("tell the releaser"), `frizzctl threads --find <w
 every project, Done included: a slug is an opaque id (on an older thread, words from its first prompt),
 so it rarely reads like the thread's name.
 
+`frizzctl threads` and `frizzctl thread` report quota stops, known reset times and whether Frizz will
+resume the thread. A confirmed quota block can refuse a spawn before it starts. No child exists for
+that refusal: do not park on it or retry in a loop. Respect the requested model and wait for capacity
+or use an allowed alternative. A successful launch cannot reserve quota.
+
 **Reading, watching and managing other threads.** `frizzctl projects` lists every project on this Frizz,
 and `frizzctl thread <slug> [--project <project>]` reads one thread whole, in any project, and changes
 nothing: where it sits, its model/permission/goal/snooze, what it holds, pending permission prompts, each

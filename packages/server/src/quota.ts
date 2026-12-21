@@ -3,8 +3,8 @@ import { join } from "node:path"
 import type { AccountList, HelperAccount, QuotaSnapshot, ProviderQuota, QuotaWindow } from "@frizz/shared"
 import { claudeAccountFile, readClaudeAccountEmail, readCodexAccountEmail } from "./backend/auth-status.ts"
 import { defaultCodexHome } from "./backend/codex.ts"
-import { readCodexQuota } from "./backend/codex-quota.ts"
-import { readClaudeQuota } from "./backend/claude-quota.ts"
+import { cachedCodexQuota, readCodexQuota } from "./backend/codex-quota.ts"
+import { cachedClaudeQuota, readClaudeQuota } from "./backend/claude-quota.ts"
 import { log as frizzLog } from "./logging.ts"
 import type { AccountHelper, HelperProvider } from "./account-helper.ts"
 
@@ -23,6 +23,7 @@ async function fixture(name: string): Promise<QuotaSnapshot | undefined> {
   const now = Math.floor(Date.now() / 1000)
   const claudeOk: ProviderQuota = {
     status: "ok",
+    readAt: Date.now(),
     planType: "max",
     windows: [
       { key: "5h", label: "5h", usedPercent: 34, resetsAt: now + 2 * hour + 900 },
@@ -38,6 +39,8 @@ async function fixture(name: string): Promise<QuotaSnapshot | undefined> {
     ],
   }
   switch (name) {
+    case "codex-blocked":
+      return { claude: claudeOk, codex: { ...codexOk, codexRecovery: { observedAt: Date.now(), blocked: true } } }
     case "ok":
       return { claude: claudeOk, codex: codexOk }
     case "near-limit":
@@ -215,6 +218,12 @@ function newestOf(rows: QuotaWindow[], rowsAt: number | undefined, gauge: QuotaW
     return showing(row, { usedPercent: won.usedPercent, resetsAt: won.resetsAt ?? (over(lost) ? undefined : lost.resetsAt) })
   })
   return [...out, ...gauge.filter((w) => !rows.some((row) => row.key === w.key))]
+}
+
+export async function cachedSpawnQuota(provider: "claude" | "codex"): Promise<ProviderQuota | undefined> {
+  const fx = process.env.FRIZZ_QUOTA_FIXTURE
+  if (fx && fx !== "codex-real" && process.env.NODE_ENV !== "production") return (await fixture(fx))?.[provider]
+  return provider === "codex" ? cachedCodexQuota() : cachedClaudeQuota()
 }
 
 export async function readQuota(opts: { claudeBin?: string; codexBin?: string; force?: boolean | "claude" | "codex" } = {}): Promise<QuotaSnapshot> {

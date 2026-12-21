@@ -1054,6 +1054,30 @@ export function withObservedClaudeQuota(
   }
 }
 
+// The launch check never starts a CLI, refreshes credentials or spends a usage request. Read
+// only the current account's two files. A broker refusal can name a window the gauge doesn't
+// show, or be the only reading at all; take the newest evidence per window, with its own age.
+export async function cachedClaudeQuota(deps: ClaudeQuotaDeps = {}): Promise<ProviderQuota | undefined> {
+  const configDir = claudeConfigDir()
+  const cacheDir = deps.cacheDir ?? join(frizzRoots().cache, "quota-cache")
+  const current = accountReader(deps)
+  const account = current()
+  const now = (deps.now ?? Date.now)()
+  const [record, observed] = await Promise.all([
+    readShared(cachePaths(cacheDir, configDir).data),
+    readObservedClaudeQuota(cacheDir, configDir, now, account),
+  ])
+  if (current() !== account) return
+  const windows = new Map<string, QuotaWindow>()
+  if (record?.quota.status === "ok" && record.account === account && record.at > AGED_OUT_AT && now - record.at < OK_TTL_MS) {
+    for (const w of record.quota.windows) windows.set(w.key, { ...w, readAt: record.at })
+  }
+  for (const { at, ...w } of observed?.windows ?? []) {
+    if (at >= (windows.get(w.key)?.readAt ?? 0)) windows.set(w.key, { ...w, readAt: at })
+  }
+  return windows.size ? { status: "ok", windows: [...windows.values()] } : undefined
+}
+
 // THE READING EVERY CALLER GETS: the endpoint's (readEndpointQuota, above — every bound on what a read
 // may cost lives there, untouched), then the sessions' own reports over it. The overlay costs one small
 // local file read and can only ever add a reading or freshen one.

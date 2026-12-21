@@ -233,10 +233,11 @@ export function parseCodexQuotaFromRateLimits(result: unknown, observedAt = Date
   const blocked = r.spendControlReached === true ||
     (typeof reached === "string" && reached !== "rate_limit_reached") ||
     (typeof individual?.remainingPercent === "number" && individual.remainingPercent <= 0)
-  if (windows.length === 0 && creditsAvailable === undefined && ordinaryUsageAllowed !== true) return undefined
+  if (!blocked && windows.length === 0 && creditsAvailable === undefined && ordinaryUsageAllowed !== true) return undefined
   const planType = typeof r.planType === "string" ? r.planType : undefined
   return { status: "ok", planType, windows, codexRecovery: {
     observedAt, creditsAvailable, ...(ordinaryUsageAllowed !== undefined ? { ordinaryUsageAllowed } : {}),
+    ...(reached === "rate_limit_reached" ? { ordinaryLimitReached: true as const } : {}),
     ...(blocked ? { blocked: true } : {}),
   } }
 }
@@ -439,6 +440,13 @@ function safeCredential(codexHome: string): string {
 function codexCredential(codexHome: string): string {
   const auth = readCodexAuthState(codexHome)
   return auth === "signed-out" ? SIGNED_OUT : `${auth}:${readCodexAccountId(codexHome) ?? ""}`
+}
+
+/** Launch checks may use the warm reading, never start another app-server to get one. */
+export function cachedCodexQuota(codexHome = defaultCodexHome()): ProviderQuota | undefined {
+  const memo = states.get(codexHome)?.memo
+  if (!memo || !memo.credential.startsWith("authed:") || Date.now() - memo.at >= TTL_MS) return
+  return memo.credential === safeCredential(codexHome) ? memo.quota : undefined
 }
 
 // The Codex provider quota (RPC-facing): the live app-server reading when it can be had, else the

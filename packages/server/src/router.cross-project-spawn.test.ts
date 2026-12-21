@@ -1,8 +1,16 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { spawn } from "node:child_process"
+import { once } from "node:events"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+import { mountRouter } from "@frizz/rpc/server"
+import { serve as serveHttp } from "@hono/node-server"
+import { Hono } from "hono"
+import { codexScratchpadHookConfig } from "./dispatch.ts"
+import { createLimitWallBook } from "./scheduler.ts"
 import type { BoardSnapshot, DispatchInput } from "@frizz/shared"
 import type { AuditRecord } from "./audit.ts"
 import type { BoardManager } from "./board.ts"
@@ -62,7 +70,7 @@ function tenant(home: string, id: string, name: string) {
   const board = { refresh: () => snapshot, snapshot: async () => snapshot } as unknown as BoardManager
   const dispatched: Array<{ input: DispatchInput; backend: unknown; permissionMode: unknown }> = []
   // What Settings holds for new threads on this machine: the shipped default until a test says otherwise.
-  const settings = { permissionMode: "auto" }
+  const settings = { permissionMode: "auto", childThreads: true }
   const audited: AuditRecord[] = []
   const tenants: Array<ReturnType<NonNullable<AppContext["activeTenants"]>>[number]> = []
   const ctx = {
@@ -96,6 +104,84 @@ function serve(...all: Array<ReturnType<typeof tenant>>) {
 }
 
 const ask = { model: "opus", effort: "high" as const, prompt: "Bump the SDK pin to 0.3.312.", title: "Bump the SDK" }
+
+test("worker CLI and both native hooks consult the destination before any dispatch; manual dispatch is exempt", async (t) => {
+  const home = homeSandbox(t)
+  const sender = tenant(home, FRIZZ, "sender")
+  const other = tenant(home, NUB, "other")
+  t.after(serve(sender, other))
+  sender.thread("parent", undefined, { backend: "claude" })
+  sender.thread("codex")
+  sender.storage.setBackend("codex", "codex")
+  const walls = createLimitWallBook()
+  const resetAt = new Date(Date.now() + 3600_000).toISOString()
+  walls.report(NUB, [{ backend: "claude", slug: "peer", fault: { window: "model", model: "Opus", at: new Date().toISOString(), resetAt } }])
+  let blocked = true
+  other.ctx.spawnQuota = {
+    walls,
+    read: async (backend) => backend === "codex"
+      ? { status: "ok", windows: [], codexRecovery: { observedAt: Date.now(), blocked } }
+      : { status: "ok", readAt: Date.now(), windows: [{ key: "weekly-opus", label: "Opus", usedPercent: blocked ? 100 : 10 }] },
+  }
+  await assert.rejects(sender.router.spawnThread.handler({ input: { ...ask, from: "parent", project: "other" } }), /Claude opus quota exhausted/)
+  assert.equal(other.dispatched.length, 0)
+  sender.ctx.spawnQuota = other.ctx.spawnQuota
+  const app = new Hono()
+  mountRouter(app, `/_frizz/${FRIZZ}/rpc`, sender.router)
+  const http = serveHttp({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 })
+  t.after(() => { http.close() })
+  await once(http, "listening")
+  const address = http.address()
+  assert.ok(address && typeof address !== "string")
+  const serverLock = join(home, "server.lock")
+  writeFileSync(serverLock, JSON.stringify({ port: address.port }))
+  const plugin = fileURLToPath(new URL("../../../cc-worker/", import.meta.url))
+  const target = { serverLock, projectId: FRIZZ, stateDir: sender.project.stateDir, slug: "codex" }
+  const config = codexScratchpadHookConfig(join(plugin, "hooks/scratchpad.mjs"), "session", target) as any
+  const pre = config.hooks.PreToolUse.find((entry: { matcher: string }) => new RegExp(entry.matcher).test("collaborationspawn_agent"))
+  const arg = pre.hooks[0].command.split(" ").at(-1)
+  async function run(args: string[], input?: object, codex = false) {
+    const child = spawn(process.execPath, args, {
+      env: { PATH: process.env.PATH, HOME: home, ...(!codex ? { FRIZZ_THREAD: "parent", FRIZZ_SERVER_LOCK: serverLock, FRIZZ_PROJECT_ID: FRIZZ } : {}) },
+    })
+    let stdout = "", stderr = ""
+    child.stdout.on("data", (data) => { stdout += data })
+    child.stderr.on("data", (data) => { stderr += data })
+    child.stdin.end(input && JSON.stringify(input))
+    const [code] = await once(child, "close")
+    return { code, stdout, stderr }
+  }
+  const cli = (command: string) => run([join(plugin, "bin/frizzctl.mjs"), command, "--model", "opus", "--effort", "high", "--prompt", "test"])
+  for (const command of ["spawn-child", "spawn-thread"]) {
+    const result = await cli(command)
+    assert.equal(result.code, 2, JSON.stringify(result))
+    assert.ok(result.stdout.includes(resetAt), result.stdout)
+  }
+  async function hook(codex: boolean, model: string) {
+    const args = [join(plugin, "hooks/agent-dispatch.mjs"), ...(codex ? [arg] : [])]
+    const res = await run(args, { tool_input: { model, prompt: "test", run_in_background: true } }, codex)
+    assert.equal(res.code, 0, res.stderr)
+    return JSON.parse(res.stdout).hookSpecificOutput
+  }
+  const denied = await hook(false, "opus")
+  assert.equal(denied.permissionDecision, "deny")
+  assert.ok(denied.permissionDecisionReason.includes(resetAt))
+  assert.equal((await hook(false, "sonnet")).permissionDecision, "allow")
+  assert.equal((await hook(true, "gpt-example")).permissionDecision, "deny")
+  assert.equal(sender.dispatched.length, 0)
+  await sender.router.dispatch.handler({ input: ask })
+  assert.equal(sender.dispatched.length, 1)
+  const settings = sender.ctx.getSettings
+  sender.ctx.getSettings = () => ({ ...settings(), launchPrefix: { claude: "custom-launcher" } })
+  assert.equal((await hook(false, "opus")).permissionDecision, "allow", "a wrapper can supply its own account")
+  sender.ctx.getSettings = settings
+  blocked = false
+  assert.equal(await hook(true, "gpt-example"), undefined)
+  assert.equal((await hook(false, "opus")).permissionDecision, "allow")
+  assert.equal((await cli("spawn-child")).code, 0)
+  assert.equal((await cli("spawn-thread")).code, 0)
+  assert.equal(sender.dispatched.length, 3)
+})
 
 test("a spawn naming another project is dispatched by THAT project's router, with a footer that steers back across", async (t) => {
   const home = homeSandbox(t)

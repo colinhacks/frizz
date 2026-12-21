@@ -1233,6 +1233,16 @@ export class AntigravityBridge {
   private quotaCache: { at: number; value: ProviderQuota } | undefined
   private quotaFailure: { at: number; value: ProviderQuota } | undefined
 
+  /** A cross-project spawn can have validated the model on another bridge. Check this
+   *  one's profile before trusting the cache, without starting a usage probe. */
+  async cachedQuota(): Promise<ProviderQuota | undefined> {
+    if (!this.quotaCache) return
+    await this.probeAccount()
+    const cached = this.quotaCache
+    if (cached && Date.now() - cached.at < QUOTA_CACHE_MS) return { ...cached.value, readAt: cached.at }
+    return undefined
+  }
+
   /** What the signed-in account has left of each limit, from `agy`'s own `/usage` report. Never a throw:
    *  a reading that cannot be had is "unavailable" with the reason, and the gauge draws nothing. */
   async quota(cwd: string, opts: { force?: boolean } = {}): Promise<ProviderQuota> {

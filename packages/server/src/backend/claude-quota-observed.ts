@@ -108,9 +108,14 @@ export function windowsFromRateLimitInfo(info: unknown): QuotaWindow[] {
         key: identity[0],
         label: identity[1],
         usedPercent: Math.max(100, standing?.usedPercent ?? 0),
+        rejected: true,
         ...(standing?.resetsAt !== undefined ? { resetsAt: standing.resetsAt } : resets !== undefined && resets > 0 ? { resetsAt: Math.round(resets) } : {}),
       })
     }
+  }
+  // A successful request at 100% (rounding or paid extras) supersedes an earlier rejection.
+  if (raw.status === "allowed" || raw.status === "allowed_warning") {
+    for (const window of windows.values()) if (window.usedPercent >= 100) window.rejected = false
   }
   return [...windows.values()]
 }
@@ -167,7 +172,11 @@ export async function readObservedClaudeQuota(cacheDir: string, configDir: strin
     const usedPercent = finite(w.usedPercent)
     const resetsAt = finite(w.resetsAt)
     if (typeof w.key !== "string" || typeof w.label !== "string" || at === undefined || usedPercent === undefined) continue
-    const window: ObservedWindow = { key: w.key, label: currentQuotaLabel(w.label), usedPercent, at, ...(resetsAt === undefined ? {} : { resetsAt }) }
+    const window: ObservedWindow = {
+      key: w.key, label: currentQuotaLabel(w.label), usedPercent, at,
+      ...(resetsAt === undefined ? {} : { resetsAt }),
+      ...(typeof w.rejected === "boolean" ? { rejected: w.rejected } : {}),
+    }
     if (live(window, now)) windows.push(window)
   }
   if (windows.length === 0) return undefined

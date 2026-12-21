@@ -3532,7 +3532,7 @@ async function spawnChild(args) {
   // The server writes the footer that tells the child it is one (shared childThreadFooter): only it can
   // name this thread by its board title.
   const result = (await callRpc("spawnChild", body))?.result
-  if (result?.refused) return new Refused(`NO CHILD WAS STARTED: ${result.refused}.`)
+  if (result?.refused) return new Refused(`NO CHILD WAS STARTED: ${result.refused.replace(/\.$/, "")}.`)
   if (typeof result?.slug !== "string" || !result.slug) throw new Error(`spawnChild returned no slug: ${JSON.stringify(result)?.slice(0, 300)}`)
   return (
     `Started child thread \`${result.slug}\`. It works for you: when it rests with a handoff — done, needing ` +
@@ -3747,11 +3747,19 @@ async function queryRpc(procedure, input) {
   return getRpc(await serverLockPortWaiting(), procedure, input)
 }
 
+/** Native dispatch hooks never wait for a server restart or send the agent's prompt.
+ * @param {"claude" | "codex"} backend @param {unknown} model */
+export async function agentQuotaRefusal(backend, model) {
+  const input = { from: threadSlug(), backend, model: typeof model === "string" ? model : undefined }
+  const { result } = await getRpc(serverLockPort(), "agentQuota", input, 1500)
+  return typeof result?.refused === "string" ? result.refused : undefined
+}
+
 /** One GET to Frizz's query RPC surface, sharing `postRpc`'s timeout and error translation.
- * @param {number} port @param {string} procedure @param {unknown} [input] */
-async function getRpc(port, procedure, input) {
+ * @param {number} port @param {string} procedure @param {unknown} [input] @param {number} [timeoutMs] */
+async function getRpc(port, procedure, input, timeoutMs = DISPATCH_TIMEOUT_MS) {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), DISPATCH_TIMEOUT_MS)
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
   const query = input !== undefined ? `?input=${encodeURIComponent(JSON.stringify(input))}` : ""
   let res
   try {
@@ -3760,13 +3768,14 @@ async function getRpc(port, procedure, input) {
       headers: { "sec-fetch-site": "same-origin" },
       signal: controller.signal,
     })
+    if (!res.ok) throw await notOk(procedure, res)
+    return await res.json().catch(() => null)
   } catch (err) {
+    if (res) throw err
     throw controller.signal.aborted ? unanswered(procedure) : unreachable(procedure, err)
   } finally {
     clearTimeout(timer)
   }
-  if (!res.ok) throw await notOk(procedure, res)
-  return await res.json().catch(() => null)
 }
 
 /** One POST to Frizz's RPC surface, and the one place a request that went wrong is put into words.

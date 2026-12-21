@@ -59,13 +59,13 @@ test("observed quota: a frame with only the typed fields yields the one window t
 // whose own response carried no fresh figure must not leave the number from BEFORE the wall standing.
 test("observed quota: a refusal marks the window it names as spent, whatever number rides along", () => {
   assert.deepEqual(windowsFromRateLimitInfo({ status: "rejected", rateLimitType: "five_hour", resetsAt: 1791757200 }), [
-    { key: "5h", label: "5h", usedPercent: 100, resetsAt: 1791757200 },
+    { key: "5h", label: "5h", usedPercent: 100, resetsAt: 1791757200, rejected: true },
   ])
   assert.deepEqual(
     windowsFromRateLimitInfo({ status: "rejected", rateLimitType: "seven_day", utilization: 0.4, resetsAt: 1791792000, unifiedWindows: { five_hour: { utilization: 0.2, resetsAt: 1791757200 }, seven_day: { utilization: 0.4, resetsAt: 1791792000 } } }),
     [
       { key: "5h", label: "5h", usedPercent: 20, resetsAt: 1791757200 },
-      { key: "weekly", label: "Weekly", usedPercent: 100, resetsAt: 1791792000 },
+      { key: "weekly", label: "Weekly", usedPercent: 100, resetsAt: 1791792000, rejected: true },
     ],
   )
   // Past the cap stays past the cap, and a refusal for something that is not a plan window names none.

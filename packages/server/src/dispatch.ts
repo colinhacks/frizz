@@ -425,7 +425,8 @@ export function monitorScriptsDir(): string | undefined {
 // channel — restoring the pad on SessionStart(compact) — is available on both.
 export function codexScratchpadHookConfig(
   hookScript: string | undefined,
-  sessionId: string
+  sessionId: string,
+  target?: FrizzMcpTarget & { slug: string },
 ): Record<string, unknown> {
   if (!hookScript || !sessionId) return {}
   // `--session` is mandatory: codex reports its OWN rollout session id to the hook, so without frizz's
@@ -439,6 +440,16 @@ export function codexScratchpadHookConfig(
     ],
   })
   const bashBackgroundHook = join(dirname(hookScript), "bash-background.mjs")
+  // Hook commands don't inherit the thread's shell_environment_policy. Pass only the
+  // worker address, as one shell-safe argument. SubagentStart is too late to veto a spawn.
+  const agentHook = join(dirname(hookScript), "agent-dispatch.mjs")
+  const quotaHook = target ? [{
+    matcher: "^(collaboration)?spawn_agent$",
+    hooks: [{
+      type: "command",
+      command: `node ${JSON.stringify(agentHook)} --codex=${Buffer.from(JSON.stringify(target)).toString("base64url")}`,
+    }],
+  }] : []
   return {
     bypass_hook_trust: true,
     hooks: {
@@ -451,7 +462,7 @@ export function codexScratchpadHookConfig(
           type: "command",
           command: `node ${JSON.stringify(bashBackgroundHook)} --frizz-thread`,
         }],
-      }],
+      }, ...quotaHook],
       // Native Codex children inherit the root scratch-directory instruction even with
       // `fork_turns:"none"`. Constrain it structurally at child start: its OWN file, never another
       // agent's.
@@ -476,8 +487,8 @@ export function codexScratchpadHookConfig(
  * were gone after the thread's first resume. Built by the server that is running now, so a thread that
  * comes back under a newer Frizz gets that Frizz's registrations.
  */
-export function codexWorkerThreadConfig(sessionId: string): Record<string, unknown> {
-  return { model_reasoning_summary: "detailed", ...codexScratchpadHookConfig(scratchpadHookScript(), sessionId) }
+export function codexWorkerThreadConfig(sessionId: string, target?: FrizzMcpTarget & { slug: string }): Record<string, unknown> {
+  return { model_reasoning_summary: "detailed", ...codexScratchpadHookConfig(scratchpadHookScript(), sessionId, target) }
 }
 
 /** Absolute path to the scratchpad hook inside the discovered worker plugin, when there is one. */

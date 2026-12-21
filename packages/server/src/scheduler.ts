@@ -558,6 +558,7 @@ const LIMIT_WALL_RECHECK_MS = 60_000
 export interface ReportedLimitFault {
   backend: "claude" | "codex" | "opencode" | "antigravity"
   slug: string
+  model?: string
   fault: LimitFault
 }
 /** Every project's live limit faults, server-wide: a Claude account is the machine's, not a project's. */
@@ -2377,11 +2378,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   // Every non-archived thread whose tail still carries a limit fault and has come to rest. `turn` must
   // be idle: a thread that has already started moving again was resumed by someone else, and stepping
   // on a live turn is exactly what the fence path refuses to do too.
-  interface LimitCandidate {
-    slug: string
+  interface LimitCandidate extends ReportedLimitFault {
     sessionId: string
-    backend: "claude" | "codex" | "opencode" | "antigravity"
-    fault: LimitFault
   }
   function limitCandidates(nowMs: number): LimitCandidate[] {
     const out: LimitCandidate[] = []
@@ -2403,6 +2401,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         slug: row.slug,
         sessionId: row.session_id,
         backend: row.backend === "codex" || row.backend === "opencode" || row.backend === "antigravity" ? row.backend : "claude",
+        model: row.model ?? undefined,
         fault,
       })
     }
@@ -2680,7 +2679,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   async function evalLimits(nowMs: number): Promise<void> {
     const candidates = limitCandidates(nowMs)
-    limitWalls.report(deps.storage.projectId, candidates.map((c) => ({ backend: c.backend, slug: c.slug, fault: c.fault })))
+    limitWalls.report(deps.storage.projectId, candidates.map(({ sessionId: _, ...report }) => report))
     // The account's wall (THE WALL HOLD) reads the usage snapshot whenever any project has a Claude thread
     // stopped, so this project's resting threads know whether that wall still stands.
     const accountWalled = limitWalls.faults().some((f) => f.backend === "claude")

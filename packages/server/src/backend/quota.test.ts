@@ -4,8 +4,8 @@ import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises
 import { createHash } from "node:crypto"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { forgetCodexQuota, parseCodexQuotaFromRollout, parseCodexQuotaFromRateLimits, queryCodexRateLimits, readCodexQuota, resetCodexQuotaMemo } from "./codex-quota.ts"
-import { parseClaudeUsage, parseClaudeUsageOutput, tokenFromCredentialsJson, readAccessToken, readClaudeQuota, refreshClaudeQuotaInBackground, claudeQuotaRefreshSettled, withObservedClaudeQuota, resolveConfiguredRoute , forgetClaudeQuota } from "./claude-quota.ts"
+import { cachedCodexQuota, forgetCodexQuota, parseCodexQuotaFromRollout, parseCodexQuotaFromRateLimits, queryCodexRateLimits, readCodexQuota, resetCodexQuotaMemo } from "./codex-quota.ts"
+import { cachedClaudeQuota, parseClaudeUsage, parseClaudeUsageOutput, tokenFromCredentialsJson, readAccessToken, readClaudeQuota, refreshClaudeQuotaInBackground, claudeQuotaRefreshSettled, withObservedClaudeQuota, resolveConfiguredRoute, forgetClaudeQuota } from "./claude-quota.ts"
 import { recordObservedClaudeQuota, resetObservedClaudeQuotaThrottle } from "./claude-quota-observed.ts"
 import { frizzRoots, resetFrizzRoots } from "../frizz-paths.ts"
 import { oneReadingPerAccount, readQuota } from "../quota.ts"
@@ -405,6 +405,16 @@ test("codex quota: a healthy reading is shared for a minute, and callers that ar
 
 // The account helper rotates auth.json under a running server. A reading taken for one account is that
 // account's, and a poll inside its minute after the switch asks about the new one.
+test("Codex preflight reads only the warm account, never starting an app-server", { skip: process.platform === "win32" }, () => withCodexStandIn(true, async (home, bin, starts, signIn) => {
+  await signIn("acct-1")
+  assert.equal(cachedCodexQuota(home), undefined)
+  const q = await readCodexQuota(home, bin)
+  assert.equal(cachedCodexQuota(home), q)
+  await signIn("acct-2")
+  assert.equal(cachedCodexQuota(home), undefined)
+  assert.equal(await starts(), 1)
+}))
+
 test("codex quota: a reading taken for one account is never served for another", { skip: process.platform === "win32" }, () => withCodexStandIn(true, async (home, bin, starts, signIn) => {
   await signIn("acct-1")
   await readCodexQuota(home, bin, { now: () => 0 })
@@ -1509,6 +1519,26 @@ test("claude quota: a background refresh's refusal binds the account it was earn
 
 // A session's report freshens the windows it names, and only those: the weekly the endpoint read earlier
 // keeps the endpoint's time, so a helper reading of it taken since still wins (Pullfrog on #241).
+test("Claude preflight reads a broker refusal without a gauge or a credential request, and drops it after a switch", () => withCache(async (cacheDir) => withConfigDir(join(cacheDir, "config"), async () => {
+  let account = "a@example.com"
+  let requests = 0
+  const read = () => cachedClaudeQuota({
+    cacheDir, readAccount: () => account, readToken: async () => { requests++; return undefined },
+  })
+  const report = (status: string) => recordObservedClaudeQuota({ rateLimitType: "five_hour", status, utilization: 1 }, { cacheDir, configDir: join(cacheDir, "config"), account })
+  assert.equal(await read(), undefined)
+  await report("rejected")
+  const w = (await read())?.windows[0]
+  assert.ok(w?.readAt)
+  assert.equal(w.rejected, true)
+  account = "b@example.com"
+  assert.equal(await read(), undefined)
+  account = "a@example.com"
+  await report("allowed")
+  assert.equal((await read())?.windows[0]?.rejected, false)
+  assert.equal(requests, 0)
+})))
+
 test("claude quota: a session's report dates only the windows it names", () => withCache(async (cacheDir) => withConfigDir(join(cacheDir, "config"), async () => {
   const T0 = Date.parse("2026-07-20T00:00:00Z")
   const deps = (now: number) => ({ cacheDir, now: () => now, readToken: signedIn, readAccount: () => "a@example.com", fetchImpl: usageResponse(200, endpointBody) })
@@ -1519,6 +1549,10 @@ test("claude quota: a session's report dates only the windows it names", () => w
   await recordObservedClaudeQuota({ rateLimitType: "five_hour", utilization: 0.35, resetsAt: T0 / 1000 + 3600 }, { cacheDir, configDir: join(cacheDir, "config"), account: "a@example.com", now: T0 + 60 * SEC })
   const q = await readClaudeQuota("claude-test", deps(T0 + 90 * SEC))
   assert.equal(q.windows.find((w) => w.key === "5h")?.usedPercent, 35, "the report's own window takes its number")
+  const cached = await cachedClaudeQuota(deps(T0 + 90 * SEC))
+  assert.equal(cached?.windows.find((w) => w.key === "5h")?.readAt, T0 + 60 * SEC)
+  assert.equal(cached?.windows.find((w) => w.key === "weekly")?.readAt, T0)
+  assert.equal(await cachedClaudeQuota({ ...deps(T0 + 90 * SEC), readAccount: () => "b@example.com" }), undefined)
   const card = oneReadingPerAccount(q, list, undefined, T0 + 90 * SEC)
   assert.equal(card.windows.find((w) => w.key === "weekly")?.usedPercent, 80, "the gauge keeps the helper's newer weekly")
   assert.equal(card.helperAccounts?.accounts[0]?.windows.find((w) => w.key === "weekly")?.usedPercent, 80, "and so does the row")

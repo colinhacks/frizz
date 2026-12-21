@@ -382,6 +382,7 @@ import { liveBrokerRecords } from "./backend/claude-broker-host.ts"
 import { hibernationVerdict } from "./thread-hibernation.ts"
 import type { CodexSandboxMode } from "./backend/codex-app-server.ts"
 import { readQuota, withHelperAccounts } from "./quota.ts"
+import { spawnQuotaRefusal } from "./spawn-quota.ts"
 import { readAuthSnapshot } from "./backend/auth-status.ts"
 import { liveThreadsForBackend, runProviderLogout } from "./backend/account-actions.ts"
 import { accountLogins } from "./backend/account-login.ts"
@@ -1583,6 +1584,13 @@ export function createRouter(ctx: AppContext) {
     }
   }
 
+  // A project launch prefix may supply a different account. As with the sign-in
+  // preflight, the local account says nothing about that worker.
+  function quotaRefusal(backend: Backend, model?: string) {
+    if (hasLaunchPrefix(ctx.getSettings(), backend)) return
+    return spawnQuotaRefusal(ctx.spawnQuota, backend, model)
+  }
+
   // THE RECEIVING HALF OF `frizzctl spawn-thread`: this project's own dispatch, for a worker in this
   // project or another one. Audited HERE as a `dispatch` naming the spawner, because this is the board
   // the thread lands on, and so the log a reader of this project checks first. The new thread starts no
@@ -1601,7 +1609,11 @@ export function createRouter(ctx: AppContext) {
           permissionMode,
         },
       },
-      () => ctx.dispatcher.dispatch(input, { backend: input.backend ?? inferred, permissionMode }),
+      async () => {
+        const refusal = await quotaRefusal(resolvedBackend, input.model ?? ctx.getSettings().model)
+        if (refusal) throw new RpcRefusal(refusal)
+        return ctx.dispatcher.dispatch(input, { backend: input.backend ?? inferred, permissionMode })
+      },
       (result) => ({ thread: result.slug, detail: { sessionId: result.sessionId } }),
     )
   }
@@ -4839,6 +4851,20 @@ export function createRouter(ctx: AppContext) {
       },
     }),
 
+    // Native agents are launched by the harness, not the dispatcher. Their PreToolUse
+    // hooks send just the target, never the delegated task.
+    agentQuota: query({
+      input: z.object({ from: z.string().min(1), backend: z.enum(["claude", "codex"]), model: z.string().optional() }).strict(),
+      output: z.object({ refused: z.string().optional() }),
+      handler: async ({ input }) => {
+        const parent = ctx.storage.getSession(input.from)
+        if (!parent || (parent.backend ?? "claude") !== input.backend) return {}
+        const inherit = input.model === "inherit" || (!input.model && input.backend === "codex")
+        const model = inherit ? parent.model ?? undefined : input.model
+        return { refused: await quotaRefusal(input.backend, model) }
+      },
+    }),
+
     // CHILD THREADS — `frizzctl spawn-child` (Settings.childThreads, 2026-11-04). A new thread on THIS board,
     // dispatched exactly as any thread is (so it runs on its harness's own runtime, with the project's
     // skills and instructions), plus one link: the calling thread becomes its parent. The board keeps the
@@ -4871,6 +4897,8 @@ export function createRouter(ctx: AppContext) {
           const target = resolveSpawnTarget(input)
           await validateSpawnTarget(target.backend, target.model, input.effort)
           const kind = target.backend
+          const refused = await quotaRefusal(kind, target.model ?? ctx.getSettings().model)
+          if (refused) return { refused }
           const inherited = kind === (sender.backend ?? "claude")
             ? PermissionMode.safeParse(sender.permission_pending ?? sender.permission_mode)
             : undefined

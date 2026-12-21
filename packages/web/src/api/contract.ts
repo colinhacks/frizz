@@ -410,6 +410,7 @@ export interface Api {
   // ONE WORKER STARTING A THREAD ON ANOTHER PROJECT'S BOARD, called by `frizzctl spawn-thread --project`.
   // Declared here for the drift gate alone — the browser starts a thread with `dispatch`.
   spawnThread(input: SpawnThreadInput): Promise<SpawnThreadResult>
+  agentQuota(input: { from: string; backend: "claude" | "codex"; model?: string }): Promise<{ refused?: string }>
   spawnChild(input: SpawnChildInput): Promise<SpawnChildResult>
   forkThread(input: ForkThreadInput): Promise<ForkThreadResult>
   askAside(input: AskAsideInput): Promise<AskAsideResult>
@@ -715,6 +716,7 @@ export const PROCEDURES = {
   replyThreadAsk: "mutation",
   takeoverThread: "mutation",
   spawnThread: "mutation",
+  agentQuota: "query",
   spawnChild: "mutation",
   forkThread: "mutation",
   askAside: "mutation",

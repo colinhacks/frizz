@@ -69,7 +69,7 @@
 // exempted call gets no epilogue either: the agent has WebFetch and nothing else, and every rule in the
 // epilogue is about tools it does not hold.
 //
-// GATE: inert unless FRIZZ_THREAD is set (not a frizz worker → allow every dispatch unmodified).
+// GATE: inert outside a Frizz worker. Codex runs only the quota check, not Claude's input rewrites.
 //
 // DROPPED vs cc's agent-dispatch.mjs (see DECISIONS.md): the `.dispatch-count` bump (it only gates
 // cc's SubagentStop rest-recorder, which cc-worker does not ship) and the THREAD:-ledger write +
@@ -97,10 +97,25 @@ function emit(obj) {
 
 try {
   // WORKER GATE — inert outside a frizz worker session.
-  if (!(process.env.FRIZZ_THREAD ?? '').trim()) emit({});
+  const codex = process.argv[2]?.startsWith('--codex=');
+  if (codex) {
+    const target = JSON.parse(Buffer.from(process.argv[2].slice('--codex='.length), 'base64url').toString());
+    process.env.FRIZZ_STATE_DIR = target.stateDir;
+    process.env.FRIZZ_PROJECT_ID = target.projectId ?? '';
+    process.env.FRIZZ_SERVER_LOCK = target.serverLock ?? '';
+    process.env.FRIZZ_THREAD_SLUG = target.slug;
+  } else if (!(process.env.FRIZZ_THREAD ?? '').trim()) emit({});
 
   const input = JSON.parse(readFileSync(0, 'utf8'));
   const ti = input.tool_input ?? {};
+  // A missing CLI module during an update must not skip Claude's other dispatch rules.
+  const reason = await import('../lib/frizz-tools.mjs')
+    .then(({ agentQuotaRefusal }) => agentQuotaRefusal(codex ? 'codex' : 'claude', ti.model))
+    .catch(() => undefined);
+  if (reason) {
+    emit({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } });
+  }
+  if (codex) emit({});
   const { name: _droppedName, team_name: _droppedTeam, ...tiStripped } = ti;
 
   // Claude Code's own tri-state reading of the switch: these four spellings are false, anything else
