@@ -270,6 +270,7 @@ export function QuotaGauge({ placement = "row" }: { placement?: GaugePlacement }
         align="end"
         sideOffset={placement === "row" ? undefined : RAIL_PANEL_OFFSET}
         data-quota-panel={backend ?? ""}
+        data-scroll-view="one"
         aria-label="Usage"
         onMouseEnter={openNow}
         onMouseLeave={closeSoon}
