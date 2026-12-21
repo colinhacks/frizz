@@ -1,4 +1,3 @@
-import { ChevronRight } from "lucide-react"
 import type { ReactNode } from "react"
 import { Switch } from "./ui/Switch.tsx"
 
@@ -48,7 +47,7 @@ export function SettingsRow({
   tone?: "default" | "danger"
   /**
    * The whole row is the control's target: a press anywhere on it does what its control does. A switch's
-   * row toggles the switch, as the snooze row's tap anywhere opens its list (PhonePickerControl).
+   * row toggles the switch.
    */
   onPress?: () => void
   /** The whole row opens this page in a new tab, and its control still takes its own press. */
@@ -129,45 +128,6 @@ export function SettingsControlEnd({ phone, children }: { phone: boolean; childr
 /** On/off: the app's one switch (ui/Switch) at the row's scale, centered on the name and the line under it. */
 export function SettingsSwitch({ phone, ...props }: { checked: boolean; onChange: (on: boolean) => void; label: string; phone: boolean; disabled?: boolean }) {
   return <Switch {...props} size={phone ? "lg" : "md"} align="center" />
-}
-
-/**
- * A longer list on the phone: the value and a chevron, with an invisible native `<select>` over the
- * WHOLE ROW, so a tap anywhere on it raises the platform's own wheel or list. Rendered as the row's
- * control; the select covers the row because the row is `relative` and nothing between the two is.
- */
-export function PhonePickerControl<V extends string>({
-  value,
-  options,
-  onChange,
-  label,
-}: {
-  value: V
-  options: readonly { value: V; label: string }[]
-  onChange: (value: V) => void
-  label: string
-}) {
-  const shown = options.find((o) => o.value === value)?.label ?? value
-  return (
-    <>
-      <span className="flex shrink-0 items-center gap-1 text-[15px] text-muted">
-        {shown}
-        {/* Ink, not box: the chevron paints 6 of its 15 box px, centered, so -mr-[5px] lands its ink on
-            the card's 14px inset, the edge every switch and segment draws to. */}
-        <ChevronRight size={15} aria-hidden className="-ml-[3px] -mr-[5px]" />
-      </span>
-      <select
-        aria-label={label}
-        value={value}
-        onChange={(e) => onChange(e.target.value as V)}
-        className="absolute inset-0 cursor-pointer appearance-none opacity-0"
-      >
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>{o.label}</option>
-        ))}
-      </select>
-    </>
-  )
 }
 
 /** A pill-shaped action on a row: Update, Sign in, Sign out. Its target is the row's end (SettingsControlEnd). */

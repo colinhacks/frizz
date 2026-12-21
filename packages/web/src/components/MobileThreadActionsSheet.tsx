@@ -10,8 +10,8 @@ import type { BoardSnapshot } from "@frizz/shared"
 import { futureSnoozedUntil, isPinned, offersRetry } from "../groups.ts"
 import { renameThread, useShownTitle } from "../lib/pendingRename.ts"
 import { setPinned } from "../lib/optimisticPin.ts"
-import { prefs } from "../lib/prefs.ts"
 import {
+  DEFAULT_SNOOZE_PRESET,
   SNOOZE_PRESETS,
   activitySnoozeRow,
   activitySnoozed,
@@ -44,7 +44,6 @@ import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_SOLID, SheetKeyboardFoote
 import { HumanTodoList } from "./AwaitingSteps.tsx"
 import { GoalMark, PromptPanel } from "./RecurringPromptControl.tsx"
 import { StateButton } from "./ThreadLifecycle.tsx"
-import { CheckMark } from "./ui/CheckRow.tsx"
 import { ThreadLabelDots, ThreadLabelsPage } from "./MobileLabels.tsx"
 import { useShownLabels } from "./ThreadLabels.tsx"
 import { useLabelsEnabled } from "../lib/threadLabels.ts"
@@ -284,8 +283,8 @@ function ActionsList({ thread, title, underHeader, setView, startRename, dismiss
 // ── snooze ────────────────────────────────────────────────────────────────────────────────────────
 
 // The desktop header's snooze menu, as a list: the same presets, the same `setThreadSnooze` and the same
-// toasts. Unlike that menu it keeps the phone's "Snooze length" preference: the preset picked here
-// becomes the default the board's swipe uses, which is the one gesture with no menu to choose from.
+// toasts. Like that menu, every tap picks a span directly with no remembered default (the board's swipe
+// steps through the same presets by distance, lib/swipeSnooze.ts).
 interface SnoozePageProps {
   thread: ThreadView
   back: () => void
@@ -326,11 +325,9 @@ function useSnoozeApply(page: Omit<SnoozePageProps, "back">) {
 }
 
 function SnoozeView({ thread, back, custom, dismiss, onFiled }: SnoozePageProps & { custom: () => void }) {
-  const selected = useSnapshot(prefs).snoozePreset
   const snoozedUntil = futureSnoozedUntil(thread)
   const { busy, apply } = useSnoozeApply({ thread, dismiss, onFiled })
   const pick = (preset: SnoozePreset) => {
-    prefs.snoozePreset = preset
     void apply(snoozePresetInstant(preset))
   }
   // "UNTIL ACTIVITY", under the clock times as the desktop's alarm-clock menu has it (SnoozeMenu,
@@ -367,7 +364,6 @@ function SnoozeView({ thread, back, custom, dismiss, onFiled }: SnoozePageProps 
           icon={<AlarmClock size={19} />}
           label={preset.label}
           value={preset.detail}
-          trailing={preset.value === selected ? <CheckMark beside className="text-fg" /> : <span className="w-[18px]" />}
           onClick={() => pick(preset.value)}
         />
       ))}
@@ -377,7 +373,6 @@ function SnoozeView({ thread, back, custom, dismiss, onFiled }: SnoozePageProps 
           disabled={busy || activityBusy}
           icon={<AlarmClock size={19} />}
           label="Until activity"
-          trailing={<span className="w-4" />}
           onClick={() => void snoozeUntilActivity()}
         />
       )}
@@ -389,11 +384,10 @@ function SnoozeView({ thread, back, custom, dismiss, onFiled }: SnoozePageProps 
 }
 
 function CustomSnoozeView({ thread, back, dismiss, onFiled }: SnoozePageProps) {
-  const selected = useSnapshot(prefs).snoozePreset
   const snoozedUntil = futureSnoozedUntil(thread)
   const { busy, error, setError, apply } = useSnoozeApply({ thread, dismiss, onFiled })
-  // Opens on the snooze already set, else on the selected preset — the desktop dialog's seed.
-  const [value, setValue] = useState(() => localDateTimeInputValue(new Date(snoozedUntil ?? snoozePresetInstant(selected))))
+  // Opens on the snooze already set, else a day out — the desktop dialog's seed.
+  const [value, setValue] = useState(() => localDateTimeInputValue(new Date(snoozedUntil ?? snoozePresetInstant(DEFAULT_SNOOZE_PRESET))))
   const [prompt, setPrompt] = useState(thread.snoozePrompt ?? "")
   const min = useMemo(() => localDateTimeInputValue(new Date(Date.now() + 60_000)), [])
   const timeId = useId()

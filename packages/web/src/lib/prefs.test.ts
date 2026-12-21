@@ -2,15 +2,11 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { parseStoredPrefs } from "./prefs.ts"
 
-test("client preferences persist a validated snooze preset across reloads", () => {
-  assert.equal(parseStoredPrefs(JSON.stringify({ snoozePreset: "3d" })).snoozePreset, "3d")
-  assert.equal(parseStoredPrefs(JSON.stringify({ snoozePreset: "tomorrow" })).snoozePreset, "tomorrow")
-})
-
-test("missing, malformed, and stale snooze preferences fall back to one day", () => {
-  assert.equal(parseStoredPrefs(null).snoozePreset, "1d")
-  assert.equal(parseStoredPrefs("not-json").snoozePreset, "1d")
-  assert.equal(parseStoredPrefs(JSON.stringify({ snoozePreset: "custom" })).snoozePreset, "1d")
+test("a blob from before swipe-to-snooze retired snoozePreset drops the key and keeps the rest", () => {
+  const prefs = parseStoredPrefs(JSON.stringify({ snoozePreset: "3d", queueOrder: "lifo" }))
+  assert.equal(prefs.queueOrder, "lifo")
+  assert.ok(!("snoozePreset" in prefs))
+  assert.ok(!("snoozePreset" in parseStoredPrefs(null)))
 })
 
 test("queue order defaults to FIFO and only accepts fifo/lifo", () => {

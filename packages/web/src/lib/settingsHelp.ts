@@ -23,7 +23,6 @@ export const SETTINGS_DESCRIPTION = {
   queueOrder: "Which waiting thread comes up first",
   queuePinnedThreads: "Show waiting threads in both Pinned and Queue",
   queueShow: "Every waiting thread, or only what needs you",
-  snoozeLength: "How long a swipe snoozes a thread",
   dictation: "A microphone in the prompt box that transcribes on this device, in Chrome and Edge",
   notifications: "When work needs you while this window is hidden",
   localFileOpener: "Where a local file opens. Markdown still opens in Frizz's reader",

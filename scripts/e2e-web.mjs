@@ -106,6 +106,7 @@ const NEEDS_REAL_STACK = [
   "packages/web/src/components/projectSettingsPanel.e2e.test.ts",
   "packages/web/src/components/phoneFocusInTap.e2e.test.ts",
   "packages/web/src/components/phoneBoardTabs.e2e.test.ts",
+  "packages/web/src/components/phoneSwipeSnooze.e2e.test.ts",
   "packages/web/src/components/phoneNewThreadSheet.e2e.test.ts",
   "packages/web/src/components/phoneProjectsNewThread.e2e.test.ts",
   "packages/web/src/components/asideAnswerPhone.e2e.test.ts",

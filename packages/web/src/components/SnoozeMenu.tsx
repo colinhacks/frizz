@@ -27,8 +27,8 @@ import { sameFields, sameProps } from "../lib/sameWhileEqual.ts"
 // one-click half relabelled itself to whatever was picked last (`prefs.snoozePreset`), so the same
 // click parked a thread for a different span depending on what you did on some other card yesterday
 // (maintainer). The menu has no default to drift: every click
-// lists every preset, each with the moment it would bring the thread back. The phone keeps its own
-// "Snooze length" setting for its swipe, which this control no longer reads or writes.
+// lists every preset, each with the moment it would bring the thread back. The phone's ⋯ sheet lists
+// the same presets, and swiping a phone board row further left steps through them too.
 //
 // The clock is AMBER while a snooze is armed — the goal mark's "something is set" tone — so the verb is
 // also the presence marker the footer's grey alarm glyph used to be: a thread opened with a bump armed

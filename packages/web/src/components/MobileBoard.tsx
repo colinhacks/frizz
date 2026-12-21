@@ -23,7 +23,18 @@ import { mergeShownRows, prefersReducedMotion, type ShownRow } from "../lib/rowM
 import { useOptimisticallyPinned } from "../lib/optimisticPin.ts"
 import { rpc } from "../api/rpc.ts"
 import { showToast } from "../store.ts"
-import { snoozePresetInstant, snoozePresetLabel } from "../lib/snooze.ts"
+import { formatSnoozeWake, snoozePresetInstant, type SnoozePreset } from "../lib/snooze.ts"
+import {
+  SWIPE_ACTION_W,
+  SWIPE_OPEN,
+  SWIPE_SLOP,
+  SWIPE_SNOOZE_STEPS,
+  swipeDragOffset,
+  swipeSnoozeAnchor,
+  swipeSnoozeStep,
+  swipeSnoozeWashPercent,
+  swipeSnoozeWidth,
+} from "../lib/swipeSnooze.ts"
 import { agentSuffix, liveAgentCount, rowSecondLine } from "../lib/mobileBoardRow.ts"
 import { phoneColumnReading, phoneLineReading, phoneLists, phoneQueueEmptyLine, rowInMotion, type PhoneList } from "../lib/phoneLists.ts"
 import { CONSOLE_SCOPE, projectsPageState, type PhoneScope } from "../lib/phoneScope.ts"
@@ -173,7 +184,9 @@ export function MobileThreadMark({ t }: { t: ThreadView }) {
 //
 // The two verbs are the two the queue actually needs away from a desk, and they are the SAME RPCs the
 // desktop header's snooze menu and check call (`setThreadSnooze`, `completeThread`), so a swipe and a
-// click cannot mean different things. The swipe snoozes for the preset chosen in Settings.
+// click cannot mean different things. Pulling past the open stop steps through every preset in
+// SNOOZE_PRESETS (1h → Tomorrow → 1d → 3d → 1w, lib/swipeSnooze.ts); releasing settles the row open
+// with that preset locked onto the Snooze button for a confirming tap.
 //
 // THE GESTURE, and the two details that decide whether it feels native rather than web:
 //
@@ -185,9 +198,6 @@ export function MobileThreadMark({ t }: { t: ThreadView }) {
 //
 // `touch-action: pan-y` tells the browser up front that this element will never want horizontal panning
 // from it, which is what stops Safari from starting a back-navigation swipe on the same drag.
-const SWIPE_ACTION_W = 76
-const SWIPE_OPEN = SWIPE_ACTION_W * 2
-const SWIPE_SLOP = 10
 
 export function SwipeRow({
   open,
@@ -195,7 +205,6 @@ export function SwipeRow({
   onOpenChange,
   onSnooze,
   onDone,
-  snoozeLabel,
   children,
 }: {
   open: boolean
@@ -203,13 +212,25 @@ export function SwipeRow({
   leaving?: boolean
   onOpenChange: (open: boolean) => void
   /** Each resolves true when the row is leaving the list, and false when it stays (the verb failed or was declined). */
-  onSnooze: () => Promise<boolean>
+  onSnooze: (preset: SnoozePreset) => Promise<boolean>
   onDone: () => Promise<boolean>
-  snoozeLabel: string
   children: React.ReactNode
 }) {
   const [dx, setDx] = useState(0)
-  const start = useRef<{ x: number; y: number; claimed: boolean } | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const [step, setStep] = useState(0)
+  const [stepTick, setStepTick] = useState(0)
+  const start = useRef<{
+    x: number
+    y: number
+    claimed: boolean
+    baseOffset: number
+    baseDist: number
+    initialStep: number
+    rowWidth: number
+    dx: number
+    step: number
+  } | null>(null)
   // AN ACTION SENDS THE ROW OFF THE SCREEN, the way Mail's does, rather than shutting it first: the content
   // carries on to the left while the list folds the row away (ThreadRows). Back to shut if it stays.
   const [dismissed, setDismissed] = useState(false)
@@ -220,10 +241,23 @@ export function SwipeRow({
   const [exposed, setExposed] = useState(open)
   useEffect(() => {
     if (open || dismissed) setExposed(true)
-    else if (!start.current?.claimed && prefersReducedMotion()) setExposed(false) // no transition to wait for
-  }, [open, dismissed])
+    else if (!dragging && prefersReducedMotion()) {
+      setExposed(false) // no transition to wait for
+      setStep(0)
+      setStepTick(0)
+    }
+  }, [open, dismissed, dragging])
   const offset = open ? -SWIPE_OPEN : 0
-  const shown = start.current?.claimed ? `${dx}px` : dismissed ? "-100%" : `${offset}px`
+  const shown = dragging ? `${dx}px` : dismissed ? "-100%" : `${offset}px`
+  const currentStep = SWIPE_SNOOZE_STEPS[step]!
+  const snoozeWidth = swipeSnoozeWidth(dx, dragging)
+  const wash = swipeSnoozeWashPercent(step)
+  const snoozeStyle: CSSProperties = wash > 0
+    ? {
+        width: snoozeWidth,
+        backgroundColor: `color-mix(in oklab, var(--frizz-elevated) ${100 - wash}%, var(--frizz-attention))`,
+      }
+    : { width: snoozeWidth }
   const leavingRef = useRef(leaving)
   leavingRef.current = leaving
   const act = async (verb: () => Promise<boolean>) => {
@@ -242,35 +276,68 @@ export function SwipeRow({
           out of the tab order and the accessibility tree together, until a swipe opens the row. */}
       <div className="absolute inset-y-0 right-0 flex" inert={!open} style={exposed ? undefined : { visibility: "hidden" }}>
         <button
+          type="button"
           data-mobile-swipe-snooze
-          onClick={() => act(onSnooze)}
-          className="flex flex-col items-center justify-center gap-1 bg-elevated text-muted active:bg-panel-2"
-          style={{ width: SWIPE_ACTION_W }}
+          data-mobile-swipe-snooze-preset={currentStep.value}
+          data-mobile-swipe-step={step}
+          aria-label={currentStep.ariaLabel}
+          onClick={() => act(() => onSnooze(currentStep.value))}
+          className={`relative flex flex-col items-center justify-center before:pointer-events-none before:absolute before:inset-y-0 before:-left-[2px] before:w-[2px] before:bg-inherit before:content-[''] motion-reduce:transition-none ${
+            dragging ? "transition-[background-color,color] duration-150" : "transition-[width,background-color,color] duration-200 ease-out"
+          } ${wash > 0 ? "text-attention active:brightness-95" : "bg-elevated text-muted active:bg-panel-2"}`}
+          style={snoozeStyle}
         >
-          <Clock size={19} />
-          <span className="text-[11.5px]">{snoozeLabel}</span>
+          <Clock size={18} />
+          <span key={stepTick} className={`mt-[3px] whitespace-nowrap text-[11.5px] font-medium leading-[14px] ${stepTick > 0 ? "swipe-step-pop" : ""}`}>
+            {currentStep.label}
+          </span>
+          <span aria-hidden data-mobile-swipe-pips className="mt-[4px] flex items-center gap-[3.5px]">
+            {SWIPE_SNOOZE_STEPS.map((s, i) => (
+              <span key={s.value} className={`size-[3px] rounded-full transition-colors duration-150 ${i <= step ? "bg-current" : "bg-current/25"}`} />
+            ))}
+          </span>
         </button>
         <button
+          type="button"
           data-mobile-swipe-done
           onClick={() => act(onDone)}
-          className="flex flex-col items-center justify-center gap-1 bg-live/85 text-bg active:brightness-95"
+          className="flex flex-col items-center justify-center bg-live/85 text-bg active:brightness-95"
           style={{ width: SWIPE_ACTION_W }}
         >
-          <Check size={19} strokeWidth={2.6} />
-          <span className="text-[11.5px] font-medium">Done</span>
+          {/* Lucide's Check path spans y 6..17 of 24 (center 11.5 vs Clock's 12), so +0.375px at 18px levels its ink with Clock's (measured at dsf 4, sans, 2026-12-21). */}
+          <Check size={18} strokeWidth={2.6} className="translate-y-[0.375px]" />
+          <span className="mt-[3px] text-[11.5px] font-medium leading-[14px]">Done</span>
+          <span aria-hidden className="mt-[4px] h-[3px]" />
         </button>
       </div>
       <div
         data-swipe-dismissed={dismissed || undefined}
-        className={`relative ${exposed ? "bg-bg" : ""} ${start.current?.claimed ? "" : "transition-transform duration-200 ease-out motion-reduce:transition-none"}`}
+        className={`relative ${exposed ? "bg-bg" : ""} ${dragging ? "" : "transition-transform duration-200 ease-out motion-reduce:transition-none"}`}
         style={{ transform: `translateX(${shown})` }}
+        onDragStart={(e) => e.preventDefault()}
         onTransitionEnd={(e) => {
           if (e.target !== e.currentTarget || e.propertyName !== "transform") return
-          if (!open && !dismissed && !start.current?.claimed) setExposed(false)
+          if (!open && !dismissed && !dragging) {
+            setExposed(false)
+            setStep(0)
+            setStepTick(0)
+          }
         }}
         onPointerDown={(e) => {
           if (e.pointerType === "mouse" && e.button !== 0) return
-          start.current = { x: e.clientX, y: e.clientY, claimed: false }
+          const initialStep = open ? step : 0
+          const baseOffset = open ? -SWIPE_OPEN : 0
+          start.current = {
+            x: e.clientX,
+            y: e.clientY,
+            claimed: false,
+            baseOffset,
+            baseDist: open ? swipeSnoozeAnchor(initialStep) : 0,
+            initialStep,
+            rowWidth: e.currentTarget.getBoundingClientRect().width,
+            dx: baseOffset,
+            step: initialStep,
+          }
         }}
         onPointerMove={(e) => {
           const s = start.current
@@ -281,25 +348,44 @@ export function SwipeRow({
             // Undecided: let the browser scroll unless the movement is clearly sideways.
             if (Math.abs(moveX) < SWIPE_SLOP || Math.abs(moveX) <= Math.abs(moveY)) return
             s.claimed = true
+            setDragging(true)
             setExposed(true)
+            if (s.initialStep !== step) setStep(s.initialStep)
             e.currentTarget.setPointerCapture(e.pointerId)
           }
-          // Rubber-band past the open width so the row cannot be flung off the screen, and never open
-          // rightwards — there is nothing under that edge.
-          const next = Math.min(0, Math.max(-SWIPE_OPEN - 24, offset + moveX))
-          setDx(next)
+          const nextDx = swipeDragOffset(s.baseOffset + moveX, s.rowWidth)
+          const nextStep = swipeSnoozeStep(Math.max(0, s.baseDist - moveX))
+          s.dx = nextDx
+          if (nextStep !== s.step) {
+            s.step = nextStep
+            setStep(nextStep)
+            setStepTick((n) => n + 1)
+            navigator.vibrate?.(8)
+          }
+          setDx(nextDx)
         }}
         onPointerUp={() => {
           const s = start.current
           start.current = null
           if (!s?.claimed) return
-          const settled = dx < -SWIPE_OPEN / 2
+          const settled = s.dx < -SWIPE_OPEN / 2
+          setDragging(false)
           setDx(0)
+          if (!settled && s.dx === 0 && !open) {
+            setExposed(false)
+            setStep(0)
+            setStepTick(0)
+          }
           onOpenChange(settled)
         }}
         onPointerCancel={() => {
+          const s = start.current
           start.current = null
+          if (!s?.claimed) return
+          setDragging(false)
           setDx(0)
+          setStep(s.initialStep)
+          if (!open && s.dx === 0) setExposed(false)
         }}
         // A tap anywhere on an OPEN row closes it rather than opening the thread — the same rule Mail
         // follows, and without it the only way back is a second swipe.
@@ -345,8 +431,8 @@ interface RowListProps {
  * A ROW RE-RENDERS WHEN ITS OWN THREAD DOES, and not on every delta to the board (2026-12-18). A delta keeps
  * the object of every thread it did not touch (store.ts threadsWithDelta), so the memo holds while every
  * other prop is a primitive, a project card from the registry, or one of the list's state setters. The row's
- * own reads are each narrow: its title's pending rename, the snooze preset, the project root, its children
- * (by identity), and the shared 30s clock. Until then the list handed every row new callbacks on every
+ * own reads are each narrow: its title's pending rename, the project root, its children (by identity),
+ * and the shared 30s clock. Until then the list handed every row new callbacks on every
  * render, so each delta re-rendered every row of the open list with its swipe frame, mark and link: ~1,500
  * row renders every 15s on a project's Queue with 12 threads running, and ~4,300 on All projects.
  * phoneBoardPush.e2e.test.ts pins it on both.
@@ -380,7 +466,6 @@ export const MobileThreadRow = memo(function MobileThreadRow({
     openActions(t.id)
   })
   const title = useShownTitle(t)
-  const snoozePreset = useSnapshot(prefs).snoozePreset
   const now = useNowMs()
   const kind = sessionIndicatorKind(t)
   const inMotion = rowInMotion(t)
@@ -408,13 +493,12 @@ export const MobileThreadRow = memo(function MobileThreadRow({
         open={openSwipe}
         leaving={leaving}
         onOpenChange={onOpenSwipe}
-        snoozeLabel={snoozePresetLabel(snoozePreset)}
-        onSnooze={async () => {
-          const until = snoozePresetInstant(snoozePreset)
+        onSnooze={async (preset) => {
+          const until = snoozePresetInstant(preset)
           markSnoozed(t.id, until) // the row leaves the Queue on the swipe, as Done's does (lib/optimisticSnooze.ts)
           try {
             await rpc.setThreadSnooze({ slug: t.id, sessionId: t.sessionId ?? "", until, prompt: null })
-            showToast(`Snoozed · ${snoozePresetLabel(snoozePreset)}`)
+            showToast(`Snoozed · ${formatSnoozeWake(until)}`)
             return true
           } catch (error) {
             clearSnoozed(t.id)

@@ -13,7 +13,6 @@ import { SETTINGS_SHEET_CLOSE_MS, useSettingsSheetMotion } from "../lib/settings
 import { SaveStatus, useSettingsDraft, type SaveState } from "../hooks/useSettingsAutosave.tsx"
 import { useIsMobile } from "../lib/mobile.ts"
 import { resetProjectRailChoice } from "../lib/projectRail.ts"
-import { SNOOZE_PRESETS, isSnoozePreset } from "../lib/snooze.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { UsageCard } from "./UsageCard.tsx"
 import { BatteryRow, MemoryRow, ProcessorRow, StorageRow, UptimeRow } from "./MachineRows.tsx"
@@ -24,7 +23,7 @@ import { RestartFailureNotice, updateNews, useUpdateCheck, useUpdateRestart } fr
 import { useTickingElapsed } from "./BootProgress.tsx"
 import { SignOutThisDeviceRow } from "./SignOutThisDeviceRow.tsx"
 import { GithubAccountRow } from "./GithubAccountField.tsx"
-import { PhonePickerControl, SettingsAction, SettingsControlEnd, SettingsGroup, SettingsRow, SettingsSwitch } from "./SettingsParts.tsx"
+import { SettingsAction, SettingsControlEnd, SettingsGroup, SettingsRow, SettingsSwitch } from "./SettingsParts.tsx"
 import { SegmentedControl } from "./ui/SegmentedControl.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
 import { Select } from "./ui/Select.tsx"
@@ -361,12 +360,10 @@ const QUEUE_SHOW_OPTIONS = [
   { value: "all", label: "All" },
   { value: "asks", label: "Needs you" },
 ] as const
-const SNOOZE_OPTIONS = SNOOZE_PRESETS.map((p) => ({ value: p.value, label: p.kind === "calendar" ? `Until ${p.label}, ${p.detail}` : p.label }))
 
 // EVERY ROW IS ONE TARGET where it has one thing to do (2026-12-01): a switch's row toggles from anywhere
-// on it, as the snooze row opens its list from anywhere, and the GitHub row opens the account. The phone's
-// rows are 52px tall, so the target is the row and never the 31px switch. A row with several choices
-// (Theme, Order) keeps them as separate targets.
+// on it, and the GitHub row opens the account. The phone's rows are 52px tall, so the target is the row
+// and never the 31px switch. A row with several choices (Theme, Order) keeps them as separate targets.
 export function SettingsBody({
   phone,
   draft,
@@ -385,7 +382,7 @@ export function SettingsBody({
   onAllowNotifications: () => void
   offerUpdate: boolean
 }) {
-  const { queueOrder, phoneQueueShow, snoozePreset, wrapCode, threadWidth, dictation, questionsRow } = useSnapshot(prefs)
+  const { queueOrder, phoneQueueShow, wrapCode, threadWidth, dictation, questionsRow } = useSnapshot(prefs)
   const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot)
   return (
     <>
@@ -509,17 +506,6 @@ export function SettingsBody({
             label="Show"
             description={SETTINGS_DESCRIPTION.queueShow}
             control={<SegmentedControl size="md" label="Queue shows" value={phoneQueueShow} options={QUEUE_SHOW_OPTIONS} onChange={(v) => (prefs.phoneQueueShow = v)} />}
-          />
-        ) : null}
-        {/* PHONE ONLY: the length the board's swipe and the ⋯ sheet snooze for. The desktop asks for a
-            length on every snooze, so this would set nothing there. */}
-        {phone ? (
-          <SettingsRow
-            phone
-            setting="snooze-length"
-            label="Snooze length"
-            description={SETTINGS_DESCRIPTION.snoozeLength}
-            control={<PhonePickerControl label="Snooze length" value={snoozePreset} options={SNOOZE_OPTIONS} onChange={(v) => { if (isSnoozePreset(v)) prefs.snoozePreset = v }} />}
           />
         ) : null}
       </SettingsGroup>
@@ -713,8 +699,8 @@ function ConnectionRow() {
 
 /**
  * The way into a page, as iOS Settings draws it: a chevron at the row's edge, the one control a keyboard or a
- * screen reader reaches (the row's own press is hidden from them). Ink placed as the picker's chevron
- * (SettingsParts' PhonePickerControl): it paints 6 of its 15 box px, so -mr-[5px] puts it on the card's inset.
+ * screen reader reaches (the row's own press is hidden from them). It paints 6 of its 15 box px, so -mr-[5px]
+ * puts its ink on the card's inset.
  */
 function PageChevron({ label, onClick }: { label: string; onClick: () => void }) {
   return (

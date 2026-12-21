@@ -14,7 +14,6 @@ import { TooltipProvider } from "./Tooltip.tsx"
 const PHONE_ONLY = [
   "connection", // the desktop's status row under the prompt box shows the connection
   "queue-show", // filters the phone board's Queue tab; the desktop cue steps through every waiting thread
-  "snooze-length", // the desktop asks for a length on every snooze
   "version", // and so does the desktop's, with the version and its update
 ]
 const DESKTOP_ONLY = [

@@ -3349,3 +3349,15 @@ html[data-vt-door="expand"]::view-transition-old(thread-chat) {
   background: oklch(var(--frizz-label-dot-l) 0.15 var(--label-h) / var(--frizz-label-fill-a));
   color: oklch(var(--frizz-label-ink-l) var(--frizz-label-ink-c) var(--label-h));
 }
+
+/* PROGRESSIVE SWIPE-TO-SNOOZE (MobileBoard SwipeRow): a short lift on each detent so stepping through
+   presets reads like a dial. Suppressed under reduced motion. */
+@keyframes frizz-swipe-step-pop {
+  from { opacity: 0.45; transform: translateY(2px) scale(0.92); }
+}
+.swipe-step-pop {
+  animation: frizz-swipe-step-pop 140ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .swipe-step-pop { animation: none; }
+}

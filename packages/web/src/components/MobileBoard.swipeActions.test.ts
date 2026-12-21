@@ -9,7 +9,7 @@ import { SwipeRow } from "./MobileBoard.tsx"
 // see, and a screen reader landing on a control it had been told was not there.
 const row = (open: boolean) =>
   renderToStaticMarkup(
-    createElement(SwipeRow, { open, onOpenChange() {}, onSnooze: async () => false, onDone: async () => false, snoozeLabel: "1h", children: "a thread" }),
+    createElement(SwipeRow, { open, onOpenChange() {}, onSnooze: async () => false, onDone: async () => false, children: "a thread" }),
   )
 /** The opening tag of the element that holds the two action buttons. */
 const actionsTag = (html: string) => /<div[^>]*>(?=<button[^>]*data-mobile-swipe-snooze)/.exec(html)?.[0] ?? ""
@@ -20,11 +20,14 @@ test("a closed row's swipe actions are inert, so neither a Tab nor a screen read
   assert.doesNotMatch(tag, /aria-hidden/, "aria-hidden over a focusable button is the defect, not the fix")
 })
 
-test("an open row's actions are reachable", () => {
+test("an open row's actions are reachable and start at the first snooze preset", () => {
   const html = row(true)
   const tag = actionsTag(html)
   assert.notEqual(tag, "", "the actions are drawn")
   assert.doesNotMatch(tag, /inert|aria-hidden/)
+  assert.match(html, /data-mobile-swipe-snooze-preset="1h"/)
+  assert.match(html, /data-mobile-swipe-step="0"/)
+  assert.match(html, /data-mobile-swipe-pips/)
   assert.match(html, /data-mobile-swipe-done/)
 })
 

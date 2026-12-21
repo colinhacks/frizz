@@ -1,6 +1,5 @@
 import { proxy, subscribe } from "valtio"
 import type { QueueDirection } from "../groups.ts"
-import { DEFAULT_SNOOZE_PRESET, isSnoozePreset, type SnoozePreset } from "./snooze.ts"
 
 // Client-only VIEW preferences — persisted in localStorage, never in the server Settings schema
 // (that's operator dispatch config; this is how one browser likes to render). Seeded synchronously
@@ -9,11 +8,6 @@ import { DEFAULT_SNOOZE_PRESET, isSnoozePreset, type SnoozePreset } from "./snoo
 const KEY = "frizz.prefs.v1"
 
 export interface Prefs {
-  // The PHONE's snooze length: the duration the board's swipe snoozes for, set in Settings and by a pick
-  // in the ⋯ sheet. The desktop snooze menu neither reads nor writes it — every click there lists every
-  // preset (SnoozeMenu.tsx), because a remembered default made one click mean different spans on
-  // different days. A custom date is deliberately one-off and never overwrites this reusable preset.
-  snoozePreset: SnoozePreset
   // Direction the Needs-you queue + the sidebar's rested band order by. FIFO (default) surfaces the
   // longest-waiting item first so the human cycles through everything; LIFO surfaces the most recently
   // active first. See groups.ts orderQueue.
@@ -78,12 +72,12 @@ function coerceQueueOrder(v: unknown, fallback: QueueDirection): QueueDirection 
 // "Density" switch (retired 2026-10-20 — diffs always open collapsed now, see DiffBlock) and
 // `diffsRedefaulted` the marker of its one-time 2026-07-09 migration. `doneUnpins` was what Mark as done
 // did to a pinned thread, ticked in the done card's split button (retired 2026-11-24 — Done asks each
-// time now, see lib/completionPins.ts).
-const RETIRED_KEYS = ["compactDiffs", "diffsRedefaulted", "doneUnpins"]
+// time now, see lib/completionPins.ts). `snoozePreset` was the phone's fixed swipe-snooze length
+// (retired 2026-12-21 — swiping further left steps through every preset instead, see lib/swipeSnooze.ts).
+const RETIRED_KEYS = ["compactDiffs", "diffsRedefaulted", "doneUnpins", "snoozePreset"]
 
 export function parseStoredPrefs(raw: string | null): Prefs {
   const fallback: Prefs = {
-    snoozePreset: DEFAULT_SNOOZE_PRESET,
     queueOrder: "fifo",
     phoneQueueShow: "all",
     railFilesCollapsed: false,
@@ -102,7 +96,6 @@ export function parseStoredPrefs(raw: string | null): Prefs {
     return {
       ...fallback,
       ...stored,
-      snoozePreset: isSnoozePreset(stored.snoozePreset) ? stored.snoozePreset : fallback.snoozePreset,
       queueOrder: coerceQueueOrder(stored.queueOrder, fallback.queueOrder),
       phoneQueueShow: isPhoneQueueShow(stored.phoneQueueShow) ? stored.phoneQueueShow : fallback.phoneQueueShow,
       railFilesCollapsed: typeof stored.railFilesCollapsed === "boolean" ? stored.railFilesCollapsed : fallback.railFilesCollapsed,

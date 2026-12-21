@@ -18,8 +18,8 @@ type SnoozePresetKind = "duration" | "calendar"
 //
 // The CALENDAR preset is untouched by that, because "tomorrow" and "9am" are not durations. It stays
 // lowercase — sentence case, and it reads as a phrase mid-sentence (Settings' "Until tomorrow, 9am"),
-// where a capital would look like a proper noun. The desktop SnoozeMenu lists every preset with its
-// wake time; the phone's swipe and ⋯ sheet use the one chosen in Settings (`prefs.snoozePreset`).
+// where a capital would look like a proper noun. The desktop SnoozeMenu and the phone's ⋯ sheet list
+// every preset, and swiping a phone board row further left steps through the same list (lib/swipeSnooze.ts).
 export const SNOOZE_PRESETS: readonly { value: SnoozePreset; label: string; detail: string; kind: SnoozePresetKind }[] = [
   { value: "1h", label: "1h", detail: "60m", kind: "duration" },
   { value: "tomorrow", label: "tomorrow", detail: "9am", kind: "calendar" },
