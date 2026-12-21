@@ -3,7 +3,7 @@ import { rpc } from "../api/rpc.ts"
 import { closeDrawersById, openThread, showToast, store } from "../store.ts"
 import { appPushedCurrentEntry, boardThreadHref, openInPlace, queueDestination, spaNavigate } from "./router.ts"
 import { standaloneThreadSlug } from "./standaloneThreadRoute.ts"
-import { displayTitle, futureSnoozedUntil, shelfOnly, needsAction, orderQueue, partitionActive, nextAfterDone, sectionThreads, type QueueDirection, type SectionedThreads } from "../groups.ts"
+import { futureSnoozedUntil, shelfOnly, needsAction, orderQueue, partitionActive, nextAfterDone, sectionThreads, type QueueDirection, type SectionedThreads } from "../groups.ts"
 import { prefs } from "./prefs.ts"
 import { archivingAtNow, clearArchived, markArchived, optimisticallyArchived } from "./optimisticArchive.ts"
 import { activitySnoozed } from "./snooze.ts"
@@ -170,7 +170,6 @@ export async function markDoneAndAdvance(thread: ThreadView, opts: { terminateLi
   const slug = thread.id
   const terminateLive = opts.terminateLive === true
   const optimistic = terminateLive || completionArchivesImmediately(thread)
-  const title = displayTitle(thread)
   const wasListed = listedInPhoneQueue(slug)
   const filed = () => {
     markArchived(slug)
@@ -179,7 +178,8 @@ export async function markDoneAndAdvance(thread: ThreadView, opts: { terminateLi
     // action, and on the triage loop's Done that slot is Undo, the loop's only way back to a thread it
     // has already moved past. Nothing is lost: Done keeps the pin, and lifting it is the thread's ⋯ sheet's
     // Unpin (MobileThreadActionsSheet).
-    showToast(`“${title}” marked done`, { action: { label: "Undo", run: () => void undoMarkDone(slug) } })
+    // The words the board's swipe uses, and not the title: it ran the toast to two lines over the next thread.
+    showToast("Marked as done", { action: { label: "Undo", run: () => void undoMarkDone(slug) } })
   }
   if (optimistic) filed()
   const request = rpc.completeThread({ slug, sessionId: thread.sessionId ?? "", terminateLive })

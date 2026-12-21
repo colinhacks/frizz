@@ -12,9 +12,16 @@ import { AppLink, threadLinkHref } from "./AppLink.tsx"
 // running, say) flashes again. Variants: `spinner` (in-flight feel), `sticky` (no auto-hide — replaced by the
 // next toast, e.g. "Starting agent…" → the started confirmation), `link` (a button that opens
 // the named thread in the side drawer), and `action` (a button that runs the caller's own verb).
-// A toast's button. On a phone it is the only way back from a Done (its Undo), so it is a thumb's target
-// there: 36px tall where the desktop pill is 22 (measured 2026-11-19, 393px wide: 44x22 before).
-const TOAST_BUTTON = "shrink-0 rounded-md border border-border px-2 py-0.5 text-[12px] text-fg/90 transition-colors hover:bg-panel-2 phone:min-h-9 phone:rounded-lg phone:px-3.5 phone:text-[14px] phone:active:bg-panel-2"
+// ON A PHONE A TOAST IS ONE QUIET LINE (maintainer 2026-12-21): the 36px pill "Jump to latest" is, about
+// where that pill floats over a thread, with its words muted. The triage loop raises one at every Done and
+// Snooze, and the desktop's card, 54 to 60px tall with a bordered 36px button inside it, was the heaviest
+// thing on the thread it had just opened.
+// `leading-5` seats its words: on the inherited 19.5px line their cap band read 0.6px high in the pill, and the
+// spinner 1px low beside them (ink-align, sans at 13px).
+//
+// A toast's button. On a phone it is the only way back from a Done (its Undo), so it keeps a thumb's 44px
+// target there, all of it outside its ink (`after:`): the word alone is what stands out of the muted line.
+const TOAST_BUTTON = "shrink-0 rounded-md border border-border px-2 py-0.5 text-[12px] text-fg/90 transition-colors hover:bg-panel-2 phone:relative phone:border-0 phone:p-0 phone:text-[13px] phone:text-fg phone:hover:bg-transparent phone:active:text-fg/60 phone:after:absolute phone:after:-inset-x-3.5 phone:after:-inset-y-3 phone:after:content-['']"
 
 export function Toaster() {
   const snap = useSnapshot(store)
@@ -59,8 +66,8 @@ export function Toaster() {
           // passed it a supervisor's raw build log — the text has to wrap inside a strip-sized box
           // instead. `break-words` covers the other half of that failure: a long unbroken token (an
           // absolute path, a URL) would otherwise push straight past the cap.
-          className={`flex max-w-[min(30rem,calc(100vw-2rem))] items-center gap-2.5 break-words rounded-lg border border-border-strong bg-elevated px-4 py-2 text-[13px] font-medium phone:gap-3 phone:text-[14px] text-fg shadow-xl shadow-shadow-ink/40 transition-all duration-200 ease-out ${
-            visible ? "translate-y-0 opacity-100" : "translate-y-8 opacity-0"
+          className={`flex max-w-[min(30rem,calc(100vw-2rem))] items-center gap-2.5 break-words rounded-lg border border-border-strong bg-elevated px-4 py-2 text-[13px] font-medium text-fg shadow-xl shadow-shadow-ink/40 transition-all duration-200 ease-out phone:min-h-9 phone:gap-3 phone:rounded-[18px] phone:border-border phone:px-3.5 phone:py-1.5 phone:leading-5 phone:text-muted phone:shadow-md phone:shadow-shadow-ink/20 ${
+            visible ? "translate-y-0 opacity-100" : "translate-y-8 opacity-0 phone:translate-y-2"
           }`}
         >
           {toast.spinner && <Loader2 size={13} className="animate-spin text-muted" />}
