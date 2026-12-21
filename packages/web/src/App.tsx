@@ -21,7 +21,7 @@ import { preloadThreadSurfaces } from "./components/lazySurfaces.tsx"
 import { FirstTaskView } from "./components/FirstTaskView.tsx"
 import { PaneLayout } from "./components/ThreadPane.tsx"
 import { setPaneFolded } from "./lib/threadPane.ts"
-import { NewThreadDialog } from "./components/NewThreadModal.tsx"
+import { DispatchSignInHost, NewThreadDialog } from "./components/NewThreadModal.tsx"
 import { SheetPresence } from "./lib/sheetMotion.tsx"
 import { GithubPickerModal } from "./components/GithubPickerModal.tsx"
 import { useGithubStatus } from "./components/GithubTrigger.tsx"
@@ -400,6 +400,7 @@ export function App() {
       {snap.showSettings && <SettingsDrawer offerUpdate />}
       {/* Held while they leave: a phone's page slides away, a dialog fades (lib/sheetMotion.tsx). */}
       <SheetPresence>{snap.showNewThread && <NewThreadDialog onClose={() => { store.showNewThread = false }} />}</SheetPresence>
+      <DispatchSignInHost />
       <SheetPresence>{snap.showGithubPicker && <GithubPickerModal onClose={closeGithubPicker} />}</SheetPresence>
       <CommandPalette />
       <ShortcutSheet />

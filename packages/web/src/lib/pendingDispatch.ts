@@ -40,6 +40,8 @@ export interface PendingDispatchEntry {
   key: number
   /** The Console scope the dispatch went to; undefined on a project's own page (lib/projectScope). */
   project: string | undefined
+  /** The project slug this dispatch belongs to, even on a project's own page (so switching projects mid-dispatch hides it). */
+  boardProject?: string
   backend: string
   model: string
   /** The thread's slug, once the dispatch call has answered. On the Console, its key. */
@@ -158,10 +160,13 @@ export function dispatchMatchIds(threads: readonly ThreadView[]): Set<string> {
   return new Set(threads.flatMap((t) => (windowableDone(t) ? [] : [t.id])))
 }
 
-/** This surface's pending dispatches (`project` as useProjectScope gives it). */
-export function usePendingDispatches(project: string | undefined): readonly PendingDispatchEntry[] {
+/** This surface's pending dispatches (`project` as useProjectScope gives it; `boardProject` scopes a project page). */
+export function usePendingDispatches(project: string | undefined, boardProject?: string): readonly PendingDispatchEntry[] {
   const list = useSnapshot(pending).list as readonly PendingDispatchEntry[]
-  return useMemo(() => list.filter((entry) => entry.project === project), [list, project])
+  return useMemo(
+    () => list.filter((entry) => entry.project === project && (project !== undefined || !boardProject || !entry.boardProject || entry.boardProject === boardProject)),
+    [list, project, boardProject],
+  )
 }
 
 /** The Console's pending dispatches: every project's, each naming the project its chip pointed at. */

@@ -14,7 +14,9 @@ import { childThreadState } from "../lib/childThreads.ts"
 import { ChildAttentionMark } from "./AttentionMark.tsx"
 import { prefs } from "../lib/prefs.ts"
 import { BAR_PX, BAR_SLOTS_PX, HEADER_PX, HEADER_ROW_PX, UNDER_HEADER } from "../lib/phoneHeader.ts"
-import { needsAction, rowDimmed, sectionThreads, sessionIndicatorKind, shelfOnly } from "../groups.ts"
+import { needsAction, rowDimmed, sectionThreads, sessionIndicatorKind, shelfOnly, SPINNING_UP_TITLE } from "../groups.ts"
+import { BoxSpinner } from "./BoxSpinner.tsx"
+import { dispatchMatchIds, unlandedDispatches, useConsolePendingDispatches, usePendingDispatches } from "../lib/pendingDispatch.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
 import { useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
@@ -589,12 +591,46 @@ const MAX_ANIMATED_CHANGES = 8
  * goes at once (and the board's pin makes up the difference), and a row that arrives above it is drawn
  * at its full height straight away, for the same reason. Moves slide only when that row stayed put.
  */
-const ThreadRows = memo(function ThreadRows({ rows, list, rowProps, onShownEmptyChange }: {
+/**
+ * A thread just started from the phone's new-thread page before the server answers with its row
+ * (lib/pendingDispatch): matches MobileThreadRow's exact padding, icon slot, title and hairline so the real
+ * Running row takes its place without jumping.
+ */
+function MobileStartingRow({ project, last }: { project?: ProjectCard; last?: boolean }) {
+  return (
+    <div data-mobile-starting-row role="status" aria-label="Starting thread">
+      <div className="flex w-full items-start gap-3 px-4 py-[11px] text-left">
+        <span className="flex h-[21px] w-[18px] shrink-0 items-center justify-center">
+          <span className="inline-flex"><BoxSpinner /></span>
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-px">
+          <span className="flex min-w-0 items-baseline gap-2.5">
+            <span className="min-w-0 flex-1 truncate text-[15.5px] font-medium leading-[21px] tracking-[-0.005em] text-fg">
+              {SPINNING_UP_TITLE}
+            </span>
+          </span>
+          {project ? (
+            <span className="flex min-w-0 text-[13.5px] leading-[19px] text-muted">
+              <span data-mobile-row-project={project.slug} className="ml-auto flex h-[19px] shrink-0 items-center pl-2.5" title={project.name}>
+                <ProjectSquare project={project} size={16} />
+              </span>
+            </span>
+          ) : null}
+        </span>
+      </div>
+      {last ? null : <div className="ml-[46px] h-px bg-border/70" />}
+    </div>
+  )
+}
+
+const ThreadRows = memo(function ThreadRows({ rows, list, rowProps, onShownEmptyChange, startingCount = 0 }: {
   rows: readonly ThreadView[]
   list: PhoneList
   rowProps: RowListProps
   /** Whether the list draws no row at all, leaving rows included: the empty queue's aurora waits for the last fold. */
   onShownEmptyChange?: (empty: boolean | null) => void
+  /** Pending optimistic starting rows standing directly above this list (Running tab). */
+  startingCount?: number
 }) {
   const nodes = useRef(new Map<string, HTMLDivElement>())
   const anims = useRef(new Map<string, Animation>())
@@ -602,7 +638,7 @@ const ThreadRows = memo(function ThreadRows({ rows, list, rowProps, onShownEmpty
   // Leaving rows whose fold has finished, to be dropped at the next render.
   const folded = useRef(new Set<string>())
   const [foldTick, setFoldTick] = useState(0)
-  const committed = useRef<{ rows: readonly ThreadView[]; shown: ShownRow<ThreadView>[]; foldTick: number } | null>(null)
+  const committed = useRef<{ rows: readonly ThreadView[]; shown: ShownRow<ThreadView>[]; foldTick: number; startingCount: number } | null>(null)
 
   const prev = committed.current
   let shown: ShownRow<ThreadView>[]
@@ -633,13 +669,16 @@ const ThreadRows = memo(function ThreadRows({ rows, list, rowProps, onShownEmpty
 
   useLayoutEffect(() => {
     const before = committed.current
-    committed.current = { rows, shown, foldTick }
+    committed.current = { rows, shown, foldTick, startingCount }
     for (const key of folded.current) if (!shown.some((r) => r.key === key)) folded.current.delete(key)
     if (!before || before.shown === shown || !snapshot) return
     const still = prefersReducedMotion()
     const was = new Map(before.shown.map((r) => [r.key, r]))
     const changes = shown.filter((r) => was.get(r.key)?.leaving !== r.leaving).length
     const animate = changes <= MAX_ANIMATED_CHANGES
+    // A pending MobileStartingRow just gave way to the real Running row: drop it in at full height
+    // rather than collapsing the stand-in and expanding the real row from 0px.
+    const replacedStarting = before.startingCount > startingCount
     const pinEl = snapshot.pinKey ? nodes.current.get(snapshot.pinKey) : undefined
     const pinTopNow = pinEl ? pinEl.getBoundingClientRect().top : null
 
@@ -676,7 +715,7 @@ const ThreadRows = memo(function ThreadRows({ rows, list, rowProps, onShownEmpty
         anims.current.get(r.key)?.cancel()
         anims.current.delete(r.key)
         el.style.overflow = ""
-        if (!animate) continue
+        if (!animate || (replacedStarting && !w)) continue
         if (!w && pinTopNow !== null && el.getBoundingClientRect().top < pinTopNow - 0.5) continue // above the reader
         const height = el.getBoundingClientRect().height
         const anim = el.animate(
@@ -1264,6 +1303,16 @@ export function MobileBoard() {
   const doneList = useDoneList(lists.done, boardThreads)
   // The questions view draws cards, not rows: nothing here reads or holds a row of it.
   const rows = statusView || tab === "questions" ? null : tab === "queue" ? queueRows : tab === "done" ? doneList.rows : lists[tab]
+  // Optimistic dispatches still in flight appear immediately as Running rows and bump the Running badge,
+  // matching desktop Sidebar/ConsoleSidebar (lib/pendingDispatch).
+  const projectPending = usePendingDispatches(undefined, board?.projectSlug)
+  const consolePending = useConsolePendingDispatches()
+  const pendingDispatches = onConsole ? consolePending : projectPending
+  const starting = useMemo(
+    () => (pendingDispatches.length === 0 || filtering ? [] : unlandedDispatches(pendingDispatches, dispatchMatchIds(boardThreads))),
+    [pendingDispatches, boardThreads, filtering],
+  )
+  const runningBadge = lists.running.length + starting.length
   // The empty Running list's entrance plays again when its last row leaves while the tab is open
   // (WorkingEmpty).
   const onRunning = tab === "running" && !statusView
@@ -1322,7 +1371,7 @@ export function MobileBoard() {
   }, [rowsKey])
   const listShownEmpty = shownEmpty?.key === rowsKey ? shownEmpty.empty : (rows?.length ?? 0) === 0
   useEffect(() => {
-    runningHadRows.current = onRunning && !listShownEmpty
+    runningHadRows.current = onRunning && (!listShownEmpty || starting.length > 0)
   })
   const queueShownEmpty = onQueueTab && !!board ? listShownEmpty : queueRows.length === 0
   // Count the whole Queue regardless of Show. Only add asks not already in the list.
@@ -1486,11 +1535,18 @@ export function MobileBoard() {
           </>
         ) : (
           <>
-            <div><ThreadRows key={rowsKey} rows={rows ?? []} list={tab} rowProps={rowProps} onShownEmptyChange={onShownEmptyChange} /></div>
+            {tab === "running" && starting.length > 0 ? starting.map((entry, i) => (
+              <MobileStartingRow
+                key={`starting-${entry.key}`}
+                project={onConsole ? consoleProjects.bySlug.get(entry.project ?? "") : undefined}
+                last={i === starting.length - 1 && (rows?.length ?? 0) === 0}
+              />
+            )) : null}
+            <div><ThreadRows key={rowsKey} rows={rows ?? []} list={tab} rowProps={rowProps} onShownEmptyChange={onShownEmptyChange} startingCount={tab === "running" ? starting.length : 0} /></div>
             {tab === "done" && doneList.more ? <DoneMore list={doneList} /> : null}
             {/* The empty Running list is the empty card the Queue's aurora matches (WorkingEmpty); the other
                 two lists say so in a line. */}
-            {listShownEmpty ? (
+            {listShownEmpty && !(tab === "running" && starting.length > 0) ? (
               filtering
                 ? <EmptyBand label={filteredEmptyLine(labelFilter)} />
                 : tab === "running"
@@ -1529,7 +1585,7 @@ export function MobileBoard() {
       >
         <div className="flex items-stretch" style={{ height: BAR_SLOTS_PX }}>
           <BarTab tab="queue" label="Queue" icon={Inbox} active={(tab === "queue" || (tab === "questions" && questionsRow)) && !statusView} badge={queueBadge} onSelect={selectTab} />
-          <BarTab tab="running" label="Running" icon={Activity} active={onRunning} badge={lists.running.length} onSelect={selectTab} />
+          <BarTab tab="running" label="Running" icon={Activity} active={onRunning} badge={runningBadge} onSelect={selectTab} />
           <BarTab tab="snoozed" label="Snoozed" icon={AlarmClock} active={tab === "snoozed" && !statusView} onSelect={selectTab} />
           <BarTab tab="done" label="Done" icon={CircleCheck} active={tab === "done" && !statusView} onSelect={selectTab} />
         </div>

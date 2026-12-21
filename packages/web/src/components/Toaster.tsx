@@ -1,11 +1,12 @@
 import { useEffect, useState, useSyncExternalStore } from "react"
 import { useSnapshot } from "valtio"
 import { Loader2 } from "lucide-react"
-import { store, pushDrawer, toastLifeMs } from "../store.ts"
+import { store, openThread, toastLifeMs } from "../store.ts"
 import { Z_TOAST } from "../lib/layers.ts"
 import { bottomCovered, subscribeBottomCovered } from "../lib/queueDockInset.ts"
-import { projectSlug } from "../lib/base-path.ts"
-import { boardThreadHref, spaNavigate } from "../lib/router.ts"
+import { isConsolePath, projectSlug } from "../lib/base-path.ts"
+import { boardThreadHref, isProjectsPage, spaNavigate } from "../lib/router.ts"
+import { bareSlug } from "../lib/threadKey.ts"
 import { TopLayer } from "./ui/TopLayer.tsx"
 import { AppLink, threadLinkHref } from "./AppLink.tsx"
 
@@ -23,7 +24,12 @@ import { AppLink, threadLinkHref } from "./AppLink.tsx"
 //
 // A toast's button. On a phone it is the only way back from a Done (its Undo), so it keeps a thumb's 44px
 // target there, all of it outside its ink (`after:`): the word alone is what stands out of the muted line.
-const TOAST_BUTTON = "shrink-0 rounded-md border border-border px-2 py-0.5 text-[12px] text-fg/90 transition-colors hover:bg-panel-2 phone:relative phone:border-0 phone:p-0 phone:text-[13px] phone:text-fg phone:hover:bg-transparent phone:active:text-fg/60 phone:after:absolute phone:after:-inset-x-3.5 phone:after:-inset-y-3 phone:after:content-['']"
+const TOAST_BUTTON_BASE = "shrink-0 rounded-md border border-border px-2 py-0.5 text-[12px] text-fg/90 transition-colors hover:bg-panel-2 phone:border-0 phone:p-0 phone:text-[13px] phone:text-fg phone:hover:bg-transparent phone:active:text-fg/60 phone:after:absolute phone:after:content-['']"
+const TOAST_ACTION_BUTTON = `${TOAST_BUTTON_BASE} phone:relative phone:after:-inset-x-3.5 phone:after:-inset-y-3`
+// On a phone a link toast ("Thread started  Open") is tapped as a whole notification pill: `phone:static`
+// anchors its `after:` target to the `[data-toast]` pill itself (full width, 44px tall via `-inset-y-1`),
+// while keeping the desktop strip click-through outside the bordered button.
+const TOAST_LINK_BUTTON = `${TOAST_BUTTON_BASE} phone:static phone:after:inset-x-0 phone:after:-inset-y-1`
 
 export function Toaster() {
   const snap = useSnapshot(store)
@@ -53,6 +59,14 @@ export function Toaster() {
   }, [toast?.id])
 
   if (!toast) return null
+  const link = toast.link
+  const onProjects = isProjectsPage()
+  // Navigate to the thread's project board whenever the toast was tapped from the Projects page (where
+  // no board or drawer stack is mounted, even if store.board still holds a warm board from before ‹) or
+  // from a different project's board.
+  const otherProject = Boolean(link?.project && (onProjects || (!isConsolePath() && projectSlug() !== link.project && store.board?.projectSlug !== link.project)))
+  const linkTarget = link ? (link.project && (onProjects || !isConsolePath()) ? bareSlug(link.slug) : link.slug) : ""
+  const linkHref = link ? (otherProject ? boardThreadHref(linkTarget, link.project) : threadLinkHref(linkTarget)) : ""
   return (
     // Drawn outside the page (ui/TopLayer), so a toast raised under the phone's Settings sheet, which
     // scales `#root`, is not held beneath it. Its type is its own, so it reads the same out there.
@@ -68,25 +82,26 @@ export function Toaster() {
           // passed it a supervisor's raw build log — the text has to wrap inside a strip-sized box
           // instead. `break-words` covers the other half of that failure: a long unbroken token (an
           // absolute path, a URL) would otherwise push straight past the cap.
-          className={`flex max-w-[min(30rem,calc(100vw-2rem))] items-center gap-2.5 break-words rounded-lg border border-border-strong bg-elevated px-4 py-2 text-[13px] font-medium text-fg shadow-xl shadow-shadow-ink/40 transition-all duration-200 ease-out phone:min-h-9 phone:gap-3 phone:rounded-[18px] phone:border-border phone:px-3.5 phone:py-1.5 phone:leading-5 phone:text-muted phone:shadow-md phone:shadow-shadow-ink/20 ${
+          className={`relative flex max-w-[min(30rem,calc(100vw-2rem))] items-center gap-2.5 break-words rounded-lg border border-border-strong bg-elevated px-4 py-2 text-[13px] font-medium text-fg shadow-xl shadow-shadow-ink/40 transition-all duration-200 ease-out phone:min-h-9 phone:gap-3 phone:rounded-[18px] phone:border-border phone:px-3.5 phone:py-1.5 phone:leading-5 phone:text-muted phone:shadow-md phone:shadow-shadow-ink/20 phone:has-[[data-toast-link]:active]:bg-panel-2 ${
             visible ? "translate-y-0 opacity-100" : "translate-y-8 opacity-0 phone:translate-y-2"
           }`}
         >
           {toast.spinner && <Loader2 size={13} className="animate-spin text-muted" />}
           {toast.text}
-          {toast.link && (
+          {link && (
             <AppLink
-              href={toast.link.project ? boardThreadHref(toast.link.slug, toast.link.project) : threadLinkHref(toast.link.slug)}
+              data-toast-link
+              href={linkHref}
               onNavigate={() => {
-                const link = toast.link!
                 store.toast = null
-                if (link.project && projectSlug() !== link.project) spaNavigate(boardThreadHref(link.slug, link.project))
-                else pushDrawer("thread", link.slug)
+                if (otherProject) spaNavigate(linkHref)
+                else openThread(linkTarget)
               }}
               // A link is inline, where a button centres its own label: the phone's taller pill needs it said.
-              className={`pointer-events-auto inline-flex items-center ${TOAST_BUTTON}`}
+              // Clickable only while visible: a faded-out toast must not intercept taps over the board.
+              className={`${visible ? "pointer-events-auto" : ""} inline-flex items-center ${TOAST_LINK_BUTTON}`}
             >
-              {toast.link.label}
+              {link.label}
             </AppLink>
           )}
           {/* The toast's own verb (the phone's "Undo" after Done). Same pill as the link above, and the
@@ -100,7 +115,7 @@ export function Toaster() {
                 action.run()
               }}
               // Clickable only while the toast shows: a faded-out Undo must not still undo.
-              className={`${visible ? "pointer-events-auto" : ""} ${TOAST_BUTTON}`}
+              className={`${visible ? "pointer-events-auto" : ""} ${TOAST_ACTION_BUTTON}`}
             >
               {toast.action.label}
             </button>

@@ -37,7 +37,7 @@ import { Tooltip } from "./Tooltip.tsx"
 import { SettingsDrawer } from "./SettingsDrawer.tsx"
 import { PhoneSettingsButton } from "./PhoneSettingsButton.tsx"
 import { FOLDER_PROJECTS, homeDirOf, MobileProjectRows, shortPath } from "./MobileProjectRows.tsx"
-import { NewThreadDialog } from "./NewThreadModal.tsx"
+import { DispatchSignInHost, NewThreadDialog } from "./NewThreadModal.tsx"
 import { FAB_CLEARANCE, PhoneNewThreadFab } from "./PhoneNewThreadSheet.tsx"
 import { HEADER_ROW_PX } from "../lib/phoneHeader.ts"
 import { projectsPageFrom } from "../lib/phoneScope.ts"
@@ -458,6 +458,7 @@ function MobileProjectList({ projects, home }: { projects: readonly ProjectCard[
       {canStartThread ? <PhoneNewThreadFab /> : null}
       {showSettings ? <SettingsDrawer /> : null}
       <SheetPresence>{showNewThread && <NewThreadDialog onClose={() => { store.showNewThread = false }} />}</SheetPresence>
+      <DispatchSignInHost />
     </div>
   )
 }

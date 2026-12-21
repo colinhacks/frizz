@@ -17,7 +17,8 @@ import type { Page } from "puppeteer"
 //     a clock that re-baselined on it read 3s and then 0s.
 //
 // Three times: from the first-run form on an empty board, from the sidebar's prompt box beside a thread,
-// and from a phone's new-thread page, where the thread opens in a drawer rather than the pane.
+// and from a phone's new-thread page, where Start returns immediately to the board and tapping the
+// "Thread started" toast opens the thread in a drawer.
 //
 // The worker is the scripted one, so nothing signs in:
 //   nub scripts/adhoc-stack.mjs --port=<port> --project=<a throwaway git repo> --claude-bin=$PWD/scripts/scripted-claude.mjs
@@ -159,14 +160,71 @@ test("a new thread opens on the words the human sent, with the Working row under
     assertOptimisticOpen(second, "sidebar prompt box")
     assert.notEqual(second.find((f) => f.bubble)?.open, first.find((f) => f.bubble)?.open, "the second dispatch opened its own thread")
 
-    // A phone: the board's New thread button opens the new-thread page, and the thread opens in a drawer.
+    // A phone: the board's New thread button opens the new-thread page; Start closes it optimistically
+    // without auto-opening the thread, and tapping the "Thread started" toast opens it on the sent words.
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
     await page.goto(`${baseUrl}/project/${board.projectSlug}`, { waitUntil: "networkidle2" })
     await page.waitForSelector("[data-mobile-new-thread]")
     await page.click("[data-mobile-new-thread]")
-    const phone = await recordDispatch(page, "[data-phone-new-thread] textarea", `${script} Tidy the changelog phonewords`, "phonewords", "[data-phone-start]")
+    await page.waitForSelector("[data-phone-new-thread] textarea")
+    await page.click("[data-phone-new-thread] textarea")
+    await page.type("[data-phone-new-thread] textarea", `${script} Tidy the changelog phonewords`)
+    await page.evaluate((marker) => {
+      const w = window as unknown as { __frames: unknown[]; __recording: boolean }
+      w.__frames = []
+      w.__recording = true
+      const t0 = performance.now()
+      const round = (n: number) => Math.round(n * 100) / 100
+      const tick = () => {
+        const surface = document.querySelector<HTMLElement>("[data-thread-surface]")
+        const scroller = surface?.querySelector<HTMLElement>("[data-drawer-transcript-scroll]") ?? null
+        let bubble: Frame["bubble"] = null
+        if (scroller) {
+          const walker = document.createTreeWalker(scroller, NodeFilter.SHOW_TEXT)
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            if (!node.textContent?.includes(marker)) continue
+            const el = node.parentElement!
+            const r = el.getBoundingClientRect()
+            bubble = { top: round(r.top), height: round(r.height), landed: !!el.closest("[data-frizz-msg]")?.getAttribute("data-frizz-msg") }
+            break
+          }
+        }
+        const workingEl = scroller?.querySelector<HTMLElement>("[data-working-indicator]") ?? null
+        const text = scroller?.textContent ?? ""
+        w.__frames.push({
+          t: round(performance.now() - t0),
+          open: surface?.dataset.threadSurface ?? null,
+          starting: (document.body.textContent ?? "").includes("Session starting"),
+          loading: text.includes("Loading…") || scroller?.querySelector('[aria-label="Loading thread"]') != null,
+          bubble,
+          working: workingEl ? { top: round(workingEl.getBoundingClientRect().top), text: workingEl.innerText.trim() } : null,
+        })
+        if (w.__recording) requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    }, "phonewords")
+    await page.click("[data-phone-start]")
+    await page.waitForSelector("[data-toast-link]", { timeout: 15_000 })
+    assert.equal(await page.$("[data-phone-new-thread]"), null, "phone new-thread page closed on Start")
+    assert.equal(await page.$("[data-thread-surface]"), null, "phone stays on the board instead of auto-opening the new thread")
+    // Tap the text half of the toast notification pill to jump straight to the started thread.
+    const toastBox = await page.$eval("[data-toast]", (el) => {
+      const r = el.getBoundingClientRect()
+      return { x: r.x + 24, y: r.y + r.height / 2 }
+    })
+    await page.touchscreen.tap(toastBox.x, toastBox.y)
+    await page.waitForFunction(() => {
+      const frames = (window as unknown as { __frames: Frame[] }).__frames
+      const seen = frames.findIndex((f) => f.working !== null)
+      return seen >= 0 && frames.slice(seen).some((f) => f.working === null)
+    }, { timeout: 30_000, polling: 100 })
+    const phone = await page.evaluate(() => {
+      const w = window as unknown as { __frames: Frame[]; __recording: boolean }
+      w.__recording = false
+      return w.__frames
+    })
     if (framesFile) writeFileSync(framesFile, JSON.stringify({ first, second, phone }))
-    assertOptimisticOpen(phone, "phone new-thread page")
+    assertOptimisticOpen(phone, "phone new-thread page via toast")
 
     assert.deepEqual(errors, [])
   } finally {

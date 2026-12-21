@@ -1,12 +1,13 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react"
-import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useIsMutating, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useSnapshot } from "valtio"
 import { type AccountBackend, type DispatchInput, type PermissionMode, type ProjectCard, type Settings } from "@frizz/shared"
 import { rpc, rpcFor } from "../api/rpc.ts"
 import { fetchDispatchSkills } from "../lib/skillSources.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { ReadAndAnswerNote } from "./ReadAndAnswerNote.tsx"
-import { newThreadIntake, showToast, store } from "../store.ts"
+import { newThreadIntake, showToast } from "../store.ts"
 import { Composer } from "./Composer.tsx"
 import { GithubTrigger } from "./GithubTrigger.tsx"
 import { NewThreadAgentMarks } from "./AgentMarks.tsx"
@@ -28,12 +29,8 @@ import { projectDisplayName } from "../lib/projectName.ts"
 import { X } from "lucide-react"
 import { isConsolePath } from "../lib/base-path.ts"
 import { isProjectsPage } from "../lib/router.ts"
-import { ProjectScope, scopedKey, useProjectScope } from "../lib/projectScope.tsx"
-import { runtimeDownloadNote } from "../lib/signIn.ts"
-import { beginDispatch, dispatchAnswered, dispatchedThreadId, dispatchFailed } from "../lib/pendingDispatch.ts"
-import { openStartedThread, openStartedThreadOnProject, screenNow } from "../lib/openStartedThread.ts"
-import { rememberDispatchedPrompt } from "../lib/dispatchedPrompt.ts"
-import { bareSlug } from "../lib/threadKey.ts"
+import { ProjectScope, useProjectScope } from "../lib/projectScope.tsx"
+import { dispatchAuthStore, runThreadDispatch, type StashedDispatchAuth } from "../lib/dispatchThread.ts"
 import { PhoneProjectList, PhoneProjectTitle, useConsoleDispatchTarget } from "./ConsoleProjectChip.tsx"
 import { pickConsoleDispatchProject } from "../lib/consoleDispatchProject.ts"
 import { useProjectsList } from "../lib/projectsQueries.ts"
@@ -69,10 +66,15 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
   // Queue and modal are the same semantic new-thread composer.
   // The box reads and writes the words itself (Composer, `draftKey` without a `value`), so a keystroke
   // renders the box and not the form: this hook reads them where it acts on them, at submit.
-  const setPrompt = useCallback((value: string) => draftStore.set(promptKey, value), [promptKey])
   const clearPrompt = useCallback(() => draftStore.clear(promptKey), [promptKey])
-  const submittedDraftRef = useRef("")
   const [pendingDispatch, setPendingDispatch] = useState<string | null>(null)
+  const [busyCount, setBusyCount] = useState(0)
+  const [dispatchError, setDispatchError] = useState<string | null>(null)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
 
   // Per-provider LOCAL credential presence, polled so the submit gate has a fresh value without a
   // round-trip on every keystroke. The gate blocks ONLY on a positive "signed-out" (fails open on
@@ -123,93 +125,48 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
     [project, skillsBackend, dispatches],
   )
 
-  // The thread a dispatch starts OPENS, where a click on its row would open it, as soon as the board
-  // holds it (lib/openStartedThread). Until then the rail draws it as the Running row it is about to
-  // become and a toast spins while the server waits out session startup. A human who picked another
-  // thread meanwhile is left where they are, and the toast links the new one instead.
-  const dispatch = useMutation({
-    mutationFn: (input: DispatchInput) => rpcFor(project).dispatch(input),
-    onMutate: (input) => {
-      showToast("Starting thread…", { spinner: true, sticky: true })
-      // Told to the rail too, which draws the thread as the Running row it is about to become
-      // (lib/pendingDispatch). The board's ids are read as they stand at the click, not subscribed to.
-      return {
-        pendingKey: beginDispatch({ project, backend: input.backend ?? "claude", model: input.model ?? "" }, new Set((store.board?.threads ?? []).map((t) => t.id))),
-        screen: screenNow(),
-        fromProjects: isProjectsPage(),
-        project,
-      }
-    },
-    onSuccess: (res, input, context) => {
-      if (context) dispatchAnswered(context.pendingKey, res.slug)
-      const slug = bareSlug(res.slug)
-      // The thread opens with these words as its first message and the Working row under them, before
-      // the session has written them (lib/dispatchedPrompt). Dated now rather than at the click: a first
-      // thread can wait minutes on its runtime's download, and the session writes its own copy after this.
-      // Started from the Projects page, the thread opens on its own project's board (which keys prompts by
-      // bare slug), not on the Console.
-      rememberDispatchedPrompt(context?.fromProjects ? slug : dispatchedThreadId(project, res.slug), input.prompt, new Date().toISOString())
-      // The board stream now owns the durable thread row. Drop our local bridge as soon as the
-      // server acknowledges it, preventing an optimistic card + server card duplicate.
-      setPendingDispatch(null)
-      onDispatched?.()
-      if (context?.fromProjects && context.project) {
-        // Still on the Projects page: open the new thread on its project's board. Moved away meanwhile:
-        // leave the screen where it is and link the started thread in a toast.
-        if (openStartedThreadOnProject(context.project, slug)) store.toast = null
-        else showToast("Thread started", { link: { label: "Open thread", slug, project: context.project } })
-        return
-      }
-      // The thread opening is the confirmation, so the spinning toast simply goes.
-      if (context && openStartedThread(dispatchedThreadId(project, res.slug), context.screen)) store.toast = null
-      else showToast("Thread started", { link: { label: "Open thread", slug: res.slug } })
-    },
-    onError: (e, input, context) => {
-      if (context) dispatchFailed(context.pendingKey)
-      // A submit clears before the RPC starts. Restore only into a still-empty field so retry is
-      // effortless without overwriting text typed during the failed request.
-      if (!draftStore.get(promptKey)) setPrompt(submittedDraftRef.current || input.prompt)
-      setPendingDispatch(null)
-      // Server-side auth preflight rejection (the client gate can miss on a stale snapshot): open the
-      // same sign-in modal with the dispatch stashed, instead of a dead-end failure toast. The server
-      // created no thread state, and the draft was restored above.
-      const auth = /^AUTH_REQUIRED:(claude|codex)$/.exec((e as Error).message)
-      if (auth) {
-        gatedInputRef.current = input
-        setSignInFor(auth[1] as AccountBackend)
-        showToast(`Signed out of ${auth[1] === "claude" ? "Claude" : "Codex"}`, { duration: 3000 })
-        return
-      }
-      showToast(`Dispatch failed: ${(e as Error).message.slice(0, 80)}`)
-    },
-  })
-
-  // A runtime waiting for its first thread comes down inside the dispatch call (runtime-deferral.ts), which
-  // can take minutes: Claude Code or Codex left by the boot, or the OpenCode or Antigravity Frizz fetches
-  // where the machine has none. Polled only while such a dispatch is out, and drawn over the same toast.
-  const dispatchingBackend = dispatch.variables?.backend ?? "claude"
-  const downloadingBackend = dispatch.isPending && (dispatchingBackend === "claude" || dispatchingBackend === "codex" || dispatchingBackend === "opencode" || dispatchingBackend === "antigravity") ? dispatchingBackend : undefined
-  const downloads = useQuery({
-    queryKey: scopedKey(["runtimeDownloads"], project),
-    queryFn: () => rpcFor(project).runtimeDownloads(),
-    enabled: downloadingBackend !== undefined,
-    refetchInterval: 1000,
-    gcTime: 0,
-  })
-  const downloadNote = downloadingBackend ? runtimeDownloadNote(downloadingBackend, downloads.data?.[downloadingBackend]) : undefined
-  useEffect(() => {
-    if (downloadNote) showToast(downloadNote, { spinner: true, sticky: true })
-  }, [downloadNote])
-
   // Fire the dispatch and do the one-shot UI bookkeeping (optimistic toast + prompt clear). Called both
   // on a clean submit and after the sign-in gate is cleared, so the prompt is only cleared once the
   // thread is actually being started — a gated submit leaves the draft intact.
+  //
+  // A modal/page that passes `onDispatched` closes IMMEDIATELY on Start rather than waiting for the server
+  // to boot the worker; the dispatch's whole in-flight lifecycle lives in lib/dispatchThread so download
+  // progress, draft restoration, AUTH_REQUIRED recovery and the "Thread started" toast all outlive unmount.
+  // On a phone the new thread stays closed so the human lands straight back on the screen they pressed +
+  // from, and can tap the toast notification to jump into the thread.
   function runDispatch(input: DispatchInput) {
+    const submittedDraft = draftStore.get(promptKey)
     setDispatches((count) => count + 1)
-    submittedDraftRef.current = draftStore.get(promptKey)
     clearPrompt()
-    setPendingDispatch(input.prompt)
-    dispatch.mutate(input)
+    setDispatchError(null)
+    const closesOptimistically = onDispatched !== undefined
+    if (!closesOptimistically) {
+      setPendingDispatch(input.prompt)
+      setBusyCount((n) => n + 1)
+    }
+    void runThreadDispatch({
+      project,
+      promptKey,
+      input,
+      submittedDraft,
+      openOnSuccess: !isMobile,
+      onSettled: () => {
+        if (!mountedRef.current || closesOptimistically) return
+        setPendingDispatch(null)
+        setBusyCount((n) => Math.max(0, n - 1))
+      },
+      onError: (error) => {
+        if (!mountedRef.current || closesOptimistically) return
+        setDispatchError(error.message)
+      },
+      onAuthRequired: (backend) => {
+        if (!mountedRef.current || closesOptimistically) return false
+        gatedInputRef.current = input
+        setSignInFor(backend)
+        return true
+      },
+    })
+    onDispatched?.()
   }
 
   function submit() {
@@ -373,9 +330,9 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
 
   return {
     submit,
-    busy: dispatch.isPending || savingSettings,
+    busy: busyCount > 0 || savingSettings,
     footer,
-    error: dispatch.isError ? (dispatch.error as Error).message : null,
+    error: dispatchError,
     pendingDispatch,
     accountModals,
     slashSuggest,
@@ -457,8 +414,9 @@ function PendingDispatch({ prompt, className = "" }: { prompt: string; className
 // new-thread screen never appears without the keyboard, and a card at the top of a blurred board left
 // the prompt a third of the screen. × closes; "Start" in the header sends, disabled until there is text;
 // the prompt fills the page at 17px; the tool row — attach, the model chip, the GitHub picker — rides
-// on the keyboard. Start returns to the board when the server has the thread, as the dialog does. It draws
-// no quota gauge: the maintainer rejected one between the chips (2026-12-01).
+// on the keyboard. Start returns immediately to the screen the human pressed + from, leaving the new
+// thread behind a toast notification they can tap to open it. It draws no quota gauge: the maintainer
+// rejected one between the chips (2026-12-01).
 // The mode a Claude thread starts in is in the model sheet, beside the Claude heading (MobileModelSheet GroupMarks).
 //
 // The header's title is the project the thread will run in (PhoneProjectTitle). On All projects it is also
@@ -561,7 +519,6 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: {
           <PhoneProjectList project={consoleTarget.project} projects={consoleTarget.projects} onPick={pickConsoleDispatchProject} onClose={closeList} bottom={keyboardInset} />
         )}
         {form.error && <div className="shrink-0 px-[18px] pt-2 text-[13px] text-danger">{form.error}</div>}
-        {form.pendingDispatch && <PendingDispatch prompt={form.pendingDispatch} className="mx-3 mt-3 shrink-0" />}
         <Composer
           surface="newComposer"
           // Not on mount: the page is still below the screen then. NewThreadDialog focuses the prompt once
@@ -723,4 +680,40 @@ export function Field({ label, children }: { label: string; children: ReactNode 
       {children}
     </label>
   )
+}
+
+function DispatchSignInModal({ pending }: { pending: StashedDispatchAuth }) {
+  const { opencodeInstalled, opencodeProfile, saveProfile } = useDispatchProfile()
+  const close = () => { dispatchAuthStore.pending = null }
+  const retry = (input: DispatchInput) => {
+    const current = dispatchAuthStore.pending
+    dispatchAuthStore.pending = null
+    if (!current) return
+    draftStore.clear(current.promptKey)
+    void runThreadDispatch({
+      project: current.project,
+      promptKey: current.promptKey,
+      input,
+      submittedDraft: current.submittedDraft,
+      openOnSuccess: current.openOnSuccess,
+    })
+  }
+  return (
+    <SignInModal
+      backend={pending.backend}
+      onClose={close}
+      onAuthed={() => retry(pending.input)}
+      onUseOpenCode={opencodeInstalled ? () => {
+        const { backend, model } = opencodeProfile
+        saveProfile({ field: "profile", backend, model, effort: undefined })
+        retry({ ...pending.input, backend, model, effort: undefined })
+      } : undefined}
+    />
+  )
+}
+
+/** Mounted by App so a server-side AUTH_REQUIRED after an optimistic modal close still opens SignInModal. */
+export function DispatchSignInHost() {
+  const pending = useSnapshot(dispatchAuthStore).pending as StashedDispatchAuth | null
+  return <SheetPresence>{pending && <DispatchSignInModal pending={pending} />}</SheetPresence>
 }

@@ -218,7 +218,7 @@ export function Sidebar() {
   })
   // A dispatch from the prompt box above, drawn as the Running row it is about to become — see StartingRow.
   // The board's ids are only gathered while one is pending.
-  const pending = usePendingDispatches(useProjectScope())
+  const pending = usePendingDispatches(useProjectScope(), projectSlug() ?? store.board?.projectSlug)
   // A thread being dispatched carries no label yet, so a filtered rail leaves its row out as it would the thread.
   const starting = useMemo(() => (pending.length === 0 || filtering ? [] : unlandedDispatches(pending, dispatchMatchIds(unfiltered))), [pending, unfiltered, filtering])
   const runningCount = running.length + starting.length

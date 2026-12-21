@@ -12,11 +12,12 @@ import test from "node:test"
 //     non-stale project — including an unprimed tenant whose board has never been opened yet — keeps the
 //     prompt focused while switching projects, preserves typed text across switches, and renders no GitHub
 //     "Issue or PR" button.
-//   · Starting a thread in an unprimed tenant dispatches to that tenant (not the launching project), opens
-//     `/project/<slug>?thread=<thread>` with the dispatched prompt shown immediately, and tapping ← returns
-//     cleanly to the Projects page.
-//   · Starting a thread in the warm project the phone just came from also opens cleanly without flashing
-//     MissingThread, and ← returns to the Projects page.
+//   · Starting a thread in an unprimed tenant dispatches to that tenant (not the launching project), returns
+//     immediately to the Projects page without auto-opening the thread, and tapping the "Thread started" toast
+//     opens `/project/<slug>?thread=<thread>` with the dispatched prompt shown immediately; ← returns cleanly
+//     to the Projects page.
+//   · Starting a thread in the warm project the phone just came from also stays on the Projects page until the
+//     toast is tapped, opens cleanly without flashing MissingThread, and ← returns to the Projects page.
 //   · Long-pressing + opens PhoneNewThreadSheet; picking a picture uploads it to the picked project and
 //     attaches it in the new-thread page.
 //   · Back closes the new-thread page without leaving the Projects page.
@@ -119,8 +120,15 @@ test("the phone's Projects page starts a thread in any project without clicking 
     await page.waitForSelector("[data-phone-start]:not(:disabled)")
     await tap("[data-phone-start]")
 
-    // Navigates straight to `/project/<tenant>?thread=<slug>` and opens the thread with the prompt visible.
-    await page.waitForFunction((slug) => location.pathname === `/project/${slug}` && Boolean(new URLSearchParams(location.search).get("thread")), { timeout: 30_000 }, tenant.slug)
+    // Returns immediately to the Projects page without auto-opening the thread; the toast opens it on tap.
+    await page.waitForFunction(() => !document.querySelector("[data-phone-new-thread]"))
+    await page.waitForSelector("[data-toast-link]", { timeout: 30_000 })
+    assert.equal(new URL(page.url()).pathname, "/", "stayed on the Projects page instead of auto-opening the thread")
+    assert.ok(await page.$("[data-mobile-projects-page]"))
+    // Tap the toast pill to jump straight to `/project/<tenant>?thread=<slug>` with the prompt visible.
+    const toastBox1 = await page.$eval("[data-toast]", (el) => { const r = el.getBoundingClientRect(); return { x: r.x + 24, y: r.y + r.height / 2 } })
+    await page.touchscreen.tap(toastBox1.x, toastBox1.y)
+    await page.waitForFunction((slug) => location.pathname === `/project/${slug}` && Boolean(new URLSearchParams(location.search).get("thread")), { timeout: 15_000 }, tenant.slug)
     await page.waitForSelector("[data-mobile-thread-back]", { visible: true })
     await page.waitForFunction(() => document.body.textContent?.includes("Tenant task from Projects page"), { timeout: 15_000 })
     // Verify the thread landed on the tenant and NOT on the launcher.
@@ -136,13 +144,18 @@ test("the phone's Projects page starts a thread in any project without clicking 
     assert.equal(new URL(page.url()).pathname, "/")
 
     // Now start a thread in the warm project (`tenant`, whose board is still held in store.board):
-    // must open cleanly on `/project/<tenant>?thread=<slug>` with no MissingThread flash, and ← returns to `/`.
+    // returns to `/`, and tapping the toast opens `/project/<tenant>?thread=<slug>` with no MissingThread flash.
     await tap("[data-mobile-new-thread]")
     await pageArrived()
     await page.keyboard.type("[script ending=done paras=1] Second warm-board task")
     await page.waitForSelector("[data-phone-start]:not(:disabled)")
     await tap("[data-phone-start]")
-    await page.waitForFunction((slug) => location.pathname === `/project/${slug}` && Boolean(new URLSearchParams(location.search).get("thread")), { timeout: 30_000 }, tenant.slug)
+    await page.waitForFunction(() => !document.querySelector("[data-phone-new-thread]"))
+    await page.waitForSelector("[data-toast-link]", { timeout: 30_000 })
+    assert.equal(new URL(page.url()).pathname, "/", "stayed on the Projects page for warm project too")
+    const toastBox2 = await page.$eval("[data-toast]", (el) => { const r = el.getBoundingClientRect(); return { x: r.x + 24, y: r.y + r.height / 2 } })
+    await page.touchscreen.tap(toastBox2.x, toastBox2.y)
+    await page.waitForFunction((slug) => location.pathname === `/project/${slug}` && Boolean(new URLSearchParams(location.search).get("thread")), { timeout: 15_000 }, tenant.slug)
     await page.waitForSelector("[data-mobile-thread-back]", { visible: true })
     await page.waitForFunction(() => document.body.textContent?.includes("Second warm-board task"), { timeout: 15_000 })
     await page.waitForFunction(() => !document.querySelector("[data-mobile-thread-back]")?.closest("[role='dialog']")?.getAnimations().some((a) => a.playState === "running"))

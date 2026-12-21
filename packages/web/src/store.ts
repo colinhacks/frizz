@@ -134,7 +134,7 @@ export const store = proxy({
   vtReturnTarget: null as string | null,
   // Transient bottom-center toast (e.g. "Steer failed …" when an eager reply is rejected). `id` bumps per call so
   // repeat toasts re-trigger the fade. Rendered by <Toaster>; null when nothing is showing.
-  toast: null as { id: number; text: string; spinner?: boolean; sticky?: boolean; duration?: number; link?: { label: string; slug: string; project?: string }; action?: ToastAction } | null,
+  toast: null as { id: number; text: string; spinner?: boolean; sticky?: boolean; duration?: number; link?: ToastLink; action?: ToastAction } | null,
   // The aside just asked (lib/aside.ts): the question as it was sent, and the aside's id once the server
   // has taken it. One at a time; null when none is. The rail beside the thread draws it at the top of its
   // Asides (FocusRail), and with no rail in sight it comes up over the prompt box (AsideAnswer).
@@ -211,7 +211,15 @@ export interface ToastAction {
   run: () => void
 }
 
-export function showToast(text: string, opts?: { spinner?: boolean; sticky?: boolean; duration?: number; link?: { label: string; slug: string; project?: string }; action?: ToastAction }) {
+// A toast's link to a thread — e.g. "Open" on "Thread started". `project` names the thread's project so
+// tapping the toast after switching to another project or the Projects page still reaches that thread.
+export interface ToastLink {
+  label: string
+  slug: string
+  project?: string
+}
+
+export function showToast(text: string, opts?: { spinner?: boolean; sticky?: boolean; duration?: number; link?: ToastLink; action?: ToastAction }) {
   store.toast = { id: ++toastSeq, text, ...opts }
   toastUntil = opts?.sticky ? Number.POSITIVE_INFINITY : Date.now() + toastLifeMs(opts ?? {})
 }
