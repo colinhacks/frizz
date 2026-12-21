@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react"
+import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react"
+import { QueryClientContext } from "@tanstack/react-query"
 import { Plus, Tag } from "lucide-react"
 import { normalizeThreadLabel, sortThreadLabels, threadLabelProblem, type ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
@@ -234,28 +235,52 @@ function LabelPicker({ thread }: { thread: ThreadView }) {
   )
 }
 
+/** Right-edge label dot stack for a desktop sidebar thread row. Yields on hover beside RestedAge. */
+export function RailLabelDots({ thread, yieldsToActions }: { thread: ThreadView; yieldsToActions?: boolean }) {
+  const hasQueryClient = useContext(QueryClientContext) != null
+  if (!hasQueryClient) return null
+  return <RailLabelDotsInner thread={thread} yieldsToActions={yieldsToActions} />
+}
+
+function RailLabelDotsInner({ thread, yieldsToActions }: { thread: ThreadView; yieldsToActions?: boolean }) {
+  const enabled = useLabelsEnabled()
+  const labels = useShownLabels(thread)
+  const labelStyle = useLabelStyle()
+  if (!enabled || labels.length === 0) return null
+  return (
+    <span
+      data-rail-label-dots
+      className={`flex shrink-0 items-center ${yieldsToActions ? "transition-opacity group-hover:opacity-0 group-focus-within:opacity-0" : ""}`}
+    >
+      <LabelDotStack names={labels} labelStyle={labelStyle} dot={7} step={5} gap={1} max={4} />
+    </span>
+  )
+}
+
 /** At most this many dots in a stack; past it, a count. */
 const STACK_MAX = 5
 
 /**
  * A FILTER'S FACE: the picked labels' dots, overlapping like a byline's avatars (maintainer 2026-12-08), on the
- * sidebar's chip (RailViewChips.tsx) and the phone board's header (MobileLabels.tsx). The names are in the menu
- * and the control's label. Each dot is drawn over the one before it, and that one has a ring cut out of it round
- * the next, by a mask rather than a border in the background's color, since the chip's fill is translucent and
- * a painted ring would never match what shows through it. `dot` is each dot's diameter, `step` how far right of
- * the last one the next starts, and `gap` the clear ring cut round it.
+ * sidebar's chip (RailViewChips.tsx), sidebar rows (RailLabelDots), and the phone board's header (MobileLabels.tsx).
+ * The names are in the menu or row hover popover and the control's label. Each dot is drawn over the one before it,
+ * and that one has a ring cut out of it round the next, by a mask rather than a border in the background's color,
+ * since the chip's fill is translucent and a painted ring would never match what shows through it. `dot` is each
+ * dot's diameter, `step` how far right of the last one the next starts, and `gap` the clear ring cut round it.
  */
-export function LabelDotStack({ names, labelStyle, dot = 8, step = 6, gap = 1, className = "" }: {
+export function LabelDotStack({ names, labelStyle, dot = 8, step = 6, gap = 1, max = STACK_MAX, className = "" }: {
   names: readonly string[]
   labelStyle: (name: string) => CSSProperties
   dot?: number
   step?: number
   gap?: number
+  max?: number
   className?: string
 }) {
-  const shown = names.slice(0, STACK_MAX)
+  const shown = names.slice(0, max)
   const cut = dot / 2 + gap
   const mask = `radial-gradient(circle at calc(50% + ${step}px) 50%, transparent ${cut}px, #000 ${cut + 0.5}px)`
+  const moreSize = dot <= 7 ? "text-[10px]" : dot === 8 ? "text-[11px]" : "text-[12px]"
   return (
     <span className={`flex shrink-0 items-center gap-1 ${className}`} data-label-dot-stack>
       <span className="flex items-center" style={{ width: dot + (shown.length - 1) * step }}>
@@ -274,7 +299,7 @@ export function LabelDotStack({ names, labelStyle, dot = 8, step = 6, gap = 1, c
           />
         ))}
       </span>
-      {names.length > shown.length ? <span className="text-muted-70">+{names.length - shown.length}</span> : null}
+      {names.length > shown.length ? <span className={`leading-none tabular-nums text-muted-70 ${moreSize}`}>+{names.length - shown.length}</span> : null}
     </span>
   )
 }

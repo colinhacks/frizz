@@ -1,0 +1,316 @@
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { QueryClientContext } from "@tanstack/react-query"
+import type { ClaudeModel, CodexModel, ThreadView } from "@frizz/shared"
+import { useProjectDir, useThreadSnapshot } from "../hooks.ts"
+import { useNowMs } from "../lib/liveClock.ts"
+import { OVERLAY_Z_CLASS } from "../lib/overlaySurface.ts"
+import { useProjectsList } from "../lib/projectsQueries.ts"
+import { scopedKey } from "../lib/projectScope.tsx"
+import { buildSidebarHoverCardData, placeSidebarHoverCard, type HoverCardPlacement, type Rect } from "../lib/sidebarHoverCard.ts"
+import { keyProject } from "../lib/threadKey.ts"
+import { useLabelsEnabled } from "../lib/threadLabels.ts"
+import { ProjectSquare } from "./ProjectRail.tsx"
+import { ProviderMark } from "./ProviderMark.tsx"
+import { threadIndicatorFor } from "./Sidebar.tsx"
+import { LabelPill, useShownLabels } from "./ThreadLabels.tsx"
+import { TopLayer } from "./ui/TopLayer.tsx"
+
+// ONE DELEGATED HOVER POPOVER FOR EVERY SIDEBAR THREAD ROW (mounted once in PageHosts.tsx, matching
+// GithubHovercards.tsx).
+//
+// WHY DELEGATED AND NOT PER-ROW. A sidebar draws dozens of memoized ThreadRows that deliberately skip
+// high-frequency running deltas (`liveTool`, `lastAssistant`, `lastAssistantLine`, `lastActivityAt` —
+// Sidebar.rowFields.test.ts and sidebarBoardPush.e2e.test.ts). Mounting zero hover state inside each row
+// keeps every running delta at 0 ThreadRow renders when no card is open, while the single open card reads
+// the hovered thread live through `useThreadSnapshot(slug)` and surfaces its full status/snooze details,
+// handoff prose, label pills, model, and context right beside the rail.
+
+const ROW_SELECTOR = "[data-sidebar-item]"
+const RAIL_SELECTOR = "[data-sidebar-rail]"
+
+/** How long a pointer must rest on a row before opening cold; prevents flashing while crossing the rail. */
+const OPEN_DELAY_MS = 220
+/** Crossing between adjacent rows within this window switches the card immediately with zero flicker. */
+const SKIP_DELAY_MS = 300
+/** Short grace on pointerout so crossing the hairline between two adjacent rows never drops the card. */
+const CLOSE_DELAY_MS = 60
+
+interface HoveredRow {
+  slug: string
+  legacy: boolean
+  rowRect: Rect
+  railRect: Rect | null
+  anchor: HTMLElement
+}
+
+function toRect(r: DOMRect): Rect {
+  return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }
+}
+
+function rowIsSuppressed(el: HTMLElement): boolean {
+  return el.hasAttribute("data-sidebar-editing") || el.closest("[data-pin-held]") !== null
+}
+
+function measureRow(el: HTMLElement): HoveredRow {
+  const rail = el.closest<HTMLElement>(RAIL_SELECTOR)
+  const aside = rail?.closest<HTMLElement>("aside") ?? rail
+  return {
+    slug: el.getAttribute("data-sidebar-item") ?? "",
+    legacy: el.hasAttribute("data-sidebar-legacy"),
+    rowRect: toRect(el.getBoundingClientRect()),
+    railRect: aside ? toRect(aside.getBoundingClientRect()) : null,
+    anchor: el,
+  }
+}
+
+export function SidebarRowHovercards() {
+  const [target, setTarget] = useState<HoveredRow | null>(null)
+  const targetRef = useRef<HoveredRow | null>(null)
+  targetRef.current = target
+  const openTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const closedAt = useRef(0)
+
+  const clearTimers = useCallback(() => {
+    clearTimeout(openTimer.current)
+    clearTimeout(closeTimer.current)
+    openTimer.current = undefined
+    closeTimer.current = undefined
+  }, [])
+
+  const closeNow = useCallback(() => {
+    clearTimers()
+    if (targetRef.current !== null) {
+      closedAt.current = Date.now()
+      setTarget(null)
+    }
+  }, [clearTimers])
+
+  useEffect(() => {
+    const onPointerOver = (event: PointerEvent) => {
+      // Mouse only — touch taps fire pointerover before click and must never pop a hover card.
+      if (event.pointerType !== "mouse") return
+      const el = (event.target as Element | null)?.closest?.<HTMLElement>(ROW_SELECTOR) ?? null
+      if (!el || rowIsSuppressed(el)) return
+      const slug = el.getAttribute("data-sidebar-item")
+      if (!slug) return
+      clearTimeout(closeTimer.current)
+      closeTimer.current = undefined
+      // Moving across children inside the same row does not restart the hover timer.
+      if (event.relatedTarget instanceof Node && el.contains(event.relatedTarget)) return
+      if (targetRef.current?.slug === slug && targetRef.current.anchor === el) return
+
+      clearTimeout(openTimer.current)
+      const warm = targetRef.current !== null || Date.now() - closedAt.current < SKIP_DELAY_MS
+      const open = () => {
+        if (!el.isConnected || rowIsSuppressed(el)) return
+        setTarget(measureRow(el))
+      }
+      if (warm) {
+        open()
+      } else {
+        openTimer.current = setTimeout(open, OPEN_DELAY_MS)
+      }
+    }
+
+    const onPointerOut = (event: PointerEvent) => {
+      if (event.pointerType !== "mouse") return
+      const el = (event.target as Element | null)?.closest?.<HTMLElement>(ROW_SELECTOR)
+      if (!el) return
+      if (event.relatedTarget instanceof Node && el.contains(event.relatedTarget)) return
+      clearTimeout(openTimer.current)
+      openTimer.current = undefined
+      clearTimeout(closeTimer.current)
+      closeTimer.current = setTimeout(() => {
+        if (targetRef.current !== null) {
+          closedAt.current = Date.now()
+          setTarget(null)
+        }
+      }, CLOSE_DELAY_MS)
+    }
+
+    const onPointerDown = () => closeNow()
+
+    document.addEventListener("pointerover", onPointerOver)
+    document.addEventListener("pointerout", onPointerOut)
+    document.addEventListener("pointerdown", onPointerDown, true)
+    return () => {
+      document.removeEventListener("pointerover", onPointerOver)
+      document.removeEventListener("pointerout", onPointerOut)
+      document.removeEventListener("pointerdown", onPointerDown, true)
+    }
+  }, [closeNow])
+
+  useEffect(() => {
+    if (!target) return
+    const closeIfMoved = () => {
+      if (!target.anchor.isConnected) return closeNow()
+      const next = target.anchor.getBoundingClientRect()
+      if (Math.abs(next.left - target.rowRect.left) > 1 || Math.abs(next.top - target.rowRect.top) > 1) {
+        closeNow()
+      }
+    }
+    const onScroll = (event: Event) => {
+      // Close when the rail or page containing the hovered row scrolls, not an unrelated scroll container.
+      const scroller = event.target
+      if (scroller === document || scroller === window || (scroller instanceof Node && scroller.contains(target.anchor))) {
+        closeNow()
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeNow()
+    }
+    window.addEventListener("scroll", onScroll, true)
+    window.addEventListener("resize", closeIfMoved)
+    window.addEventListener("blur", closeNow)
+    window.addEventListener("keydown", onKeyDown)
+    const watch = setInterval(() => {
+      if (!target.anchor.isConnected || rowIsSuppressed(target.anchor)) closeNow()
+    }, 150)
+    return () => {
+      window.removeEventListener("scroll", onScroll, true)
+      window.removeEventListener("resize", closeIfMoved)
+      window.removeEventListener("blur", closeNow)
+      window.removeEventListener("keydown", onKeyDown)
+      clearInterval(watch)
+    }
+  }, [target, closeNow])
+
+  useEffect(() => clearTimers, [clearTimers])
+
+  if (!target) return null
+  return <SidebarRowHoverPortal target={target} />
+}
+
+function SidebarRowHoverPortal({ target }: { target: HoveredRow }) {
+  const thread = useThreadSnapshot(target.slug)
+  const cardRef = useRef<HTMLDivElement>(null)
+  const [place, setPlace] = useState<HoverCardPlacement | null>(null)
+
+  useLayoutEffect(() => {
+    const node = cardRef.current
+    if (!node || !thread) {
+      setPlace(null)
+      return
+    }
+    const box = node.getBoundingClientRect()
+    setPlace(placeSidebarHoverCard(target.rowRect, target.railRect, { width: box.width, height: box.height }, { width: window.innerWidth, height: window.innerHeight }))
+  }, [target, thread])
+
+  if (!thread) return null
+
+  return (
+    <TopLayer>
+      <div
+        ref={cardRef}
+        role="tooltip"
+        data-sidebar-hover-card={target.slug}
+        data-side={place?.side ?? "right"}
+        className={`${OVERLAY_Z_CLASS} pointer-events-none fixed w-[316px] max-w-[calc(100vw-24px)] select-none rounded-[9px] border border-border-strong bg-elevated px-[13px] py-[11px] text-fg shadow-xl shadow-overlay-shadow`}
+        style={{
+          left: place?.left ?? 0,
+          top: place?.top ?? 0,
+          visibility: place ? undefined : "hidden",
+        }}
+      >
+        <HoverCardBody thread={thread} legacy={target.legacy} />
+      </div>
+    </TopLayer>
+  )
+}
+
+function HoverCardBody({ thread, legacy }: { thread: ThreadView; legacy: boolean }) {
+  const nowMs = useNowMs()
+  const projectDir = useProjectDir()
+  const queryClient = useContext(QueryClientContext)
+  const { node: statusNode, tip: indicatorTip } = threadIndicatorFor(thread, legacy)
+
+  // Read already-cached model catalogs (zero RPCs on hover) so aliases resolve to human edition names.
+  const projectSlug = keyProject(thread.id)
+  const claudeModels = queryClient?.getQueryData<ClaudeModel[]>(scopedKey(["claudeModels"], projectSlug))
+  const codexModels = queryClient?.getQueryData<CodexModel[]>(["codexModels"])
+
+  const data = buildSidebarHoverCardData(thread, {
+    indicatorTip,
+    legacy,
+    nowMs,
+    projectDir,
+    claudeModels,
+    codexModels,
+  })
+  const showFooter = Boolean(data.projectSlug || data.modelLabel || data.contextPercent !== null)
+
+  return (
+    <>
+      <div className="flex min-w-0 items-start gap-2">
+        <span className="flex h-4 w-[15px] shrink-0 -translate-y-[0.75px] items-center justify-center">
+          {statusNode}
+        </span>
+        <span className="min-w-0 flex-1 text-[12px] font-medium leading-4 text-fg">
+          {data.headline}
+        </span>
+        {data.age ? (
+          <span className="shrink-0 tabular-nums text-[11px] leading-4 text-muted-65">
+            {data.age}
+          </span>
+        ) : null}
+      </div>
+
+      {data.subHeadlines.map((line, i) => (
+        <p key={i} className="mt-1 pl-[23px] text-[11.5px] leading-4 text-muted-85">
+          {line}
+        </p>
+      ))}
+
+      {data.detailText ? (
+        <p className="mt-1.5 line-clamp-2 text-[11.5px] leading-[16.5px] text-muted-85">
+          {data.detailLead ? <span className="font-medium text-fg/90">{data.detailLead} </span> : null}
+          {data.detailText}
+        </p>
+      ) : null}
+
+      {!legacy && queryClient ? <HoverCardLabels thread={thread} /> : null}
+
+      {showFooter ? (
+        <div className="mt-2.5 flex items-center justify-between gap-2.5 border-t border-border pt-2 text-[11px] leading-[15px] text-muted-70">
+          <span className="flex min-w-0 items-center gap-2">
+            {data.projectSlug && queryClient ? <HoverProjectBadge slug={data.projectSlug} /> : null}
+            {data.modelLabel ? (
+              <span className="flex min-w-0 items-center gap-[5px]">
+                <ProviderMark backend={thread.backend} model={thread.model} className="translate-y-[0.63px]! text-muted-85" />
+                <span className="truncate">{data.modelLabel}</span>
+              </span>
+            ) : null}
+          </span>
+          {data.contextPercent !== null ? (
+            <span className="shrink-0 tabular-nums text-muted-65">
+              {data.contextPercent}% context
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  )
+}
+
+function HoverCardLabels({ thread }: { thread: ThreadView }) {
+  const enabled = useLabelsEnabled()
+  const labels = useShownLabels(thread)
+  if (!enabled || labels.length === 0) return null
+  return (
+    <div data-hover-card-labels className="mt-2 flex flex-wrap items-center gap-1">
+      {labels.map((name) => <LabelPill key={name} name={name} />)}
+    </div>
+  )
+}
+
+function HoverProjectBadge({ slug }: { slug: string }) {
+  const projects = useProjectsList()
+  const project = projects.data?.find((p) => p.slug === slug)
+  return (
+    <span className="flex shrink-0 items-center gap-[5px] font-medium text-fg/80">
+      {project ? <ProjectSquare project={project} size={14} /> : null}
+      <span className="truncate">{project?.name ?? slug}</span>
+    </span>
+  )
+}

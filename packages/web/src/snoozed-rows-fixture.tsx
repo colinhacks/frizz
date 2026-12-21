@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { BoardSnapshot, ThreadView } from "@frizz/shared"
 import { SectionHeader, ThreadRow } from "./components/Sidebar.tsx"
+import { SidebarRowHovercards } from "./components/SidebarRowHovercards.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
 import { store } from "./store.ts"
 import "./styles.css"
@@ -170,6 +171,7 @@ createRoot(document.getElementById("root")!).render(
           <HeldBand />
         </div>
       </main>
+      <SidebarRowHovercards />
     </TooltipProvider>
   </QueryClientProvider>,
 )

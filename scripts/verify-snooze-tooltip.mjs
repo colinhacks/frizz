@@ -70,7 +70,7 @@ try {
       // ANY wrapper with text, not the FIRST one. A tooltip that is closing leaves its (now empty)
       // wrapper in the DOM for a beat, so `querySelector` can lock onto the corpse of the previous
       // row's tooltip and poll it until timeout — which reads exactly like "this row has no tooltip".
-      const READ = `[...document.querySelectorAll("[data-radix-popper-content-wrapper]")].map((el) => el.innerText.trim()).filter(Boolean)`
+      const READ = `[...document.querySelectorAll("[data-sidebar-hover-card], [data-radix-popper-content-wrapper]")].map((el) => el.innerText.trim()).filter(Boolean)`
       await page.waitForFunction(`(${READ}).length > 0`, { timeout: 4000 })
       tip = (await page.evaluate(READ))[0] ?? ""
     } catch { /* left empty → reported below */ }
