@@ -43,10 +43,17 @@ export function boardFamily(threads: readonly ThreadView[]): BoardFamily {
   return { childrenOf, byId: new Map(threads.map((t) => [t.id, t])) }
 }
 
+function listingRuntime(t: ThreadView) {
+  if (t.runtime === "running" && t.unconfirmedLimitResume) {
+    return { runtime: "unconfirmed" as const, unconfirmedLimitResume: t.unconfirmedLimitResume }
+  }
+  return { runtime: t.runtime, ...(t.limitPause ? { limited: true as const } : {}) }
+}
+
 /** One open child as its parent's listing names it. A child held on the human says so: it is what its
  *  parent is queued for, and it has no row of its own to say it on. */
 export function childListing(c: ThreadView): ChildThreadListing {
-  return { slug: c.id, title: displayTitle(c), runtime: c.runtime, ...(childHeldOnHuman(c) ? { needsYou: true as const } : {}) }
+  return { slug: c.id, title: displayTitle(c), ...listingRuntime(c), ...(childHeldOnHuman(c) ? { needsYou: true as const } : {}) }
 }
 
 const NO_FAMILY: BoardFamily = { childrenOf: new Map(), byId: new Map() }
@@ -63,7 +70,8 @@ export function threadListing(t: ThreadView, nowMs: number, family: BoardFamily 
   if (!band) return null
   const children = family.childrenOf.get(t.id) ?? []
   const parent = t.parentSlug ? family.byId.get(t.parentSlug) : undefined
-  const inFlight = t.runtime === "running" || t.runtime === "spawning"
+  const status = listingRuntime(t)
+  const inFlight = status.runtime === "running" || status.runtime === "spawning"
   const asked = (t.questions ?? []).filter((q) => q.standing !== false).length
   // A native ask, an ask fenced in chat and a permission prompt are each one more thing the human owes
   // an answer to, and none is a registered row — so they count on top of the registered ones.
@@ -74,7 +82,7 @@ export function threadListing(t: ThreadView, nowMs: number, family: BoardFamily 
     slug: t.id,
     title: displayTitle(t),
     band,
-    runtime: t.runtime,
+    ...status,
     ...(t.backend ? { backend: t.backend } : {}),
     ...(t.model ? { model: t.model } : {}),
     ...(t.pinnedAt ? { pinned: true as const } : {}),
@@ -89,7 +97,6 @@ export function threadListing(t: ThreadView, nowMs: number, family: BoardFamily 
     ...(children.length ? { children: children.map(childListing) } : {}),
     ...(t.queuedByChild ? { queuedByChild: true as const } : {}),
     ...(t.parentSlug ? { parent: { slug: t.parentSlug, title: parent ? displayTitle(parent) : t.parentSlug } } : {}),
-    ...(t.limitPause ? { limited: true as const } : {}),
     ...(t.networkBlock ? { networkBlocked: true as const } : {}),
     ...(t.crashed ? { crashed: true as const } : {}),
     ...(t.spawnedAt ? { spawnedAt: t.spawnedAt } : {}),

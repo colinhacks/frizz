@@ -2464,6 +2464,12 @@ function agoLabel(iso, nowMs) {
 
 const plural = (/** @type {number} */ n, /** @type {string} */ one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
+/** @param {any} t */
+function limitReading(t) {
+  if (t.unconfirmedLimitResume) return "task notification after a usage limit; resume unconfirmed"
+  return t.limited ? "stopped by a usage limit" : undefined
+}
+
 /** One thread's facts line: what it is doing or waiting on, and when it last moved.
  * @param {any} t @param {number} nowMs */
 function threadFacts(t, nowMs) {
@@ -2479,10 +2485,14 @@ function threadFacts(t, nowMs) {
   if (Array.isArray(t.children) && t.children.length) {
     const busy = (/** @type {any} */ c) => c.runtime === "running" || c.runtime === "spawning"
     // A child held on the human is what queues its parent (it has no queue row of its own), so it says so.
-    facts.push(`child threads: ${t.children.map((/** @type {any} */ c) => `${c.slug}${c.needsYou ? " (needs the human)" : busy(c) ? " (turn in flight)" : ""}`).join(", ")}`)
+    facts.push(`child threads: ${t.children.map((/** @type {any} */ c) => {
+      const status = c.needsYou ? "needs the human" : limitReading(c) ?? (busy(c) ? "turn in flight" : "")
+      return status ? `${c.slug} (${status})` : c.slug
+    }).join(", ")}`)
   }
   for (const w of t.watches ?? []) facts.push(`watching ${w}`)
-  if (t.limited) facts.push("stopped by a usage limit")
+  const limit = limitReading(t)
+  if (limit) facts.push(limit)
   else if (t.networkBlocked) facts.push("blocked before reaching Anthropic")
   else if (t.crashed) facts.push("crashed mid-turn")
   else if (t.runtime === "exited" && t.band !== "done" && t.fence !== "done") facts.push("worker exited")
@@ -2523,7 +2533,10 @@ function threadsReport(result, { caller, all, nowMs, label = "" }) {
       if (t.lastLine) out.push(`    > ${t.lastLine.replace(/\s+/g, " ").slice(0, 160)}`)
       return out.join("\n")
     })
-    blocks.push(`${BAND_HEADINGS[/** @type {keyof typeof BAND_HEADINGS} */ (band)]}\n${lines.join("\n")}`)
+    const heading = band === "active" && rows.some((/** @type {any} */ t) => t.unconfirmedLimitResume)
+      ? "Active — running or unconfirmed"
+      : BAND_HEADINGS[/** @type {keyof typeof BAND_HEADINGS} */ (band)]
+    blocks.push(`${heading}\n${lines.join("\n")}`)
   }
   const steerHint = result.project.id === projectSegment()
     ? "Message one with `frizzctl steer <slug>`."
@@ -2639,7 +2652,7 @@ function threadReport(r, nowMs) {
     ...reg.subAgents.map((/** @type {any} */ a) => `  sub-agent ${a.id ?? "(no id)"}  ${a.label}  (since ${a.since})`),
     ...reg.shells.map((/** @type {any} */ x) => `  shell ${x.id ?? "(no id)"}  ${x.label}  (since ${x.since})`),
     ...reg.watches.map((/** @type {any} */ w) => `  ${w.kind} watch ${w.id}  ${w.target}`),
-    ...reg.children.map((/** @type {any} */ c) => `  child thread ${c.slug}  ${c.title}  (${c.runtime}${c.needsYou ? ", needs the human" : ""})`),
+    ...reg.children.map((/** @type {any} */ c) => `  child thread ${c.slug}  ${c.title}  (${limitReading(c) ?? c.runtime}${c.needsYou ? ", needs the human" : ""})`),
     ...reg.links.map((/** @type {any} */ l) => `  link ${l.id}  ${l.label}: ${l.target}`),
   ]
   lines.push("", held.length ? `What it holds:\n${held.join("\n")}` : "It holds nothing: no sub-agents, shells, watches, child threads or links.")
@@ -2673,7 +2686,7 @@ function threadReport(r, nowMs) {
   if (r.lastHuman) {
     lines.push("", `The human last typed to it ${ago(r.lastHuman.at)}:`, indented(r.lastHuman.text, "  > "))
     if (r.lastHuman.cut) lines.push(`  [… ${r.lastHuman.cut} more characters]`)
-  } else if (!r.transcriptUnavailable) lines.push("", "The human has typed nothing to it: it is working from its first prompt alone.")
+  } else if (!r.transcriptUnavailable) lines.push("", "The human has typed nothing to it.")
 
   const since = r.lastHuman ? "since then" : "so far"
   if (r.signOffs.length) {

@@ -379,7 +379,7 @@ export interface FoldState {
   providerError?: ProviderError
   // Subscription usage-limit pause (auto-resume). Set when the backend records a limit stop — for
   // Claude the synthetic record carrying the structured `error:"rate_limit"` category, never a text
-  // match — and cleared by the next real assistant text OR any user record. That clearing rule is
+  // match — and cleared by the next real assistant output OR any user record. That clearing rule is
   // what makes a delivered "continue" supersede the fault it was fired for.
   limitFault?: LimitFault
   // ANTHROPIC REFUSED THE NETWORK the last request left from (backend/network-block.ts), so the turn never

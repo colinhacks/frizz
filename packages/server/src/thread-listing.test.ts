@@ -179,7 +179,7 @@ test("a child thread has no row of its own in any state: its open parent names i
     { slug: "child-rested", title: "child-rested", runtime: "turn-idle" },
     { slug: "child-on-a-prompt", title: "child-on-a-prompt", runtime: "perm-prompt", needsYou: true },
     { slug: "child-network-blocked", title: "child-network-blocked", runtime: "turn-idle", needsYou: true },
-    { slug: "child-limited", title: "child-limited", runtime: "turn-idle" },
+    { slug: "child-limited", title: "child-limited", runtime: "turn-idle", limited: true },
   ], "open children under isChildThread's rule, archived ones left out, the held ones marked")
   assert.equal(listed.threads[0]?.queuedByChild, true, "and the parent says it is queued for them")
 

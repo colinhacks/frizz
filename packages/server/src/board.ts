@@ -2719,6 +2719,7 @@ function sessionThreadView(
     // Subscription window exhausted mid-turn — the credential is fine, so this is a WAIT, not a
     // sign-in. Drives the pause card and (while an auto-resume is promised) the queue excusal above.
     limitPause,
+    ...(tele?.unconfirmedLimitResume ? { unconfirmedLimitResume: tele.unconfirmedLimitResume } : {}),
     networkBlock: resolveNetworkBlock(tele, nowMs, tele?.networkBlock ? workerRouteUnverifiable(projectDir, nowMs) : false, row.exited === 1),
     providerError,
     kind: "session",

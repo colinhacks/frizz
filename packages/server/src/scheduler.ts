@@ -2779,12 +2779,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   // The usage snapshot evalLimits last read, while any Claude thread on the server stands stopped.
   let wallQuota: QuotaSnapshot | undefined
 
-  // The thread's own wall: a live fault on its tail whose recovery Frizz has not sent yet, and that still
-  // credibly stands.
+  // A task notification alone cannot release held mail into the same refusal. Keep the existing
+  // wall, not the right to auto-resume: limitCandidates still requires an idle turn and a live fault.
   function ownWall(row: SessionRow, nowMs: number): LimitFault | undefined {
     const tele = effectiveTelemetry(row)
-    const fault = tele?.limitFault
-    if (!fault || tele?.turn === "in-flight" || limitFaultIsStale(fault, nowMs)) return undefined
+    const fault = tele?.turn === "in-flight" ? tele.unconfirmedLimitResume : tele?.limitFault
+    if (!fault || limitFaultIsStale(fault, nowMs)) return undefined
     if (outbox.get(wakeDeliveryId(row.slug, row.session_id, limitFenceId(fault)))) return undefined
     return wallStands(row.backend ?? "claude", fault, nowMs) ? fault : undefined
   }

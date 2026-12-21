@@ -10,8 +10,8 @@ import { createHash } from "node:crypto"
 import { promisify } from "node:util"
 import { basename, join, win32 } from "node:path"
 import { homedir, tmpdir } from "node:os"
-import type { AskQuestion, AwaitingHint, CodexModel, LiveTool } from "@frizz/shared"
-import { carriesNetworkResumeWake } from "@frizz/shared"
+import type { AskQuestion, AwaitingHint, CodexModel, LiveTool, UnconfirmedLimitResume } from "@frizz/shared"
+import { carriesNetworkResumeWake, isSubagentHandback } from "@frizz/shared"
 import { awaitingStatus, awaitingStepItems, BURIED_ANSWERS_HEADER, COMPACT_COMMAND, DONE_FENCE_CORRECTION_LEAD, fenceWaitsOnHuman, isParkCorrection, SIGNOFF_CORRECTION_LEAD, repliesStepsDone, humanTypedMessagesIn, insideFence, isAllInjectedNoise, isHumanTypedMessage, isInterruptMarker, LOCAL_COMMAND_RECEIPT, mayHoldQuestionFence, parseAskUserQuestionInput, parseCrossSessionMessage, parseMergedWake, PermissionMode, QUESTION_FENCE_CORRECTION_LEAD, questionFenceBlocks, questionFencesLive, saysAllDone, signalFenceBlocks, signalFenceOf, unclosedSignalFence, splitAwaitingFrontmatter, splitDoneFrontmatter, splitWakeDeliveries, stepsReportOf, stripHumanGapNote, stripSignOffMarker, carriesSignOffMarker, fromOtherThreadsOnly } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
 import { permMarkerPath, type Project } from "./project.ts"
@@ -24,7 +24,7 @@ import { adoptionRuntimeBinding } from "./adoption-recovery.ts"
 import { normalizeObservedThreadModel, validateThreadProfile } from "./backend/thread-profiles.ts"
 import { dispatchProfileCell, observedDispatchCell } from "./subagent-profile.ts"
 import { resolveRuntimeTurn, type ClaudeRuntimeTask } from "./backend/claude-runtime-ingest.ts"
-import { classifyLimitRecord, limitResetAt } from "./backend/usage-limit.ts"
+import { classifyLimitRecord, faultResetInstant, limitResetAt } from "./backend/usage-limit.ts"
 import { codexLimitFault } from "./backend/codex-usage-limit.ts"
 import { opencodeLimitFault } from "./backend/opencode-usage-limit.ts"
 import { claudeBrokerDiagnosticLogPath } from "./backend/claude-broker-diagnostics.ts"
@@ -940,6 +940,7 @@ export interface FenceView {
 // permission marker, not folded from the transcript. `extends` makes tsc enforce that this stays a
 // superset of the shared contract.
 export interface SessionTelemetry extends NormalizedTail {
+  unconfirmedLimitResume?: UnconfirmedLimitResume
   turn: TurnState
   permPrompt: boolean // paused on an interactive permission prompt (from the marker; no jsonl signal)
   // The last allow/deny frizz's permission POLICY made for this thread, and how many denials it has
@@ -1237,6 +1238,9 @@ export interface TailState extends FoldState {
   // only Claude's computeTurn reads these two (+ the 5s unknown-stop-reason backstop).
   lastKind?: "assistant" | "user"
   lastStopReason?: string
+  // The turn is protected as in-flight, but only a background notification has followed a Claude
+  // limit stop. Separate from limitFault: that field can authorize replacing the running process.
+  unconfirmedLimitResume?: UnconfirmedLimitResume
   // The last substantive record was the runtime's own `[Request interrupted by user]` receipt. It is a
   // `type:"user"` record, so without this it reads as "a prompt landed, the model is about to respond"
   // and pins the turn in-flight FOREVER when nothing follows it — the same trap the isMeta guard in
@@ -1412,6 +1416,8 @@ interface Record {
   // `commandMode`, `origin` and `source_uuid` say whether it is a delivery (isPromptDeliveryAttachment).
   attachment?: { type?: string; prompt?: unknown; commandMode?: unknown; origin?: { kind?: unknown } | null; source_uuid?: unknown }
   promptSource?: string // on user records: typed/queued (human) · "system" (peer msg / task-notification)
+  origin?: { kind?: unknown; handback?: unknown } | null
+  turnOrigin?: unknown
   isApiErrorMessage?: boolean // synthetic assistant record claude writes for a provider API error
   // Structured category claude stamps on that synthetic record: "rate_limit" (subscription window
   // exhausted) · "server_error" (connectivity/5xx) · "unknown" (everything else). This is what makes
@@ -1419,9 +1425,7 @@ interface Record {
   error?: unknown
   apiErrorStatus?: unknown // HTTP status alongside `error` (429 on a limit stop); absent on some errors
   // A SIDECHAIN record belongs to a sub-agent running inside this session, not to the main thread.
-  // Modern claude writes children to their own transcripts, so this is currently always absent — it is
-  // read only by the context reading, which would otherwise report a child's context as the parent's
-  // the moment a build starts inlining them again.
+  // Modern Claude writes children to their own transcripts; an inline child cannot speak for its parent.
   isSidechain?: boolean
   // `usage` is the API's own accounting for the request this record answered: input + cache-creation +
   // cache-read is exactly what the model's context held. See applyRecord's context reading.
@@ -2169,7 +2173,6 @@ function liveToolOf(name: string, input: unknown): LiveTool {
 }
 
 function trackLiveTools(state: TailState, rec: Record): void {
-  if (rec.isSidechain === true) return
   const content = rec.message?.content
   if (!Array.isArray(content)) return
   for (const block of content) {
@@ -2191,7 +2194,7 @@ function trackLiveTools(state: TailState, rec: Record): void {
 }
 
 function settleLiveTools(state: TailState, rec: Record): void {
-  if (!state.liveTools?.size || rec.isSidechain === true) return
+  if (!state.liveTools?.size) return
   const content = rec.message?.content
   // A real prompt (typed text, not a tool exchange) means every call before it is history: an answered
   // call's result lands before any prompt could, and an unanswered one was cut off by it.
@@ -2812,6 +2815,19 @@ export function isMonitorTimeoutEvent(block: string): boolean {
   return block.includes("<event>[Monitor timed out") || block.includes("<event>[Monitor expired after")
 }
 
+// Unlike retirement (which reads notifications anywhere), this must be ONLY completion plumbing.
+// Claude can batch the child's hand-back with the notification. A peer, tool result or prompt
+// delivered alongside it is independent input. Never classify a human quoting the envelope.
+function taskNotificationOnly(rec: Record, text: string): boolean {
+  const system = rec.promptSource === "system" || rec.origin?.kind === "task-notification"
+    || rec.turnOrigin === "task_notification" || rec.origin?.handback === true
+  if (!system || !text.trim()) return false
+  const content = rec.message?.content
+  if (Array.isArray(content) && content.some((b) => b?.type !== "text")) return false
+  const rest = text.replace(/<task-notification>[\s\S]*?<\/task-notification>/g, "").trim()
+  return !rest || isSubagentHandback(rest)
+}
+
 function trackCompletions(state: TailState, rec: Record): void {
   const raw = notificationText(rec)
   if (!raw || !raw.includes("<task-notification>")) return
@@ -3166,6 +3182,10 @@ function clearAskOnResult(state: TailState, rec: Record): void {
 // move the turn state); assistant/user/system records with a timestamp advance lastActivityAt.
 export function applyRecord(state: TailState, rec: Record): void {
   const type = rec.type
+  // A child's output cannot answer a notification or settle the parent's turn. As on the broker
+  // stream (claude-runtime-ingest turnSignal), only the session's own messages move its turn.
+  const main = rec.isSidechain !== true
+  const assistantRec = type === "assistant" && !isSyntheticPlaceholder(rec)
   // A `type:"user"` record with promptSource:"system" is a peer (SendMessage) message or a sub-agent
   // <task-notification> — NOT a human turn. It DOES re-invoke the agent (the model wakes to process
   // it), so it moves the TURN to in-flight (shimmer during the resume) and advances lastActivityAt like
@@ -3177,7 +3197,7 @@ export function applyRecord(state: TailState, rec: Record): void {
   // Native slash commands can append a type:user,isMeta:true reminder without invoking the model.
   // Treating that as a real user record leaves an idle session falsely in-flight forever because no
   // assistant record follows. It is sidecar metadata: no activity, turn, fence, or row-order change.
-  const metaUserRec = type === "user" && rec.isMeta === true
+  const userRec = type === "user" && rec.isMeta !== true
   // After compacting, claude injects the carry-over summary as an ORDINARY user record (no isMeta, no
   // promptSource) — so without this it reads as the human typing a 20 000-character message, which jumps
   // the row to the top of the board on motion the human never caused. It IS a re-invoking record (the
@@ -3186,13 +3206,13 @@ export function applyRecord(state: TailState, rec: Record): void {
   // ...and it is also the ONLY place a Claude transcript says a compaction just happened in a record the
   // fold already reads, which makes it the post-compaction trigger's clock (scheduler SOURCE 7). It moves
   // nothing else — see the flag's own note above for why this record must not read as human motion.
-  if (compactSummaryRec && typeof rec.timestamp === "string") state.lastCompactionAt = rec.timestamp
+  if (main && compactSummaryRec && typeof rec.timestamp === "string") state.lastCompactionAt = rec.timestamp
   // The boundary's own `postTokens` is the context reading after the summary. An AUTO-compaction does
   // not need it — it fires mid-turn, and the next request's usage reports the smaller context anyway —
   // but a MANUAL `/compact` (the context panel's "Compact now") runs at rest and makes no model request at all,
   // so without this the dial kept showing the pre-compaction fill until the thread's next turn
   // (measured 2026-09-26: 40,467 tokens before and after a compaction whose boundary said 4,304).
-  if (type === "system" && rec.subtype === "compact_boundary" && rec.isSidechain !== true) {
+  if (type === "system" && rec.subtype === "compact_boundary" && main) {
     const post = rec.compactMetadata?.postTokens
     if (typeof post === "number" && Number.isFinite(post) && post >= 0) state.contextTokens = post
   }
@@ -3203,10 +3223,10 @@ export function applyRecord(state: TailState, rec: Record): void {
   // "Not enough messages to compact." — held the thread running until its next real message
   // (observed 2026-09-26: 3+ minutes). Only straight after a user record: an assistant's end of turn
   // has already settled the reading, and this record must not reopen or close anything else.
-  if (type === "system" && rec.subtype === "local_command" && state.lastKind === "user" && typeof rec.content === "string" && LOCAL_COMMAND_RECEIPT.test(rec.content.trim())) {
+  if (main && type === "system" && rec.subtype === "local_command" && state.lastKind === "user" && typeof rec.content === "string" && LOCAL_COMMAND_RECEIPT.test(rec.content.trim())) {
     state.localCommandDone = true
   }
-  if (typeof rec.timestamp === "string" && ((type === "assistant" && !isSyntheticPlaceholder(rec)) || (type === "user" && !metaUserRec) || type === "system")) {
+  if (typeof rec.timestamp === "string" && main && (assistantRec || userRec || type === "system")) {
     state.lastActivityAt = rec.timestamp
   }
   // The high-water mark takes EVERY timestamped record and only ever advances (see TailState). A plain
@@ -3221,8 +3241,10 @@ export function applyRecord(state: TailState, rec: Record): void {
       state.permissionMode = parsed.data
       state.permissionModeRevision = (state.permissionModeRevision ?? 0) + 1
     }
-  } else if (type === "assistant" && !isSyntheticPlaceholder(rec)) {
+  } else if (main && assistantRec) {
     state.sawRecords = true
+    // Includes thinking and tool-only output, and a fresh refusal (classified on its own below).
+    state.unconfirmedLimitResume = undefined
     state.lastKind = "assistant"
     // The model spoke, so whatever was interrupted is history — the stop_reason below is the turn signal
     // again. Cleared here and on any non-interrupt user record so the flag only ever describes the LAST
@@ -3251,11 +3273,10 @@ export function applyRecord(state: TailState, rec: Record): void {
     // three input components sum to exactly what the request carried: fresh input, the prefix newly
     // written to cache, and the prefix read back from it. Output tokens are excluded — they are not in
     // the context until the NEXT request quotes them back, at which point they arrive inside these
-    // three. Guards, in order: a synthetic error record carries no real usage; a sidechain record is a
-    // CHILD's context, not this thread's; and a record whose components are all absent must leave the
-    // previous reading alone rather than assert zero. A compaction shows up here for free — the next
+    // three. A synthetic error carries no real usage, and a record whose components are absent leaves the
+    // previous reading alone rather than asserting zero. A compaction shows up here for free — the next
     // request is genuinely smaller, so the reading simply drops.
-    const usage = rec.isApiErrorMessage === true || rec.isSidechain === true ? undefined : rec.message?.usage
+    const usage = rec.isApiErrorMessage === true ? undefined : rec.message?.usage
     if (usage && typeof usage === "object") {
       const part = (key: string): number | undefined => {
         const value = usage[key]
@@ -3270,8 +3291,8 @@ export function applyRecord(state: TailState, rec: Record): void {
     }
     const raw = lastTextBlock(rec.message?.content)
     // A ```question fence registers from ANY assistant text, mid-turn included — asking does not end the
-    // turn, and 39% of asks measured were followed by more work. A sidechain record is a child's.
-    if (rec.isSidechain !== true && rec.isApiErrorMessage !== true) {
+    // turn, and 39% of asks measured were followed by more work.
+    if (rec.isApiErrorMessage !== true) {
       noteQuestionFences(state, typeof rec.timestamp === "string" ? rec.timestamp : undefined, allTextBlocks(rec.message?.content))
     }
     // Runtime auth classifier (claude-auth plan): claude records a rejected credential as a SYNTHETIC
@@ -3299,7 +3320,7 @@ export function applyRecord(state: TailState, rec: Record): void {
     // Subscription usage-limit classifier (auto-resume): the SAME synthetic-record channel, keyed on
     // the structured `error:"rate_limit"` category rather than any text match. The limit is what cut
     // this turn off mid-work, so the fault standing on the tail IS "this agent was running when the
-    // window ran dry" — the set the scheduler later continues. A REAL assistant text clears it (the
+    // window ran dry" — the set the scheduler later continues. Any real assistant output clears it (the
     // provider is serving again); a user record clears it below (the human — or our own delivered
     // "continue" — has already moved the thread on, which is what makes the wake idempotent).
     if (rec.isApiErrorMessage === true) {
@@ -3308,7 +3329,7 @@ export function applyRecord(state: TailState, rec: Record): void {
         const resetAt = limitResetAt(limit, Date.parse(rec.timestamp))
         state.limitFault = { window: limit.window, at: rec.timestamp, resetClock: limit.resetClock, model: limit.model, ...(resetAt ? { resetAt } : {}) }
       }
-    } else if (raw !== undefined) {
+    } else {
       state.limitFault = undefined
     }
     // Anthropic refused the NETWORK, or the machine had none (backend/network-block.ts): the same synthetic
@@ -3350,10 +3371,9 @@ export function applyRecord(state: TailState, rec: Record): void {
       setSignalFence(state, said)
       noteHandoff(state)
     }
-    trackDispatches(state, rec) // register any background Agent dispatches + background shells
     trackLiveTools(state, rec) // the tool calls now awaiting a result — the board row's live line
     trackAsk(state, rec) // capture a pending native AskUserQuestion (frozen at a TUI dialog)
-  } else if (type === "user" && !metaUserRec) {
+  } else if (main && userRec) {
     state.sawRecords = true
     // A user record — human turn, tool_result, OR a re-invoking system record (peer/notification) —
     // flips the turn to IN-FLIGHT: the model is about to respond, so the thread reads as WORKING
@@ -3405,11 +3425,19 @@ export function applyRecord(state: TailState, rec: Record): void {
     state.strayFence = undefined
     state.unclosedFence = undefined
     const humanSpoke = isHumanSpeaking(rec, userText, systemUserRec, compactSummaryRec)
-    // Any user record supersedes a usage-limit pause: the conversation has moved past the point where
-    // it was cut off, whether by the human or by the "continue" the wake scheduler delivered. This is
-    // precisely what makes the auto-resume one-shot — the delivered message erases the very fault that
-    // selected the thread. If the window is still dry, the provider simply writes a NEW limit record
-    // (with a NEW, later reset instant), so a re-fire can never tighten into a loop.
+    // A notification can open a real turn, so it disarms automatic recovery like any input. It
+    // does NOT establish that Claude resumed. With no record after it the very same tail could be
+    // a slow turn or an unanswered notification, even past reset. Keep the stop for readers, never
+    // as authority to wake, restart or take over. Repeated notices keep the original interruption.
+    const stopped = state.limitFault ?? state.unconfirmedLimitResume
+    if (stopped && taskNotificationOnly(rec, userText)) {
+      const reset = faultResetInstant(stopped)
+      state.unconfirmedLimitResume = {
+        at: stopped.at, window: stopped.window,
+        ...(reset !== undefined ? { resetAt: new Date(reset).toISOString() } : {}),
+        ...(typeof rec.timestamp === "string" ? { notificationAt: rec.timestamp } : {}),
+      }
+    } else state.unconfirmedLimitResume = undefined
     state.limitFault = undefined
     state.networkBlock = undefined
     if (state.networkOutage?.answered) state.networkOutage = undefined
@@ -3430,10 +3458,7 @@ export function applyRecord(state: TailState, rec: Record): void {
         if (text) state.firstUserText = detached(text.slice(0, FIRST_USER_TEXT_MAX))
       }
     }
-    trackLaunchResults(state, rec) // resolve a background dispatch's transcript path from its launch result
     settleLiveTools(state, rec) // a result (or a fresh prompt) ends the calls it answers
-    trackResumes(state, rec) // a SendMessage that RESTARTED a stopped child is a fresh launch — revive it
-    trackStops(state, rec) // a manual TaskStop is a terminal signal — retire the op it killed
     clearAskOnResult(state, rec) // the AskUserQuestion answer landed → clear the pending ask
   } else if (type === "ai-title") {
     // Sidecar record carrying Claude's own auto-generated session title. Emitted repeatedly (often
@@ -3458,10 +3483,18 @@ export function applyRecord(state: TailState, rec: Record): void {
   }
   // …and a message that left the queue MID-TURN reaches the model as this attachment and nothing else:
   // no user record follows it, so `lastUserAt` stays where it was (FoldState.lastMidTurnDeliveryAt).
-  if (type === "attachment" && typeof rec.timestamp === "string" && isPromptDeliveryAttachment(rec.attachment)) {
+  if (main && type === "attachment" && typeof rec.timestamp === "string" && isPromptDeliveryAttachment(rec.attachment)) {
+    state.unconfirmedLimitResume = undefined
     state.lastMidTurnDeliveryAt = rec.timestamp
     noteWakeTokens(state, rec.attachment?.prompt)
     if (!fromOtherThreadsOnly(typeof rec.attachment?.prompt === "string" ? rec.attachment.prompt : "")) state.peerTurn = false
+  }
+  // Background work still belongs to this runtime even when its launch is on a sidechain.
+  if (assistantRec) trackDispatches(state, rec)
+  if (userRec) {
+    trackLaunchResults(state, rec) // resolve a background dispatch's transcript path from its launch result
+    trackResumes(state, rec) // a SendMessage that RESTARTED a stopped child is a fresh launch — revive it
+    trackStops(state, rec) // a manual TaskStop is a terminal signal — retire the op it killed
   }
   // Sub-agent completion rides queue-operation AND attachment records (each a <task-notification>
   // carrier — see notificationText), so it's checked for EVERY record regardless of type (the helper
@@ -7152,6 +7185,7 @@ export function createTailer(deps: TailerDeps): Tailer {
       }
 
       const prevActivity = state.lastActivityAt
+      const prevUnconfirmed = state.unconfirmedLimitResume
       const prevAssistant = state.lastAssistant
       const prevAiTitle = state.aiTitle
       const prevModel = state.model
@@ -7293,7 +7327,7 @@ export function createTailer(deps: TailerDeps): Tailer {
         if (row.backend === "antigravity" || row.backend === "codex" || row.backend === "opencode") transcriptDirty.push(row.slug)
       }
 
-      if (state.lastActivityAt !== prevActivity || state.lastAssistant !== prevAssistant || state.aiTitle !== prevAiTitle) dirty = true
+      if (state.lastActivityAt !== prevActivity || state.lastAssistant !== prevAssistant || state.aiTitle !== prevAiTitle || state.unconfirmedLimitResume !== prevUnconfirmed) dirty = true
       const permissionRecordLanded = (state.permissionModeRevision ?? 0) !== prevPermissionRevision
       if (permissionRecordLanded && state.permissionMode) {
         if (row.backend === "codex") {
@@ -7710,7 +7744,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     // thread has no row and reads as legacy, which is what `questionFencesLive` does with unknown.
     const pendingQuestion = s.lastAssistantHasQuestion && questionFencesLive(row?.spawned_at)
     const nowMs = now()
-    return { turn: s.turn, permPrompt: s.permPrompt, permPolicy: s.permPolicy, permDenies: s.permDenies, model: s.model, effort: s.effort, profileAt: s.profileAt, profileRevision: s.profileRevision, permissionMode: s.permissionMode, permissionModeAt: s.permissionModeAt, permissionModeRevision: s.permissionModeRevision, lastActivityAt: s.lastActivityAt, wakeTokens: s.wakeTokens, lastAssistantAt: s.lastAssistantAt, lastAssistant: s.lastAssistant, lastAssistantLine: s.lastAssistantLine, liveTool: newestLiveTool(s), aiTitle: s.aiTitle, customTitle: s.customTitle, customTitleRevision: s.customTitleRevision, subAgents: subAgentViews(s, nowMs, sidecarDirOnGrain(s, row)), droppedReports: [...s.queuedReports.values()], bgShells: [...bgShellViews(s), ...codexBgShellViews(s)], retiredShells: retiredShellViews(s), retiredSubAgents: retiredSubAgentViews(s), questionSightings: s.questionSightings, pendingAsk: s.pendingAsk, pendingQuestion, lastAssistantAllDone: s.lastAssistantAllDone, lastAssistantFenceAlone: s.lastAssistantFenceAlone, lastAssistantMarked: s.lastAssistantMarked, lastAssistantFencesOnly: s.lastAssistantFencesOnly, lastUserAt: s.lastUserAt, lastMidTurnDeliveryAt: s.lastMidTurnDeliveryAt, peerTurn: s.peerTurn, restFromAt: heldTypedAt(s, row), handoffAt: s.handoffAt, stepsDoneAt: s.stepsDoneAt, humanSteps: humanStepsOf(s), questionCorrectedAt: s.questionCorrectedAt, repairAskedAt: s.repairAskedAt, lastUserText: s.lastUserText, firstUserText: s.firstUserText, lastFence: s.lastFence, strayFence: s.strayFence, unclosedFence: s.unclosedFence, noTranscript: s.noTranscript, authFault: s.authFault, apiFault: s.apiFault, providerError: s.providerError, limitFault: s.limitFault, networkBlock: s.networkBlock, contextTokens: s.contextTokens, contextWindow: s.contextWindow, lastCompactionAt: s.lastCompactionAt }
+    return { turn: s.turn, permPrompt: s.permPrompt, permPolicy: s.permPolicy, permDenies: s.permDenies, model: s.model, effort: s.effort, profileAt: s.profileAt, profileRevision: s.profileRevision, permissionMode: s.permissionMode, permissionModeAt: s.permissionModeAt, permissionModeRevision: s.permissionModeRevision, lastActivityAt: s.lastActivityAt, wakeTokens: s.wakeTokens, lastAssistantAt: s.lastAssistantAt, lastAssistant: s.lastAssistant, lastAssistantLine: s.lastAssistantLine, liveTool: newestLiveTool(s), aiTitle: s.aiTitle, customTitle: s.customTitle, customTitleRevision: s.customTitleRevision, subAgents: subAgentViews(s, nowMs, sidecarDirOnGrain(s, row)), droppedReports: [...s.queuedReports.values()], bgShells: [...bgShellViews(s), ...codexBgShellViews(s)], retiredShells: retiredShellViews(s), retiredSubAgents: retiredSubAgentViews(s), questionSightings: s.questionSightings, pendingAsk: s.pendingAsk, pendingQuestion, lastAssistantAllDone: s.lastAssistantAllDone, lastAssistantFenceAlone: s.lastAssistantFenceAlone, lastAssistantMarked: s.lastAssistantMarked, lastAssistantFencesOnly: s.lastAssistantFencesOnly, lastUserAt: s.lastUserAt, lastMidTurnDeliveryAt: s.lastMidTurnDeliveryAt, peerTurn: s.peerTurn, restFromAt: heldTypedAt(s, row), handoffAt: s.handoffAt, stepsDoneAt: s.stepsDoneAt, humanSteps: humanStepsOf(s), questionCorrectedAt: s.questionCorrectedAt, repairAskedAt: s.repairAskedAt, lastUserText: s.lastUserText, firstUserText: s.firstUserText, lastFence: s.lastFence, strayFence: s.strayFence, unclosedFence: s.unclosedFence, noTranscript: s.noTranscript, authFault: s.authFault, apiFault: s.apiFault, providerError: s.providerError, limitFault: s.limitFault, unconfirmedLimitResume: s.unconfirmedLimitResume, networkBlock: s.networkBlock, contextTokens: s.contextTokens, contextWindow: s.contextWindow, lastCompactionAt: s.lastCompactionAt }
   }
 
   // ---- telemetryMemo: the SAME object while nothing about the thread changed ---------------------------

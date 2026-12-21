@@ -4742,6 +4742,57 @@ test("limitFault: a weekly stop that names its reset date carries the instant, a
   assert.equal(s.limitFault, undefined)
 })
 
+test("limitFault: only completion plumbing after a structured stop leaves the resume unconfirmed", () => {
+  const timestamp = "2026-07-01T00:00:01.000Z"
+  const limit = {
+    type: "assistant", timestamp, isApiErrorMessage: true, error: "rate_limit",
+    message: { content: [{ type: "text", text: "Session limit reached" }] },
+  }
+  const task = "<task-notification><task-id>a</task-id><status>failed</status></task-notification>"
+  const handback = '<agent-message from="a">\n[Subagent hand-back] Summary:\n  Finished.\n</agent-message>'
+  const notice = { type: "user", timestamp, promptSource: "system", message: { content: task } }
+  const s = newTailState("t", "sid", "/x")
+  applyRecord(s, { ...limit, isApiErrorMessage: false })
+  applyRecord(s, notice)
+  assert.equal(s.unconfirmedLimitResume, undefined, "quoted quota text proves nothing")
+  applyRecord(s, limit)
+  applyRecord(s, { ...notice, isMeta: true })
+  assert.ok(s.limitFault, "metadata alone leaves recovery armed")
+  for (const rec of [
+    { ...notice, promptSource: undefined, origin: { kind: "task-notification" } },
+    { ...notice, message: { content: task + "\n" + handback } },
+    { ...notice, message: { content: handback } },
+    { ...notice, message: { content: task + "\n" + task } },
+    { type: "assistant", message: { model: "<synthetic>" } },
+    { ...bashBg("tool-bg", "Build", "make"), isSidechain: true },
+    { ...resultText("tool-bg", "Command running in background with ID: build1. Output is being written to: /tmp/tasks/build1.output."), isSidechain: true },
+    { type: "assistant", isSidechain: true, message: { stop_reason: "end_turn" } },
+  ]) {
+    applyRecord(s, rec)
+    assert.deepEqual(s.unconfirmedLimitResume, { at: timestamp, window: "session", notificationAt: timestamp })
+    assert.equal(s.limitFault, undefined)
+    assert.equal(computeTurn(s, Date.parse(timestamp)), "in-flight")
+  }
+  assert.equal(s.subAgents.get("tool-bg")?.taskId, "build1", "a child can start live work without answering for its parent")
+  for (const input of [
+    { ...notice, promptSource: "typed" },
+    { ...notice, message: { content: task + "\nA real follow-up" } },
+    { ...notice, message: { content: [{ type: "text", text: task }, { type: "tool_result", tool_use_id: "a" }] } },
+    { ...notice, message: { content: '<agent-message from="a">\nUpdate\n</agent-message>' } },
+    { type: "attachment", timestamp, attachment: { type: "queued_command", commandMode: "prompt", origin: { kind: "human" } } },
+    error400(timestamp),
+  ]) {
+    applyRecord(s, limit)
+    applyRecord(s, notice)
+    applyRecord(s, input)
+    assert.equal(s.unconfirmedLimitResume, undefined)
+  }
+  applyRecord(s, limit)
+  applyRecord(s, { type: "assistant", message: { stop_reason: "tool_use", content: [{ type: "tool_use", name: "Read", id: "r" }] } })
+  applyRecord(s, notice)
+  assert.equal(s.unconfirmedLimitResume, undefined, "a tool call already proved the provider answered")
+})
+
 test("apiFault: user-authored or assistant-quoted error text can NEVER set it", () => {
   const s = newTailState("t", "sid", "/x")
   applyRecord(s, { type: "user", timestamp: "2026-07-01T00:00:01.000Z", message: { content: [{ type: "text", text: ERROR_400_TEXT }] } })

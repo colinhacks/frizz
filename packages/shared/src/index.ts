@@ -4722,6 +4722,16 @@ export const LimitPause = z.object({
 })
 export type LimitPause = z.infer<typeof LimitPause>
 
+// A Claude task notification followed a limit stop, with no evidence yet of the worker responding.
+// Historical evidence only: the reset clock is not a promise of a wake, or proof that a turn ended.
+const UnconfirmedLimitResume = z.object({
+  window: LimitWindow,
+  at: z.string(),
+  resetAt: z.string().optional(),
+  notificationAt: z.string().optional(),
+})
+export type UnconfirmedLimitResume = z.infer<typeof UnconfirmedLimitResume>
+
 // The provider refused the NETWORK the request came from, before it reached the model: Claude's synthetic
 // 403 "Request blocked before it reached Anthropic's API … usually an unsupported region, or a VPN, proxy
 // or hosting network". Neither the credential nor the quota is at fault, so the recovery is the network
@@ -5023,6 +5033,7 @@ export const ThreadView = z.object({
   // is to WAIT and continue — not to sign in. Same discipline as providerFault: only typed data
   // travels, never the provider's own error text. Optional so old snapshots/servers parse.
   limitPause: LimitPause.optional(),
+  unconfirmedLimitResume: UnconfirmedLimitResume.optional(),
   // Anthropic refused the network this thread's last request came from (NetworkBlock). Optional so old
   // snapshots/servers parse.
   networkBlock: NetworkBlock.optional(),
@@ -7215,12 +7226,20 @@ function bandOfSection(t: ThreadView, section: SectionKey | null): ThreadBand | 
   return null
 }
 
+// Only the read-only commands distinguish an unconfirmed turn from a confirmed one. The operational
+// runtime stays protected as running; neither the control plane nor the band changes with this reading.
+const listingRuntime = {
+  runtime: RuntimeState.or(z.literal("unconfirmed")),
+  limited: z.literal(true).optional(),
+  unconfirmedLimitResume: UnconfirmedLimitResume.optional(),
+}
+
 /** One open CHILD THREAD as its parent's listing and `frizzctl thread` name it. `needsYou` marks a child
  *  held on the human (childHeldOnHuman), the one its parent is queued for. */
 export const ChildThreadListing = z.object({
   slug: ThreadSlug,
   title: z.string(),
-  runtime: RuntimeState,
+  ...listingRuntime,
   needsYou: z.literal(true).optional(),
 }).strict()
 export type ChildThreadListing = z.infer<typeof ChildThreadListing>
@@ -7230,7 +7249,7 @@ export const ThreadListing = z.object({
   /** The title the sidebar shows (displayTitle). */
   title: z.string(),
   band: ThreadBand,
-  runtime: RuntimeState,
+  ...listingRuntime,
   backend: Backend.optional(),
   model: z.string().optional(),
   /** The human pinned it to the top of this board's sidebar. */
@@ -7262,8 +7281,6 @@ export const ThreadListing = z.object({
   /** What its armed watches are on: `owner/repo#N` for a PR or issue, the prompt for a timer, the
    *  command for a command watch. */
   watches: z.array(z.string()),
-  /** Killed by a usage limit, waiting for the window to reset. */
-  limited: z.literal(true).optional(),
   /** Its last request was refused before reaching Anthropic (NetworkBlock), waiting for the network. */
   networkBlocked: z.literal(true).optional(),
   /** Its process is gone with the turn unfinished. */
