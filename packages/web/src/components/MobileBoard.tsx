@@ -385,6 +385,8 @@ export const MobileThreadRow = memo(function MobileThreadRow({
   const now = useNowMs()
   const kind = sessionIndicatorKind(t)
   const inMotion = rowInMotion(t)
+  const dim = rowDimmed(t)
+  const strongInk = dim ? "text-fg/75" : "text-fg"
   const right = phoneColumnReading(list, t, now, inMotion)
   const projectDir = useProjectDir()
   const childThreads = useChildThreads(t.id)
@@ -400,7 +402,9 @@ export const MobileThreadRow = memo(function MobileThreadRow({
   return (
     // GRAYED BY THE RAIL'S OWN RULE (groups.ts rowDimmed): a snoozed or done row, on every list, so a done
     // thread left pinned reads as done on the Pinned shelf rather than as one more handoff in the Queue.
-    <div className={rowDimmed(t) ? "mobile-row-dim" : undefined}>
+    // The row's opacity AND its strong ink (the title, the line's lead), as the rail does both: the light
+    // theme holds the opacity at .95 for contrast (theme.css), so there the ink is all the reader sees.
+    <div className={dim ? "mobile-row-dim" : undefined}>
       <SwipeRow
         open={openSwipe}
         leaving={leaving}
@@ -440,7 +444,7 @@ export const MobileThreadRow = memo(function MobileThreadRow({
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-px">
           <span className="flex min-w-0 items-baseline gap-2.5">
-            <span className="min-w-0 flex-1 truncate text-[15.5px] font-medium leading-[21px] tracking-[-0.005em] text-fg">
+            <span data-mobile-row-title className={`min-w-0 flex-1 truncate text-[15.5px] font-medium leading-[21px] tracking-[-0.005em] ${strongInk}`}>
               {title}
             </span>
             {right ? (
@@ -454,7 +458,7 @@ export const MobileThreadRow = memo(function MobileThreadRow({
               {line ? (
                 <span className="min-w-0 truncate">
                   {held.length ? <span className="mr-1.5 inline-flex align-baseline"><ChildAttentionMark /></span> : null}
-                  {"lead" in line && line.lead ? <span className="font-semibold text-fg">{line.lead} </span> : null}
+                  {"lead" in line && line.lead ? <span className={`font-semibold ${strongInk}`}>{line.lead} </span> : null}
                   {line.text}
                 </span>
               ) : null}
