@@ -184,6 +184,8 @@ test("a stuck thread is news at the urgent settle, not the full one, and once pe
   const first = pass(stopped, cursor, events)
   assert.deepEqual(first.changes.map((c) => [c.classes, c.stuck]), [[["stuck"], "stopped on a usage limit"]])
   assert.deepEqual(pass(stopped, first.cursor, events).changes, [])
+  const codex = one(thread("t", { codexLimit: { backend: "codex", window: "unknown", at: at(45_000), autoResume: true }, providerError: { message: "Request failed" } }))
+  assert.equal(pass(codex, cursor, events).changes[0]?.stuck, "stopped on a usage limit")
   // Unstuck, then stuck on a NEW limit: news again.
   const freed = pass(one(thread("t", { runtime: "running" })), first.cursor, events)
   const again = pass(one(thread("t", { runtime: "running", limitPause: { ...limit!, at: at(31_000) } })), freed.cursor, events)

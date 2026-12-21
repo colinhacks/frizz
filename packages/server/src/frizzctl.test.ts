@@ -513,6 +513,21 @@ test("`spawn-thread --project` asks our own project, with the raw prompt, and li
   }
 })
 
+test("thread reports the quota window, reset and recovery, including a child with no reset clock", async (t) => {
+  const at = "2026-12-01T10:00:00.000Z"
+  const fake = await fakeFrizz((procedure, body) => {
+    const result = plausible(procedure, body) as any
+    result.thread.limitPause = { backend: "claude", window: "weekly", at, resumesAt: Date.parse(at) / 1000 + 3600, autoResume: true }
+    result.registrations.children.push({ slug: "child", title: "Check", limitPause: { backend: "codex", window: "unknown", at, autoResume: false } })
+    return { result }
+  })
+  t.after(() => fake.close())
+  const ran = await run(["thread", "other"], { env: worker(fake, "caller") })
+  assert.equal(ran.code, 0, ran.stderr)
+  assert.match(ran.stdout, /claude weekly; resets 2026-12-01T11:00:00.000Z; auto-resume armed/)
+  assert.match(ran.stdout, /child thread child .*codex; no auto-resume/)
+})
+
 // `threads` asks OUR project's `listThreads`, naming the other project when there is one, and prints the
 // board banded the way the sidebar is — the caller marked, the Done band counted even when it is left out.
 test("`threads` lists a board by band, marks the caller, reads a project out of a link, and prints JSON on request", async () => {
