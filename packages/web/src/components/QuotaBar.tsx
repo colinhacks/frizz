@@ -277,9 +277,9 @@ export function QuotaGauge({ placement = "row" }: { placement?: GaugePlacement }
         // Hover opened it, so focus stays where the operator left it: pulling focus into the panel would steal
         // the caret from the prompt box the pointer merely passed over.
         onOpenAutoFocus={(event) => event.preventDefault()}
-        // The account helper's list puts addresses beside a reading, which needs the wider panel (#156), and since
-        // 2026-12-13 a Resets column too: 24rem keeps an ordinary address whole beside three readings (maintainer).
-        className={`${reading?.helperAccounts?.accounts.length ? "w-[min(24rem,calc(100vw-1.5rem))]" : "w-[min(17rem,calc(100vw-1.5rem))]"} overflow-hidden p-0 text-fg [&>*+*]:border-t [&>*+*]:border-border`}
+        // Any provider can bring an account list, not just the one the dial reads. Give addresses room
+        // beside both countdowns, up to the space Radix found on this side of the anchor.
+        className="w-80 has-[[data-helper-accounts]]:w-[32rem] max-w-[var(--radix-popover-content-available-width)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-0 text-fg [&>*+*]:border-t [&>*+*]:border-border"
       >
         <UsageCard phone={false} lead={backend} activeModel={model} reading={window?.key} rechecking={rechecking && backend ? backend : undefined} />
       </PopoverContent>

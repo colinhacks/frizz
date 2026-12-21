@@ -106,3 +106,54 @@ test("hovering the fuel gauge opens its breakdown at once, and only a click rech
     await browser.close()
   }
 })
+
+test("both countdowns fit beside each account on desktop and below its address on narrow phones", {
+  skip: !baseUrl,
+  timeout: 90_000,
+}, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  try {
+    const page = await browser.newPage()
+    const errors: string[] = []
+    page.on("pageerror", (error) => errors.push(String(error)))
+    const fixture = `${baseUrl}/status-row-fixture.html?state=accounts`
+    // The long address and two 100% readings with compound countdowns compete for the same width.
+    const row = '[data-helper-account="c"]'
+    const checkRow = async (stacked: boolean) => {
+      await page.waitForSelector(`${row} [data-quota-reset]`)
+      const layout = await page.$eval(row, (el) => {
+        const list = el.closest("[data-helper-accounts]")!
+        const address = el.firstElementChild!.getBoundingClientRect()
+        const resets = [...el.querySelectorAll("[data-quota-reset]")]
+        const [short, week] = resets.map((r) => r.getBoundingClientRect())
+        return {
+          count: resets.length,
+          fits: list.scrollWidth <= list.clientWidth && resets.every((r) => r.clientWidth > 0 && r.scrollWidth <= r.clientWidth),
+          stacked: resets.every((r) => r.getBoundingClientRect().top >= address.bottom),
+          sideBySide: short && week && short.right < week.left && short.top === week.top,
+        }
+      })
+      assert.deepEqual(layout, { count: 2, fits: true, stacked, sideBySide: true })
+    }
+
+    await page.setViewport({ width: 1200, height: 800 })
+    await page.goto(`${fixture}&providers=all&model=codex`)
+    await page.waitForSelector("[data-quota-gauge]")
+    await page.hover("[data-quota-gauge]")
+    await checkRow(false)
+    const panel = await page.$eval("[data-quota-panel]", (el) => ({ lead: el.getAttribute("data-quota-panel"), width: el.clientWidth }))
+    assert.equal(panel.lead, "codex")
+    assert.ok(panel.width > 384, "even the second provider's accounts widen the panel")
+    assert.equal(await page.$$eval('[data-usage-provider="codex"] [data-quota-window-row] [data-quota-reset]', (rows) => rows.length), 2)
+
+    for (const width of [390, 320]) {
+      await page.setViewport({ width, height: 844, isMobile: true, hasTouch: true })
+      await page.goto(`${fixture}&view=settings&width=${width - 32}`)
+      await checkRow(true)
+    }
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})

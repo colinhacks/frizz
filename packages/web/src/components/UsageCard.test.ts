@@ -92,8 +92,8 @@ test("desktop UsageCard puts each harness's mark before its name, shows compact 
     const at = html.indexOf(`aria-label="${mark}"`)
     assert.ok(at >= 0 && at < html.indexOf(`>${name}<`), `${name}'s mark is drawn, before its name`)
   }
-  assert.match(html, /data-quota-plan=""[^>]*>Ultra</)
-  assert.match(html, /data-quota-plan=""[^>]*>Max</)
+  assert.match(html, /data-quota-plan=""[^>]*><span>Ultra</)
+  assert.match(html, /data-quota-plan=""[^>]*><span>Max</)
   assert.doesNotMatch(html, /Claude and GPT/i, "Antigravity's third-party pool is omitted on a Gemini chat")
 
   // Active provider carries data-usage-active; inactive Claude block does not, and its windows stay muted.
@@ -206,7 +206,7 @@ test("an empty gauge after a switch still lists the helper's accounts, each on i
   assert.match(row("c"), />62%</, "an account with a reading shows it")
 })
 
-test("each account's Resets cell counts down the window that stops it first, and is empty with nothing read", () => {
+test("each remaining percentage counts down its own window, regardless of which binds", () => {
   // 30s past each mark, so the clock the card reads (liveClock, taken when it loaded) floors to the whole unit.
   const at = (seconds: number) => Math.floor(Date.now() / 1000) + seconds + 30
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -220,28 +220,31 @@ test("each account's Resets cell counts down the window that stops it first, and
         helper: "accounts-helper",
         active: "d",
         accounts: [
-          // Spent on its weekly: back when the weekly resets, not the 5h.
+          // Spent on its weekly, but the 5h keeps its own countdown.
           { id: "a", label: "a@example.com", state: "spent", windows: [{ key: "5h", label: "5h", usedPercent: 60, resetsAt: at(3 * 3600) }, { key: "weekly", label: "Weekly", usedPercent: 100, resetsAt: at(29 * 3600) }] },
           // A low weekly binds over a healthy 5h.
           { id: "b", label: "b@example.com", state: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 10, resetsAt: at(2 * 3600) }, { key: "weekly", label: "Weekly", usedPercent: 80, resetsAt: at(4 * 86400) }] },
           { id: "c", label: "c@example.com", state: "ok", windows: [] },
-          { id: "d", label: "d@example.com", state: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 50, resetsAt: at(45 * 60) }, { key: "weekly", label: "Weekly", usedPercent: 10, resetsAt: at(6 * 86400) }] },
+          { id: "d", label: "d@example.com", state: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 50, resetsAt: at(45 * 60) }, { key: "weekly", label: "Weekly", usedPercent: 10, resetsAt: at(6 * 86400) }, { key: "weekly-opus", label: "Weekly (Opus)", usedPercent: 20, resetsAt: at(2 * 86400) }] },
+          { id: "e", label: "e@example.com", state: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 50 }, { key: "weekly", label: "Weekly", usedPercent: 40, resetsAt: at(-3600) }] },
         ],
       },
     },
     codex: { status: "unavailable", windows: [] },
   })
   const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(UsageCard, { phone: true })))
-  const reset = (id: string) => {
-    const r = html.slice(html.indexOf(`data-helper-account="${id}"`), html.indexOf("</li>", html.indexOf(`data-helper-account="${id}"`)))
-    const cell = r.slice(r.indexOf("data-helper-reset"))
-    return cell.slice(cell.indexOf(">") + 1, cell.indexOf("</span>"))
+  const readings = (id: string) => {
+    const start = html.indexOf(`data-helper-account="${id}"`)
+    const row = html.slice(start, html.indexOf("</li>", start))
+    return row.split("data-helper-cell=").slice(1).map((cell) =>
+      Array.from(cell.matchAll(/>(\d+%|\([^<>]*\))</g), (match) => match[1]).join(" "))
   }
-  assert.match(html, /data-helper-column="resets"/)
-  assert.equal(reset("a"), "1d 5h", "a spent account counts down the window it spent")
-  assert.equal(reset("b"), "4d", "the binding weekly, not the sooner 5h")
-  assert.equal(reset("c"), "", "nothing read, nothing to count down")
-  assert.equal(reset("d"), "45m")
+  assert.doesNotMatch(html, /data-helper-column="resets"/)
+  assert.deepEqual(readings("a"), ["40% (3h)", "0% (1d 5h)"])
+  assert.deepEqual(readings("b"), ["90% (2h)", "20% (4d)"])
+  assert.deepEqual(readings("c"), ["", ""])
+  assert.deepEqual(readings("d"), ["50% (45m)", "80% (2d)"], "the tighter model cap supplies both numbers")
+  assert.deepEqual(readings("e"), ["50%", "60%"], "no countdown for a missing or expired reset")
 })
 
 test("an account the helper says has no cap on a window says so in place of the dash, and a reading of it wins", () => {
