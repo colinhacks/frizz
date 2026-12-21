@@ -149,9 +149,9 @@ export function MobileThreadHeader({ slug, onClose }: { slug: string; onClose: (
       >
         <MoreHorizontal size={21} strokeWidth={2.1} />
       </button>
-      {/* Mark as done from the sheet leaves the thread the way the bottom bar's Done does — the next
+      {/* Mark as done and Snooze from the sheet leave the thread the way the bottom bar's do — the next
           thread that needs you, or back to the board — not the desktop close (lib/mobileTriage). */}
-      <SheetPresence>{sheetOpen && <ThreadActionsSheet slug={slug} underHeader={{ modelInView: !subtitleClipped }} onClose={() => setSheetOpen(false)} onArchived={() => leaveFiledThread(slug, listedAtOpen.current)} />}</SheetPresence>
+      <SheetPresence>{sheetOpen && <ThreadActionsSheet slug={slug} underHeader={{ modelInView: !subtitleClipped }} onClose={() => setSheetOpen(false)} onFiled={() => leaveFiledThread(slug, listedAtOpen.current)} />}</SheetPresence>
     </header>
   )
 }

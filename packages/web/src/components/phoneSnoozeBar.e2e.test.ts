@@ -150,6 +150,10 @@ test("a phone snoozes a resting thread from its bottom bar", {
     await page.waitForSelector("[data-awaiting-snooze]")
     assert.equal(await present("[data-phone-snooze]"), false, "a read-and-answer bar carries no Snooze")
     assert.equal(await present("[data-phone-done]"), false, "nor a Done")
+    // …and it is the triage loop's Snooze, which moves on with an Undo in its toast, not the desktop card's.
+    await page.tap("[data-awaiting-snooze] button")
+    await page.waitForFunction(() => (window as unknown as { __sent: Sent[] }).__sent.some((s) => s.rpc === "snoozeAwaitingBackground"))
+    await page.waitForSelector("[data-toast-action]")
 
     // ---- 4. the ⋯ sheet's Snooze offers "Until activity" ----
     await phone(390)

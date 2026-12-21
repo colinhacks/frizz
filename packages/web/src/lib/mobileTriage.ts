@@ -3,19 +3,21 @@ import { rpc } from "../api/rpc.ts"
 import { closeDrawersById, openThread, showToast, store } from "../store.ts"
 import { appPushedCurrentEntry, boardThreadHref, openInPlace, queueDestination, spaNavigate } from "./router.ts"
 import { standaloneThreadSlug } from "./standaloneThreadRoute.ts"
-import { displayTitle, shelfOnly, needsAction, orderQueue, partitionActive, nextAfterDone, sectionThreads, type QueueDirection, type SectionedThreads } from "../groups.ts"
+import { displayTitle, futureSnoozedUntil, shelfOnly, needsAction, orderQueue, partitionActive, nextAfterDone, sectionThreads, type QueueDirection, type SectionedThreads } from "../groups.ts"
 import { prefs } from "./prefs.ts"
 import { archivingAtNow, clearArchived, markArchived, optimisticallyArchived } from "./optimisticArchive.ts"
+import { activitySnoozed } from "./snooze.ts"
 import { completionArchivesImmediately } from "./threadLifecycle.ts"
 import { settleCompletion } from "./completionPins.ts"
 
 // THE PHONE'S TRIAGE LOOP: open the top row, read, answer or Done, repeat — without the board in
 // between (the approved phone design, 2026-09-30). Done files the thread and opens the next one that
 // needs you, in the order the phone's queue lists them; when nothing is left it goes back to the board.
-// An Undo toast puts the thread back.
+// A snooze does the same, whichever control sent it. An Undo toast puts the thread back.
 //
-// One module, because two surfaces fire it: the thread's bottom bar (the Done button) and the thread's
-// ⋯ sheet. Both must pick the same next thread and restore the same way, so neither owns a copy.
+// One module, because several surfaces fire it: the thread's bottom bar (Done or Snooze), the thread's
+// ⋯ sheet and the resting card. All must pick the same next thread and restore the same way, so none
+// owns a copy.
 
 /**
  * The phone board's Pinned shelf, Queue and Running tab, cut from the rail's own
@@ -257,38 +259,55 @@ export async function undoMarkDone(slug: string): Promise<void> {
   }
 }
 
+/** What a snooze is bound to, and the park it takes the thread out of (`undoSnoozeAction`). */
+type SnoozedThread = Pick<ThreadView, "id" | "sessionId" | "snoozedUntil" | "snoozePrompt" | "bgSnoozed" | "runtime" | "wakesOnItsOwn">
+
 /**
- * The triage loop's SNOOZE: the resting card's event-snooze ("until new activity"), then on to the next
- * thread, as Done does. Two doors fire it, the bottom bar's Snooze (PhoneSnoozeButton) and the Snooze in
- * Done's "End this session?" dialog, so it lives here beside Done rather than in each.
- *
- * Its toast carries Undo, as Done's does: the Snooze sits right beside Done in the bar, and once the loop
- * has moved on, Undo is the only way back to a thread snoozed by a mis-tap. Undo is Wake now
- * (setThreadSnooze with no time, which clears the event-snooze too), then the thread again.
+ * The triage loop's event-SNOOZE ("until new activity"), then on to the next thread, as Done does. Three
+ * doors fire it: the bottom bar's Snooze (PhoneSnoozeButton), the Snooze in Done's "End this session?"
+ * dialog, and the resting card's own where the bar carries none (AwaitingBackgroundCard AwaitingSnooze).
+ * The ⋯ sheet's Snooze page sends its own (it has a sheet to close first) and leaves the same way, through
+ * `leaveFiledThread` and `undoSnoozeAction`. EVERY SNOOZE ON THE PHONE'S THREAD PAGE MOVES ON: the sheet's
+ * times and the card's left the reader on the thread they had just put away until 2026-12-21, though the
+ * desktop's alarm-clock menu has always moved the pane.
  *
  * Resolves false where the server refused (the rest it was bound to ended between the render and the
  * tap: a turn started, or nothing can wake it any more); the thread stays open, and the toast says why.
  */
-export async function snoozeUntilActivityAndAdvance(thread: ThreadView): Promise<boolean> {
+export async function snoozeUntilActivityAndAdvance(thread: SnoozedThread): Promise<boolean> {
   const slug = thread.id
-  const sessionId = thread.sessionId ?? ""
   const wasListed = listedInPhoneQueue(slug)
   try {
-    await rpc.snoozeAwaitingBackground({ slug, sessionId })
+    await rpc.snoozeAwaitingBackground({ slug, sessionId: thread.sessionId ?? "" })
   } catch (error) {
     showToast(`Couldn’t snooze: ${(error instanceof Error ? error.message : String(error)).slice(0, 80)}`)
     return false
   }
   leaveFiledThread(slug, wasListed)
-  showToast("Snoozed until activity", { action: { label: "Undo", run: () => void undoSnooze(slug, sessionId) } })
+  showToast("Snoozed until activity", { action: undoSnoozeAction(thread) })
   return true
 }
 
-async function undoSnooze(slug: string, sessionId: string): Promise<void> {
-  try {
-    await rpc.setThreadSnooze({ slug, sessionId, until: null, prompt: null })
-    openThread(slug)
-  } catch (error) {
-    showToast(`Couldn’t undo: ${(error as Error).message.slice(0, 80)}`)
+/**
+ * The Undo a snooze's toast carries once the loop has moved on, as Done's does: a snooze is one tap, and
+ * Undo is then the only way back to a thread snoozed by mistake. It puts back the park `thread` was in
+ * BEFORE the snooze (its own clock and prompt, or its event-snooze, when the snooze replaced one), else
+ * wakes it, and reopens the thread.
+ */
+export function undoSnoozeAction(thread: SnoozedThread): { label: string; run: () => void } {
+  const slug = thread.id
+  const sessionId = thread.sessionId ?? ""
+  const until = futureSnoozedUntil(thread) ?? null
+  const prompt = until ? thread.snoozePrompt ?? null : null
+  const byActivity = !until && activitySnoozed(thread)
+  const undo = async () => {
+    try {
+      if (byActivity) await rpc.snoozeAwaitingBackground({ slug, sessionId })
+      else await rpc.setThreadSnooze({ slug, sessionId, until, prompt })
+      openThread(slug)
+    } catch (error) {
+      showToast(`Couldn’t undo: ${(error as Error).message.slice(0, 80)}`)
+    }
   }
+  return { label: "Undo", run: () => void undo() }
 }

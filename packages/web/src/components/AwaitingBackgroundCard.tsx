@@ -43,6 +43,8 @@ import { useMarkdownHtml } from "../lib/useMarkdown.ts"
 import { restingOnSteps, type StepsReply } from "../lib/stepsAnswer.ts"
 import { openThread, pushBackgroundShellDrawer, pushMonitorDrawer, pushSubAgentDrawer, pushTimerDrawer, showToast } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
+import { useIsMobile } from "../lib/mobile.ts"
+import { snoozeUntilActivityAndAdvance } from "../lib/mobileTriage.ts"
 import { threadLifecycleAvailability } from "../lib/threadLifecycle.ts"
 import { SHELL_WATCHED_NOTE } from "../lib/threadOps.ts"
 import { RestSnoozeInBarContext } from "../lib/threadContexts.ts"
@@ -1362,15 +1364,24 @@ export const BG_SNOOZE_EXPLAINER = "Hides card until new activity is detected"
  *  FENCE card — suppressed only while this card shows — takes the slot and states the same wait compactly.
  *
  *  `onSnooze`/`onSnoozeFailed` are the QUEUE's optimistic card exit and stay queue-only; off the queue
- *  there is no card to fade and the click just re-renders the slot. */
+ *  there is no card to fade and the click just re-renders the slot.
+ *
+ *  ON A PHONE it is the triage loop's Snooze, the bar's own (lib/mobileTriage): the card draws this only
+ *  where the bar carries none (a read-and-answer session, a bar taken by "Answer N questions"), and it
+ *  moves on to the next thread as the bar's does. */
 function AwaitingSnooze({ thread, onSnooze, onSnoozeFailed }: {
-  thread: Pick<ThreadView, "id" | "sessionId">
+  thread: Parameters<typeof snoozeUntilActivityAndAdvance>[0]
   onSnooze?: () => void
   onSnoozeFailed?: () => void
 }) {
   const [pending, setPending] = useState(false)
+  const phone = useIsMobile()
   const snooze = () => {
     setPending(true)
+    if (phone) {
+      void snoozeUntilActivityAndAdvance(thread).then((snoozed) => { if (!snoozed) setPending(false) })
+      return
+    }
     onSnooze?.() // fade the queue card immediately, like every other queue dismissal
     rpc
       .snoozeAwaitingBackground({ slug: thread.id, sessionId: thread.sessionId ?? "" })

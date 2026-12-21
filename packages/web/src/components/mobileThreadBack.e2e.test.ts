@@ -496,3 +496,78 @@ test("Done on a phone opens the next thread in place, so one Back leaves the loo
     await browser.close()
   }
 })
+
+// A SNOOZE FROM THE ⋯ SHEET LEAVES AS DONE DOES (MobileThreadActionsSheet `snoozeLanded`): the next thread
+// that needs you, in the snoozed one's own history entry. Its times and its custom time closed the sheet and
+// left the reader on the thread they had just put away (2026-12-21). Undo comes back to the thread in the
+// park the snooze replaced, not merely awake.
+test("a snooze from the phone's actions sheet opens the next thread, and Undo puts the old park back", { skip: !url, timeout: 60_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
+  const api = createRpcClient(`${new URL(url!).origin}/`)
+  type Row = { id: string; sessionId: string; snoozedUntil?: string }
+  const thread = async (slug: string) => (await api.query("board") as { threads: Row[] }).threads.find((t) => t.id === slug)!
+  const snooze = async (slug: string, until: string | null) => api.mutate("setThreadSnooze", { slug, sessionId: (await thread(slug)).sessionId, until, prompt: null })
+  const browser = await launchHeadless()
+  try {
+    const page = await browser.newPage()
+    const errors: string[] = []
+    page.on("pageerror", error => errors.push(String(error)))
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    const boardPath = new URL(url!).pathname
+    // Tapped once whatever slid it in has stopped.
+    const tap = async (selector: string) => {
+      await page.waitForSelector(selector, { timeout: 10_000 })
+      await page.waitForFunction(() => !document.getAnimations().some(a => a.playState === "running" && a.effect?.getTiming().iterations !== Infinity), { timeout: 10_000 })
+      await page.click(selector)
+    }
+    const onThread = (slug: string, why: string) => page.waitForFunction(slug =>
+      new URLSearchParams(location.search).get("thread") === slug && document.querySelectorAll("[data-mobile-thread-back]").length === 1, { timeout: 10_000 }, slug)
+      .catch(() => assert.fail(why))
+    await api.mutate("setThreadState", { slug: "done-thread", state: "open" })
+    await snooze("done-thread", null)
+
+    for (const [how, pick] of [
+      ["a preset", async () => { await tap("[data-thread-action='snooze-1d']") }],
+      ["a custom time", async () => { await tap("[data-thread-action='snooze-custom']"); await tap("[data-thread-actions-snooze-custom] button[type=submit]") }],
+    ] as const) {
+      await snooze("open-thread", null)
+      await page.goto(url!, { waitUntil: "networkidle2" })
+      await tap('[data-mobile-tab="queue"]')
+      await tap('[data-mobile-thread-row="open-thread"]')
+      await onThread("open-thread", `${how}: the row did not open its thread`)
+      await tap("[data-mobile-thread-more]")
+      await tap("[data-thread-action='snooze']")
+      await pick()
+      await onThread("done-thread", `${how}: the snooze stayed on the thread it put away`)
+      assert.ok((await thread("open-thread")).snoozedUntil, `${how}: the thread is not snoozed`)
+      await tap("[data-mobile-thread-back]")
+      await page.waitForFunction(path => location.pathname === path && location.search === "" && !document.querySelector("[data-mobile-thread-back]"), { timeout: 10_000 }, boardPath)
+        .catch(() => assert.fail(`${how}: one ← did not land on the board`))
+    }
+
+    const earlier = new Date(Date.now() + 5 * 3_600_000).toISOString()
+    await snooze("open-thread", earlier)
+    await page.goto(`${url}?thread=open-thread`, { waitUntil: "networkidle2" })
+    await tap("[data-mobile-thread-more]")
+    await tap("[data-thread-action='snooze']")
+    await tap("[data-thread-action='snooze-1w']")
+    await onThread("done-thread", "a new time for a snoozed thread did not move on")
+    assert.notEqual((await thread("open-thread")).snoozedUntil, earlier)
+    await tap("[data-toast-action]")
+    await onThread("open-thread", "Undo did not reopen the thread")
+    assert.equal((await thread("open-thread")).snoozedUntil, earlier, "Undo put back the time the snooze replaced")
+
+    // Wake now is no snooze: it stays on the thread it woke.
+    await tap("[data-mobile-thread-more]")
+    await tap("[data-thread-action='snooze']")
+    await tap("[data-thread-action='snooze-wake']")
+    await page.waitForFunction(() => !document.querySelector("[data-thread-actions-sheet]"), { timeout: 10_000 })
+    await onThread("open-thread", "Wake now left the thread")
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+    await snooze("open-thread", null)
+    await api.mutate("setThreadState", { slug: "done-thread", state: "archived" })
+  }
+})
