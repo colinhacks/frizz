@@ -332,7 +332,7 @@ function StepsSend({ thread }: { thread: TodoThread }) {
       data-steps-send
       disabled={!staged}
       onClick={send}
-      className="mt-3.5 flex h-[46px] w-full items-center justify-center rounded-xl bg-fg text-[15.5px] font-semibold text-bg outline-none disabled:opacity-45"
+      className="mt-3.5 flex h-[46px] w-full items-center justify-center rounded-xl bg-primary text-[15.5px] font-semibold text-primary-fg outline-none disabled:opacity-45"
     >
       Send
     </button>

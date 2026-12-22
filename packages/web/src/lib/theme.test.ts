@@ -141,6 +141,23 @@ test("no surface paints a fill or an edge with a muted ink step", () => {
   assert.deepEqual(offenders, [])
 })
 
+// THE SOLID BUTTON IS `bg-primary text-primary-fg`. Spelled `bg-fg text-bg` it is the page's ink turned into
+// a fill, so in dark it is white and no palette can tone it down (30 buttons were, until 2026-12-22). A
+// checked box or an answer's filled mark keeps the ink, and says so with `border-fg` in the same string.
+test("no button is filled with the text color", () => {
+  const src = new URL("../", import.meta.url)
+  const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && !/(-fixture|mockup-kit)\.tsx?$/.test(f))
+  const offenders: string[] = []
+  for (const file of files) {
+    for (const [literal] of readFileSync(new URL(file, src), "utf8").matchAll(/"[^"\n]*"|`[^`]*`/g)) {
+      const tokens = new Set(literal.split(/[\s"`{}]+/))
+      if (tokens.has("bg-fg") && tokens.has("text-bg") && !tokens.has("border-fg")) offenders.push(`${file}: ${literal.slice(0, 80)}`)
+    }
+  }
+  assert.ok(files.length > 100, `scanned only ${files.length} files — the scan is broken`)
+  assert.deepEqual(offenders, [])
+})
+
 test("both palettes are complete, including OS fallback and recovery subset parity", () => {
   const css = readFileSync(new URL("../theme.css", import.meta.url), "utf8")
   const dark = declarations(css.split(':root, :root[data-theme="dark"] {')[1]!.split("}")[0]!)

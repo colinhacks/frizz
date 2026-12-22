@@ -18,6 +18,8 @@ export default definePreset("contrast", {
     faint: "#95989f", // L 0.68 C 0.01 H 264
     accent: "#f8cf33", // L 0.866 C 0.165 H 93
     onAccent: "#050506",
+    primary: "#50535a", // L 0.44 C 0.012 H 267
+    primaryFg: "#fcfcfc",
     userBubble: "#2c2e33", // L 0.3 C 0.008 H 264
     userBubbleFg: "#fcfcfc",
     controlBorder: "#4b4d52",
@@ -38,6 +40,8 @@ export default definePreset("contrast", {
     faint: "#4d4d4d", // L 0.42
     accent: "#204c96", // L 0.43 C 0.13 H 260
     onAccent: "#ffffff",
+    primary: "#000000",
+    primaryFg: "#ffffff",
     userBubble: "#ededed", // L 0.945
     userBubbleFg: "#000000",
     controlBorder: "#636363", // L 0.5

@@ -459,7 +459,7 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
               onMouseDown={(e) => e.preventDefault()}
               // `leading-[18px]`: the button is 30px, the gear's own height, whatever leading it inherits.
               // On the app frame's `text-sm` it was 29.86px and stood 0.08px off the footer's 12px.
-              className="button-outline flex shrink-0 items-center gap-2 rounded-md bg-fg px-3.5 py-1.5 text-[12.5px] font-medium leading-[18px] text-bg outline-none transition-all hover:opacity-90 active:scale-95 disabled:opacity-30 disabled:hover:opacity-30 pointer-coarse:h-10 pointer-coarse:rounded-lg pointer-coarse:px-4 pointer-coarse:text-[14px]"
+              className="button-outline flex shrink-0 items-center gap-2 rounded-md bg-primary px-3.5 py-1.5 text-[12.5px] font-medium leading-[18px] text-primary-fg outline-none transition-all hover:opacity-90 active:scale-95 disabled:opacity-30 disabled:hover:opacity-30 pointer-coarse:h-10 pointer-coarse:rounded-lg pointer-coarse:px-4 pointer-coarse:text-[14px]"
             >
               {dispatch.isPending && <Loader2 size={13} className="animate-spin" />}
               {/* The count is on the button because the batch is unbounded and can run far past the rows

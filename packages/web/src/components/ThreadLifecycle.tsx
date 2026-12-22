@@ -324,7 +324,7 @@ export const StateButton = memo(function StateButton({
               data-dialog-default
               disabled={pending}
               onClick={() => complete(true, false)}
-              className="button-outline flex items-center gap-1.5 rounded-md bg-fg px-3 py-1.5 text-[12px] font-medium text-bg outline-none transition-opacity hover:opacity-90 disabled:opacity-45"
+              className="button-outline flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-[12px] font-medium text-primary-fg outline-none transition-opacity hover:opacity-90 disabled:opacity-45"
             >
               {pending && <Loader2 size={12} className="animate-spin" />}
               Mark as done
@@ -368,7 +368,7 @@ function UnpinAsk({ open, onOpenChange, onAnswer }: { open: boolean; onOpenChang
           <button type="button" data-unpin-ask="keep" onClick={() => onAnswer(false)} className={`${button} text-fg/80 transition-colors hover:bg-panel-2 hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60`}>
             Leave pinned
           </button>
-          <button type="button" data-dialog-default data-unpin-ask="unpin" onClick={() => onAnswer(true)} className={`${button} bg-fg font-medium text-bg transition-opacity hover:opacity-90`}>
+          <button type="button" data-dialog-default data-unpin-ask="unpin" onClick={() => onAnswer(true)} className={`${button} bg-primary font-medium text-primary-fg transition-opacity hover:opacity-90`}>
             Unpin
           </button>
         </>

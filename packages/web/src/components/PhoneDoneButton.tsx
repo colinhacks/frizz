@@ -50,7 +50,7 @@ export function PhoneDoneButton({ thread, compact }: { thread: ThreadView; compa
         onClick={() => void complete(false)}
         disabled={pending}
         aria-label="Mark as done"
-        className={`flex shrink-0 items-center justify-center gap-1 rounded-full bg-fg font-semibold text-bg disabled:opacity-45 ${
+        className={`flex shrink-0 items-center justify-center gap-1 rounded-full bg-primary font-semibold text-primary-fg disabled:opacity-45 ${
           compact ? "relative h-[36px] pl-[11px] pr-[14px] text-[14px] after:absolute after:inset-x-0 after:-inset-y-[4px] after:content-['']" : "h-[42px] pl-[13px] pr-[16px] text-[15px]"
         }`}
       >
@@ -90,7 +90,7 @@ export function PhoneDoneButton({ thread, compact }: { thread: ThreadView; compa
               data-dialog-default
               disabled={pending}
               onClick={() => void complete(true)}
-              className="button-outline flex h-[40px] items-center gap-1.5 rounded-md bg-fg px-4 pb-0.5 text-[14px] font-medium text-bg outline-none disabled:opacity-45"
+              className="button-outline flex h-[40px] items-center gap-1.5 rounded-md bg-primary px-4 pb-0.5 text-[14px] font-medium text-primary-fg outline-none disabled:opacity-45"
             >
               {pending && <Loader2 size={14} className="animate-spin" />}
               Mark as done
@@ -152,7 +152,7 @@ export function PhoneSnoozeButton({ thread }: { thread: ThreadView }) {
       onClick={() => void snooze()}
       disabled={pending}
       aria-label="Snooze until new activity"
-      className="flex h-[42px] shrink-0 items-center justify-center gap-1 rounded-full bg-fg pl-[13px] pr-[16px] text-[15px] font-semibold text-bg disabled:opacity-45"
+      className="flex h-[42px] shrink-0 items-center justify-center gap-1 rounded-full bg-primary pl-[13px] pr-[16px] text-[15px] font-semibold text-primary-fg disabled:opacity-45"
     >
       {pending
         ? <Loader2 aria-hidden size={16} className="animate-spin" />

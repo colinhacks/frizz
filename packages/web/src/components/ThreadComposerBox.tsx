@@ -89,7 +89,7 @@ function ReadAndAnswerComposerBox({ className, above, phoneBarOverride, phoneChr
             data-remote-send-answers
             disabled={registered!.sending}
             onClick={registered!.submit}
-            className="shrink-0 rounded-md bg-fg px-3 py-1.5 text-[13px] font-medium text-bg outline-none disabled:opacity-40"
+            className="shrink-0 rounded-md bg-primary px-3 py-1.5 text-[13px] font-medium text-primary-fg outline-none disabled:opacity-40"
           >
             {registered!.sending ? "Sending…" : "Send answers"}
           </button>

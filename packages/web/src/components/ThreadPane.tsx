@@ -530,7 +530,7 @@ function PaneEmpty({ queue }: { queue: readonly ThreadRow[] }) {
         href={threadLinkHref(first.id)}
         data-pane-open-first
         onNavigate={openFirstQueued}
-        className="mt-5 flex h-8 items-center gap-2 rounded-lg bg-fg pl-3 pr-2.5 text-[13px] font-medium text-bg outline-none transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-accent"
+        className="mt-5 flex h-8 items-center gap-2 rounded-lg bg-primary pl-3 pr-2.5 text-[13px] font-medium text-primary-fg outline-none transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-accent"
       >
         Open first item
         <span aria-hidden className="text-[12px] opacity-60">⏎</span>

@@ -509,7 +509,7 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: {
           onMouseDown={(e) => e.preventDefault()}
           onClick={form.submit}
           disabled={!canStart}
-          className="relative flex h-[36px] shrink-0 items-center rounded-full bg-fg px-4 text-[15px] font-semibold text-bg after:absolute after:inset-x-0 after:-inset-y-[4px] after:content-[''] disabled:opacity-35"
+          className="relative flex h-[36px] shrink-0 items-center rounded-full bg-primary px-4 text-[15px] font-semibold text-primary-fg after:absolute after:inset-x-0 after:-inset-y-[4px] after:content-[''] disabled:opacity-35"
         >
           Start
         </button>

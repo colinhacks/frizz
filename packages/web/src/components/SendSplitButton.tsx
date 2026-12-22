@@ -94,10 +94,10 @@ export const SendSplitButton = memo(function SendSplitButton({
   /** The menu closed: put the caret back in the prompt box, where the next keystroke belongs. */
   onMenuClosed?: () => void
 }) {
-  const tone = armed ? "bg-fg text-bg" : "bg-panel-2 text-muted"
+  const tone = armed ? "bg-primary text-primary-fg" : "bg-panel-2 text-muted"
   // A hovered half tints toward the page rather than fading: the fill under it is the pill's own, so a
   // fade would show the same colour through and nothing would change. The divider wears the same tint.
-  const hover = armed ? "hover:bg-bg/10" : ""
+  const hover = armed ? "hover:bg-primary-fg/10" : ""
   const title = !running ? "Send (Enter)" : steerable ? `${ROW_NAME[mode]} (Enter · ⌘⏎ sends now)` : "Send to queue: it waits for this turn to end (Enter)"
   const word = steerable ? WORD[mode] : "Send"
   return (
@@ -136,12 +136,12 @@ export const SendSplitButton = memo(function SendSplitButton({
       </button>
       {steerable && <>
       {/* THE DIVIDER IS THE HOVER COLOUR: a full-height 1px column wearing the same tint as a lit half
-          (`bg-bg/10`, the `hover` above), so whichever half lights up, on hover or mouse-down, swallows it
+          (`bg-primary-fg/10`, the `hover` above), so whichever half lights up, on hover or mouse-down, swallows it
           and the line is gone. The maintainer picked this from eleven mockups (2026-10-13, after "the
           divider line needs to disappear whenever there's a mouse down. I feel like it should be the same
           color as the hover color"). It runs the full height because a short one stuck out of the lit
           half as a notch. A dim button has no hover tint to melt into, so it keeps its short rule. */}
-      <span aria-hidden className={`flex items-center ${armed ? "bg-bg/10" : ""}`} style={{ width: SEND_SPLIT_SEAM_WIDTH }}>
+      <span aria-hidden className={`flex items-center ${armed ? "bg-primary-fg/10" : ""}`} style={{ width: SEND_SPLIT_SEAM_WIDTH }}>
         {!armed && <span className="h-3.5 w-px bg-fg/15" />}
       </span>
       <RadixMenu.Root modal={false}>

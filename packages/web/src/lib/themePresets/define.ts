@@ -30,6 +30,9 @@ export interface PresetPalette {
   accent: string
   /** Text and marks drawn ON the accent fill. */
   onAccent: string
+  /** The solid button (Done, Send, Answer): the ink itself in light, a raised gray in dark. */
+  primary: string
+  primaryFg: string
   userBubble: string
   userBubbleFg: string
   controlBorder: string
@@ -63,6 +66,8 @@ function common(p: PresetPalette): Record<string, string> {
     "--frizz-accent": p.accent,
     "--frizz-accent-fill": p.accent,
     "--frizz-on-accent": p.onAccent,
+    "--frizz-primary": p.primary,
+    "--frizz-primary-fg": p.primaryFg,
     "--frizz-user-bubble": p.userBubble,
     "--frizz-user-bubble-fg": p.userBubbleFg,
     "--frizz-control-border": p.controlBorder,

@@ -19,6 +19,8 @@ export default definePreset("sunset", {
     faint: "#94729c", // L 0.6 C 0.075 H 320
     accent: "#ff4cb9", // L 0.7 C 0.237 H 347
     onAccent: "#160921",
+    primary: "#78407e", // L 0.45 C 0.115 H 323
+    primaryFg: "#fff7fb",
     userBubble: "#512350", // L 0.34 C 0.09 H 328
     userBubbleFg: "#f7edf3",
     controlBorder: "#3a2449",
@@ -41,6 +43,8 @@ export default definePreset("sunset", {
     faint: "#744a7a", // L 0.475 C 0.09 H 322
     accent: "#aa167d", // L 0.5 C 0.2 H 345
     onAccent: "#ffffff",
+    primary: "#380e4c",
+    primaryFg: "#fef4eb",
     userBubble: "#fee0c9", // L 0.925 C 0.045 H 60
     userBubbleFg: "#380e4c",
     controlBorder: "#9b7998", // L 0.62 C 0.06 H 330

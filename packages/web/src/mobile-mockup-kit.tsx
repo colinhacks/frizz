@@ -364,7 +364,7 @@ export function Button({
     kind === "accent"
       ? "bg-accent text-bg font-semibold active:brightness-90"
       : kind === "filled"
-        ? "bg-fg text-bg font-semibold active:opacity-85"
+        ? "bg-primary text-primary-fg font-semibold active:opacity-85"
         : kind === "tinted"
           ? "bg-elevated text-fg border border-border-strong active:bg-panel-2"
           : kind === "destructive"
@@ -629,7 +629,7 @@ export function TabBar({
  *
  * NOT ACCENT, deliberately. A FAB is the loudest mark on the screen it sits on, and yellow here means "a
  * worker is waiting for you" — an always-present yellow circle would out-shout every ask in the list
- * below it. It takes the app's own primary-button fill instead (`bg-fg text-bg`, the same one
+ * below it. It takes the app's own primary-button fill instead (`bg-primary text-primary-fg`, the same one
  * TranscriptCard's CARD_PRIMARY_BUTTON uses), which reads as the primary action without spending the
  * one colour that carries meaning.
  */
@@ -637,7 +637,7 @@ export function Fab({ bottom = 99 }: { bottom?: number }) {
   return (
     <button
       aria-label="New thread"
-      className="absolute right-4 z-30 flex size-[56px] items-center justify-center rounded-full bg-fg text-bg shadow-lg shadow-black/50 active:opacity-85"
+      className="absolute right-4 z-30 flex size-[56px] items-center justify-center rounded-full bg-primary text-primary-fg shadow-lg shadow-black/50 active:opacity-85"
       style={{ bottom }}
     >
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden>

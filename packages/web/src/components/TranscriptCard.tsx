@@ -440,7 +440,7 @@ export const CARD_LINK = "text-accent underline underline-offset-2 decoration-ac
 // recessed outlined chrome some of them wore read as a secondary — or worse, disabled — affordance.
 // The ONLY departure is a genuinely secondary sibling standing beside the primary (the provider-fault
 // card's "Retry" next to "Sign in"), which stays outlined so the pair keeps a hierarchy.
-export const CARD_PRIMARY_BUTTON = "bg-fg px-2.5 py-1 text-bg hover:opacity-90"
+export const CARD_PRIMARY_BUTTON = "bg-primary px-2.5 py-1 text-primary-fg hover:opacity-90"
 // The corner a card's action wears — the ordinary control radius, and now an INDEPENDENT one. It used
 // to be the dependent term of `cardRadius − buttonRadius == inset`; at the current p-4 inset and 12px
 // card corner that solve runs negative, so the button no longer has a concentric target to hit and the

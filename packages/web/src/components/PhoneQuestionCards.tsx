@@ -120,7 +120,7 @@ export function PhoneAnswerBar({ count, onAnswer, onReply }: { count: number; on
         type="button"
         data-phone-answer-open
         onClick={onAnswer}
-        className="flex h-[42px] min-w-0 flex-1 items-center justify-center rounded-full bg-fg px-4 text-[15px] font-semibold text-bg active:opacity-90"
+        className="flex h-[42px] min-w-0 flex-1 items-center justify-center rounded-full bg-primary px-4 text-[15px] font-semibold text-primary-fg active:opacity-90"
       >
         {/* The 19px keyboard and the 15px label's capitals sat 0.5 and 0.69px low in their pills. */}
         <span className="-translate-y-[0.045em]">{count > 1 ? `Answer ${count} questions` : "Answer"}</span>

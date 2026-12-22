@@ -19,6 +19,8 @@
   --color-faint: var(--frizz-faint);
   --color-accent: var(--frizz-accent);
   --color-accent-fg: var(--frizz-accent-fg);
+  --color-primary: var(--frizz-primary);
+  --color-primary-fg: var(--frizz-primary-fg);
   --color-user-bubble: var(--frizz-user-bubble);
   --color-user-bubble-fg: var(--frizz-user-bubble-fg);
   --color-live: var(--frizz-live);
@@ -126,6 +128,8 @@
   --frizz-faint: #5f646d;
   --frizz-accent: #e8b923;
   --frizz-accent-fg: #ffffff;
+  --frizz-primary: #434955;
+  --frizz-primary-fg: #f2f3f5;
   --frizz-user-bubble: #2a2e36;
   --frizz-user-bubble-fg: #e6e7e9;
   --frizz-live: #4ac97e;
@@ -354,6 +358,8 @@
   --frizz-faint: #636363;
   --frizz-accent: #416896;
   --frizz-accent-fg: #ffffff;
+  --frizz-primary: #292929;
+  --frizz-primary-fg: #f7f7f7;
   --frizz-user-bubble: #f4f4f4;
   --frizz-user-bubble-fg: #292929;
   --frizz-live: #1a7f37;
@@ -547,6 +553,8 @@
     --frizz-faint: #636363;
     --frizz-accent: #416896;
     --frizz-accent-fg: #ffffff;
+    --frizz-primary: #292929;
+    --frizz-primary-fg: #f7f7f7;
     --frizz-user-bubble: #f4f4f4;
     --frizz-user-bubble-fg: #292929;
     --frizz-live: #1a7f37;

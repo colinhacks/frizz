@@ -327,7 +327,7 @@ export function MobileModelSheet({
                       setDraft((previous) => ({ ...previous, effort: on ? "" : level }))
                     }}
                     className={`relative inline-grid h-8 place-items-center rounded-full border px-3.5 text-[13.5px] after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] ${
-                      on ? "border-fg bg-fg text-bg" : "border-border-strong text-fg/85 active:bg-hover"
+                      on ? "border-primary bg-primary text-primary-fg" : "border-border-strong text-fg/85 active:bg-hover"
                     }`}
                   >
                     {/* The checked chip's label is medium; an invisible medium copy holds every chip at that width,

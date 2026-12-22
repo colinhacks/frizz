@@ -17,7 +17,7 @@ import { FRIZZ_GITHUB_APP_INSTALL_URL } from "@frizz/shared"
 // own button and from the new-thread "Issue or PR" chip, and until 2026-11-19 it drew the desktop's sizes
 // there: Cancel a 40x18 word, the copy button 28px (measured at 393px wide). The quiet verbs grow their
 // HIT, not their ink, so the sheet's one column keeps its weight.
-const PRIMARY = "button-outline flex h-9 w-full items-center justify-center gap-1.5 rounded-md bg-fg text-[13px] font-medium text-bg no-underline outline-none transition-opacity hover:opacity-90 disabled:opacity-45 pointer-coarse:h-11 pointer-coarse:rounded-lg pointer-coarse:text-[14.5px]"
+const PRIMARY = "button-outline flex h-9 w-full items-center justify-center gap-1.5 rounded-md bg-primary text-[13px] font-medium text-primary-fg no-underline outline-none transition-opacity hover:opacity-90 disabled:opacity-45 pointer-coarse:h-11 pointer-coarse:rounded-lg pointer-coarse:text-[14.5px]"
 const QUIET = "relative whitespace-nowrap rounded text-[12.5px] text-muted outline-none hover:text-fg focus-visible:text-fg pointer-coarse:text-[14px] pointer-coarse:after:absolute pointer-coarse:after:-inset-x-3 pointer-coarse:after:-inset-y-3.5 pointer-coarse:after:content-['']"
 const NOTE = "m-0 mt-1 text-[13px] text-muted"
 // Holds the sheet's height from "Getting a code…" through the code to a failure, so nothing below jumps.

@@ -126,7 +126,7 @@ export function AsideAnswer({ slug, question, id, onAdd, onClose }: AsideProps) 
             data-aside-add=""
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => onAdd(asideTranscript(question, answer))}
-            className="rounded-md bg-fg px-2.5 py-1 text-[12px] font-medium text-bg outline-none hover:bg-fg/90 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-elevated phone:min-h-[40px] phone:px-4 phone:text-[14px]"
+            className="rounded-md bg-primary px-2.5 py-1 text-[12px] font-medium text-primary-fg outline-none hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-elevated phone:min-h-[40px] phone:px-4 phone:text-[14px]"
           >
             Add to prompt
           </button>

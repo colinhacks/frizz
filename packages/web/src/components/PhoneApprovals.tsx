@@ -80,14 +80,14 @@ export function PhoneApprovalBar({ record, siblings, position, onMore, onReply }
             data-interaction-decision={allow.id}
             disabled={busy || !steady.armed}
             onClick={send(allow)}
-            className={`${PILL} min-w-0 flex-1 bg-fg text-bg active:opacity-90`}
+            className={`${PILL} min-w-0 flex-1 bg-primary text-primary-fg active:opacity-90`}
           >
             <span className="truncate">{label(allow)}</span>
           </button>
         ) : (
           // No one-off approval to offer (a request whose only approval persists): the wide pill opens the
           // sheet, where a persistent choice says what it allows before it can be picked.
-          <button type="button" disabled={busy} onClick={onMore} className={`${PILL} min-w-0 flex-1 bg-fg text-bg active:opacity-90`}>
+          <button type="button" disabled={busy} onClick={onMore} className={`${PILL} min-w-0 flex-1 bg-primary text-primary-fg active:opacity-90`}>
             See choices
           </button>
         )}

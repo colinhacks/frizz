@@ -10,13 +10,15 @@
 //   - faint on bg and panel                                         >= 3    (AA large text and UI marks;
 //     the default's dark faint is 3.25 on bg, 3.07 on panel)
 //   - accent on bg and panel >= 4.5 (it is link and label ink, not only a fill), the text on the accent
-//     fill >= 4.5, the user bubble's text on the bubble >= 7
+//     fill >= 4.5, the user bubble's text on the bubble and the solid button's on the button >= 7
 //   - each status mark (live, shell, watch, danger, attention) on bg >= 3   (WCAG 1.4.11, non-text)
 //
 // DARK STAYS DARK. No surface a dark palette paints, the user bubble included, has a relative luminance
 // over 0.05. The bubble was off-white in every dark palette until 2026-12-22, and a long first prompt lit
 // up the whole window. It also stays >= 1.2 from panel, the surface a thread is drawn on, so a message
 // still reads as a card (the default is the closest, at 1.34).
+// The solid button is held the same way, a little brighter because it is small and has to lead: luminance
+// at most 0.1, and >= 1.8 from bg, panel and elevated, so it never passes for a quiet or disabled one.
 //
 // THE INKS A PRESET CANNOT TOUCH STILL READ ON ITS CANVAS. Code, diff and GitHub colors were fitted to the
 // default canvases and no preset may restate them (the last test below), so a canvas that strays far
@@ -97,6 +99,11 @@ function glare(vars: Record<string, string>): string[] {
   const out = FILLS.filter((s) => luminance(v(s)) > 0.05).map((s) => `${s} is bright: ${luminance(v(s)).toFixed(3)} > 0.05`)
   const lift = contrast(v("user-bubble"), v("panel"))
   if (lift < 1.2) out.push(`user-bubble on panel: ${lift.toFixed(2)} < 1.2`)
+  if (luminance(v("primary")) > 0.1) out.push(`primary is bright: ${luminance(v("primary")).toFixed(3)} > 0.1`)
+  for (const s of ["bg", "panel", "elevated"]) {
+    const edge = contrast(v("primary"), v(s))
+    if (edge < 1.8) out.push(`primary on ${s}: ${edge.toFixed(2)} < 1.8`)
+  }
   return out
 }
 
@@ -114,6 +121,7 @@ function violations(vars: Record<string, string>): string[] {
     floor(`accent on ${s}`, contrast(v("accent"), v(s)), 4.5)
   }
   floor("on-accent on accent-fill", contrast(v("on-accent"), v("accent-fill")), 4.5)
+  floor("primary-fg on primary", contrast(v("primary-fg"), v("primary")), 7)
   floor("user-bubble-fg on user-bubble", contrast(v("user-bubble-fg"), v("user-bubble")), 7)
   for (const mark of [...NAMED, "attention"]) floor(`${mark} on bg`, contrast(v(mark), v("bg")), 3)
   for (const mark of NAMED) floor(`accent vs ${mark} (ΔEok)`, deltaE(v("accent"), v(mark)), 0.1)
@@ -146,7 +154,8 @@ test("no dark palette paints a bright surface", () => {
   assert.deepEqual(glare(DEFAULT.dark), [], "default")
   for (const preset of presets) assert.deepEqual(glare(resolved("dark", preset.vars.dark)), [], preset.id)
   assert.equal(glare({ ...DEFAULT.dark, "--frizz-user-bubble": "#d5d7da" }).length, 1, "the off-white bubble is caught")
-  assert.equal(glare({ ...DEFAULT.dark, "--frizz-panel": DEFAULT.dark["--frizz-user-bubble"]! }).length, 1, "a panel the bubble sinks into is caught, however far bg is")
+  assert.ok(glare({ ...DEFAULT.dark, "--frizz-panel": DEFAULT.dark["--frizz-user-bubble"]! }).some((v) => v.startsWith("user-bubble on panel")), "a panel the bubble sinks into is caught, however far bg is")
+  assert.equal(glare({ ...DEFAULT.dark, "--frizz-primary": "#e6e7e9" }).length, 1, "the white button is caught")
 })
 
 test("the floors catch a preset that breaks them (negative control)", () => {

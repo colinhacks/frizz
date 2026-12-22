@@ -434,7 +434,7 @@ function CustomSnoozeView({ thread, back, dismiss, onFiled }: SnoozePageProps) {
         <button
           type="submit"
           disabled={busy}
-          className="mt-1 flex h-[46px] items-center justify-center gap-2 rounded-xl bg-fg text-[15.5px] font-semibold text-bg outline-none disabled:opacity-45"
+          className="mt-1 flex h-[46px] items-center justify-center gap-2 rounded-xl bg-primary text-[15.5px] font-semibold text-primary-fg outline-none disabled:opacity-45"
         >
           {busy && <Loader2 size={16} className="animate-spin" />}
           {prompt.trim() ? "Snooze and bump" : "Snooze"}

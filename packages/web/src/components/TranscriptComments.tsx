@@ -1170,7 +1170,7 @@ function CommentCard({ saved, subject, onSave, onCancel, onDelete, onAskAside, o
               type="button"
               disabled={!text || !changed || asking}
               onClick={save}
-              className="rounded-md bg-fg px-2.5 py-1 text-[12px] font-medium text-bg outline-none transition-opacity hover:opacity-90 focus-visible:ring-1 focus-visible:ring-focus-ink-60 disabled:opacity-30"
+              className="rounded-md bg-primary px-2.5 py-1 text-[12px] font-medium text-primary-fg outline-none transition-opacity hover:opacity-90 focus-visible:ring-1 focus-visible:ring-focus-ink-60 disabled:opacity-30"
             >
               {isNew ? "Add comment" : "Save"}
             </button>
@@ -1335,7 +1335,7 @@ export function PhoneCommentsLine(): ReactElement | null {
             onClick={(event) => {
               if (event.detail === 0) controller.commentOnSelection()
             }}
-            className={`${SHEET_BUTTON} relative flex-1 gap-2 rounded-full bg-fg text-bg shadow-lg shadow-shadow-ink/30 before:absolute before:-bottom-4 before:-left-4 before:-right-1 before:-top-2 before:content-[''] active:opacity-90`}
+            className={`${SHEET_BUTTON} relative flex-1 gap-2 rounded-full bg-primary text-primary-fg shadow-lg shadow-shadow-ink/30 before:absolute before:-bottom-4 before:-left-4 before:-right-1 before:-top-2 before:content-[''] active:opacity-90`}
           >
             {/* Its ink sat 0.56px above the word's cap band (ink-align, sans, dark and light, 2026-12-01). */}
             <MessageSquarePlus size={18} strokeWidth={2} aria-hidden className="translate-y-[0.5px]" />

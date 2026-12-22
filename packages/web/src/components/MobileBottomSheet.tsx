@@ -200,7 +200,7 @@ function useSheetKeyboard(sheet: RefObject<HTMLElement | null>, strip: RefObject
 // air, at the sheet's 15.5px type.
 export const SHEET_BUTTON = "flex h-[46px] shrink-0 items-center justify-center rounded-[12px] text-[15.5px] font-semibold outline-none"
 export const SHEET_BUTTON_QUIET = "px-[18px] text-muted active:bg-hover focus-visible:bg-hover"
-export const SHEET_BUTTON_SOLID = "bg-fg text-bg active:opacity-90"
+export const SHEET_BUTTON_SOLID = "bg-primary text-primary-fg active:opacity-90"
 
 /**
  * A sheet's page past its first: ‹ back to the page before, then what the page is — its name (the thread's

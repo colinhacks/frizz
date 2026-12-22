@@ -154,7 +154,7 @@ export function SettingsAction({
       onClick={onClick}
       {...dataProps}
       className={`shrink-0 whitespace-nowrap rounded-full font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-45 ${
-        primary ? "bg-fg text-bg hover:bg-fg/90" : "border border-border-strong text-fg hover:bg-hover"
+        primary ? "bg-primary text-primary-fg hover:bg-primary/90" : "border border-border-strong text-fg hover:bg-hover"
       } ${phone ? "px-[13px] py-1.5 text-[14px]" : "px-3 py-1 text-[12px]"}`}
     >
       {children}

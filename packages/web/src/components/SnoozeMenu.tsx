@@ -249,7 +249,7 @@ export const SnoozeMenu = memo(function SnoozeMenu({ thread, onSnoozed, snoozedU
             form={customFormId}
             data-dialog-default
             disabled={busy}
-            className="button-outline flex items-center gap-1.5 rounded-md bg-fg px-3 py-1.5 text-[12px] font-medium text-bg outline-none transition-opacity hover:opacity-90 disabled:opacity-45"
+            className="button-outline flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-[12px] font-medium text-primary-fg outline-none transition-opacity hover:opacity-90 disabled:opacity-45"
           >
             {busy && <Loader2 size={12} className="animate-spin" />}
             {promptValue.trim() ? "Snooze & bump" : "Snooze"}

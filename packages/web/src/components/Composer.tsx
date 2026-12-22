@@ -1218,7 +1218,7 @@ export function Composer({
         aria-label="Send"
         // The ↑ is solid whenever it is the verb; with nothing to send it is the same disc, dimmed.
         // `[-webkit-touch-callout:none]` + `select-none`: a long press must not raise iOS's callout.
-        className={`relative flex shrink-0 select-none items-center justify-center rounded-full bg-fg text-bg [-webkit-touch-callout:none] disabled:opacity-35 ${
+        className={`relative flex shrink-0 select-none items-center justify-center rounded-full bg-primary text-primary-fg [-webkit-touch-callout:none] disabled:opacity-35 ${
           compact ? "size-[36px] after:absolute after:-inset-[4px] after:content-['']" : "size-[42px]"
         }`}
       >
@@ -1502,7 +1502,7 @@ export function Composer({
         className={`icon-focus-outline absolute flex ${RAIL_MARK_SQUARE} items-center justify-center transition-[color,background-color,opacity,scale] ${
           // Primary actions use neutral contrast; the accent marks focus.
           hasContent && !busy && !uploading
-            ? "bg-fg text-bg hover:opacity-90 active:scale-95"
+            ? "bg-primary text-primary-fg hover:opacity-90 active:scale-95"
             : "bg-panel-2 text-muted"
         }`}
       >
