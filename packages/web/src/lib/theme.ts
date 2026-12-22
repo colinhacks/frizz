@@ -1,3 +1,4 @@
+import { recolorBrowserEdges } from "./browserEdgeColor.ts"
 import { createListeners } from "./listeners.ts"
 export type ThemePreference = "system" | "light" | "dark"
 export type ResolvedTheme = "light" | "dark"
@@ -18,6 +19,8 @@ const listeners = createListeners()
 let snapshot: ThemeSnapshot = { preference: "system", resolved: "dark" }
 let media: MediaQueryList | undefined
 let dispose: (() => void) | undefined
+/** The canvas last applied, so only a change of it asks the browser to look again. */
+let appliedColor: string | undefined
 
 export function parseThemePreference(value: unknown): ThemePreference {
   return value === "light" || value === "dark" || value === "system" ? value : "system"
@@ -45,6 +48,8 @@ function apply(next: ThemeSnapshot) {
   root.style.colorScheme = next.resolved
   const color = canvas?.[next.resolved] ?? (next.resolved === "dark" ? DARK_CANVAS : LIGHT_CANVAS)
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", color)
+  if (appliedColor !== undefined && appliedColor !== color) recolorBrowserEdges(color)
+  appliedColor = color
 }
 
 /** The browser chrome follows the active palette preset's canvas; null returns it to the default's. */
