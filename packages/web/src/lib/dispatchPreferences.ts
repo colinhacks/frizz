@@ -28,6 +28,7 @@ import {
   claudeEffortOptions,
   codexEffortOptions,
   effortLabel,
+  isExperimentalBackend,
   modelGroups,
 } from "./options.ts"
 
@@ -169,8 +170,8 @@ export function dispatchProfileGroups(
 }
 
 // An always-named agent this machine lacks: its name, grayed, and its install link in place of models.
-function missingAgentGroup(id: string, label: string, install: NonNullable<ProfileGridGroup["install"]>): ProfileGridGroup {
-  return { id, label, experimental: true, options: [], install }
+function missingAgentGroup(id: Backend, label: string, install: NonNullable<ProfileGridGroup["install"]>): ProfileGridGroup {
+  return { id, label, ...(isExperimentalBackend(id) ? { experimental: true } : {}), options: [], install }
 }
 
 export function resolveDispatchPreferences(

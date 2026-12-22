@@ -1,4 +1,5 @@
 import { OPENCODE_MODEL_PREFIX, opencodeModelRef, opencodeModelSlug, type OpencodeModel, type OpencodeModels } from "@frizz/shared"
+import { isExperimentalBackend } from "./options.ts"
 import type { ProfileGridGroup, ProfileGridOption, ProfileGridSelection } from "./profileGrid.ts"
 
 // OPENCODE IN THE MODEL MENU. OpenCode's models are whatever its running service lists (`GET /api/model`,
@@ -102,7 +103,7 @@ export function opencodeProfileGroup({ models, loading = false, saved, onRequest
   return {
     id: "opencode",
     label: "OpenCode",
-    experimental: true,
+    ...(isExperimentalBackend("opencode") ? { experimental: true } : {}),
     layout: "dropdown",
     options,
     loading,

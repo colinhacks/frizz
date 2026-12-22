@@ -171,7 +171,6 @@ export function antigravityProfileGroup({ models, loading = false, saved, onRequ
   return {
     id: "antigravity",
     label: "Antigravity",
-    experimental: true,
     layout: "grid",
     options,
     ...(moreOptions.length ? { moreOptions, moreLabel: "Other models" } : {}),

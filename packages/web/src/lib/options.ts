@@ -285,3 +285,8 @@ export function permOptionsFor(backend: Backend): SelectOption[] {
 export function permValueFor(backend: Backend, mode: PermissionMode): PermissionMode {
   return backend === "codex" ? codexPermValue(mode) : claudePermValue(mode)
 }
+
+/** Whether a backend still wears the Experimental chip in the model menus and GitHub picker settings. */
+export function isExperimentalBackend(backend: Backend | undefined): boolean {
+  return backend === "opencode"
+}

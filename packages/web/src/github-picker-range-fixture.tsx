@@ -24,6 +24,7 @@ import "./styles.css"
 //                    between two fetches: each page's first row repeats the previous page's last
 //   ?searchTotal=N   reports N matching items, more than GitHub's search will page through
 //   ?opencode=1      a machine whose saved profile is native OpenCode
+//   ?antigravity=1   a machine whose saved profile is Antigravity
 //   ?acp=1           a machine with one ACP agent, Cursor, whose model list the menu reads
 const PAGE_SIZE = 30
 const params = new URLSearchParams(location.search)
@@ -69,12 +70,14 @@ const claudeModels: ClaudeModel[] = [
   { alias: "haiku", label: "Haiku 4.5", resolvedModel: "claude-haiku-4-5-20251001", edition: "4.5" },
 ]
 const opencode = params.get("opencode") === "1"
+const antigravity = params.get("antigravity") === "1"
 const acp = params.get("acp") === "1"
 const preferences: DispatchPreferences = {
-  backend: opencode ? "opencode" : "claude",
+  backend: opencode ? "opencode" : antigravity ? "antigravity" : "claude",
   claude: { model: "opus", effort: "high", permissionMode: "auto" },
   codex: { permissionMode: "default" },
   ...(opencode ? { opencode: { model: "opencode:" } } : {}),
+  ...(antigravity ? { antigravity: { model: "antigravity:gemini-4-neon", effort: "high" } } : {}),
 } as DispatchPreferences
 
 const dispatched: unknown[] = []
@@ -152,6 +155,15 @@ window.fetch = async (input, init) => {
         { providerID: "opencode", id: "flint-40b-free", name: "Flint 40B Free", variants: ["low", "high"] },
       ],
     })
+  }
+  if (url.pathname === "/_frizz/rpc/antigravityModels") {
+    return json(antigravity
+      ? {
+          available: true,
+          defaultModel: "gemini-4-neon",
+          models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "high" }],
+        }
+      : { available: false, models: [] })
   }
   if (url.pathname === "/_frizz/rpc/dispatchPreferencesGet") return json(preferences)
   if (url.pathname === "/_frizz/rpc/dispatchPreferenceSet") {

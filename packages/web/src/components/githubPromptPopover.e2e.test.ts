@@ -190,6 +190,23 @@ test("a native OpenCode profile reads as experimental in the panel and on the me
   }
 })
 
+test("an Antigravity profile is not marked experimental in the panel or on the menu's Antigravity heading", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  const { browser, page, errors } = await launch("?rows=5&antigravity=1")
+  const SELECTOR = `${PANEL} [aria-label="Model and effort"]`
+  try {
+    await page.click(GEAR)
+    await page.waitForSelector(SELECTOR)
+    assert.match(await page.$eval(SELECTOR, (el) => el.textContent ?? ""), /Neon 4 › High/)
+    assert.equal(await page.$(`${PANEL} [data-experimental-chip]`), null)
+    await page.click(SELECTOR)
+    await page.waitForSelector(".profile-grid-menu")
+    assert.equal(await page.$(".profile-grid-menu [data-experimental-chip]"), null)
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
 test("an ACP agent is a group of its own in the menu, under its name, and its model dropdown saves the agent's model", { skip: !baseUrl, timeout: 60_000 }, async () => {
   const { browser, page, errors } = await launch("?rows=5&acp=1")
   const SELECTOR = `${PANEL} [aria-label="Model and effort"]`

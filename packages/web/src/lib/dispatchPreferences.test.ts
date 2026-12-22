@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { acpAgentIdFromModel, acpModelIdFromModel, acpModelSlug, type CodexModel, type DispatchPreferences } from "@frizz/shared"
 import { applyDispatchPreferenceUpdate, dispatchModelGroups, dispatchProfileGroups, resolveDispatchPreferences } from "./dispatchPreferences.ts"
-import { effortLabel } from "./options.ts"
+import { effortLabel, isExperimentalBackend } from "./options.ts"
 
 const models: CodexModel[] = [
   { slug: "gpt-5.6-sol", displayName: "GPT-5.6 Sol", defaultEffort: "medium", efforts: ["low", "medium", "high", "ultra"] },
@@ -196,10 +196,17 @@ test("Antigravity appears before OpenCode in the model menu", () => {
 
 test("only the native OpenCode group is marked experimental", () => {
   const agent = { id: "opencode", label: "OpenCode", command: "opencode", args: ["acp"], available: true }
-  const native = dispatchProfileGroups(models, [{ ...agent, native: true }])
+  const native = dispatchProfileGroups(models, [{ ...agent, native: true }], [], undefined, undefined, [], undefined, { installed: true })
   assert.equal(native.find((group) => group.id === "opencode")?.experimental, true)
+  assert.equal(native.find((group) => group.id === "antigravity")?.experimental, undefined)
   assert.deepEqual(native.filter((group) => group.experimental).map((group) => group.id), ["opencode"])
-  assert.deepEqual(dispatchProfileGroups(models, [agent]).filter((group) => group.experimental), [])
+  assert.deepEqual(dispatchProfileGroups(models, [agent], [], undefined, undefined, [], undefined, { installed: true }).filter((group) => group.experimental), [])
+  const missing = dispatchProfileGroups(models, [{ ...agent, available: false }], [], undefined, undefined, [], undefined, { installed: false, answered: true })
+  assert.deepEqual(missing.filter((group) => group.experimental).map((group) => group.id), ["opencode"])
+  assert.equal(isExperimentalBackend("opencode"), true)
+  for (const backend of ["claude", "codex", "antigravity", "acp"] as const) {
+    assert.equal(isExperimentalBackend(backend), false)
+  }
 })
 
 test("a native OpenCode profile is ready to send: no effort axis, so nothing to be unavailable", () => {

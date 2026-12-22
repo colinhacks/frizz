@@ -109,7 +109,7 @@ test("regular Gemini models sit in the effort grid while Orchestrator and third-
   const group = antigravityProfileGroup({ models: ultra })
   assert.deepEqual(
     { id: group.id, label: group.label, layout: group.layout, experimental: group.experimental, moreLabel: group.moreLabel },
-    { id: "antigravity", label: "Antigravity", layout: "grid", experimental: true, moreLabel: "Other models" },
+    { id: "antigravity", label: "Antigravity", layout: "grid", experimental: undefined, moreLabel: "Other models" },
   )
   assert.deepEqual(profileGridMatrixGroups([group]).map((g) => g.id), ["antigravity"])
   assert.deepEqual(profileGridColumns([group]), [["low"], ["medium"], ["high"], ["xhigh"]])

@@ -15,6 +15,7 @@ import { githubPromptDefaultsQuery } from "./GithubPromptField.tsx"
 import { SETTINGS_WRITE_KEY } from "../hooks/useSettingsAutosave.tsx"
 import { useDispatchProfile } from "../hooks/useDispatchProfile.ts"
 import { dispatchProfileGroups, dispatchProfileUpdate, dispatchProfileValue } from "../lib/dispatchPreferences.ts"
+import { isExperimentalBackend } from "../lib/options.ts"
 import { OPAQUE_PORTAL_SURFACE_ABOVE_DIALOG_Z } from "../lib/overlaySurface.ts"
 import { buildGithubBatchInput, dispatchProfileError } from "../lib/githubDispatch.ts"
 import { GITHUB_PICKER_TITLE, useGithubStatus } from "./GithubTrigger.tsx"
@@ -450,7 +451,7 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
                 className="max-w-[min(21rem,60vw)]"
                 field
               />
-              {(resolved?.backend === "opencode" || resolved?.backend === "antigravity") && <ExperimentalChip className="shrink-0" />}
+              {isExperimentalBackend(resolved?.backend) && <ExperimentalChip className="shrink-0" />}
             </GithubPromptPopover>
             <button
               disabled={n === 0 || dispatch.isPending || !!dispatchBlocked}

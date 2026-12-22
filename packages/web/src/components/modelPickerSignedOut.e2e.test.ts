@@ -173,6 +173,7 @@ test("on a phone Antigravity shows regular Gemini rows first and collapses Other
     await page.waitForSelector("[data-mobile-model-sheet]")
     // Let the sheet's 200ms slide-up transition settle so the lower toggle row is at its resting y.
     await new Promise((resolve) => setTimeout(resolve, 250))
+    assert.equal(await page.$("[data-mobile-model-group='antigravity'] [data-experimental-chip]"), null)
     const initial = await page.$$eval("[data-mobile-model-row^='antigravity:']", (els) => els.map((el) => el.getAttribute("data-mobile-model-row")))
     assert.deepEqual(initial, [
       "antigravity:gemini-4-neon",
@@ -201,6 +202,10 @@ test("Codex lists only the frontier models in the grid, folds older versions und
     await page.waitForSelector(".profile-grid-menu")
     const groupNames = (await headings(page)).map((h) => h.name.replace(/\s*Experimental$/i, "").trim())
     assert.deepEqual(groupNames, ["Claude Code", "Codex", "Antigravity", "OpenCode"])
+    const experimentalGroups = await page.$$eval(".profile-grid-header", (rows) =>
+      rows.filter((row) => row.querySelector("[data-experimental-chip]")).map((row) => row.firstElementChild?.textContent?.trim()),
+    )
+    assert.deepEqual(experimentalGroups, ["OpenCode"])
     const codexRows = await page.$$eval("[data-profile-grid-row^='gpt-']", (rows) =>
       rows.map((row) => row.getAttribute("data-profile-grid-row")),
     )
@@ -226,6 +231,21 @@ test("Codex lists only the frontier models in the grid, folds older versions und
     await page.click(".profile-grid-submenu [data-pick]")
     await page.waitForSelector(".profile-grid-menu", { hidden: true })
     assert.match(await page.$eval(".profile-grid-trigger", (el) => el.textContent ?? ""), new RegExp(`GPT-6 Astra › ${effortLabel("xhigh")}`))
+    assert.deepEqual(errors, [])
+  } finally {
+    await page.close()
+  }
+})
+
+test("when Antigravity and OpenCode are missing, only OpenCode carries the Experimental chip", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  const { page, errors } = await openPage("&missing=1")
+  try {
+    await page.click(".profile-grid-trigger")
+    await page.waitForSelector(".profile-grid-menu")
+    const experimentalGroups = await page.$$eval(".profile-grid-header", (rows) =>
+      rows.filter((row) => row.querySelector("[data-experimental-chip]")).map((row) => row.firstElementChild?.textContent?.trim()),
+    )
+    assert.deepEqual(experimentalGroups, ["OpenCode"])
     assert.deepEqual(errors, [])
   } finally {
     await page.close()
