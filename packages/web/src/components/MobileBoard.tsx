@@ -666,14 +666,17 @@ function measureRowHeights(row: Element): { one: number; two: number } | null {
   return { one: drawn, two }
 }
 
-/** Stands in for a row away from the screen: as tall as it was, or as a row with as many lines is. */
-function RowBox({ t, list, named, was }: { t: ThreadView; list: PhoneList; named: boolean; was: number | undefined }) {
+/**
+ * Stands in for a row away from the screen: as tall as it was, or as a row with as many lines is. Re-renders when
+ * its own thread does, as the row does (MobileThreadRow): a list holds hundreds of these, and each reads its line.
+ */
+const RowBox = memo(function RowBox({ t, list, named, was }: { t: ThreadView; list: PhoneList; named: boolean; was: number | undefined }) {
   const { line, tail } = useRowLine(t, list)
   const two = Boolean(line || tail || named)
   // What it was holds until a line comes or goes while it is away.
   const drawnAs = useRef(two)
   return <div data-row-away style={{ height: was !== undefined && drawnAs.current === two ? was : two ? `var(${ROW_HEIGHT_VARS.two}, 65px)` : `var(${ROW_HEIGHT_VARS.one}, 45px)` }} />
-}
+})
 
 /**
  * One row's place in its list: the element its motion plays on, which always stands, and the row in it while

@@ -81,8 +81,13 @@ function drawBeforePaint(el: Element, row: Watched): void {
  */
 export function useNearScreen(ref: RefObject<HTMLElement | null>, start: boolean): { near: boolean; height: number | undefined } {
   const [near, setNear] = useState(start)
+  const shown = useRef(near)
+  shown.current = near
   const height = useRef<number | undefined>(undefined)
   const measure = useCallback((el: Element) => {
+    // Only content that was drawn: an element never near holds its stand-in, whose height is no news, and
+    // taking it would hand the stand-in a new height on the list's next render, every one of them at once.
+    if (!shown.current) return
     // The content's own height, never the element's: a row still folding open is not as tall as it will be.
     const content = el.firstElementChild
     const drawn = content?.getBoundingClientRect().height
