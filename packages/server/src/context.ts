@@ -194,7 +194,7 @@ export type ThreadController = (req: {
   sender?: ThreadPermission
   command: ControlThreadAction
 }) => Promise<ControlThreadResult>
-export type ThreadSpawner = (spawn: { from: ThreadMessageSender; input: DispatchInput; spawner?: ThreadPermission }) => Promise<{ slug: string; sessionId: string }>
+export type ThreadSpawner = (spawn: { from: ThreadMessageSender; input: DispatchInput; spawner?: ThreadPermission; pin?: boolean }) => Promise<{ slug: string; sessionId: string }>
 
 export interface AppContext {
   // Random per-process id minted at boot. It rides every board/board-delta SSE frame and the

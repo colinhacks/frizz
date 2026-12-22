@@ -118,6 +118,12 @@ const SPAWN_THREAD = {
           "its board URL shows it (`/project/<slug>/…`), or any link into that board. Omitted ⇒ your own " +
           "project. The new thread is told which project you are on, so it can `steer` results back.",
       },
+      pin: {
+        type: "boolean",
+        description:
+          "Optional: pin the new thread on its board immediately. Use for long-lived standing threads " +
+          "shared by the board (such as a Copywriter, Releaser, or Docs thread).",
+      },
     },
     required: ["prompt", "model"],
   },
@@ -3504,6 +3510,7 @@ function parseSpawnArgs(args, role) {
 async function spawnThread(args) {
   const { body } = parseSpawnArgs(args, "thread")
   const rawProject = typeof args.project === "string" ? args.project.trim() : ""
+  const pin = args.pin === true
 
   // A THREAD'S SPAWN GOES THROUGH ITS OWN PROJECT'S `spawnThread`, for this board or another project's.
   // The server checks that we are a real thread, starts the new one no looser than we run, records who
@@ -3513,14 +3520,14 @@ async function spawnThread(args) {
   const parent = process.env.FRIZZ_THREAD_SLUG || process.env.FRIZZ_THREAD
   if (parent || rawProject) {
     const project = rawProject ? decodeURIComponent(PROJECT_SEGMENT.exec(rawProject)?.[1] ?? rawProject) : undefined
-    const result = (await callRpc("spawnThread", { ...body, from: threadSlug(), ...(project ? { project } : {}) }))?.result
+    const result = (await callRpc("spawnThread", { ...body, from: threadSlug(), ...(project ? { project } : {}), ...(pin ? { pin: true } : {}) }))?.result
     if (typeof result?.slug !== "string" || !result.slug) throw new Error(`spawnThread returned no slug: ${JSON.stringify(result)?.slice(0, 300)}`)
     return spawnedReceipt(result.slug, typeof body.title === "string" ? body.title : result.slug, result.project)
   }
 
   // NO THREAD IS CALLING (the command run from a person's own terminal): a plain dispatch to the board
   // this checkout belongs to, at the Settings default, with nobody to steer back to.
-  const payload = await postRpc(serverLockPort(), "dispatch", body)
+  const payload = await postRpc(serverLockPort(), "dispatch", { ...body, ...(pin ? { pin: true } : {}) })
   const slug = payload?.result?.slug
   if (typeof slug !== "string" || !slug) throw new Error(`dispatch response missing a slug: ${JSON.stringify(payload)?.slice(0, 300)}`)
   return spawnedReceipt(slug, typeof body.title === "string" ? body.title : slug, undefined)
@@ -5448,6 +5455,7 @@ const CLI = {
     summary: "Dispatch a new, separate top-level thread (the last resort)",
     examples: [
       'frizzctl spawn-thread --model opus --title "Port the relay to Bun" --prompt-file prompt.md',
+      'frizzctl spawn-thread --pin --backend antigravity --model gemini-4-neon --title Copywriter --prompt-file prompt.md',
       'frizzctl spawn-thread --project nub --model opus --title "Bump the SDK pin" --prompt-file prompt.md',
       'frizzctl spawn-thread --backend antigravity --model gemini-4-neon --title "Audit with Gemini" --prompt-file prompt.md',
       'frizzctl spawn-thread --backend acp --model cursor --title "Review with Cursor" --prompt-file prompt.md',

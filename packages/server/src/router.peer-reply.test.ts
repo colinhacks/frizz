@@ -107,12 +107,15 @@ test("a thread the human marked done goes back under Done after it only answered
   f.thread("releaser")
   f.thread("notes")
   const markedAt = new Date(Date.now() - 60_000).toISOString()
+  f.storage.markThreadDone("notes", "- **Finished** earlier.", Date.parse(markedAt) - 5_000)
   f.storage.recordHumanInteraction("notes", "done", markedAt)
   assert.ok(f.storage.completeIfCurrent("notes", "sid-notes", 0, markedAt))
+  assert.ok(f.storage.getThreadDone("notes"), "pre-archive done row stays for the archived card until reopened")
 
   const receipt = await f.router.steerThread.handler({ input: { from: "releaser", to: "notes", message: "0.15.90 is out." } })
   assert.equal(receipt.delivery, "reopened")
   assert.equal(f.storage.getSession("notes")?.state, "open", "reopened so the worker can read it")
+  assert.equal(f.storage.getThreadDone("notes"), undefined, "reopening clears the pre-archive done row so peerReply can refile it")
 
   await f.restAs("notes", { peerTurn: true, restFromAt: new Date(Date.parse(markedAt) - 60_000).toISOString() }, { peerReply: true })
   assert.equal(f.storage.getSession("notes")?.state, "archived")

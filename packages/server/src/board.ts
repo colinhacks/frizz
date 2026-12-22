@@ -2159,17 +2159,31 @@ export function doneEndsAt(tele: { restFromAt?: string; lastUserAt?: string } | 
  *  and offered Mark as done on a thread mid-park (reylo, 2026-10-22: done at 17:13:16, a `status: working`
  *  park at 17:16:51, carded Done until 17:19). `awaitingAt` is the instant of the thread's last word when
  *  that word is an awaiting fence. A newer ```done fence needs nothing here: the web draws the message's
- *  own card and not this one (registeredDone.ts). */
+ *  own card and not this one (registeredDone.ts).
+ *
+ *  …AND A NEWER TURN FED ONLY BY OTHER THREADS (2026-12-22). Standing threads (Copywriters, Releasers)
+ *  take briefs from other threads all day and rest on plain prose so they stay in Snoozed (`peerReplyRest`).
+ *  If such a thread ever called `frizzctl done` once (on Turn 1 after `spawn-thread`, or after an earlier
+ *  human turn), the row outlived every later peer turn because the human never typed again: it overwrote
+ *  `lastFence` with `{ kind: "done" }` on every subsequent brief and dumped the thread back into the queue.
+ *  `peerTurnAt` is `lastUserAt` when the current turn is peer-only (`peerTurn === true`): a peer turn newer
+ *  than `doneAt` spends the stale completion just as a fenced ```done clears on a new turn, while (a) a
+ *  worker that calls `frizzctl done` DURING a peer turn (`doneAt >= peerTurnAt`, e.g. a task thread finishing
+ *  after receiving a peer answer) still cards as Done, and (b) a Frizz wake (`peerTurn === false`) still
+ *  leaves a finished thread's completion standing. */
 export function registeredDoneFence(
   done: { body: string; doneAt: number } | undefined,
   humanTypedAt: string | undefined,
   awaitingAt?: string,
+  peerTurnAt?: string,
 ): FenceView | undefined {
   if (!done || !done.body.trim()) return undefined
   const userAt = humanTypedAt ? Date.parse(humanTypedAt) : Number.NaN
   if (Number.isFinite(userAt) && userAt > done.doneAt) return undefined
   const parkedAt = awaitingAt ? Date.parse(awaitingAt) : Number.NaN
   if (Number.isFinite(parkedAt) && parkedAt > done.doneAt) return undefined
+  const peerAt = peerTurnAt ? Date.parse(peerTurnAt) : Number.NaN
+  if (Number.isFinite(peerAt) && peerAt > done.doneAt) return undefined
   // `registered` is the one thing the transcript needs that the fence it replaces never carried: a fenced
   // done is drawn from the message that holds it, and this one is in no message, so the client draws it
   // at the bottom of the thread itself (ChatView, showsRegisteredDoneCard). Every predicate ignores it.
@@ -2530,8 +2544,14 @@ function sessionThreadView(
   const supersededDone = questions.length > 0 || armedWatches.length > 0 || armedPrWatches.length > 0 || armedTimers.length > 0 || armedCommandWatches.length > 0
   const codexLive = row.codex_runtime === "app-server" ? codexTurnLiveness(row.slug, row.session_id) : undefined
   const { providerError, nativeFailure, tele: failedTele } = resolveCodexLiveTelemetry(rawTele, codexLive)
+  const peerTurnAt = rawTele?.peerTurn === true ? rawTele.lastUserAt : undefined
   const done = supersededDone || providerError || failedTele?.limitFault || failedTele?.apiFault ? undefined
-    : registeredDoneFence(registries.done.get(row.slug), doneEndsAt(rawTele), rawTele?.lastFence?.kind === "awaiting" ? rawTele.lastAssistantAt : undefined)
+    : registeredDoneFence(
+        registries.done.get(row.slug),
+        doneEndsAt(rawTele),
+        rawTele?.lastFence?.kind === "awaiting" ? rawTele.lastAssistantAt : undefined,
+        peerTurnAt,
+      )
   const tele: SessionTelemetry | undefined = done && failedTele ? { ...failedTele, lastFence: done } : failedTele
   // A headless thread mid-turn with nobody driving it is a crash/stall, not a rest. For codex that is
   // an app-server that stopped advancing the rollout; for the broker it is a dead ownerless daemon (its

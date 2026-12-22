@@ -7,7 +7,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { wakeDeliveryToken, type BoardSnapshot } from "@frizz/shared"
+import { formatThreadMessage, wakeDeliveryToken, type BoardSnapshot } from "@frizz/shared"
 import { createBoard, registeredDoneFence } from "./board.ts"
 import { Bus } from "./bus.ts"
 import type { Project } from "./project.ts"
@@ -19,6 +19,7 @@ const at = (second: number) => new Date(T0 + second * 1000).toISOString()
 const prompt = (second: number) => JSON.stringify({ type: "user", timestamp: at(second), message: { role: "user", content: "go" } })
 // A wake Frizz delivers: a user record, but not the human typing.
 const wake = (second: number) => JSON.stringify({ type: "user", timestamp: at(second), message: { role: "user", content: `acme/app#12 merged.\n\n${wakeDeliveryToken("w1")}` } })
+const peerSteer = (second: number) => JSON.stringify({ type: "user", timestamp: at(second), message: { role: "user", content: `${formatThreadMessage({ slug: "author", title: "Author" }, "Draft the release note.")}\n${wakeDeliveryToken("p1")}` } })
 const reply = (second: number, text: string) => JSON.stringify({ type: "assistant", timestamp: at(second), message: { stop_reason: "end_turn", content: [{ type: "text", text }] } })
 const STEPS = "Over to you.\n\n```awaiting\nsteps:\n  - Approve the npm sign-in\n---\nThe publish follows once it lands.\n```"
 
@@ -48,6 +49,9 @@ async function withBoard(run: (board: BoardSnapshot) => void) {
   thread("typed-after-done", [prompt(1), reply(2, STEPS), prompt(3), reply(4, "Skipping the sign-in as asked."), prompt(8)], 5)
   // Done at 5s, then a watcher's wake at 7s and the worker's "nothing new" at 8s: no human typed since.
   thread("woken-after-done", [prompt(1), reply(4, "Marking it done."), wake(7), reply(8, "That is the merge I already reported.")], 5)
+  // Done at 5s, then another thread's steer at 7s and a prose reply at 8s: the newer peer turn spends the stale done.
+  thread("peer-after-done", [prompt(1), reply(4, "Standing by."), peerSteer(7), reply(8, "Sent the draft back.")], 5)
+  storage.setClaudeRuntime("peer-after-done", "broker")
   const tailer = createTailer({ project, storage, bus: new Bus(), onChange: () => {}, sessionLogDir: logDir, now: () => T0 + 120_000, brokerDaemonAlive: () => false, shellAlive: () => true })
   for (let i = 0; i < 200 && !storage.allSessions().every((row) => tailer.get(row.slug)); i++) tailer.tick()
   const board = createBoard(project, storage, new Bus(), tailer, "done-then-park", {
@@ -81,12 +85,21 @@ test("an awaiting fence written after `frizzctl done` takes the completion back"
     const woken = view("woken-after-done")
     assert.equal(woken?.lastFence?.kind, "done", "a Frizz wake leaves a finished thread finished")
     assert.equal(woken?.lastFence?.registered, true)
+    // A NEWER PEER TURN SPENDS IT (2026-12-22): standing threads park in Snoozed instead of staying Done forever.
+    const peer = view("peer-after-done")
+    assert.equal(peer?.lastFence, undefined, "a newer peer turn spends the stale done")
+    assert.equal(peer?.peerReply, true)
+    assert.equal(peer?.needsYou, false)
   })
 })
 
-test("registeredDoneFence: a newer awaiting instant spends the row, an older one does not", () => {
+test("registeredDoneFence: a newer awaiting or peer-turn instant spends the row, an older one does not", () => {
   const done = { body: "done", doneAt: Date.parse("2026-10-22T17:13:16.000Z") }
   assert.equal(registeredDoneFence(done, undefined, "2026-10-22T17:16:51.000Z"), undefined)
   assert.equal(registeredDoneFence(done, undefined, "2026-10-22T17:10:00.000Z")?.kind, "done")
   assert.equal(registeredDoneFence(done, undefined, "not-a-date")?.kind, "done", "an unreadable instant is not evidence")
+  assert.equal(registeredDoneFence(done, undefined, undefined, "2026-10-22T17:16:51.000Z"), undefined)
+  assert.equal(registeredDoneFence(done, undefined, undefined, "2026-10-22T17:13:16.000Z")?.kind, "done", "same-instant tie stands")
+  assert.equal(registeredDoneFence(done, undefined, undefined, "2026-10-22T17:10:00.000Z")?.kind, "done")
+  assert.equal(registeredDoneFence(done, undefined, undefined, "not-a-date")?.kind, "done")
 })

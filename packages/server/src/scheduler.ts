@@ -6889,7 +6889,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (wallHoldFor(parent, nowMs)) continue
       const limitStop = tele.limitFault ? childLimitStop(row.backend, tele.limitFault, nowMs, row.exited === 1) : undefined
       const failedOrCrashed = Boolean(limitStop || view.crashed || view.providerError || tele.apiFault)
-      const done = failedOrCrashed ? undefined : registeredDoneFence(deps.storage.getThreadDone(row.slug), doneEndsAt(tele))
+      const done = failedOrCrashed ? undefined : registeredDoneFence(deps.storage.getThreadDone(row.slug), doneEndsAt(tele), undefined, tele.peerTurn === true ? tele.lastUserAt : undefined)
       let handoff: string
       if (limitStop || view.providerError || tele.apiFault) {
         // Provider-error and API-fault stops either project as `kind: "event"` (skipped by

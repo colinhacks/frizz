@@ -13,7 +13,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { formatThreadMessage, fromOtherThreadsOnly, isSnoozed, SIGN_OFF_MARKER, wakeDeliveryToken } from "@frizz/shared"
+import { formatThreadMessage, fromOtherThreadsOnly, isSnoozed, mergedWakeMessage, SIGN_OFF_MARKER, threadAskReminderMessage, wakeDeliveryToken, wakeTimeHeader } from "@frizz/shared"
 import { createBoard } from "./board.ts"
 import { Bus } from "./bus.ts"
 import type { NormalizedEvent } from "./backend/types.ts"
@@ -33,6 +33,41 @@ test("fromOtherThreadsOnly: every delivery in the record is another thread's", (
   assert.equal(fromOtherThreadsOnly("Rename the card."), false)
   assert.equal(fromOtherThreadsOnly(`Quoting it: ${note("releaser", "0.15.90 is out.")}`), false)
   assert.equal(fromOtherThreadsOnly(""), false)
+  // SOURCE 21 (an owed-answer reminder) and merged wakes whose every part is another thread's stay peer-only.
+  const reminder = threadAskReminderMessage([{ id: "ask_a1b2c3d4e5f6", from: { slug: "author", title: "Author" }, question: "Draft the release note?" }])
+  const deliveredReminder = `${reminder}\n\n${wakeTimeHeader(Date.now())}\n\n${wakeDeliveryToken("rem1")}`
+  assert.equal(fromOtherThreadsOnly(deliveredReminder), true, "delivered ask reminder")
+  assert.equal(fromOtherThreadsOnly(reminder), false, "un-tokened text mimicking an ask reminder is not a wake")
+  const steerA = formatThreadMessage({ slug: "releaser", title: "Releaser" }, "0.15.90 is out.")
+  const steerB = formatThreadMessage({ slug: "author", title: "Author" }, "Draft the note.", { ask: { id: "ask_a1b2c3d4e5f6", kind: "question" } })
+  const mergedPeers = `${mergedWakeMessage([
+    { reason: "a message from another thread (releaser)", message: steerA },
+    { reason: "a message from another thread (author)", message: steerB },
+  ], Date.now())}\n\n${wakeDeliveryToken("m1")}`
+  assert.equal(fromOtherThreadsOnly(mergedPeers), true, "merged wake of peer messages")
+  const mergedWithReminder = `${mergedWakeMessage([
+    { reason: "a message from another thread (releaser)", message: steerA },
+    { reason: "unanswered question from another thread", message: reminder },
+  ], Date.now())}\n\n${wakeDeliveryToken("m2")}`
+  assert.equal(fromOtherThreadsOnly(mergedWithReminder), true, "merged wake of peer message + ask reminder")
+  const mergedMixed = `${mergedWakeMessage([
+    { reason: "a message from another thread (releaser)", message: steerA },
+    { reason: "timer elapsed", message: "Your timer fired." },
+  ], Date.now())}\n\n${wakeDeliveryToken("m3")}`
+  assert.equal(fromOtherThreadsOnly(mergedMixed), false, "merged wake carrying a non-peer wake")
+  assert.equal(fromOtherThreadsOnly(mergedWakeMessage([
+    { reason: "a message from another thread (releaser)", message: steerA },
+    { reason: "a message from another thread (author)", message: steerB },
+  ], Date.now())), false, "un-tokened merged envelope cannot spoof a peer turn")
+})
+
+test("formatThreadMessage tells incoming steers and questions to rest on prose without frizzctl done, but not incoming answers", () => {
+  const from = { slug: "author", title: "Author" }
+  assert.match(formatThreadMessage(from, "Draft the note."), /no `frizzctl done` or signal fence/)
+  assert.match(formatThreadMessage(from, "Draft the note?", { ask: { id: "ask_a1b2c3d4e5f6", kind: "question" } }), /no `frizzctl done` or signal fence/)
+  assert.doesNotMatch(formatThreadMessage(from, "Here is the draft.", { ask: { id: "ask_a1b2c3d4e5f6", kind: "answer", question: "Draft the note?" } }), /no `frizzctl done` or signal fence/)
+  assert.doesNotMatch(formatThreadMessage(from, "Still checking.", { ask: { id: "ask_a1b2c3d4e5f6", kind: "later", question: "Draft the note?" } }), /no `frizzctl done` or signal fence/)
+  assert.doesNotMatch(formatThreadMessage(from, "No reply.", { ask: { id: "ask_a1b2c3d4e5f6", kind: "unanswered", question: "Draft the note?" } }), /no `frizzctl done` or signal fence/)
 })
 
 // ---- CLAUDE: THE REAL TAILER, BOARD AND SCHEDULER --------------------------------------------------
@@ -56,8 +91,12 @@ const OPENING = [human(0, "Keep the release notes current."), rest(10, `${SIGN_O
 // `peer`: the fold reads the turn as a reply. `parked`: out of the queue. `reminded`: sign-off reminders,
 // for a rest the reminder reads at all (a fence is a sign-off of its own). `asks`: the question the router
 // registers when the message carrying its fence lands.
-const cases: Array<{ what: string; records: Rec[]; peer: boolean; parked: boolean; reminded?: 0 | 1; asks?: string }> = [
+const cases: Array<{ what: string; records: Rec[]; peer: boolean; parked: boolean; reminded?: 0 | 1; asks?: string; doneAtSecond?: number }> = [
   { what: "another thread's note, answered in prose", records: [human(20, note("releaser", "0.15.90 is out.")), rest(30, PROSE)], peer: true, parked: true, reminded: 0 },
+  { what: "a stale frizzctl done from Turn 1 followed by another thread's note answered in prose", records: [human(20, note("releaser", "0.15.90 is out.")), rest(30, PROSE)], peer: true, parked: true, reminded: 0, doneAtSecond: 10 },
+  { what: "frizzctl done recorded DURING a peer turn (task thread finishing after a peer answer)", records: [human(20, `${formatThreadMessage({ slug: "copywriter", title: "Copywriter" }, "Here is the draft.", { ask: { id: "ask_a1b2c3d4e5f6", kind: "answer", question: "Draft the note?" } })}\n${wakeDeliveryToken("ans1")}`), rest(30, "Landed the drafted copy.")], peer: true, parked: false, doneAtSecond: 25 },
+  { what: "a SOURCE 21 ask-reminder answered in prose", records: [human(20, `${threadAskReminderMessage([{ id: "ask_a1b2c3d4e5f6", from: { slug: "author", title: "Author" }, question: "Draft the note?" }])}\n\n${wakeTimeHeader(Date.parse(at(20)))}\n\n${wakeDeliveryToken("rem1")}`), rest(30, PROSE)], peer: true, parked: true, reminded: 0 },
+  { what: "a merged wake carrying only other threads' notes, answered in prose", records: [human(20, `${mergedWakeMessage([{ reason: "a message from another thread (releaser)", message: formatThreadMessage({ slug: "releaser", title: "Releaser" }, "0.15.90 is out.") }, { reason: "a message from another thread (author)", message: formatThreadMessage({ slug: "author", title: "Author" }, "Draft attached.") }], Date.parse(at(20)))}\n\n${wakeDeliveryToken("mw1")}`), rest(30, PROSE)], peer: true, parked: true, reminded: 0 },
   { what: "two threads' notes in one record, answered in prose", records: [human(20, `${note("releaser", "0.15.90 is out.", "a")}\n${note("copywriter", "Draft attached.", "b")}`), rest(30, PROSE)], peer: true, parked: true, reminded: 0 },
   { what: "a marked write-up answering another thread", records: [human(20, note("releaser", "0.15.90 is out.")), rest(30, `${SIGN_OFF_MARKER}\n${PROSE}`)], peer: true, parked: true, reminded: 0 },
   { what: "another thread's note mid-turn of one", records: [human(20, note("releaser", "0.15.90 is out.", "a")), deliveredMidTurn(25, note("copywriter", "Draft attached.", "b")), rest(30, PROSE)], peer: true, parked: true, reminded: 0 },
@@ -72,7 +111,7 @@ const cases: Array<{ what: string; records: Rec[]; peer: boolean; parked: boolea
   { what: "another thread's note, answered with done", records: [human(20, note("releaser", "0.15.90 is out.")), rest(30, "```done\n- Updated `notes.md` for 0.15.90.\n```")], peer: true, parked: false },
 ]
 
-for (const { what, records, peer, parked, reminded, asks } of cases) {
+for (const { what, records, peer, parked, reminded, asks, doneAtSecond } of cases) {
   test(`claude: ${what} ${parked ? "stays out of the queue" : "queues"}`, async () => {
     const dir = mkdtempSync(join(tmpdir(), "frizz-peer-reply-"))
     const logDir = join(dir, "-a-project")
@@ -86,6 +125,7 @@ for (const { what, records, peer, parked, reminded, asks } of cases) {
     } as SessionRow)
     storage.setBackend(slug, "claude")
     storage.setClaudeRuntime(slug, "broker")
+    if (doneAtSecond !== undefined) storage.markThreadDone(slug, "- **Finished** the earlier turn.", Date.parse(at(doneAtSecond)))
     if (asks) storage.askThreadQuestion({ id: "qst_lead", slug, spec: JSON.stringify({ question: asks, kind: "question", options: [{ label: "Search" }, { label: "Labels" }] }), askedAtMs: Date.parse(at(30)), handle: "lead" })
     writeFileSync(join(logDir, "sid.jsonl"), [...OPENING, ...records].map((r) => JSON.stringify(r) + "\n").join(""))
     const tailer = createTailer({ project, storage, bus: new Bus(), onChange: () => {}, now: () => Date.now(), paneDead: () => false, sessionLogDir: logDir })

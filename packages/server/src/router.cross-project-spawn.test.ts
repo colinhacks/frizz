@@ -492,3 +492,34 @@ test("a Claude thread can spawn ACP and OpenCode threads with prefix inference, 
     /does not accept variant `max`\. Supported variants: low, high/,
   )
 })
+
+test("spawnThread and dispatch with pin: true pin the new thread atomically (same project and cross-project)", async (t) => {
+  const home = homeSandbox(t)
+  const frizz = tenant(home, FRIZZ, "frizz")
+  const nub = tenant(home, NUB, "nub")
+  t.after(serve(frizz, nub))
+  frizz.thread("sender")
+  // Pre-seed the rows that the mock dispatchers return so `setPinnedAt` writes into real SQLite rows.
+  frizz.thread("new-in-frizz")
+  nub.thread("new-in-nub")
+
+  // Omitting `pin` leaves the spawned thread unpinned.
+  await frizz.router.spawnThread.handler({ input: { ...ask, from: "sender" } })
+  assert.equal(frizz.storage.getSession("new-in-frizz")?.pinned_at, null)
+
+  // Same-project `spawnThread({ pin: true })` pins immediately without leaking `pin` into dispatcher input.
+  await frizz.router.spawnThread.handler({ input: { ...ask, from: "sender", pin: true } })
+  assert.equal(typeof frizz.storage.getSession("new-in-frizz")?.pinned_at, "string")
+  assert.equal("pin" in frizz.dispatched.at(-1)!.input, false)
+
+  // Cross-project `spawnThread({ project: "nub", pin: true })` pins on the target project's board.
+  await frizz.router.spawnThread.handler({ input: { ...ask, from: "sender", project: "nub", pin: true } })
+  assert.equal(typeof nub.storage.getSession("new-in-nub")?.pinned_at, "string")
+  assert.equal("pin" in nub.dispatched.at(-1)!.input, false)
+
+  // Terminal `dispatch({ pin: true })` pins on the local board too.
+  frizz.storage.setPinnedAt("new-in-frizz", null)
+  await frizz.router.dispatch.handler({ input: { ...ask, pin: true } })
+  assert.equal(typeof frizz.storage.getSession("new-in-frizz")?.pinned_at, "string")
+  assert.equal("pin" in frizz.dispatched.at(-1)!.input, false)
+})

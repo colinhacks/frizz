@@ -498,12 +498,19 @@ test("`spawn-thread --project` asks our own project, with the raw prompt, and li
     assert.deepEqual(fake.seen, [{ url: "/_frizz/proj-1/rpc/spawnThread", body: { model: "opus", effort: "high", prompt: "x", from: "the-caller" } }])
     assert.match(local.stdout, /\(\/thread\/spawned-child\)/)
 
+    // `--pin` pins the spawned thread atomically on the server (same project, cross-project, and terminal).
+    fake.seen.length = 0
+    const pinned = await run(["spawn-thread", "--pin", "--model", "opus", "--title", "Copywriter", "--prompt", "x"], { env: worker(fake, "the-caller") })
+    assert.equal(pinned.code, 0, pinned.stderr)
+    assert.deepEqual(fake.seen, [{ url: "/_frizz/proj-1/rpc/spawnThread", body: { model: "opus", title: "Copywriter", prompt: "x", from: "the-caller", pin: true } }])
+
     // Only a shell with no thread at all (a person's own terminal) dispatches plainly: nobody is asking.
     fake.seen.length = 0
-    const terminal = await run(["spawn-thread", "--model", "opus", "--effort", "high", "--prompt", "x"], { env: { FRIZZ_STATE_DIR: fake.stateDir } })
+    const terminal = await run(["spawn-thread", "--pin", "--model", "opus", "--effort", "high", "--prompt", "x"], { env: { FRIZZ_STATE_DIR: fake.stateDir } })
     assert.equal(terminal.code, 0, terminal.stderr)
     assert.equal(fake.seen[0]?.url.endsWith("/rpc/dispatch"), true)
     assert.equal(fake.seen[0]?.body.prompt, "x")
+    assert.equal(fake.seen[0]?.body.pin, true)
 
     // The other project's board takes a real caller: a shell with no thread has none to send.
     fake.seen.length = 0

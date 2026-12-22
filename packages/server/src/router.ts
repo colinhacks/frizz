@@ -1595,7 +1595,7 @@ export function createRouter(ctx: AppContext) {
   // project or another one. Audited HERE as a `dispatch` naming the spawner, because this is the board
   // the thread lands on, and so the log a reader of this project checks first. The new thread starts no
   // looser than the thread that asked for it (dispatch.ts spawnedThreadPermission).
-  function spawnForThread({ from, input, spawner }: Parameters<ThreadSpawner>[0]): Promise<{ slug: string; sessionId: string }> {
+  function spawnForThread({ from, input, spawner, pin }: Parameters<ThreadSpawner>[0]): Promise<{ slug: string; sessionId: string }> {
     const inferred = prefixedBackendOf(input.model)
     const resolvedBackend = input.backend ?? inferred ?? "claude"
     const permissionMode = spawnedThreadPermission(resolvedBackend, spawner, ctx.getSettings())
@@ -1607,12 +1607,18 @@ export function createRouter(ctx: AppContext) {
           prompt: textDigest(input.prompt), backend: resolvedBackend, model: input.model ?? null, effort: input.effort ?? null,
           spawnedBy: { thread: from.slug, ...(from.project ? { project: from.project } : {}) },
           permissionMode,
+          ...(pin ? { pin: true } : {}),
         },
       },
       async () => {
         const refusal = await quotaRefusal(resolvedBackend, input.model ?? ctx.getSettings().model)
         if (refusal) throw new RpcRefusal(refusal)
-        return ctx.dispatcher.dispatch(input, { backend: input.backend ?? inferred, permissionMode })
+        const made = await ctx.dispatcher.dispatch(input, { backend: input.backend ?? inferred, permissionMode })
+        if (pin) {
+          ctx.storage.setPinnedAt(made.slug, new Date().toISOString())
+          ctx.board.refresh()
+        }
+        return made
       },
       (result) => ({ thread: result.slug, detail: { sessionId: result.sessionId } }),
     )
@@ -4458,15 +4464,23 @@ export function createRouter(ctx: AppContext) {
       // byte-identical. The resume path needs NO analog — resume reads the backend from the row's
       // `backend` column (backendFor(row.backend)), which dispatch already stamped for a codex thread.
       handler: ({ input }) => {
-        const inferred = prefixedBackendOf(input.model)
-        const backend = input.backend ?? inferred ?? "claude"
+        const { pin, ...dispatchInput } = input
+        const inferred = prefixedBackendOf(dispatchInput.model)
+        const backend = dispatchInput.backend ?? inferred ?? "claude"
         return audit(
           "dispatch",
           {
             project: thisProject,
-            detail: { prompt: textDigest(input.prompt), backend, model: input.model ?? null, effort: input.effort ?? null },
+            detail: { prompt: textDigest(dispatchInput.prompt), backend, model: dispatchInput.model ?? null, effort: dispatchInput.effort ?? null, ...(pin ? { pin: true } : {}) },
           },
-          () => ctx.dispatcher.dispatch(input, { backend: input.backend ?? inferred }),
+          async () => {
+            const made = await ctx.dispatcher.dispatch(dispatchInput, { backend: dispatchInput.backend ?? inferred })
+            if (pin) {
+              ctx.storage.setPinnedAt(made.slug, new Date().toISOString())
+              ctx.board.refresh()
+            }
+            return made
+          },
           (result) => ({ thread: result.slug, detail: { sessionId: result.sessionId, permissionMode: ctx.storage.getSession(result.slug)?.permission_mode ?? null } }),
         )
       },
@@ -4836,7 +4850,7 @@ export function createRouter(ctx: AppContext) {
             throw new RpcRefusal(`project \`${projectSlugOf(open.project.id)}\` is open in Frizz but not taking new threads yet; retry in a moment`)
           }
           const from: ThreadMessageSender = { slug: sender.slug, title: threadTitleOf(sender), ...(open ? { project: projectSlugOf(ctx.project.id) } : {}) }
-          const { from: _from, project: _project, ...rest } = input
+          const { from: _from, project: _project, pin, ...rest } = input
           const dispatch = {
             ...rest,
             ...(target.dispatchBackend !== undefined ? { backend: target.dispatchBackend } : {}),
@@ -4844,8 +4858,8 @@ export function createRouter(ctx: AppContext) {
             prompt: input.prompt + spawnedThreadFooter(from),
           }
           const spawner = threadPermissionOf(sender)
-          if (!open) return spawnForThread({ from, input: dispatch, spawner })
-          const made = await open.threadSpawner!({ from, input: dispatch, spawner })
+          if (!open) return spawnForThread({ from, input: dispatch, spawner, pin })
+          const made = await open.threadSpawner!({ from, input: dispatch, spawner, pin })
           return { ...made, project: projectSlugOf(open.project.id) }
         }, (result: SpawnThreadResult) => ({ detail: { spawned: result.slug, ...(result.project ? { spawnedIn: result.project } : {}) } }))
       },

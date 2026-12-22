@@ -98,13 +98,16 @@ export class RetryableDeliveryError extends Error {
  * human bump, never auto-resurrects a deliberately-shelved one.)
  */
 export function reopenArchivedThreadForFollowUp(
-  deps: { storage: Pick<Storage, "setStateIfCurrent">; board: Pick<BoardManager, "refresh"> },
+  deps: { storage: Pick<Storage, "setStateIfCurrent" | "clearThreadDone">; board: Pick<BoardManager, "refresh"> },
   row: Pick<SessionRow, "slug" | "session_id" | "runtime_generation" | "state" | "archived">,
 ): void {
   if (row.state !== "archived" && row.archived !== 1) return
   if (!deps.storage.setStateIfCurrent(row.slug, row.session_id, row.runtime_generation ?? 0, "open")) {
     throw new RetryableDeliveryError("This thread changed before it could be reopened; no worker was contacted")
   }
+  // Drop any pre-archive `frizzctl done` row so a reopened thread (including one reopened by a peer
+  // steer that will refile under Done on a prose reply) does not inherit its old Done card.
+  deps.storage.clearThreadDone(row.slug)
   deps.board.refresh()
 }
 

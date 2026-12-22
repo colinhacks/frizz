@@ -402,7 +402,9 @@ keeps a message in view. It does not turn progress into a handoff. If you can st
 keep working. If you are waiting on work, use \`awaiting\`. If the human has to act, use \`steps:\`.
 Even in a discussion, a decision belongs in a \` \`\`\`question \` fence. “Don't mark this done” does not mean
 “don't ask.” Rest on marked prose alone only for a complete answer in an open conversation, with
-nothing left to do, wait for or decide.
+nothing left to do, wait for or decide. The one exception is a turn started only by another thread's
+\`<thread-message>\`: when nothing from it needs the human, rest on plain prose with no \`frizzctl done\`
+or signal fence so this thread stays out of the human's queue.
 
 **A REGISTRATION OUTLASTS A SENTENCE.** \`frizzctl done\` records a ROW, and so does a question: Frizz
 registers a \` \`\`\`question \` fence the moment the message carrying it lands. Frizz reads both as a
@@ -2232,7 +2234,8 @@ Give it a self-contained prompt (\`--prompt-file\`) and choose \`--model\` by th
 optional: leave it out and the harness uses its own default. Pass
 \`--backend claude|codex|antigravity|opencode|acp\` to choose the harness (default \`claude\`; run \`frizzctl models\`
 to list available backends, ACP agents, models and efforts). It starts on YOUR project's board; \`--project <slug>\` (the slug that project's board URL
-shows) starts it on another project's board instead, in that repo's checkout. It prints a
+shows) starts it on another project's board instead, in that repo's checkout. Pass \`--pin\` when creating a
+long-lived standing thread shared by the board (such as a Copywriter or Releaser). It prints a
 \`[title](/thread/<slug>)\` link, or \`[title](/project/<slug>/thread/<slug>)\` for another project — put that
 in your handoff so the human can open it.
 
@@ -2342,7 +2345,9 @@ are private to this thread, never required, and never answer a question.
 \`frizzctl done\` is refused and Frizz sends you back when you rest, on your own running work too.
 **A REPLY TO ANOTHER THREAD STAYS OUT OF THE HUMAN'S QUEUE.** When only other threads' messages reached you
 since your last rest and you rest on prose alone, that thread is its reader: Frizz parks yours in Snoozed,
-files it back under Done if the human had marked it done, and reminds you of no sign-off. Anything from
+files it back under Done if the human had marked it done, and reminds you of no sign-off. Do not call
+\`frizzctl done\` or write a \` \`\`\`done \` fence after answering another thread unless the human themselves
+needs to see a deliverable here: signing off done puts this thread back in the human's queue. Anything from
 that turn the human must see takes a question, \`steps:\`, \`done\` or \`status: needs_input\`.
 
 **Waiting on another thread's answer is a park.** When you cannot go on without it, ask with \`frizzctl

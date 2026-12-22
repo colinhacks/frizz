@@ -6662,6 +6662,7 @@ export const DispatchInput = z.object({
   // `dispatch(input, { backend })`; the model picker sets it from the chosen model's family.
   backend: Backend.optional(),
   effort: Settings.shape.effort,
+  pin: z.boolean().optional(),
 })
 export type DispatchInput = z.infer<typeof DispatchInput>
 
@@ -6885,7 +6886,7 @@ export type TakeoverThreadResult = z.infer<typeof TakeoverThreadResult>
 // the new thread how to steer back. `project` is the target's URL slug or registry id; left out, or
 // naming the caller's own project, it is an ordinary same-project spawn, which comes here too so that the
 // server knows who asked (router.ts spawnThread).
-export const SpawnThreadInput = DispatchInput.pick({ title: true, prompt: true, model: true, backend: true, effort: true }).extend({
+export const SpawnThreadInput = DispatchInput.pick({ title: true, prompt: true, model: true, backend: true, effort: true, pin: true }).extend({
   from: ThreadSlug,
   project: z.string().min(1).max(200).optional(),
 }).strict()
@@ -8985,7 +8986,8 @@ function threadAskGuidance(ask: ThreadMessageAsk, reply: string): string {
       `\`frizzctl reply ${ask.id} --answer-file <file|->\`, then carry on with your own work. Until you have, \`frizzctl done\` ` +
       "is refused and Frizz sends you back when you rest, on running work of your own too. If you cannot know yet, " +
       "`--later` says what you are waiting on, keeps the question open and lets you rest, and you reply again when you know. That you do not know, or should not say, is " +
-      `an answer too. To ask that thread what it means, run \`${reply}\`, which does not answer it.`
+      `an answer too. To ask that thread what it means, run \`${reply}\`, which does not answer it. ` +
+      "If only other threads' messages woke you and nothing needs the human, rest on plain prose with no `frizzctl done` or signal fence so this thread stays out of the human's queue."
     )
   }
   const text = ask.question.trim()
@@ -9026,7 +9028,8 @@ export function formatThreadMessage(from: ThreadMessageSender, body: string, opt
     (opts.ask
       ? threadAskGuidance(opts.ask, reply)
       : `To answer it, or to send that thread anything it should know, run \`${reply}\`. ` +
-        "Nothing waits on a reply unless the message asks for one.")
+        "Nothing waits on a reply unless the message asks for one. " +
+        "When only other threads' messages woke you and nothing needs the human, rest on plain prose with no `frizzctl done` or signal fence so this thread stays out of the human's queue.")
   )
 }
 
@@ -9100,12 +9103,26 @@ export function threadMessagePeer(text: string): { body: string; peer: NonNullab
   return { body: fromThread.body, peer: { name: title, thread: { ...(project ? { project } : {}), slug, title }, ...(ask ? { ask: ask.kind } : {}) } }
 }
 
+/** Does this delivery carry only messages from other threads (or Frizz's own reminder to answer one)?
+ *  A merged wake counts only when every part in it is peer-only; un-tokened text pretending to be a
+ *  reminder or merged wake does not, so a human typing cannot be misclassified as a peer turn. */
+function isPeerOnlyDelivery(part: string): boolean {
+  if (parseThreadMessage(part) !== undefined) return true
+  if (!isWakeDelivery(part)) return false
+  if (isThreadAskReminder(stripWakeTimeHeader(stripWakeDeliveryToken(part).trimEnd()))) return true
+  const merged = parseMergedWake(part)
+  return merged !== null && merged.length > 0 && merged.every((item) => {
+    const body = stripWakeTrailer(stripWakeTimeHeader(stripWakeDeliveryToken(item.body).trimEnd()))
+    return parseThreadMessage(body) !== undefined || isThreadAskReminder(body)
+  })
+}
+
 /** Does this user record carry only messages from other threads? The runtime can join several deliveries
  *  into one record (splitWakeDeliveries), and every one of them must be another thread's. The fold reads
  *  it to tell a turn another thread started from one the human or Frizz did (server tailer `peerTurn`). */
 export function fromOtherThreadsOnly(text: string): boolean {
   const deliveries = splitWakeDeliveries(text).filter((part) => part.trim())
-  return deliveries.length > 0 && deliveries.every((part) => parseThreadMessage(part) !== undefined)
+  return deliveries.length > 0 && deliveries.every(isPeerOnlyDelivery)
 }
 
 // ---- DID THE HUMAN TYPE THIS? ---------------------------------------------------------------------
