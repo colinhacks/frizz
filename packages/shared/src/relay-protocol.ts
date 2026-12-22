@@ -39,6 +39,14 @@ export type RelayDownFrame =
   | { t: "req-cancel"; id: string }
   /** The relay's answer to a board keep-alive; see RELAY_KEEPALIVE_PING. */
   | { t: "pong"; id: string }
+  /**
+   * Another connection of the same key took this board's place, and the close that says so follows. `id` is its
+   * handshake's `issuedAt`; only a board that asked is sent this (RELAY_REPLACED_BY_PARAM). A frame as well as
+   * the close reason, because the board's `close` event waits for the connection to end, and the relay's end of
+   * it lasts for as long as the Durable Object is awake: somebody viewing the board held the news of a takeover
+   * back until they left. A board that gave the socket up hears no more frames on it, only the reason.
+   */
+  | { t: "replaced"; id: string }
 
 /** Frames the board sends UP to the relay. */
 export type RelayUpFrame =
@@ -272,6 +280,7 @@ export function parseFrame(raw: string): RelayFrame | null {
       case "ping":
       case "pong":
       case "req-cancel":
+      case "replaced":
         return value as unknown as RelayFrame
       default:
         return null
@@ -322,6 +331,41 @@ export interface RelayHandshake {
  * sign hybrid simply reconnects; one from before cannot, and its next claim says to update.
  */
 export const RELAY_CLOSE_POST_QUANTUM_REQUIRED = 4426
+
+/**
+ * What the relay says when it closes a board's socket because another connection of the SAME key took the
+ * name over. A board from before 2026-12-22 compares the whole reason with these words, so they stay as they are.
+ */
+export const RELAY_REPLACED_REASON = "replaced by a newer connection"
+
+/**
+ * The query parameter (`=1`) by which a board dialing in asks to be told WHICH connection replaced it.
+ *
+ * The board that just redialed and the board whose copied key just dialed in from elsewhere are closed with
+ * the same words, and the first is routine: a laptop wakes, the board gives up on its old socket and opens
+ * another, and the old one then hears it was replaced. So the relay adds the replacing handshake's `issuedAt`
+ * for a board that asks. It is proof, not a hint: the relay takes each `issuedAt` from a key once
+ * (Board.fetch in packages/relay/src/worker.ts), so when this board's own dial with that value was let in,
+ * no other connection can have had it.
+ */
+export const RELAY_REPLACED_BY_PARAM = "replaced-by"
+
+/** The close reason, naming the handshake that replaced the socket when its board asked for that. */
+export function relayReplacedReason(by?: number): string {
+  return by === undefined ? RELAY_REPLACED_REASON : `${RELAY_REPLACED_REASON}: ${by}`
+}
+
+/** Reads relayReplacedReason, null for any other reason. A name it cannot read counts as none given. */
+export function parseRelayReplacedReason(reason: unknown): { by?: number } | null {
+  if (typeof reason !== "string" || !reason.startsWith(RELAY_REPLACED_REASON)) return null
+  const named = /^: (.*)$/.exec(reason.slice(RELAY_REPLACED_REASON.length))
+  return named ? parseRelayReplacer(named[1]!) : {}
+}
+
+/** Reads the `issuedAt` a `replaced` frame or a close reason names, leaving out one that is not a time. */
+export function parseRelayReplacer(by: string): { by?: number } {
+  return /^\d{1,16}$/.test(by) ? { by: Number(by) } : {}
+}
 
 /**
  * The exact bytes a handshake signs. Fixed order, and no field can contain the separator.

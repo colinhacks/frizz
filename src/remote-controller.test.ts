@@ -9,6 +9,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { cloudConfigPath, type CloudConfig, readCloudConfig, tunnelExitReason, type TunnelRestartOptions, writeCloudConfig } from "./cloud.ts";
 import type { RemoteLink } from "@frizz/server/restart-supervisor";
+import { relayReplacedReason } from "@frizz/shared/relay-protocol";
+import { RELAY_NEWS } from "./relay-connection.ts";
 import { createRemoteController } from "./remote-controller.ts";
 
 for (const name of ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) delete process.env[name];
@@ -296,6 +298,53 @@ test("the reason an exit is reported with is the error cloudflared exited on", (
     tunnelExitReason("error parsing YAML in config file at /home/me/frizz.yml: yaml: unmarshal errors:\n  line 2: cannot unmarshal !!str `example`\n"),
     "error parsing YAML in config file at /home/me/frizz.yml: yaml: unmarshal errors: line 2: cannot unmarshal !!str `example`",
   );
+});
+
+test("a takeover of the name reaches the terminal, and the board's own reconnect only the log, with the link still up", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "frizz-remote-replaced-"));
+  const sockets: Array<EventTarget & { issuedAt: number }> = [];
+  t.mock.method(globalThis, "WebSocket", class extends EventTarget {
+    issuedAt: number;
+    constructor(url: string) {
+      super();
+      this.issuedAt = JSON.parse(Buffer.from(new URL(url).searchParams.get("h")!, "base64url").toString()).issuedAt;
+      sockets.push(this);
+    }
+    send() {}
+    close() {}
+  } as unknown as () => WebSocket);
+  let now = 1_000;
+  t.mock.method(Date, "now", () => (now += 10));
+  let read: (() => RemoteLink | undefined) | undefined;
+  const said: string[] = [];
+  const logged: string[] = [];
+  const remote = createRemoteController({
+    host: { setPublicOrigin: () => {}, setRelayAccess: () => {}, relayListener: async () => 1, describeRemote: (reader) => { read = reader; } },
+    port: 9393,
+    log: { info: (_scope, message) => { logged.push(message); }, warn: () => {}, error: () => {} },
+    say: (message) => { said.push(message); },
+    home,
+  });
+  const nextSocket = async (count: number) => { while (sockets.length < count) await delay(5); return sockets[count - 1]!; };
+  const replaced = (by: number) => Object.assign(new Event("close"), { code: 1000, reason: relayReplacedReason(by) });
+  try {
+    await remote.apply(RELAY, { justClaimed: true });
+    const first = await nextSocket(1);
+    first.dispatchEvent(new Event("open"));
+    first.dispatchEvent(new Event("error"));
+    const second = await nextSocket(2);
+    second.dispatchEvent(new Event("open"));
+    first.dispatchEvent(replaced(second.issuedAt));
+    assert.deepEqual(said, []);
+    assert.equal(logged.at(-1), `relay: ${RELAY_NEWS.replacedByOwn}`);
+    assert.equal(read?.()?.connected, true, "news of the old connection read as the new one going down");
+
+    second.dispatchEvent(replaced(second.issuedAt + 1));
+    assert.deepEqual(said, [`${RELAY.hostname}: ${RELAY_NEWS.replacedByOther}`]);
+  } finally {
+    remote.stop();
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("the board can say whether the relay connection is up, and an outage keeps the time it started", async (t) => {

@@ -14,6 +14,8 @@ import {
   parseFrame,
   serializeFrame,
   encodeBody,
+  RELAY_REPLACED_BY_PARAM,
+  relayReplacedReason,
 } from "@frizz/shared"
 import { Board, boardNameFor, handshakeAccepted, ownerPubkeyFor, ownerRecordFor, relayOwnerId, visitorResponseInit, type OwnerKeys, type RelayEnv } from "./worker.ts"
 import { CLAIMED_AT_HEADER, ISSUED_HEADER, keyTagOf, OWNER_HEADER } from "./visitor-headers.ts"
@@ -289,8 +291,8 @@ function liveBoard(listed: ListedSocket[] = [], stored: Record<string, unknown> 
   return {
     board,
     /** A board dialling in with `owner`'s key, read from a claim of epoch `claimedAt`: the relay's half of its socket. */
-    async connect(owner: string, issuedAt: number, claimedAt?: number): Promise<ListedSocket> {
-      await board.fetch(new Request("https://ada.frizz.sh/_relay/connect?h=x", {
+    async connect(owner: string, issuedAt: number, claimedAt?: number, query = ""): Promise<ListedSocket> {
+      await board.fetch(new Request(`https://ada.frizz.sh/_relay/connect?h=x${query}`, {
         headers: {
           upgrade: "websocket",
           [OWNER_HEADER]: owner,
@@ -343,6 +345,34 @@ test("a board of another key dialling in tells the old one the name moved, and n
   assert.equal((await pending).status, 504)
   assert.equal(old.closed?.code, 4003, "the old board was told it was replaced, which reads as a copied key")
   assert.deepEqual(requestsOn(next), [], "a request framed for one key went to another key's board")
+})
+
+test("a board that asks is told which handshake replaced it, awake or woken, and one that does not hears the words it knows", async () => {
+  // A board from before 2026-12-22 compares the whole reason, so anything added to it would silence its warning.
+  const owner = "key-a.pq"
+  const asks = `&${RELAY_REPLACED_BY_PARAM}=1`
+  const { connect } = liveBoard()
+  const old = await connect(owner, 100)
+  const asking = await connect(owner, 200, undefined, asks)
+  const next = await connect(owner, 300)
+  assert.deepEqual(old.closed, { code: 1000, reason: "replaced by a newer connection" })
+  assert.deepEqual(asking.closed, { code: 1000, reason: relayReplacedReason(300) })
+  assert.equal(next.closed, null)
+  // In a frame too, ahead of the close: a board's close event waits for the connection under it to end.
+  const heard = (socket: ListedSocket) => socket.sent.map((data) => parseFrame(data))
+  assert.deepEqual([old, asking, next].map(heard), [[], [{ t: "replaced", id: "300" }], []])
+
+  // A socket that takes no more frames is closed all the same.
+  const stuck = await connect(owner, 400, undefined, asks)
+  stuck.send = () => { throw new Error("Can't call WebSocket send() after close().") }
+  await connect(owner, 500)
+  assert.deepEqual(stuck.closed, { code: 1000, reason: relayReplacedReason(500) })
+
+  // Each is told of the one that followed it: a connection between two of a board's own is what it must hear of.
+  const sockets = [100, 300, 200].map((issuedAt) => new ListedSocket(1, { role: "board", pubkey: owner, issuedAt, namesReplacer: true }))
+  const woken = wokenBoard(sockets)
+  await woken.webSocketClose(new ListedSocket(3, null) as unknown as WorkerWebSocket)
+  assert.deepEqual(sockets.map((socket) => socket.closed?.reason), [relayReplacedReason(200), undefined, relayReplacedReason(300)])
 })
 
 test("a board socket whose close woke the object is waited for, as it would be had the object been awake", async () => {

@@ -603,10 +603,12 @@ export async function startRelay(
     boardOrigin: `http://127.0.0.1:${port}`,
     publicOrigin: origin,
     onStatus: (status, detail) => {
-      // `displaced` says why; the `disconnected` beside it is what says the connection is down.
-      if (status !== "displaced") moved(status === "connected");
+      // `displaced` says why, and the `disconnected` beside it is what says the connection is down.
+      // `superseded` is about a connection already given up on, with this one perhaps up.
+      if (status !== "displaced" && status !== "superseded") moved(status === "connected");
       if (status === "connected") onStatus?.(`connected to the Frizz relay for ${config.hostname}`);
       else if (status === "retrying") onStatus?.(`relay: ${detail ?? "reconnecting"}`);
+      else if (status === "superseded") onStatus?.(`relay: ${detail}`);
       else if (status === "displaced") (onWarning ?? onStatus)?.(`${config.hostname}: ${detail}`);
     },
   });

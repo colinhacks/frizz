@@ -1,6 +1,7 @@
 import { type ClaimIdentity, exportClaimPublicKey, postQuantumFingerprint, toBase64Url } from "@frizz/shared/claim";
-import { parseFrame, RELAY_KEEPALIVE_PING, relayHandshakeInput, relayHybridHandshakeInput, serializeFrame, type RelayDownFrame, type RelayHandshake, type RelayUpFrame } from "@frizz/shared/relay-protocol";
+import { parseFrame, parseRelayReplacedReason, parseRelayReplacer, RELAY_KEEPALIVE_PING, RELAY_REPLACED_BY_PARAM, relayHandshakeInput, relayHybridHandshakeInput, serializeFrame, type RelayDownFrame, type RelayHandshake, type RelayUpFrame } from "@frizz/shared/relay-protocol";
 import { serveRelayRequest, serveRelayWebSocket, type NestedSession, type RelayedRequest } from "./relay-agent.ts";
+import { processDials, type RelayDials, type Replacer } from "./relay-dials.ts";
 
 /**
  * The board's connection to the relay: dial out, prove who we are, then serve whatever arrives.
@@ -29,9 +30,10 @@ export interface RelayConnectionOptions {
   socketFactory?: (url: string) => RelaySocket;
   /**
    * `displaced` is the relay closing this board's socket for a reason the operator should hear about once:
-   * the name now belongs to another key, or another connection with this key took it over.
+   * the name now belongs to another key, or another connection with this key took it over. `superseded` is
+   * this process's own newer connection having taken an older one's place: routine, and for the log.
    */
-  onStatus?: (status: "connected" | "disconnected" | "retrying" | "displaced", detail?: string) => void;
+  onStatus?: (status: RelayStatus, detail?: string) => void;
   /**
    * Asked before a 4003 ("this name now belongs to another key") ends the connection for good: does the
    * registrar still hold the name for this machine's key? It owns that answer, and the relay's copy of it
@@ -39,6 +41,8 @@ export interface RelayConnectionOptions {
    * `signal` aborts when the check runs past RELAY_OWNERSHIP_CHECK_TIMEOUT_MS.
    */
   stillOwned?: (signal: AbortSignal) => Promise<boolean>;
+  /** The connections this process opened, which tell its own reconnect from another holder of its key. */
+  dials?: RelayDials;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
@@ -46,12 +50,16 @@ export interface RelayConnectionOptions {
   backoff?: (attempt: number) => number;
 }
 
+export type RelayStatus = "connected" | "disconnected" | "retrying" | "displaced" | "superseded";
+
 /** The bits of a WebSocket this uses. Node's global and `ws` both satisfy it. */
 export interface RelaySocket {
   send(data: string): void;
   close(): void;
   /** Bytes queued and not yet sent. Every WebSocket in the platform has it; a test's fake may not. */
   readonly bufferedAmount?: number;
+  /** `WebSocket.readyState`, which a test's fake may not have either. */
+  readonly readyState?: number;
   addEventListener(type: "open", listener: () => void): void;
   addEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
   addEventListener(type: "close", listener: (event?: { code?: number; reason?: unknown }) => void): void;
@@ -124,6 +132,21 @@ export const RELAY_MAX_OPEN_REQUESTS = 256;
 /** How long a 4003's ownership check may take before the board reconnects anyway: see connectRelay. */
 export const RELAY_OWNERSHIP_CHECK_TIMEOUT_MS = 30_000;
 export const RELAY_MAX_OPEN_SOCKETS = 64;
+/** How long a dial the relay named may stay unanswered before the replacement it may explain is reported anyway. */
+export const RELAY_DIAL_VERDICT_TIMEOUT_MS = 30_000;
+
+/** `WebSocket.readyState` once a Close frame has arrived or gone out, until the connection under it ends. */
+const WEBSOCKET_CLOSING = 2;
+
+/** What the operator is told when the relay closes this board's socket for a reason, and what only the log is. */
+export const RELAY_NEWS = {
+  nameLost: "the Frizz relay closed this board's connection because its name now belongs to another key",
+  replacedByOther:
+    "another connection signed with this machine's identity took the name over, and this Frizz did not open it. If no other Frizz runs with this identity, its key may have been copied",
+  replacedByUnsure:
+    "a newer connection signed with this machine's identity replaced an older one from this Frizz. That was most likely this Frizz reconnecting after sleep or a network drop, but the relay did not confirm it. If it repeats on a steady network and no other Frizz runs with this identity, its key may have been copied",
+  replacedByOwn: "an older connection was closed because this Frizz's own newer one had replaced it",
+} as const;
 
 /**
  * The handshake, signed with every key the identity has. `sig` (Ed25519 alone) is what a relay from before
@@ -182,6 +205,7 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
   const setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   const clearTimer = options.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
   const backoff = options.backoff ?? defaultBackoff;
+  const dials = options.dials ?? processDials;
   const makeSocket =
     options.socketFactory ?? ((url: string) => new WebSocket(url) as unknown as RelaySocket);
 
@@ -245,7 +269,7 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
     send(frame);
   };
 
-  const serveFrame = (data: string) => {
+  const serveFrame = (data: string, heardReplaced: (by: number | undefined) => void) => {
     const frame = parseFrame(data) as RelayDownFrame | null;
     if (!frame) return;
     if (frame.t === "ping") {
@@ -255,6 +279,10 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
     if (frame.t === "pong") {
       awaitingPong = false;
       clearPongDeadline();
+      return;
+    }
+    if (frame.t === "replaced") {
+      heardReplaced(parseRelayReplacer(frame.id).by);
       return;
     }
     if (frame.t === "req") {
@@ -308,6 +336,8 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
 
   const scheduleRetry = (reason: string) => {
     if (stopped) return;
+    // One retry at a time: a second dial would replace the first one's connection.
+    if (retryHandle !== undefined) clearTimer(retryHandle);
     const delay = backoff(attempt++);
     options.onStatus?.("retrying", `${reason}; retrying in ${Math.round(delay / 1000)}s`);
     retryHandle = setTimer(() => void open(), delay);
@@ -328,16 +358,24 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
     // The handshake rides in the URL so the relay can judge it before upgrading — an unproven socket
     // then never occupies the name's Durable Object at all.
     const encoded = b64url(new TextEncoder().encode(JSON.stringify(handshake)).buffer as ArrayBuffer);
-    const url = `${wsBase}/_relay/connect?h=${encoded}`;
+    const url = `${wsBase}/_relay/connect?h=${encoded}&${RELAY_REPLACED_BY_PARAM}=1`;
 
+    const dial = dials.begin(`${wsBase} ${options.name} ${handshake.pubkey}`, handshake.issuedAt);
     const next = makeSocket(url);
     socket = next;
 
+    /**
+     * The relay's Close frame was here before this board redialed, so whatever replaced this socket was not that
+     * redial. The frame's reason comes only with the close event, once the connection has ended.
+     */
+    let closedBeforeRedial = false;
     /**
      * The TCP under this socket is dead even though nobody sent a FIN. Treat it as dropped now rather
      * than serving nobody while every visitor times out.
      */
     const dead = () => {
+      // Closing already, and not by this end.
+      closedBeforeRedial = next.readyState === WEBSOCKET_CLOSING;
       dropped();
       try {
         next.close();
@@ -392,6 +430,7 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
     };
 
     next.addEventListener("open", () => {
+      dial.opened();
       // THE COUNTER RESETS ON A CONNECTION THAT LASTS, not on one that merely opens.
       //
       // Resetting here made the backoff unreachable whenever the relay accepted a socket and dropped
@@ -416,27 +455,31 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
       // ONE BAD FRAME COSTS ONE FRAME. Whoever writes to this socket must not be able to end the
       // process serving every other visitor by sending something this code did not expect.
       try {
-        serveFrame(event.data);
+        serveFrame(event.data, heardReplaced);
       } catch {
         // Dropped: the relay times out whatever was waiting on it.
       }
     });
 
-    let reportedDisplaced = false;
-    const displacementFor = (event?: { code?: number; reason?: unknown }): { message: string; terminal: boolean } | null => {
-      if (event?.code === 4003) {
-        return {
-          message: "the Frizz relay closed this board's connection because its name now belongs to another key",
-          terminal: true,
-        };
-      }
-      if (String(event?.reason ?? "") === "replaced by a newer connection") {
-        return {
-          message: "another connection signed with this machine's identity took the name over. If no other Frizz runs with this identity, its key may have been copied",
-          terminal: false,
-        };
-      }
-      return null;
+    /** The relay said why it closed this socket. It says so once, however many ways it arrives. */
+    let reasonHeard = false;
+    /** Say that another connection with this key took this socket's place, unless it was this process's own. */
+    const heardReplaced = (by: number | undefined) => {
+      if (reasonHeard) return;
+      reasonHeard = true;
+      let told = false;
+      const tell = (who: Replacer) => {
+        if (told) return;
+        told = true;
+        if (deadline !== undefined) clearTimer(deadline);
+        if (who === "own") options.onStatus?.("superseded", RELAY_NEWS.replacedByOwn);
+        else options.onStatus?.("displaced", who === "other" ? RELAY_NEWS.replacedByOther : RELAY_NEWS.replacedByUnsure);
+      };
+      // Armed only for a verdict that has to wait, and it reports rather than letting the news drop.
+      let deadline: unknown;
+      if (by === undefined && closedBeforeRedial) return tell("other");
+      dials.whoReplaced(dial, by, tell);
+      if (!told) deadline = setTimer(() => tell("unsure"), RELAY_DIAL_VERDICT_TIMEOUT_MS);
     };
 
     /**
@@ -451,7 +494,7 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
      * refuses nothing, so the board reconnects. Reconnecting cannot let anything in that the relay would
      * not: it checks every handshake itself.
      */
-    const giveUpUnlessStillOwned = (message: string) => {
+    const giveUpUnlessStillOwned = () => {
       if (retryHandle !== undefined) {
         clearTimer(retryHandle);
         retryHandle = undefined;
@@ -459,7 +502,7 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
       const stop = () => {
         stopped = true;
         gaveUp = true;
-        options.onStatus?.("displaced", message);
+        options.onStatus?.("displaced", RELAY_NEWS.nameLost);
         try {
           socket?.close();
         } catch {
@@ -480,6 +523,9 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
         clearTimer(deadline);
         if (stopped) return;
         if (!owned) return stop();
+        // The board is dialing or back already, this 4003 having been heard late. Another dial would only
+        // replace that connection; if the relay refuses it too, it hears a 4003 of its own.
+        if (socket) return;
         scheduleRetry(reason);
       };
       const deadline = setTimer(() => {
@@ -493,22 +539,18 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
     };
 
     const dropped = (event?: { code?: number; reason?: unknown }) => {
-      const displaced = displacementFor(event);
+      // The relay names why it closed a board (packages/relay/src/worker.ts), and both reasons are news:
+      // nothing else tells the operator their board stopped serving its name. They count on a socket this
+      // board has given up on too, whose `error` or missed pong came before the close carrying the reason.
+      const nameLost = event?.code === 4003;
+      const replaced = nameLost ? null : parseRelayReplacedReason(event?.reason);
+      if (replaced) heardReplaced(replaced.by);
       if (socket !== next) {
-        // If `error` tore down the socket right before `close` delivered the real code/reason,
-        // still report displacement, and a terminal 4003 ownership loss still gets its check.
-        if (displaced && !reportedDisplaced) {
-          reportedDisplaced = true;
-          if (displaced.terminal) giveUpUnlessStillOwned(displaced.message);
-          else options.onStatus?.("displaced", displaced.message);
+        if (nameLost && !reasonHeard) {
+          reasonHeard = true;
+          giveUpUnlessStillOwned();
         }
         return;
-      }
-      // The relay names why it closed a board that is still current (packages/relay/src/worker.ts), and
-      // both reasons are news: nothing else tells the operator their board stopped serving its name.
-      if (displaced && !reportedDisplaced && !displaced.terminal) {
-        reportedDisplaced = true;
-        options.onStatus?.("displaced", displaced.message);
       }
       if (settled !== undefined) { clearTimer(settled); settled = undefined; }
       clearKeepalive();
@@ -519,15 +561,21 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
       nested.clear();
       cancelRequests();
       options.onStatus?.("disconnected");
-      if (displaced?.terminal) {
-        reportedDisplaced = true;
-        giveUpUnlessStillOwned(displaced.message);
+      if (nameLost) {
+        reasonHeard = true;
+        giveUpUnlessStillOwned();
         return;
       }
       scheduleRetry("the relay connection closed");
     };
-    next.addEventListener("close", (event) => dropped(event));
-    next.addEventListener("error", () => dropped());
+    next.addEventListener("close", (event) => {
+      dial.ended();
+      dropped(event);
+    });
+    next.addEventListener("error", () => {
+      dial.ended();
+      dropped();
+    });
   };
 
   void open();

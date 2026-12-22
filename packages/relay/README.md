@@ -55,6 +55,7 @@ believing a handshake older than five minutes.
 
 - **A handshake is spent on use.** The Durable Object keeps the newest one it accepted from each key and takes only a strictly newer one. Until 2026-11-12 one connect URL, seen by a TLS-inspecting proxy or a log of request URLs, could reconnect as the board for five minutes, replacing it each time and reading its visitors' cookies. The board signs a fresh handshake for every connect.
 - **The key is checked on every request, not only on connect.** The Worker reads the owner for every visitor request and hands it to the Durable Object, which closes the attached board (code 4003) when its key is no longer the owner. The board tells its operator, and so it does when another connection with its own key replaces it.
+- **A replaced board is told which connection replaced it.** After a sleep the board gives its old socket up and dials another, so the relay closes the old one in the same words as when a copied key takes the name over. Until 2026-12-22 both were reported as a key that may have been copied. A board dialing with `replaced-by=1` now gets the replacing handshake's `issuedAt` in the close reason, and since each `issuedAt` is accepted once, only the board's own dial can match it ([`src/relay-dials.ts`](../../src/relay-dials.ts)). Its own goes to the log and any other is reported. When the relay names none and the board has redialed since, the warning says it could not tell. The same news goes down the socket in a `replaced` frame ahead of the close, because the board's `close` event is held back for as long as somebody viewing the board keeps the Durable Object awake.
 
 ## When a board's socket drops
 
@@ -118,6 +119,7 @@ Two things that will waste your time otherwise:
 ```sh
 nub --test packages/relay/src/          # the Durable Object's state machine, the Worker, the header rules
 nub scripts/verify-relay-e2e.mjs        # the frames, on real workerd
+nub scripts/verify-relay-replacement.mjs  # who replaced a board's socket: its own reconnect or a copied key
 nub scripts/verify-relay-gate.mjs       # a relayed terminal against the REAL access gate
 nub scripts/verify-relay-live.mjs       # the DEPLOYED relay, from outside — after every deploy
 ```

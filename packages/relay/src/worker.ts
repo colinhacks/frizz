@@ -16,10 +16,11 @@ import {
   RELAY_MAX_VISITOR_BODY,
   relayHandshakeInput,
   type RelayHandshake,
+  RELAY_REPLACED_BY_PARAM,
   RELAY_BOARD_OFFLINE_TEXT,
   RELAY_OWNERSHIP_CHANGED_TEXT,
 } from "@frizz/shared"
-import { BoardSocket, RelayFailure } from "./board-socket.ts"
+import { BoardSocket, closeReplaced, RelayFailure } from "./board-socket.ts"
 import { CLAIMED_AT_HEADER, headersForBoard, headersForVisitor, ISSUED_HEADER, keyTagOf, OWNER_HEADER } from "./visitor-headers.ts"
 
 /**
@@ -232,6 +233,8 @@ interface SocketRole {
   pubkey?: string
   /** When the board's handshake was signed. Strictly increasing per key, so it says which socket is newest. */
   issuedAt?: number
+  /** The board asked to be told which connection replaced it: see RELAY_REPLACED_BY_PARAM. */
+  namesReplacer?: true
 }
 
 /** `WebSocket.readyState` for a socket that is open: neither connecting, nor closing, nor closed. */
@@ -319,8 +322,7 @@ export class Board {
     // the wake closed the live board and sent the visitor's request into the corpse: "The board did not
     // answer", the first time a phone opened the board after a pause (2026-11-16, seen on the live relay
     // as a 504 and a board told it had been displaced, with no other connection anywhere).
-    let newest: { ws: WorkerWebSocket; role: SocketRole } | null = null
-    const older: WorkerWebSocket[] = []
+    const boards: Array<{ ws: WorkerWebSocket; role: SocketRole }> = []
     const visitors: string[] = []
     for (const ws of this.state.getWebSockets()) {
       const role = this.roleOf(ws)
@@ -333,15 +335,11 @@ export class Board {
         }
         continue
       }
-      if (ws.readyState !== WEBSOCKET_OPEN) continue
-      // The handshake's issuedAt orders them: the relay takes only a strictly newer one from a key.
-      if (newest && (newest.role.issuedAt ?? 0) > (role.issuedAt ?? 0)) {
-        older.push(ws)
-        continue
-      }
-      if (newest) older.push(newest.ws)
-      newest = { ws, role }
+      if (ws.readyState === WEBSOCKET_OPEN) boards.push({ ws, role })
     }
+    // The handshake's issuedAt orders them: the relay takes only a strictly newer one from a key.
+    boards.sort((a, b) => (a.role.issuedAt ?? 0) - (b.role.issuedAt ?? 0))
+    const newest = boards.at(-1)
     if (newest) {
       this.relay.attach(this.adapterFor(newest.ws), newest.role.pubkey ?? null)
       this.board = { ws: newest.ws, pubkey: newest.role.pubkey ?? null }
@@ -349,12 +347,9 @@ export class Board {
       // close, so the close event that would tell the board may never come.
       for (const id of visitors) this.relay.closeWebSocket(id)
     }
-    for (const ws of older) {
-      try {
-        ws.close(1000, "replaced by a newer connection")
-      } catch {
-        // Already gone.
-      }
+    // Each older one is told of the connection that followed IT, which need not be the newest.
+    for (const [index, { ws, role }] of boards.slice(0, -1).entries()) {
+      closeReplaced(this.adapterFor(ws), role.namesReplacer && boards[index + 1]!.role.issuedAt)
     }
   }
 
@@ -483,11 +478,13 @@ export class Board {
       // lost" and the board reconnected about twice a second, forever. `wrangler dev` does not
       // reproduce it, which is why the whole local suite stayed green through it.
       this.state.acceptWebSocket(server, ["board"])
-      server.serializeAttachment({ role: "board", pubkey: owner, issuedAt } satisfies SocketRole)
+      const namesReplacer = url.searchParams.get(RELAY_REPLACED_BY_PARAM) === "1"
+      server.serializeAttachment({ role: "board", pubkey: owner, issuedAt, ...(namesReplacer ? { namesReplacer } : {}) } satisfies SocketRole)
       // A board of ANOTHER key is told the name moved (4003), not that it was replaced: "replaced" tells its
       // operator their key may have been copied.
       this.dropBoardUnlessOwner(owner)
-      this.relay.attach(this.adapterFor(server), owner)
+      const asked = this.board !== null && this.roleOf(this.board.ws)?.namesReplacer === true
+      this.relay.attach(this.adapterFor(server), owner, asked ? issuedAt : undefined)
       this.board = { ws: server, pubkey: owner }
       return new Response(null, { status: 101, webSocket: pair[0]! })
     }

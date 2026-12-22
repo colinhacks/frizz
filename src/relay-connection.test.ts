@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { generateClaimIdentity, importClaimPublicKey, importPostQuantumPublicKey, parseFrame, postQuantumFingerprint, RELAY_KEEPALIVE_PING, relayHandshakeInput, relayHybridHandshakeInput, serializeFrame, verifyEd25519, verifyPostQuantum } from "@frizz/shared";
-import { connectRelay, defaultBackoff, RELAY_MAX_OPEN_REQUESTS, RELAY_MAX_OPEN_SOCKETS, signRelayHandshake, type RelaySocket } from "./relay-connection.ts";
+import { generateClaimIdentity, importClaimPublicKey, importPostQuantumPublicKey, parseFrame, postQuantumFingerprint, RELAY_KEEPALIVE_PING, RELAY_REPLACED_BY_PARAM, relayHandshakeInput, relayHybridHandshakeInput, relayReplacedReason, serializeFrame, verifyEd25519, verifyPostQuantum } from "@frizz/shared";
+import { connectRelay, defaultBackoff, RELAY_MAX_OPEN_REQUESTS, RELAY_MAX_OPEN_SOCKETS, RELAY_NEWS, signRelayHandshake, type RelaySocket } from "./relay-connection.ts";
+import { RelayDials } from "./relay-dials.ts";
 
 /** A socket a test drives by hand: it records what was sent and fires events on demand. */
 function fakeSocket() {
@@ -478,7 +479,7 @@ test("the relay closing a current board for a reason is said once, 4003 halts re
     h.sockets[0]!.fire("open");
     h.sockets[0]!.fire("close", { code: 1000, reason: "replaced by a newer connection" });
     assert.equal(h.status.filter((s) => s.startsWith("displaced")).length, 1);
-    assert.match(h.status.filter((s) => s.startsWith("displaced"))[0]!, /another connection signed with this machine's identity took the name over/);
+    assert.equal(h.status.find((s) => s.startsWith("displaced")), `displaced:${RELAY_NEWS.replacedByOther}`);
     h.timers[h.timers.length - 1]!();
     const second = await h.socketAt(1);
     second.fire("open");
@@ -618,4 +619,198 @@ test("anything arriving from the relay answers the ping", async () => {
     h.timers[h.timers.length - 2]!(); // the deadline
     assert.ok(!h.status.some((s) => s.startsWith("disconnected")));
   } finally { conn.stop(); }
+});
+
+/** The handshake a dial went out with, which is what a relay names it by. */
+const issuedAtOf = (url: string): number =>
+  (JSON.parse(atob(new URL(url).searchParams.get("h")!.replace(/-/g, "+").replace(/_/g, "/"))) as { issuedAt: number }).issuedAt;
+const replacedBy = (issuedAt?: number) => ({ code: 1000, reason: relayReplacedReason(issuedAt) });
+const newsIn = (status: string[]) => status.filter((s) => s.startsWith("displaced") || s.startsWith("superseded"));
+const OWN = `superseded:${RELAY_NEWS.replacedByOwn}`;
+const ANOTHER = `displaced:${RELAY_NEWS.replacedByOther}`;
+const UNCONFIRMED = `displaced:${RELAY_NEWS.replacedByUnsure}`;
+
+/** A clock that moves by itself, so every dial's handshake has a time of its own whatever the machine's does. */
+const ticking = () => { let at = 1_000; return () => (at += 10); };
+
+/** A board that gave its first socket up (`how`) and redialed, before anything is heard on the first one again. */
+async function redialed(how: "error" | "silence", overrides: Partial<Parameters<typeof connectRelay>[0]> = {}) {
+  const h = harness({ dials: new RelayDials(), now: ticking(), ...overrides });
+  const conn = await h.start(await generateClaimIdentity());
+  h.sockets[0]!.fire("open");
+  if (how === "error") h.sockets[0]!.fire("error");
+  else {
+    h.timers.at(-2)!(); // the beat: pings, then arms the pong's deadline and the next beat
+    h.timers.at(-2)!(); // the deadline
+  }
+  h.timers.at(-1)!(); // the retry
+  const second = await h.socketAt(1);
+  return { h, conn, first: h.sockets[0]!, second, ours: issuedAtOf(h.urls[1]!) };
+}
+
+test("this board's own reconnect is not reported as a copied key, however its old socket went", async () => {
+  // 2026-12-22: a laptop woke, the board gave its socket up and dialed again, and the relay's close of the
+  // old one ("replaced by a newer connection") came in late and was shown as a key that may have been copied.
+  for (const how of ["error", "silence"] as const) {
+    const { h, conn, first, second, ours } = await redialed(how);
+    try {
+      assert.equal(new URL(h.urls[1]!).searchParams.get(RELAY_REPLACED_BY_PARAM), "1", "the relay was not asked which connection replaced this one");
+      second.fire("open");
+      first.fire("close", replacedBy(ours));
+      assert.equal(newsIn(h.status).length, 1);
+      assert.equal(newsIn(h.status)[0], OWN, how);
+      assert.equal(conn.connected, true);
+      first.fire("close", replacedBy(ours));
+      assert.equal(newsIn(h.status).length, 1, "one replacement was told twice");
+    } finally { conn.stop(); }
+  }
+});
+
+test("another holder of the key is reported even when this board has reconnected since", async () => {
+  // The close it causes is as late as one the board's own redial causes, on the same abandoned socket.
+  for (const how of ["error", "silence"] as const) {
+    const { h, conn, first, second, ours } = await redialed(how);
+    try {
+      second.fire("open");
+      first.fire("close", replacedBy(ours - 5));
+      assert.equal(newsIn(h.status).length, 1);
+      assert.equal(newsIn(h.status)[0], ANOTHER, how);
+    } finally { conn.stop(); }
+  }
+});
+
+test("a takeover of a live board is reported from the relay's frame, without waiting for the close event", async () => {
+  // The close event waits for the connection to end, and the relay's end of it lasts while anybody is viewing the
+  // board: with a viewer there for 25s, the takeover was reported 39s after it happened (2026-12-22, on workerd).
+  const h = harness({ dials: new RelayDials(), now: ticking() });
+  const conn = await h.start(await generateClaimIdentity());
+  try {
+    h.sockets[0]!.fire("open");
+    const taker = issuedAtOf(h.urls[0]!) + 5;
+    h.sockets[0]!.fire("message", { data: serializeFrame({ t: "replaced", id: String(taker) }) });
+    assert.equal(newsIn(h.status)[0], ANOTHER);
+    h.sockets[0]!.fire("close", replacedBy(taker));
+    assert.equal(newsIn(h.status).length, 1, "the close told the same takeover again");
+    // A name the board cannot read is somebody's, and is reported.
+    h.timers.at(-1)!();
+    const second = await h.socketAt(1);
+    second.fire("open");
+    second.fire("message", { data: serializeFrame({ t: "replaced", id: "soon" }) });
+    assert.equal(newsIn(h.status).length, 2);
+    assert.equal(newsIn(h.status)[1], ANOTHER);
+  } finally { conn.stop(); }
+});
+
+test("every takeover by another holder of the key is reported, not only the first", async () => {
+  const h = harness({ dials: new RelayDials(), now: ticking() });
+  const conn = await h.start(await generateClaimIdentity());
+  try {
+    for (let i = 0; i < 3; i++) {
+      const socket = await h.socketAt(i);
+      socket.fire("open");
+      socket.fire("close", replacedBy(issuedAtOf(h.urls[i]!) + 5));
+      h.timers.at(-1)!();
+    }
+    assert.equal(newsIn(h.status).length, 3);
+    for (const news of newsIn(h.status)) assert.equal(news, ANOTHER);
+  } finally { conn.stop(); }
+});
+
+test("a replacement by this board's own dial waits until that dial is let in, and is reported if it never is", async () => {
+  // The relay sends the old socket's close and the new one's answer together, so either can come first. And a
+  // handshake it took that never opened HERE may have been spent by someone who saw it on the way.
+  const opened = await redialed("error");
+  try {
+    opened.first.fire("close", replacedBy(opened.ours));
+    assert.deepEqual(newsIn(opened.h.status), [], "judged before the dial it names was answered");
+    opened.second.fire("open");
+    assert.equal(newsIn(opened.h.status)[0], OWN);
+    opened.h.timers.at(-3)!(); // the deadline armed for the verdict, which has been given
+    assert.equal(newsIn(opened.h.status).length, 1);
+  } finally { opened.conn.stop(); }
+
+  for (const end of ["refused", "unanswered"] as const) {
+    const lost = await redialed("error");
+    try {
+      lost.first.fire("close", replacedBy(lost.ours));
+      if (end === "refused") lost.second.fire("error");
+      else lost.h.timers.at(-1)!();
+      assert.equal(newsIn(lost.h.status).length, 1, end);
+      assert.equal(newsIn(lost.h.status)[0], UNCONFIRMED, end);
+    } finally { lost.conn.stop(); }
+  }
+});
+
+test("a relay that names no connection leaves the doubt in the warning, and only where there is one", async () => {
+  // A relay deployed before 2026-12-22 says only that a newer connection replaced this one. After a redial that
+  // is this board's own or somebody's who came and went before it.
+  const after = await redialed("silence");
+  try {
+    after.second.fire("open");
+    after.first.fire("close", replacedBy());
+    assert.equal(newsIn(after.h.status)[0], UNCONFIRMED);
+  } finally { after.conn.stop(); }
+
+  // Before one, it was not this board.
+  const h = harness({ dials: new RelayDials(), now: ticking() });
+  const live = await h.start(await generateClaimIdentity());
+  try {
+    h.sockets[0]!.fire("open");
+    h.sockets[0]!.fire("close", replacedBy());
+    assert.equal(newsIn(h.status)[0], ANOTHER);
+  } finally { live.stop(); }
+
+  // Nor when the relay's Close frame was here before the redial: a WebSocket turns CLOSING on the frame, but
+  // its close event waits for the connection to end, about 10s on workerd, and a missed pong can come first.
+  const closing = harness({ dials: new RelayDials(), now: ticking() });
+  const conn = await closing.start(await generateClaimIdentity());
+  try {
+    closing.sockets[0]!.fire("open");
+    Object.defineProperty(closing.sockets[0]!.socket, "readyState", { value: 2 });
+    closing.timers.at(-2)!();
+    closing.timers.at(-2)!();
+    closing.timers.at(-1)!();
+    (await closing.socketAt(1)).fire("open");
+    closing.sockets[0]!.fire("close", replacedBy());
+    assert.equal(newsIn(closing.status)[0], ANOTHER);
+  } finally { conn.stop(); }
+});
+
+test("a setup applied again replaces its own stopped connection, and another process with the key does not pass for it", async () => {
+  // The R menu stops one connection and starts another for the same name, in one process.
+  const identity = await generateClaimIdentity();
+  for (const sameProcess of [true, false]) {
+    const dials = new RelayDials();
+    const now = ticking();
+    const before = harness({ dials, now });
+    const stopped = await before.start(identity);
+    before.sockets[0]!.fire("open");
+    stopped.stop();
+    const after = harness({ dials: sameProcess ? dials : new RelayDials(), now });
+    const conn = await after.start(identity);
+    try {
+      after.sockets[0]!.fire("open");
+      before.sockets[0]!.fire("close", replacedBy(issuedAtOf(after.urls[0]!)));
+      assert.equal(newsIn(before.status)[0], sameProcess ? OWN : ANOTHER);
+    } finally { conn.stop(); }
+  }
+});
+
+test("a late 4003 the registrar contradicts does not redial a board that is already back, and one it confirms still stops it", async () => {
+  // The dial it used to make replaced the board's own live connection.
+  const close4003 = { code: 4003, reason: "this name now belongs to another key" };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  for (const owned of [true, false]) {
+    const { h, conn, first, second } = await redialed("error", { stillOwned: async () => owned });
+    try {
+      second.fire("open");
+      first.fire("close", close4003);
+      const armed = h.timers.length;
+      await settle();
+      assert.equal(h.timers.length, armed, "another dial was scheduled");
+      assert.equal(conn.connected, owned);
+      assert.equal(conn.gaveUp, !owned);
+      assert.equal(newsIn(h.status).length, owned ? 0 : 1);
+    } finally { conn.stop(); }
+  }
 });

@@ -6,7 +6,10 @@ import {
   decodeBody,
   encodeBody,
   parseFrame,
+  parseRelayReplacedReason,
+  RELAY_REPLACED_REASON,
   relayHandshakeInput,
+  relayReplacedReason,
   serializeFrame,
   stripHopByHop,
   type RelayFrame,
@@ -19,6 +22,7 @@ test("a frame survives the round trip unchanged", () => {
     { t: "res-chunk", id: "1", data: "ZGF0YTogaGkK" },
     { t: "ws-open", id: "2", url: "wss://a.frizz.sh/t", headers: [] },
     { t: "ws-msg", id: "2", data: "aGk=", binary: true },
+    { t: "replaced", id: "1766436060123" },
   ]
   for (const frame of frames) assert.deepEqual(parseFrame(serializeFrame(frame)), frame)
 })
@@ -94,4 +98,17 @@ test("the handshake signs a fixed-order string, and every field changes it", () 
   for (const [name, pubkey, at] of [["eve", "PUB", 5], ["ada", "OTHER", 5], ["ada", "PUB", 6]] as const) {
     assert.notEqual(new TextDecoder().decode(relayHandshakeInput(name, pubkey, at)), base)
   }
+})
+
+test("a replaced socket's close reason carries the handshake that replaced it, and reads as one without it when it cannot", () => {
+  assert.equal(relayReplacedReason(), RELAY_REPLACED_REASON)
+  assert.deepEqual(parseRelayReplacedReason(relayReplacedReason()), {})
+  assert.deepEqual(parseRelayReplacedReason(relayReplacedReason(1_766_436_060_123)), { by: 1_766_436_060_123 })
+  // A Close frame's reason holds 123 bytes.
+  assert.ok(new TextEncoder().encode(relayReplacedReason(Number.MAX_SAFE_INTEGER)).length <= 123)
+  // Never null: a reason this reader does not know in full is still a replacement, and one to report.
+  for (const garbled of [": ", ": -1", ": 1e3", ": 12x", " by something new", `: ${"9".repeat(17)}`])
+    assert.deepEqual(parseRelayReplacedReason(RELAY_REPLACED_REASON + garbled), {}, garbled)
+  for (const other of ["", undefined, null, 7, "going", "this name now belongs to another key"])
+    assert.equal(parseRelayReplacedReason(other), null)
 })

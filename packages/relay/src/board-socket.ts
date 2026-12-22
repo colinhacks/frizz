@@ -3,6 +3,7 @@ import {
   decodeBody,
   encodeBody,
   parseFrame,
+  relayReplacedReason,
   serializeFrame,
   stripHopByHop,
   WsMessageAssembler,
@@ -25,6 +26,23 @@ import {
 export interface SocketLike {
   send(data: string): void
   close(code?: number, reason?: string): void
+}
+
+/**
+ * Tell a board's socket that a newer connection of its key took its place, and close it. `by` is that
+ * connection's handshake, for a board that asked to be told (RELAY_REPLACED_BY_PARAM).
+ */
+export function closeReplaced(socket: SocketLike, by?: number): void {
+  try {
+    if (by !== undefined) socket.send(serializeFrame({ t: "replaced", id: String(by) }))
+  } catch {
+    // It can take no more frames. The close below still says it.
+  }
+  try {
+    socket.close(1000, relayReplacedReason(by))
+  } catch {
+    // Already gone; nothing to do.
+  }
 }
 
 /** A visitor's WebSocket, waiting on or linked to one the board opened locally. */
@@ -259,9 +277,9 @@ export class BoardSocket {
 
   /**
    * A board has dialled in, proven with `key`. Any previous socket is replaced — a reconnect wins over a
-   * corpse.
+   * corpse. `replacedBy` is this one's handshake, when the previous one asked to be told: see closeReplaced.
    */
-  attach(socket: SocketLike, key: string | null = null): void {
+  attach(socket: SocketLike, key: string | null = null, replacedBy?: number): void {
     const previous = this.socket
     this.socket = socket
     this.key = key
@@ -272,11 +290,7 @@ export class BoardSocket {
       // can be answered now: a request that is safe to repeat goes down the new socket instead, and
       // the rest fail rather than let visitors wait out the full timeout.
       this.failAll("the board reconnected")
-      try {
-        previous.close(1000, "replaced by a newer connection")
-      } catch {
-        // Already gone; nothing to do.
-      }
+      closeReplaced(previous, replacedBy)
     }
     for (const entry of [...this.waiting]) {
       // The name changed hands while it waited: what it carries was meant for the other key's board.
