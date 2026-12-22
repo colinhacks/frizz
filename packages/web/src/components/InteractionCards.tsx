@@ -1014,7 +1014,7 @@ function InteractionFieldControl({
 }) {
   // Never on a touch screen: outside a tap iOS leaves its keyboard down for a field focused by script, and the
   // focus lands while the thread is still sliding in, where it lets go of the page's height (lib/pageScrollLock).
-  const autoFocus = wantsFocus && !useTouchPrimary()
+  const autoFocus = !useTouchPrimary() && wantsFocus
   // The same request can be visible in Queue and the open thread drawer at once. Scope form ids to
   // this mounted card so both copies retain valid, unambiguous label/description associations.
   const baseId = `${instanceId}-${field.id}`

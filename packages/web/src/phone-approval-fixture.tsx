@@ -17,7 +17,7 @@ import "./styles.css"
 // RPC that holds the pending list and records every response. For phoneApprovals.e2e.test.ts and its
 // screenshots. `?theme=light` for the light palette; `?only=claude` for one request; `?fail=<id>` fails
 // the first response to that request, as a lost or refused response does, and its re-read finds it still
-// waiting. `?form=1` for one MCP form with a text field, in the stack a thread draws (`autoFocusFirst`).
+// waiting. `?form=1` for MCP forms (`&forms=2` for two) with a text field, in the stack a thread draws (`autoFocusFirst`).
 const params = new URLSearchParams(location.search)
 setThemePreference(params.get("theme") === "light" ? "light" : "dark")
 initFont()
@@ -45,12 +45,12 @@ let pending: InteractionRecord[] = [
 ] as unknown as InteractionRecord[]
 if (params.get("only") === "claude") pending = pending.slice(0, 1)
 const form = params.get("form") === "1"
-if (form) pending = [
-  { ...base, id: "form", createdAt: "2026-12-02T12:00:00.000Z", provider: { kind: "claude", name: "Claude session broker" }, source: { kind: "mcp-server", id: "browser", label: "browser" },
+if (form) pending = ["form", "form-2"].slice(0, Number(params.get("forms") ?? 1)).map((id, i) => (
+  { ...base, id, createdAt: `2026-12-02T12:0${i}:00.000Z`, provider: { kind: "claude", name: "Claude session broker" }, source: { kind: "mcp-server", id: "browser", label: "browser" },
     allowedDecisions: [{ id: "accept", semantic: "accept", label: "Submit" }, { id: "decline", semantic: "decline", label: "Decline" }],
     payload: { kind: "mcp-elicitation-form", title: "Which profile?", message: "A profile is needed first.", protocolVersion: "2025-06-18",
-      fields: [{ id: "profile", label: "Profile", input: "text", required: true, secret: false }] } },
-] as unknown as InteractionRecord[]
+      fields: [{ id: "profile", label: "Profile", input: "text", required: true, secret: false }] } }
+)) as unknown as InteractionRecord[]
 
 const resolved: { id: string; decisionId: string }[] = []
 let failing = params.get("fail")
