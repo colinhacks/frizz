@@ -32,6 +32,7 @@ import { withDispatchesListedLive } from "../lib/toolActivity.ts"
 import { TranscriptCommentLayer, TranscriptCommentsProvider, useTranscriptCommentsController, type TranscriptComments } from "./TranscriptComments.tsx"
 import { QuestionNavProvider, useQuestionNavController, type QuestionNav } from "./OpenQuestionsCount.tsx"
 import { useThreadPageZone } from "./ThreadPageZone.tsx"
+import { CustomSnoozeProvider } from "./SnoozeMenu.tsx"
 import { RegisteredAnsweringProvider, openQuestionsOf, useArrivedQuestions, useFenceQuestions, useQuestionOwners, useRefusedFences, useClosedQuestionSpecs, useSettledQuestions, type FenceQuestionRow, type SettledQuestion } from "./RegisteredQuestionCards.tsx"
 import { learnImageSizes } from "../lib/imageSizes.ts"
 
@@ -53,6 +54,8 @@ import { learnImageSizes } from "../lib/imageSizes.ts"
 //   · how the surface leaves the page when its thread is handed back, where it does (QueueDismissContext),
 //   · ⌘⏎ with nothing typed pressing Send now under the queued messages, and Enter pressing the rest's
 //     Mark as done or Snooze, from anywhere in the surface (lib/sendNowKey),
+//   · the custom snooze dialog, which the header's alarm clock and the awaiting card's caret both open and
+//     which has to outlive the card (SnoozeMenu CustomSnoozeProvider),
 //   · inline comments: a passage of an agent message selected and commented on, painted over its prose
 //     while it waits, and carried by the prompt box's next send (TranscriptComments).
 //
@@ -558,10 +561,12 @@ export function ThreadSurface({
                 <ThreadSurfaceBoxContext.Provider value={surface.box}>
                   <TranscriptCommentsProvider value={surface.comments}>
                     <QuestionNavProvider value={surface.questionNav}>
+                      <CustomSnoozeProvider thread={surface.transcript.thread}>
                       <div {...root} {...(pageZone ? null : zone)} data-thread-surface={surface.slug} ref={ref} onKeyDown={(e) => { root.onKeyDown?.(e); surfaceEnter(e) }}>
                         {children}
                         <TranscriptCommentLayer root={element} />
                       </div>
+                      </CustomSnoozeProvider>
                     </QuestionNavProvider>
                   </TranscriptCommentsProvider>
                 </ThreadSurfaceBoxContext.Provider>

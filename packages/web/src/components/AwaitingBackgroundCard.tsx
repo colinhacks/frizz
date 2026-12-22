@@ -56,7 +56,8 @@ import { heldCallback, heldKey } from "../lib/heldCallback.ts"
 import { PRIMER, PRIMER_DANGER_LINK } from "../lib/primer.ts"
 import { LinkedHtml } from "./LinkedHtml.tsx"
 import { LiveSteps, StepsList, useStepsList } from "./AwaitingSteps.tsx"
-import { CARD_ACTION_EXPLAINER, CardActions, CARD_BODY, CARD_LINK, CARD_PRIMARY_ACTION, TranscriptCard, WRAP_ANYWHERE } from "./TranscriptCard.tsx"
+import { SnoozeCaret, useSnoozeActions } from "./SnoozeMenu.tsx"
+import { CARD_ACTION_EXPLAINER, CardActions, CARD_BODY, CARD_LINK, CARD_PRIMARY_ACTION, CARD_SPLIT, CARD_SPLIT_ACTION, CARD_SPLIT_CARET, CARD_SPLIT_SEAM, TranscriptCard, WRAP_ANYWHERE } from "./TranscriptCard.tsx"
 import { AppLink, threadLinkHref } from "./AppLink.tsx"
 import { ChildAttentionMark } from "./AttentionMark.tsx"
 
@@ -1376,45 +1377,41 @@ function AwaitingSnooze({ thread, onSnooze, onSnoozeFailed }: {
 }) {
   const [pending, setPending] = useState(false)
   const phone = useIsMobile()
+  // The surface leaves on the click and comes back if the server declines, like every other queue dismissal.
+  const actions = useSnoozeActions(thread, { onSnoozed: onSnooze, onSnoozeCancel: onSnoozeFailed })
   const snooze = () => {
+    if (!phone) return void actions.untilActivity()
     setPending(true)
-    if (phone) {
-      void snoozeUntilActivityAndAdvance(thread).then((snoozed) => { if (!snoozed) setPending(false) })
-      return
-    }
-    onSnooze?.() // fade the queue card immediately, like every other queue dismissal
-    rpc
-      .snoozeAwaitingBackground({ slug: thread.id, sessionId: thread.sessionId ?? "" })
-      .then(() => showToast("Snoozed until the background work returns"))
-      .catch((error) => {
-        onSnoozeFailed?.() // roll the card back into the queue
-        showToast(`Couldn’t snooze: ${(error as Error).message.slice(0, 80)}`)
-        setPending(false)
-      })
+    void snoozeUntilActivityAndAdvance(thread).then((snoozed) => { if (!snoozed) setPending(false) })
   }
+  const busy = pending || actions.busy
   // The rest's recommendation: Enter in the empty prompt box presses it (lib/sendScope).
-  useRecommendedAction(snooze, !pending)
+  useRecommendedAction(snooze, !busy)
+  // Measured, not guessed: the icon read 1.58px LOW here. See lib/iconAlign.ts for why box
+  // centering leaves a descender-free label's ink high, and why leading-none is not the fix.
+  const face = <><Hourglass size={12} className={ICON_LABEL_NUDGE} />Snooze</>
   return (
     // Button FIRST, explainer immediately to its right and centered against it (maintainer 2026-07-29):
     // the pair reads as one control with its caption. The explainer is not decoration — a snooze whose
     // wake condition is an EVENT rather than a clock is unguessable from the verb alone, and the
     // maintainer asked for it in as many words (2026-08-04).
     <>
-      <button
-        type="button"
-        onClick={snooze}
-        disabled={pending}
-        onMouseDown={(e) => e.preventDefault()}
-        title={BG_SNOOZE_EXPLAINER}
-        // The shared card-action chrome. Taking CARD_PRIMARY_ACTION rather than restating it is what
-        // keeps this from drifting off the other card actions on a corner or a fill.
-        className={`disabled:opacity-45 ${CARD_PRIMARY_ACTION}`}
-      >
-        {/* Measured, not guessed: the icon read 1.58px LOW here. See lib/iconAlign.ts for why box
-            centering leaves a descender-free label's ink high, and why leading-none is not the fix. */}
-        <Hourglass size={12} className={ICON_LABEL_NUDGE} />
-        Snooze
-      </button>
+      {/* A SPLIT BUTTON (maintainer 2026-12-22): the word parks the thread until activity, as it always has,
+          and the caret opens the header alarm clock's own rows, for a time instead. NOT ON A PHONE, where a
+          snooze's times are a page of the ⋯ sheet and no menu floats over the thread. */}
+      {phone ? (
+        <button type="button" onClick={snooze} disabled={busy} onMouseDown={(e) => e.preventDefault()} title={BG_SNOOZE_EXPLAINER} className={`disabled:opacity-45 ${CARD_PRIMARY_ACTION}`}>
+          {face}
+        </button>
+      ) : (
+        <span data-snooze-split className={`${CARD_SPLIT} ${busy ? "opacity-45" : ""}`}>
+          <button type="button" onClick={snooze} disabled={busy} onMouseDown={(e) => e.preventDefault()} title={BG_SNOOZE_EXPLAINER} className={CARD_SPLIT_ACTION}>
+            {face}
+          </button>
+          <span aria-hidden className={CARD_SPLIT_SEAM} />
+          <SnoozeCaret thread={thread} actions={actions} onSnoozed={onSnooze} className={CARD_SPLIT_CARET} />
+        </span>
+      )}
       <span className={CARD_ACTION_EXPLAINER}>{BG_SNOOZE_EXPLAINER}</span>
     </>
   )

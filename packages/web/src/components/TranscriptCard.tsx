@@ -454,3 +454,12 @@ export const CARD_ACTION_RADIUS = "rounded-md"
 // UNDER A FINGER it is a 36px control. At the pointer's size a card's one verb (Send under a to-do list,
 // Snooze on a wait) measured 47x25 and 75x25 on a phone, half a thumb (2026-11-19).
 export const CARD_PRIMARY_ACTION = `flex shrink-0 items-center gap-1 ${CARD_ACTION_RADIUS} text-[11px] font-medium outline-none transition-colors focus-visible:ring-1 focus-visible:ring-focus-ink-60 pointer-coarse:min-h-9 pointer-coarse:rounded-lg pointer-coarse:px-3.5 pointer-coarse:text-[13px] ${CARD_PRIMARY_BUTTON}`
+
+// THE SAME VERB AS A SPLIT BUTTON: the action, and a caret that opens its other forms. Built as the prompt
+// box's Send is (SendSplitButton): the shell paints the fill once, each half paints only its hover tint, and
+// the seam between them wears that same tint, so a lit half swallows it. Same height as CARD_PRIMARY_ACTION.
+const CARD_SPLIT_HALF = "flex items-center outline-none transition-colors hover:bg-bg/10 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-bg/60"
+export const CARD_SPLIT = `relative flex shrink-0 items-stretch ${CARD_ACTION_RADIUS} bg-fg text-[11px] font-medium text-bg pointer-coarse:min-h-9 pointer-coarse:rounded-lg pointer-coarse:text-[13px]`
+export const CARD_SPLIT_ACTION = `${CARD_SPLIT_HALF} gap-1 rounded-l-[inherit] py-1 pl-2.5 pr-2 pointer-coarse:pl-3.5 pointer-coarse:pr-3`
+export const CARD_SPLIT_SEAM = "w-px bg-bg/10"
+export const CARD_SPLIT_CARET = `${CARD_SPLIT_HALF} justify-center rounded-r-[inherit] px-1.5 data-[state=open]:bg-bg/10 pointer-coarse:min-w-9`

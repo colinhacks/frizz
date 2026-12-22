@@ -26,7 +26,7 @@ const SHELL = "components/ThreadSurface.tsx"
 
 test("the thread's contexts, its answering controller and its drop zone are wired in the shell alone", () => {
   // What the shell provides — a provider anywhere else is a second, partial shell.
-  for (const provider of ["ThreadSlugContext.Provider", "QueueDismissContext.Provider", "SendScopeContext.Provider", "ComposerSendContext.Provider", "<RegisteredAnsweringProvider", "<TranscriptCommentsProvider", "<TranscriptCommentLayer", "<QuestionNavProvider"]) {
+  for (const provider of ["ThreadSlugContext.Provider", "QueueDismissContext.Provider", "SendScopeContext.Provider", "ComposerSendContext.Provider", "<RegisteredAnsweringProvider", "<TranscriptCommentsProvider", "<TranscriptCommentLayer", "<QuestionNavProvider", "<CustomSnoozeProvider"]) {
     assert.deepEqual(filesWith(provider), [SHELL], `${provider} is mounted by ThreadSurface, for every surface at once`)
   }
   // What the shell calls — each also appears in the module that defines it.

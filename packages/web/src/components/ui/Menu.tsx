@@ -16,16 +16,20 @@ export function MenuContent({
   children,
   align = "end",
   sideOffset = 6,
+  alignOffset,
 }: {
   children: ReactNode
   align?: "start" | "center" | "end"
   sideOffset?: number
+  /** Along the trigger's edge, from the end `align` names. */
+  alignOffset?: number
 }) {
   return (
     <RadixMenu.Portal>
       <RadixMenu.Content
         align={align}
         sideOffset={sideOffset}
+        alignOffset={alignOffset}
         className={`${OPAQUE_PORTAL_SURFACE_CLASS} min-w-[184px] overflow-hidden rounded-lg p-1`}
       >
         {children}

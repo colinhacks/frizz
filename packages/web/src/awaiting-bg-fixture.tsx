@@ -271,6 +271,12 @@ const thread = {
 
 store.board = { projectDir: "/fixture/frizz", threads: [thread] } as BoardSnapshot
 
+// The wait ending while the page is open: the worker is running again, so its resting card leaves.
+;(window as unknown as { __wakeThread: () => void }).__wakeThread = () => {
+  const woken = { ...thread, runtime: "running", needsYou: false, awaitingBackground: false, subAgents: [], bgShells: [], watches: [], lastFence: undefined } as unknown as ThreadViewModel
+  store.board = { projectDir: "/fixture/frizz", threads: [woken] } as BoardSnapshot
+}
+
 const transcriptPage = { messages, transcriptKey: "fixture-key", hasEarlier: false, historyLoaded: false }
 
 // THE HOVERCARD BATCH, answered locally. Since 2026-08-25 every PR row carries `data-gh-ref`, so the
