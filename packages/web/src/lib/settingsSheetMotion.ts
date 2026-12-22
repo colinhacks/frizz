@@ -144,8 +144,9 @@ export function useSettingsSheetMotion({ shown, onDismiss }: { shown: boolean; o
   // THE SHEET'S LIST SCROLLS ONCE THE SHEET HAS ARRIVED (2026-12-22). A box that scrolls is a layer of its own on
   // iOS, painted in tiles, and only those the page's own last frame found on screen. The rise runs without
   // those frames, so on a slow phone the sheet came up with its lower third empty and filled it in afterwards.
-  // Until it scrolls, its rows are part of the sheet, which is painted whole.
-  const [arrived, setArrived] = useState(false)
+  // Until it scrolls, its rows are part of the sheet, which is painted whole. Under reduced motion it fades in
+  // where it rests, on screen from its first frame, so its list scrolls at once.
+  const [arrived, setArrived] = useState(reduced)
   useEffect(() => {
     if (!shown) return
     const timer = window.setTimeout(() => setArrived(true), SETTINGS_SHEET_OPEN_MS)

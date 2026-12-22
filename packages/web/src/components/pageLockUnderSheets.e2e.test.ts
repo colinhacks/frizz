@@ -272,6 +272,19 @@ test("the phone's Settings sheet holds the page through the lock, over the board
     assert.equal((await pin()).scrollY, y)
     assert.equal(await second(), readerTop)
 
+    // Under reduced motion the sheet fades in where it rests, so its list scrolls from the first frame it is drawn.
+    await phone.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }])
+    const firstOverflow = await phone.evaluate(async () => {
+      document.querySelector<HTMLElement>("[data-mobile-settings]")!.click()
+      for (;;) {
+        await new Promise((resolve) => requestAnimationFrame(resolve))
+        const list = document.querySelector("[data-settings-sheet] [data-scroll-view]")
+        if (list) return getComputedStyle(list).overflowY
+      }
+    })
+    assert.equal(firstOverflow, "auto", "a sheet that does not move scrolls at once")
+    await done()
+
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

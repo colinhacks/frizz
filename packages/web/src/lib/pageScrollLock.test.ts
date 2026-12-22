@@ -160,11 +160,18 @@ test("the document keeps its height until the last pin is released", () => {
   })
 })
 
+/** Whether this source pins the body: a direct write to its place, or a fixed position in code that takes its style. */
+function pinsBody(source: string): boolean {
+  if (/\bbody\.style\.(position|top)\s*=[^=]/.test(source)) return true
+  return /\bbody\.style\b|\bstyle\b[^;\n]*=\s*document\.body\b/.test(source) && /(\bposition["']?\s*:|setProperty\(\s*["']position["']\s*,)\s*["']fixed["']/.test(source)
+}
+
 // Two components each carried the phone's pin by hand, so a fix to one left the other as it was.
 test("the page's body is pinned here and nowhere else", () => {
   const src = fileURLToPath(new URL("../", import.meta.url))
   const pins = globSync("**/*.{ts,tsx}", { cwd: src })
     .filter((file) => !/\.test\.tsx?$/.test(file) && !/-fixture\.tsx$/.test(file))
-    .filter((file) => /\bbody\.style\.(position|top)\s*=[^=]/.test(readFileSync(`${src}/${file}`, "utf8")))
+    .filter((file) => pinsBody(readFileSync(`${src}/${file}`, "utf8")))
   assert.deepEqual(pins.map((file) => file.split("\\").join("/")), ["lib/pageScrollLock.ts"])
+  assert.ok(pinsBody(pinPageBody.toString()), "a copy of the helper in another file is caught")
 })
