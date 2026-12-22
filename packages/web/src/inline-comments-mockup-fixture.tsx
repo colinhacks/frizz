@@ -200,7 +200,7 @@ function ReviewBubble({ review, onQuote }: { review: SentReview; onQuote: (comme
     <div data-ic-sent={review.id} className="flex max-w-[85%] flex-col items-end self-end">
       <div className={`rounded-xl rounded-br-sm bg-user-bubble px-3.5 py-3 text-[14px] leading-[20px] text-user-bubble-fg transition-opacity duration-500 ${review.queued ? "opacity-50" : ""}`}>
         {review.note && <p className="whitespace-pre-wrap">{review.note}</p>}
-        {review.note && review.items.length > 0 && <div className="my-2.5 h-px bg-bg/15" />}
+        {review.note && review.items.length > 0 && <div className="my-2.5 h-px bg-user-bubble-fg/15" />}
         <div className="flex flex-col gap-2.5">
           {review.items.map((it) => (
             <div key={it.id}>

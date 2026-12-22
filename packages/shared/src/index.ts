@@ -8691,7 +8691,7 @@ export function stripWakeDeliveryToken(text: string): string {
 
 // Was this user turn WRITTEN BY FRIZZ rather than by the human? The token rides only on a scheduler
 // delivery, so its presence is the one unambiguous tell — and it matters for presentation: a wake
-// rendered in the human's own off-white right-justified bubble claims the operator typed it, when in
+// rendered in the human's own right-justified bubble claims the operator typed it, when in
 // fact frizz is reporting something it noticed. The chat renders these as a first-party card instead.
 export function isWakeDelivery(text: string): boolean {
   return WAKE_DELIVERY_TOKEN_TAIL.test(text)
@@ -10188,7 +10188,7 @@ export const TranscriptMessage = z.object({
   // Why a "failed" send failed, verbatim from the transport. Set only alongside deliveryState "failed".
   deliveryError: z.string().optional(),
   // FRIZZ wrote this user turn, not the human: it is a scheduler wake delivery (isWakeDelivery). The
-  // client renders it as a first-party card rather than the human's off-white right-justified bubble,
+  // client renders it as a first-party card rather than the human's right-justified bubble,
   // which was claiming the operator had typed a message the watcher composed. Additive + optional: an
   // old client ignores it and shows the plain bubble (the previous behavior), and an old server simply
   // never sets it.
@@ -10215,7 +10215,7 @@ export const TranscriptMessage = z.object({
   // `SendMessage({to:"main"})`) delivers UPWARD into the parent's queue like any follow-up, so the
   // parent's transcript records it as an ordinary user turn whose text is the raw
   // `<agent-message from="…">…</agent-message>` wrapper. Left alone that renders as the operator's own
-  // off-white bubble with the XML showing — claiming the human typed what a child reported.
+  // bubble with the XML showing — claiming the human typed what a child reported.
   //
   // `peerFrom` is the sender label the wrapper carries (today the child's `subagent_type`, e.g.
   // `frizz:opus-high`, because the worker dispatch hook strips `name`), and `displayText` carries the

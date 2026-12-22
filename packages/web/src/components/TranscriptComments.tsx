@@ -1443,8 +1443,8 @@ function PendingCommentsSheet({ onClose }: { onClose: () => void }): ReactElemen
 
 // ── a sent message's comments, in its bubble ────────────────────────────────────────────────────────────
 // Each comment under the passage it quotes. A quote is a link back to its passage while the transcript
-// still draws it. The tints are the bubble's own ink (`user-bubble-fg/…`), as the
-// ⌘I chips in it are (ChatView SentContextBody). A comment on an edit's lines quotes its location and,
+// still draws it. The tints are the bubble's own ink (`user-bubble-fg/…`), as the ⌘I chips in it are
+// (ChatView SentContextBody). A comment on an edit's lines quotes its location and,
 // under it in mono, the first three of its rows, the whole block one link back to them.
 
 export function SentCommentsList({ items, divided }: { items: readonly SentComment[]; divided: boolean }): ReactElement {
