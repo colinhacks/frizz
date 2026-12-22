@@ -146,7 +146,7 @@ test("no dark palette paints a bright surface", () => {
   assert.deepEqual(glare(DEFAULT.dark), [], "default")
   for (const preset of presets) assert.deepEqual(glare(resolved("dark", preset.vars.dark)), [], preset.id)
   assert.equal(glare({ ...DEFAULT.dark, "--frizz-user-bubble": "#d5d7da" }).length, 1, "the off-white bubble is caught")
-  assert.equal(glare({ ...DEFAULT.dark, "--frizz-user-bubble": DEFAULT.dark["--frizz-elevated"]! }).length, 1, "a bubble that sinks into the thread is caught")
+  assert.equal(glare({ ...DEFAULT.dark, "--frizz-panel": DEFAULT.dark["--frizz-user-bubble"]! }).length, 1, "a panel the bubble sinks into is caught, however far bg is")
 })
 
 test("the floors catch a preset that breaks them (negative control)", () => {
