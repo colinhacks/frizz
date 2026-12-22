@@ -47,8 +47,8 @@ export function pageScrollY(): number {
 // phone's page only when this is true (see App.tsx for why pinning a page with nothing to scroll is not
 // free).
 export function pageHasScrollRange(): boolean {
-  // Pinned, the document is one window tall; the root's own content is the page. (Its scrollHeight counts
-  // what lies below the lifted top, so at offset 0 it is the whole page.)
+  // Pinned, the document's height is the one it was held at; the root's own content is the page. (Its
+  // scrollHeight counts what lies below the lifted top, so at offset 0 it is the whole page.)
   if (rootPin) return rootPin.y > 0 || rootPin.root.scrollHeight > window.innerHeight
   if (typeof window === "undefined" || typeof document === "undefined" || !document.documentElement) return false
   return window.scrollY > 0 || document.documentElement.scrollHeight > window.innerHeight
@@ -83,8 +83,9 @@ function holdDocumentHeight(): () => void {
 
 /**
  * Pin the body at the page's offset: the phone's page lock (App.tsx says why the phone pins). Returns the
- * unlock, which lands the page at the offset the lock then holds plus `drift` (see `unpinPageRoot`), or
- * leaves the window's scroll alone for `null`, when the page under the overlay is no longer the one it locked.
+ * unlock, which lands the page at the offset the lock then holds plus `drift` (see `unpinPageRoot`), or at its
+ * top for `null`, when the page under the overlay is no longer the one it locked: the window is still scrolled
+ * to where that one stood.
  */
 export function pinPageBody(): (drift: number | null) => void {
   const y = pageScrollY()
@@ -98,7 +99,7 @@ export function pinPageBody(): (drift: number | null) => void {
     const held = pageScrollY()
     Object.assign(style, { position: "", top: "", left: "", right: "", width: "" })
     release()
-    if (drift !== null) window.scrollTo(0, Math.max(0, held + drift))
+    window.scrollTo(0, drift === null ? 0 : Math.max(0, held + drift))
   }
 }
 

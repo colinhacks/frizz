@@ -160,6 +160,13 @@ test("the document keeps its height until the last pin is released", () => {
   })
 })
 
+test("a page that replaced the one under the lock starts at its top, not where the locked one stood", () => {
+  withRootDom({ scrollY: 300 }, ({ scrolledTo }) => {
+    pinPageBody()(null)
+    assert.deepEqual(scrolledTo, [0])
+  })
+})
+
 /** Whether this source pins the body: a direct write to its place, or a fixed position in code that takes its style. */
 function pinsBody(source: string): boolean {
   if (/\bbody\.style\.(position|top)\s*=[^=]/.test(source)) return true

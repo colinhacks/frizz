@@ -1,8 +1,10 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
 import { forwardRef, useCallback, useEffect, useId, useRef, useState, type ComponentPropsWithoutRef } from "react"
+import { RemoveScroll } from "react-remove-scroll"
 import { coverBottomFloats } from "../../lib/queueDockInset.ts"
 import { focusToRestore, openerChain, rememberChain } from "../../lib/restoreFocus.ts"
 import { releaseFocusFrom } from "../../lib/sheetMotion.tsx"
+import { useNarrowDrawer } from "./Sheet.tsx"
 
 // A FULL-SCREEN SURFACE WE DRAW OURSELVES — its own scrim, its own slide, its own close — made a MEMBER of
 // Radix's layer stack. Rule 4 of lib/layers.ts. Every thread drawer is a Radix dialog, and Radix keeps its
@@ -37,6 +39,13 @@ import { releaseFocusFrom } from "../../lib/sheetMotion.tsx"
 // useDialogPhase for a dialog). It is closed from the first frame of it: no trap, no block on the page, no
 // tap on its own root (which covers the screen), and the focus handed back at once, not as it unmounts,
 // so a key pressed while it fades is not typed into a surface that has gone.
+//
+// ON A NARROW SCREEN IT HOLDS THE SCROLL LOCK, as the drawers do there (ui/Sheet useHoldsScrollLock). Radix puts
+// its lock on the dialog's Overlay, and this draws a scrim of its own instead, so until 2026-12-22 it held none.
+// Opened over a phone's thread, the thread's lock still decided and cancelled every touchmove here: Settings and
+// ⌘K would not scroll. Opened over a scrolled list, a finger on their headers scrolled the document behind
+// them, which keeps its height under the page's pin (lib/pageScrollLock), and took Safari's toolbar with it.
+// Held until it unmounts, as Radix holds a dialog's.
 //
 // The props are the surface's root element's: its class (it is `fixed`, with a layer from lib/layers.ts),
 // its data attributes, its handlers. `label` names it for assistive tech, as a hidden title. A surface
@@ -80,35 +89,37 @@ export const ModalSurface = forwardRef<
   // toast's lift above the drawer's prompt box the same way (Toaster), unless the surface holds that edge itself.
   const cover = useId()
   useEffect(() => (leaving || holdsBottomEdge ? undefined : coverBottomFloats(cover)), [leaving, holdsBottomEdge, cover])
+  const narrow = useNarrowDrawer()
   return (
     <RadixDialog.Root open={!leaving}>
       <RadixDialog.Portal forceMount>
-        <RadixDialog.Content
-          ref={surfaceRef}
-          // How an opener is asked which surface it sits in (lib/restoreFocus.ts).
-          data-modal-surface=""
-          aria-label={label}
-          aria-describedby={undefined}
-          onEscapeKeyDown={(event) => event.preventDefault()}
-          onPointerDownOutside={(event) => event.preventDefault()}
-          onFocusOutside={(event) => event.preventDefault()}
-          onOpenAutoFocus={(event) => {
-            event.preventDefault()
-            const surface = event.target as HTMLElement
-            ;(surface.querySelector<HTMLElement>("[data-autofocus]") ?? surface).focus({ preventScroll: true })
-          }}
-          onCloseAutoFocus={(event) => {
-            event.preventDefault()
-            if (returnsFocus && !returnsFocus()) return
-            const back = focusToRestore(openers, document.activeElement, document.body)
-            if (back instanceof HTMLElement) back.focus({ preventScroll: true })
-          }}
-          className={`outline-none ${className} ${leaving ? "pointer-events-none!" : ""}`}
-          {...props}
-        >
-          {ownTitle ? null : <RadixDialog.Title className="sr-only">{label}</RadixDialog.Title>}
-          {children}
-        </RadixDialog.Content>
+        <RemoveScroll ref={surfaceRef} enabled={narrow} allowPinchZoom forwardProps>
+          <RadixDialog.Content
+            // How an opener is asked which surface it sits in (lib/restoreFocus.ts).
+            data-modal-surface=""
+            aria-label={label}
+            aria-describedby={undefined}
+            onEscapeKeyDown={(event) => event.preventDefault()}
+            onPointerDownOutside={(event) => event.preventDefault()}
+            onFocusOutside={(event) => event.preventDefault()}
+            onOpenAutoFocus={(event) => {
+              event.preventDefault()
+              const surface = event.target as HTMLElement
+              ;(surface.querySelector<HTMLElement>("[data-autofocus]") ?? surface).focus({ preventScroll: true })
+            }}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault()
+              if (returnsFocus && !returnsFocus()) return
+              const back = focusToRestore(openers, document.activeElement, document.body)
+              if (back instanceof HTMLElement) back.focus({ preventScroll: true })
+            }}
+            className={`outline-none ${className} ${leaving ? "pointer-events-none!" : ""}`}
+            {...props}
+          >
+            {ownTitle ? null : <RadixDialog.Title className="sr-only">{label}</RadixDialog.Title>}
+            {children}
+          </RadixDialog.Content>
+        </RemoveScroll>
       </RadixDialog.Portal>
     </RadixDialog.Root>
   )
