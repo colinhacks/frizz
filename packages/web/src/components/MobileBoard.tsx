@@ -177,11 +177,12 @@ const QUEUE_SWITCH_PX = 48
 const tabMemory = phoneTabMemory<Tab>(LISTS, LISTS)
 
 /** Desktop's exact mark, with a spoken state instead of a hover-only tooltip on touch screens. */
+// The popover's first paragraph describes the state (and park); its worker prose is not an icon label.
+const markLabel = (tip: string | null | undefined) => tip?.split("\n\n")[0] ?? "At rest"
+
 export function MobileThreadMark({ t }: { t: ThreadView }) {
   const { node, tip } = sessionIndicatorFor(t)
-  // The popover's first paragraph describes the state (and park); its worker prose is not an icon label.
-  const label = tip?.split("\n\n")[0] ?? "At rest"
-  return <span className="inline-flex" data-mobile-thread-indicator={sessionIndicatorKind(t)} role="img" aria-label={label}>{node}</span>
+  return <span className="inline-flex" data-mobile-thread-indicator={sessionIndicatorKind(t)} role="img" aria-label={markLabel(tip)}>{node}</span>
 }
 
 
@@ -422,7 +423,7 @@ interface RowListProps {
   openActions: (id: string) => void
 }
 
-/** What a row's second line says, and whether it has one: read by the row and by the box that stands in for it. */
+/** What a row reads on its right and on its second line, if it has one: for the row and for its plain form (FarRow). */
 function useRowLine(t: ThreadView, list: PhoneList) {
   const now = useNowMs()
   const kind = sessionIndicatorKind(t)
@@ -438,8 +439,9 @@ function useRowLine(t: ThreadView, list: PhoneList) {
     : rowSecondLine(t, kind, inMotion, now, projectDir, phoneLineReading(list, t, now, inMotion))
   // What follows the line, kept whole while the line ellipsizes: the list's wake, then the agent count.
   const tail = [line?.tail, agentSuffix(liveAgentCount(t), childThreads.filter((c) => childThreadState(c) === "running").length)].filter(Boolean).join(" · ")
-  return { now, inMotion, held, line, tail }
+  return { held, line, tail, right: phoneColumnReading(list, t, now, inMotion) }
 }
+const ROW_TITLE_CLASS = "text-[15.5px] font-medium leading-[21px] tracking-[-0.005em]"
 const ROW_LINE_CLASS = "flex min-w-0 text-[13.5px] leading-[19px] text-muted"
 
 /**
@@ -494,10 +496,9 @@ export const MobileThreadRow = memo(function MobileThreadRow({
     openActions(t.id)
   })
   const title = useShownTitle(t)
-  const { now, inMotion, held, line, tail } = useRowLine(t, list)
+  const { held, line, tail, right } = useRowLine(t, list)
   const dim = rowDimmed(t)
   const strongInk = dim ? "text-fg/75" : "text-fg"
-  const right = phoneColumnReading(list, t, now, inMotion)
   return (
     // GRAYED BY THE RAIL'S OWN RULE (groups.ts rowDimmed): a snoozed or done row, on every list, so a done
     // thread left pinned reads as done on the Pinned shelf rather than as one more handoff in the Queue.
@@ -542,7 +543,7 @@ export const MobileThreadRow = memo(function MobileThreadRow({
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-px">
           <span className="flex min-w-0 items-baseline gap-2.5">
-            <span data-mobile-row-title className={`min-w-0 flex-1 truncate text-[15.5px] font-medium leading-[21px] tracking-[-0.005em] ${strongInk}`}>
+            <span data-mobile-row-title className={`min-w-0 flex-1 truncate ${ROW_TITLE_CLASS} ${strongInk}`}>
               {title}
             </span>
             {right ? (
@@ -667,22 +668,38 @@ function measureRowHeights(row: Element): { one: number; two: number } | null {
 }
 
 /**
- * Stands in for a row away from the screen: as tall as it was, or as a row with as many lines is. Re-renders when
- * its own thread does, as the row does (MobileThreadRow): a list holds hundreds of these, and each reads its line.
+ * A row away from the screen: its link and its words, without the swipe, the press or the icons that make a row
+ * heavy to restyle (lib/nearScreen.ts), so find in page and a screen reader still have the whole list. As tall as
+ * the row was, or as a row with as many lines is. Re-renders when its own thread does, as the row does.
  */
-const RowBox = memo(function RowBox({ t, list, named, was }: { t: ThreadView; list: PhoneList; named: boolean; was: number | undefined }) {
-  const { line, tail } = useRowLine(t, list)
-  const two = Boolean(line || tail || named)
+const FarRow = memo(function FarRow({ t, list, named, was }: { t: ThreadView; list: PhoneList; named: boolean; was: number | undefined }) {
+  const title = useShownTitle(t)
+  const { line, tail, right } = useRowLine(t, list)
+  const words = line ? [("lead" in line && line.lead) || null, line.text].filter(Boolean).join(" ") : ""
+  const second = [words, tail].filter(Boolean).join(" · ")
+  const two = Boolean(second || named)
   // What it was holds until a line comes or goes while it is away.
   const drawnAs = useRef(two)
-  return <div data-row-away style={{ height: was !== undefined && drawnAs.current === two ? was : two ? `var(${ROW_HEIGHT_VARS.two}, 65px)` : `var(${ROW_HEIGHT_VARS.one}, 45px)` }} />
+  return (
+    <AppLink
+      data-row-away
+      href={threadLinkHref(t.id)}
+      onNavigate={() => openThread(t.id)}
+      aria-label={[markLabel(sessionIndicatorFor(t).tip), title, right, second].filter(Boolean).join(" ")}
+      className={`block overflow-hidden whitespace-nowrap pl-[46px] pr-4 pt-[11px] ${ROW_TITLE_CLASS}`}
+      style={{ height: was !== undefined && drawnAs.current === two ? was : two ? `var(${ROW_HEIGHT_VARS.two}, 65px)` : `var(${ROW_HEIGHT_VARS.one}, 45px)` }}
+    >
+      {title}
+      {second ? <span className={`mt-px font-normal tracking-normal ${ROW_LINE_CLASS}`}>{second}</span> : null}
+    </AppLink>
+  )
 })
 
 /**
  * One row's place in its list: the element its motion plays on, which always stands, and the row in it while
- * it is near the screen (lib/nearScreen.ts has why), or `held` open. Away from it, `box`.
+ * it is near the screen (lib/nearScreen.ts has why), or `held` open. Away from it, `far`.
  */
-function RowSlot({ id, index, leaving, startNear, held, nodes, box, children }: {
+function RowSlot({ id, index, leaving, startNear, held, nodes, far, children }: {
   id: string
   index: number
   leaving: boolean
@@ -691,7 +708,7 @@ function RowSlot({ id, index, leaving, startNear, held, nodes, box, children }: 
   held: boolean
   nodes: RefObject<Map<string, HTMLDivElement>>
   /** Stands in for the row, given the height it last had: undefined until it has been drawn once. */
-  box: (was: number | undefined) => React.ReactNode
+  far: (was: number | undefined) => React.ReactNode
   children: React.ReactNode
 }) {
   const ref = useRef<HTMLDivElement | null>(null)
@@ -709,7 +726,7 @@ function RowSlot({ id, index, leaving, startNear, held, nodes, box, children }: 
       inert={leaving || undefined}
       ref={attach}
     >
-      {near || held ? children : box(height)}
+      {near || held ? children : far(height)}
     </div>
   )
 }
@@ -851,7 +868,7 @@ const ThreadRows = memo(function ThreadRows({ rows, list, rowProps, onShownEmpty
   // A few rows joining a list that stands are drawn at once: each opens to its own height, measured as it lands.
   const arriving = prev !== null && shown.length - prev.shown.length <= MAX_ANIMATED_CHANGES
 
-  // Once the list is long enough to hold a box: its element lives as long as it does.
+  // Once the list is long enough to hold a far row: its element lives as long as it does.
   const measured = useRef(false)
   useLayoutEffect(() => {
     if (measured.current || shown.length <= FIRST_ROWS) return
@@ -880,7 +897,7 @@ const ThreadRows = memo(function ThreadRows({ rows, list, rowProps, onShownEmpty
           startNear={i < FIRST_ROWS || arriving}
           held={!leaving && rowProps.openSwipe === t.id}
           nodes={nodes}
-          box={(was) => <RowBox t={t} list={list} named={rowProps.project(t) !== undefined} was={was} />}
+          far={(was) => <FarRow t={t} list={list} named={rowProps.project(t) !== undefined} was={was} />}
         >
           <MobileThreadRow
             t={t}

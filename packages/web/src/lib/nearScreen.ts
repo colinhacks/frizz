@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "
 import { flushSync } from "react-dom"
 import { isPageScrollLocked } from "./pageScrollLock.ts"
 
-// A LONG LIST KEEPS ONLY THE ROWS NEAR THE SCREEN IN THE PAGE (2026-12-22).
+// A LONG LIST DRAWS IN FULL ONLY THE ROWS NEAR THE SCREEN (2026-12-22).
 //
 // Opening anything over the phone's board changes styles the whole page inherits: a modal's
 // `pointer-events: none` on <body>, its scroll lock's stylesheet, the page pinned under Settings. The browser
@@ -11,8 +11,8 @@ import { isPageScrollLocked } from "./pageScrollLock.ts"
 // its end holds hundreds: Settings started to move 0.11s after the tap over 18 rows and 0.55s after it over
 // 860 (iOS 27.2 simulator). `content-visibility: auto` does not help, since Safari styles what it skips.
 //
-// So a row away from the screen is an empty box of its own height, and its content is drawn as it comes within
-// NEAR_PX. The row's own element always stands, which is what the list's motion, its order and the page's
+// So a row away from the screen is a plain link with its words, at its own height, and it is drawn in full as it
+// comes within NEAR_PX. Its words stay in the page because find in page and a screen reader read them there. The row's own element always stands, which is what the list's motion, its order and the page's
 // height are read from (MobileBoard ThreadRows).
 
 /** How far off the screen a row is drawn: over a screen of a tall phone each way, so a flick meets drawn rows. */
@@ -84,6 +84,8 @@ export function useNearScreen(ref: RefObject<HTMLElement | null>, start: boolean
   const shown = useRef(near)
   shown.current = near
   const height = useRef<number | undefined>(undefined)
+  // The far row's link gives way to the row's own, which takes over the focus a keyboard or a screen reader left on it.
+  const focused = useRef(false)
   const measure = useCallback((el: Element) => {
     // Only content that was drawn: an element never near holds its stand-in, whose height is no news, and
     // taking it would hand the stand-in a new height on the list's next render, every one of them at once.
@@ -99,7 +101,13 @@ export function useNearScreen(ref: RefObject<HTMLElement | null>, start: boolean
       setNear(true)
       return
     }
-    const row = { set: setNear, measure }
+    const row = {
+      set: (near: boolean) => {
+        focused.current = near && el.contains(document.activeElement)
+        setNear(near)
+      },
+      measure,
+    }
     if (!start) drawBeforePaint(el, row)
     const stop = watch(el, row)
     return () => {
@@ -108,5 +116,9 @@ export function useNearScreen(ref: RefObject<HTMLElement | null>, start: boolean
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `start` is the first render's alone
   }, [ref, measure])
+  useLayoutEffect(() => {
+    if (focused.current) ref.current?.querySelector<HTMLElement>("a[href]")?.focus({ preventScroll: true })
+    focused.current = false
+  }, [near, ref])
   return { near, height: height.current }
 }

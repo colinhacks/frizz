@@ -31,7 +31,7 @@ const DELTAS = 12
 const settle = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const COUNTED = [
-  "MobileBoard", "PhoneBoardHeader", "ShelfHead", "ThreadRows", "MobileThreadRow", "RowBox", "SwipeRow", "MobileThreadMark", "BarTab", "PhoneTabBadge",
+  "MobileBoard", "PhoneBoardHeader", "ShelfHead", "ThreadRows", "MobileThreadRow", "FarRow", "SwipeRow", "MobileThreadMark", "BarTab", "PhoneTabBadge",
   "ConsoleSidebar", "ThreadRow", "RowSquare",
   "DoneMore", "StatusListView", "StatusListRow", "AppLink", "FeedItem", "FeedCard",
 ] as const
@@ -206,19 +206,19 @@ for (const scope of ["project", "console"] as const) {
 // THE DESKTOP'S ALL PROJECTS, the same class: its rows are memoized too (Sidebar.tsx ThreadRow), and each wears
 // its project's square, which a new element per row per render defeated, so every delta re-rendered every
 // row (ConsoleSidebar's `square`). By status, where every row wears one.
-// A LONG LIST keeps a box in place of each row away from the screen (MobileBoard RowBox), and each box reads its
-// row's second line for its height: hundreds of them, so they re-render as the rows do, when their own thread does.
-test("a long Done list re-renders the row or the box of the thread that changed, and no other", { skip: !baseUrl, timeout: 90_000 }, async () => {
+// A LONG LIST draws each row away from the screen in its plain form (MobileBoard FarRow), which reads what the row
+// reads: hundreds of them, so they re-render as the rows do, when their own thread does.
+test("a long Done list re-renders the row, near or far, of the thread that changed, and no other", { skip: !baseUrl, timeout: 90_000 }, async () => {
   const { browser, page, ids, errors } = await open("project", "", (ids) => `[data-mobile-thread-row="${ids.queued[0]}"]`, "&done=600")
   try {
     await page.click('[data-mobile-tab="done"]')
     await page.waitForSelector(`[data-mobile-thread-row="${ids.done[1]}"]`)
     await settle(300)
-    assert.ok(await page.$(`[data-row-motion="${ids.done[500]}"] [data-row-away]`), "a row far down the list is a box")
+    assert.ok(await page.$(`[data-row-motion="${ids.done[500]}"] [data-row-away]`), "a row far down the list is in its plain form")
     const near = await measure(page, () => fixtureCall(page, "rename", ids.done[1]!, "Renamed near"))
-    assert.deepEqual({ list: near.ThreadRows, rows: near.MobileThreadRow, boxes: near.RowBox }, { list: 1, rows: 1, boxes: 0 })
+    assert.deepEqual({ list: near.ThreadRows, rows: near.MobileThreadRow, far: near.FarRow }, { list: 1, rows: 1, far: 0 })
     const far = await measure(page, () => fixtureCall(page, "rename", ids.done[500]!, "Renamed far"))
-    assert.deepEqual({ list: far.ThreadRows, rows: far.MobileThreadRow, boxes: far.RowBox }, { list: 1, rows: 0, boxes: 1 })
+    assert.deepEqual({ list: far.ThreadRows, rows: far.MobileThreadRow, far: far.FarRow }, { list: 1, rows: 0, far: 1 })
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

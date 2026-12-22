@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import type { ElementHandle } from "puppeteer"
 
-// A LONG PHONE LIST KEEPS ONLY THE ROWS NEAR THE SCREEN IN THE PAGE (lib/nearScreen.ts). Opening a sheet or a
+// A LONG PHONE LIST DRAWS IN FULL ONLY THE ROWS NEAR THE SCREEN (lib/nearScreen.ts). Opening a sheet or a
 // thread restyles every element under it, so a list that kept all it had ever loaded made each open slower:
 // over 900 rows Settings took five times as long to start moving. This pins what that costs (rows drawn, not
-// milliseconds) and what drawing them late must not break: a row on screen is never an empty box, one drawn
+// milliseconds) and what drawing them late must not break: a row on screen is always drawn, one out of reach is still found and read, one drawn
 // above the reader moves nothing, and a layer over the list neither undraws rows nor loses the reader's place.
 //
 // Drives phone-board-push-fixture. Skipped unless FRIZZ_PHONE_LONG_LIST_E2E_URL names a vite serving the
@@ -56,6 +57,45 @@ test("a long phone list draws the rows near the screen and no others, wherever i
       await frames()
       await holds(where)
     }
+
+    // THE ROWS OUT OF REACH ARE STILL IN THE PAGE: each says to a screen reader what it says drawn, find in page
+    // finds it, and the focus on one stays on it as it is drawn.
+    await page.evaluate(() => scrollTo(0, 0))
+    await frames()
+    const nameOf = async (row: number) => {
+      const link = (await page.evaluateHandle((row) => document.querySelectorAll("[data-row-motion]")[row]!.querySelector("a[href]"), row)).asElement() as ElementHandle<Element>
+      return { name: (await page.accessibility.snapshot({ root: link }))?.name, href: await link.evaluate((el) => el.getAttribute("href")), far: await link.evaluate((el) => el.matches("[data-row-away]")) }
+    }
+    for (const row of [400, 401]) {
+      await page.evaluate(() => scrollTo(0, 0))
+      await frames()
+      const away = await nameOf(row)
+      await page.evaluate((row) => document.querySelectorAll("[data-row-motion]")[row]!.scrollIntoView({ block: "center" }), row)
+      await frames()
+      const drawn = await nameOf(row)
+      assert.deepEqual([away.far, drawn.far], [true, false])
+      assert.ok(away.name)
+      assert.deepEqual([away.name, away.href], [drawn.name, drawn.href], `row ${row} reads the same away from the screen`)
+    }
+    await page.evaluate(() => scrollTo(0, 0))
+    await frames()
+    const { id: found, words } = await page.evaluate(() => {
+      const second = [...document.querySelectorAll("[data-row-away] > span")].at(-100)!
+      return { id: second.closest<HTMLElement>("[data-row-motion]")!.dataset.rowMotion!, words: second.textContent! }
+    })
+    assert.ok(await page.evaluate((words) => (window as unknown as { find(text: string): boolean }).find(words), words), "find in page finds a row's second line")
+    await frames()
+    assert.ok(await page.evaluate((id) => {
+      const row = document.querySelector(`[data-row-motion="${id}"]`)!
+      const { top, bottom } = row.getBoundingClientRect()
+      return top >= 0 && bottom <= innerHeight && row.querySelector("[data-mobile-thread-row]") !== null
+    }, found), "and takes the reader to it, drawn")
+    await page.evaluate(() => document.querySelectorAll("[data-row-motion]")[200]!.querySelector<HTMLElement>("[data-row-away]")!.focus())
+    await frames()
+    assert.ok(await page.evaluate(() => document.activeElement === document.querySelectorAll("[data-row-motion]")[200]!.querySelector("[data-mobile-thread-row]")), "the focus stays on the row")
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur())
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight * 0.5))
+    await frames()
 
     // READING UPWARDS, over rows never drawn: each scroll moves the rows by itself and nothing more, so a row
     // drawn above the reader was given the height it turned out to have.
