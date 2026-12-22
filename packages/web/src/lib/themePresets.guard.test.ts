@@ -13,6 +13,10 @@
 //     fill >= 4.5, the user bubble's text on the bubble >= 7
 //   - each status mark (live, shell, watch, danger, attention) on bg >= 3   (WCAG 1.4.11, non-text)
 //
+// DARK STAYS DARK. No surface a dark palette paints, the user bubble included, has a relative luminance
+// over 0.05. The bubble was off-white in every dark palette until 2026-12-22, and a long first prompt lit
+// up the whole window. It also stays >= 1.3 from bg, so a message still reads as a card.
+//
 // THE INKS A PRESET CANNOT TOUCH STILL READ ON ITS CANVAS. Code, diff and GitHub colors were fitted to the
 // default canvases and no preset may restate them (the last test below), so a canvas that strays far
 // enough from the default's breaks them with nothing in the preset to blame. A code block is drawn on bg
@@ -83,6 +87,18 @@ const DIFF_BANDS = ["code-add-bg", "code-del-bg"]
 const NAMED = ["live", "shell", "watch", "danger"]
 const OTHER_STATUS = ["attention", "blocked", "success", "planning", "planned", "active-status", "dismissed", "permission-edit", "permission-plan"]
 
+/** Every surface a palette fills. In dark, none may glare. `question` is an alias of panel-2 there. */
+const FILLS = [...SURFACES, "inset", "user-bubble"]
+
+/** What a dark palette gets wrong as a dark one, beside the floors every palette meets. */
+function glare(vars: Record<string, string>): string[] {
+  const v = (name: string) => vars[`--frizz-${name}`]!
+  const out = FILLS.filter((s) => luminance(v(s)) > 0.05).map((s) => `${s} is bright: ${luminance(v(s)).toFixed(3)} > 0.05`)
+  const lift = contrast(v("user-bubble"), v("bg"))
+  if (lift < 1.3) out.push(`user-bubble on bg: ${lift.toFixed(2)} < 1.3`)
+  return out
+}
+
 /** Every floor in the header, as a list of the ones a palette misses. `vars` are its resolved hexes. */
 function violations(vars: Record<string, string>): string[] {
   const v = (name: string) => vars[`--frizz-${name}`]!
@@ -123,6 +139,12 @@ test("every preset meets every floor in both appearances", () => {
   for (const preset of presets) for (const mode of ["dark", "light"] as const) {
     assert.deepEqual(violations(resolved(mode, preset.vars[mode])), [], `${preset.id} ${mode}`)
   }
+})
+
+test("no dark palette paints a bright surface", () => {
+  assert.deepEqual(glare(DEFAULT.dark), [], "default")
+  for (const preset of presets) assert.deepEqual(glare(resolved("dark", preset.vars.dark)), [], preset.id)
+  assert.equal(glare({ ...DEFAULT.dark, "--frizz-user-bubble": "#d5d7da" }).length, 1, "the off-white bubble is caught")
 })
 
 test("the floors catch a preset that breaks them (negative control)", () => {

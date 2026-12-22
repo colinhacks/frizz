@@ -34,8 +34,8 @@ export function LinkifiedText({ text }: { text: string }) {
             rel="noopener noreferrer"
             title={s.title}
             data-gh-ref={s.ghRef ?? undefined}
-            // Inherit the host's text colour (this renders on BOTH the off-white bubble and the dark
-            // answers chip; md-body's accent yellow is illegible on the former) — the underline alone
+            // Inherit the host's text color (this renders on both the user bubble and the answers
+            // chip, whose fills differ by palette) — the underline alone
             // carries "clickable", the same treatment .md-inline links get.
             className="underline underline-offset-2"
             // The user bubble is itself clickable while queued (click-to-unqueue) — a link click or

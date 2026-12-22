@@ -550,7 +550,7 @@ function ThreadScreen() {
         <div className="flex flex-col gap-3.5">
           {/* The human's own words, in the app's user-bubble fill. Right-INSET rather than
               right-aligned: a full-width bubble would read as a system banner. */}
-          <div className="self-end rounded-[16px] rounded-br-[6px] bg-user-bubble px-3.5 py-2.5 text-[15px] leading-[21px] text-bg" style={{ maxWidth: "78%" }}>
+          <div className="self-end rounded-[16px] rounded-br-[6px] bg-user-bubble px-3.5 py-2.5 text-[15px] leading-[21px] text-user-bubble-fg" style={{ maxWidth: "78%" }}>
             the resolver keys on the raw id — fix it and pin it with a test
           </div>
 

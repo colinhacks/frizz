@@ -1,7 +1,7 @@
 // SUNSET: a neon sunset, built from three hues: a night purple (#350054, OKLCH H 307), a hot
 // pink (#ff4cb9, H 347) and a sunset orange (#e6953e, H 64). Dark is the night: purple neutrals at chroma
 // 0.05-0.08, four to ten times the default's, so the room reads as purple and not as a tinted gray,
-// with that hot pink as the accent and a pink user bubble. Light is the dusk: peach canvases, plum
+// with that hot pink as the accent and a plum user bubble. Light is the dusk: peach canvases, plum
 // ink, a magenta accent and an orange-tinted user bubble. OKLCH targets, rounded to hex.
 import { definePreset } from "./define.ts"
 
@@ -19,8 +19,8 @@ export default definePreset("sunset", {
     faint: "#94729c", // L 0.6 C 0.075 H 320
     accent: "#ff4cb9", // L 0.7 C 0.237 H 347
     onAccent: "#160921",
-    userBubble: "#f9cadf", // L 0.885 C 0.06 H 350
-    userBubbleFg: "#160921",
+    userBubble: "#512350", // L 0.34 C 0.09 H 328
+    userBubbleFg: "#f7edf3",
     controlBorder: "#3a2449",
     controlStrong: "#4d335d",
     scrollbar: "#422b52", // L 0.335 C 0.072 H 310

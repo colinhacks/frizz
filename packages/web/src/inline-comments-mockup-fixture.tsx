@@ -208,7 +208,7 @@ function ReviewBubble({ review, onQuote }: { review: SentReview; onQuote: (comme
                 type="button"
                 title="Show this passage"
                 onClick={() => onQuote(it.id)}
-                className="line-clamp-2 block border-l-2 border-bg/25 pl-2 text-left text-[12px] leading-[17px] text-user-bubble-fg/60 transition-colors hover:border-bg/50 hover:text-user-bubble-fg/85"
+                className="line-clamp-2 block border-l-2 border-user-bubble-fg/25 pl-2 text-left text-[12px] leading-[17px] text-user-bubble-fg/60 transition-colors hover:border-user-bubble-fg/50 hover:text-user-bubble-fg/85"
               >
                 {it.quote}
               </button>
