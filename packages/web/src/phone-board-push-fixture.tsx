@@ -99,7 +99,7 @@ const initial = [
   ...ids.queued.map((id) => ({ ...rested(id), ...asked(id) })),
   ...ids.pinned.map((id) => ({ ...rested(id, `Pinned ${id}`), pinnedAt: "2026-12-01T09:00:00.000Z" })),
   // Every other one ended on words, so the list holds rows of both heights: with a second line and without.
-  ...ids.done.map((id, i) => ({ ...rested(id, `Done ${id}`), ...(i % 2 ? { lastAssistantLine: `Finished ${id}` } : {}), needsYou: false, state: "archived", archivedAt: "2026-12-01T09:40:00.000Z" })),
+  ...ids.done.map((id, i) => ({ ...rested(id, `Done ${id}`), ...(i % 2 ? { lastAssistantLine: `Finished ${id}, with every check green and a note on what is left to do, ending in last-${id}` } : {}), needsYou: false, state: "archived", archivedAt: "2026-12-01T09:40:00.000Z" })),
 ] as ThreadView[]
 store.board = {
   projectSlug: console_ ? undefined : "p0",

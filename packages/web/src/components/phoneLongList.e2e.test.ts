@@ -77,19 +77,26 @@ test("a long phone list draws the rows near the screen and no others, wherever i
       assert.ok(away.name)
       assert.deepEqual([away.name, away.href], [drawn.name, drawn.href], `row ${row} reads the same away from the screen`)
     }
-    await page.evaluate(() => scrollTo(0, 0))
-    await frames()
-    const { id: found, words } = await page.evaluate(() => {
-      const second = [...document.querySelectorAll("[data-row-away] > span")].at(-100)!
-      return { id: second.closest<HTMLElement>("[data-row-motion]")!.dataset.rowMotion!, words: second.textContent! }
-    })
-    assert.ok(await page.evaluate((words) => (window as unknown as { find(text: string): boolean }).find(words), words), "find in page finds a row's second line")
-    await frames()
-    assert.ok(await page.evaluate((id) => {
-      const row = document.querySelector(`[data-row-motion="${id}"]`)!
-      const { top, bottom } = row.getBoundingClientRect()
-      return top >= 0 && bottom <= innerHeight && row.querySelector("[data-mobile-thread-row]") !== null
-    }, found), "and takes the reader to it, drawn")
+    // Its whole line, and the end of it, which a phone's width cuts off.
+    for (const part of ["line", "end"] as const) {
+      await page.evaluate(() => scrollTo(0, 0))
+      await frames()
+      const { id, words } = await page.evaluate((part) => {
+        const second = [...document.querySelectorAll("[data-row-away] > span")].at(-100)!
+        const line = second.textContent!
+        return { id: second.closest<HTMLElement>("[data-row-motion]")!.dataset.rowMotion!, words: part === "line" ? line : line.split(" ").at(-1)! }
+      }, part)
+      assert.ok(await page.evaluate((words) => {
+        getSelection()!.removeAllRanges()
+        return (window as unknown as { find(text: string): boolean }).find(words)
+      }, words), `find in page finds the ${part}: ${words}`)
+      await frames()
+      assert.ok(await page.evaluate((id) => {
+        const row = document.querySelector(`[data-row-motion="${id}"]`)!
+        const { top, bottom } = row.getBoundingClientRect()
+        return top >= 0 && bottom <= innerHeight && row.querySelector("[data-mobile-thread-row]") !== null
+      }, id), `and takes the reader to the row, drawn (${part})`)
+    }
     await page.evaluate(() => document.querySelectorAll("[data-row-motion]")[200]!.querySelector<HTMLElement>("[data-row-away]")!.focus())
     await frames()
     assert.ok(await page.evaluate(() => document.activeElement === document.querySelectorAll("[data-row-motion]")[200]!.querySelector("[data-mobile-thread-row]")), "the focus stays on the row")

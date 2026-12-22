@@ -670,7 +670,8 @@ function measureRowHeights(row: Element): { one: number; two: number } | null {
 /**
  * A row away from the screen: its link and its words, without the swipe, the press or the icons that make a row
  * heavy to restyle (lib/nearScreen.ts), so find in page and a screen reader still have the whole list. As tall as
- * the row was, or as a row with as many lines is. Re-renders when its own thread does, as the row does.
+ * the row was, or as a row with as many lines is. Its words wrap, under the edge it is cut at: a match past the end
+ * of one line would be found and not scrolled to. Re-renders when its own thread does, as the row does.
  */
 const FarRow = memo(function FarRow({ t, list, named, was }: { t: ThreadView; list: PhoneList; named: boolean; was: number | undefined }) {
   const title = useShownTitle(t)
@@ -686,7 +687,7 @@ const FarRow = memo(function FarRow({ t, list, named, was }: { t: ThreadView; li
       href={threadLinkHref(t.id)}
       onNavigate={() => openThread(t.id)}
       aria-label={[markLabel(sessionIndicatorFor(t).tip), title, right, second].filter(Boolean).join(" ")}
-      className={`block overflow-hidden whitespace-nowrap pl-[46px] pr-4 pt-[11px] ${ROW_TITLE_CLASS}`}
+      className={`block overflow-hidden pl-[46px] pr-4 pt-[11px] ${ROW_TITLE_CLASS}`}
       style={{ height: was !== undefined && drawnAs.current === two ? was : two ? `var(${ROW_HEIGHT_VARS.two}, 65px)` : `var(${ROW_HEIGHT_VARS.one}, 45px)` }}
     >
       {title}
