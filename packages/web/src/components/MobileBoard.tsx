@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { FAB_CLEARANCE, PhoneNewThreadFab } from "./PhoneNewThreadSheet.tsx"
 import { useSnapshot } from "valtio"
@@ -67,6 +67,7 @@ import { useCurrentProject } from "./ProjectActions.tsx"
 import { trackBottomFloat } from "../lib/queueDockInset.ts"
 import { PHONE_HEADER_HIT_SPLIT, PHONE_HEADER_HIT_Y, PhoneSettingsButton } from "./PhoneSettingsButton.tsx"
 import { markDoneFromList } from "../lib/mobileTriage.ts"
+import { useNearScreen } from "../lib/nearScreen.ts"
 import { captureReaderPin, restoreReaderPin, type ReaderPin } from "../lib/readerPin.ts"
 import { landNextViewAtTop, usePageViewScroll } from "../lib/pageViewScroll.ts"
 import { Z_CHROME } from "../lib/layers.ts"
@@ -628,6 +629,44 @@ function MobileStartingRow({ project, last }: { project?: ProjectCard; last?: bo
   )
 }
 
+// The rows a list draws in its first render: a tall phone's screen and more. The rest wait to be near it.
+const FIRST_ROWS = 24
+// THE HEIGHT OF A ROW NOT DRAWN YET is its list's first row's, set on the list's element before it paints: Safari
+// on iOS anchors no scroll, so a box above the reader that is drawn taller or shorter moves what they are reading.
+const ROW_HEIGHT_VAR = "--row-height"
+
+/**
+ * One row's place in its list: the element its motion plays on, which always stands, and the row in it while
+ * it is near the screen (lib/nearScreen.ts has why). Away from it, a box as tall as the row was.
+ */
+function RowSlot({ id, index, leaving, startNear, nodes, children }: {
+  id: string
+  index: number
+  leaving: boolean
+  startNear: boolean
+  nodes: RefObject<Map<string, HTMLDivElement>>
+  children: React.ReactNode
+}) {
+  const ref = useRef<HTMLDivElement | null>(null)
+  const { near, height } = useNearScreen(ref, startNear)
+  const attach = useCallback((el: HTMLDivElement | null) => {
+    ref.current = el
+    if (el) nodes.current.set(id, el)
+    else nodes.current.delete(id)
+  }, [id, nodes])
+  return (
+    <div
+      data-row-motion={id}
+      // Its place in the list, for the stagger of the board's first rows (styles.css `data-board-arriving`).
+      style={{ "--row-i": index } as CSSProperties}
+      inert={leaving || undefined}
+      ref={attach}
+    >
+      {near ? children : <div data-row-away style={{ height: height ?? `var(${ROW_HEIGHT_VAR}, 64px)` }} />}
+    </div>
+  )
+}
+
 const ThreadRows = memo(function ThreadRows({ rows, list, rowProps, onShownEmptyChange, startingCount = 0 }: {
   rows: readonly ThreadView[]
   list: PhoneList
@@ -762,6 +801,20 @@ const ThreadRows = memo(function ThreadRows({ rows, list, rowProps, onShownEmpty
     }
   })
 
+  // A few rows joining a list that stands are drawn at once: each opens to its own height, measured as it lands.
+  const arriving = prev !== null && shown.length - prev.shown.length <= MAX_ANIMATED_CHANGES
+
+  // Once the list is long enough to hold a box: its rows are one height, and its element lives as long as it does.
+  const measured = useRef(false)
+  useLayoutEffect(() => {
+    if (measured.current || shown.length <= FIRST_ROWS) return
+    const first = nodes.current.get(shown[0]!.key)
+    const height = first?.firstElementChild?.getBoundingClientRect().height
+    if (!first?.parentElement || !height) return
+    measured.current = true
+    first.parentElement.style.setProperty(ROW_HEIGHT_VAR, `${height}px`)
+  })
+
   const empty = shown.length === 0
   useLayoutEffect(() => onShownEmptyChange?.(empty), [empty, onShownEmptyChange])
   // Withdrawn when the list goes: a report outliving it would be read when the tab comes back, by then stale
@@ -771,16 +824,13 @@ const ThreadRows = memo(function ThreadRows({ rows, list, rowProps, onShownEmpty
   return (
     <>
       {shown.map(({ key, item: t, leaving }, i) => (
-        <div
+        <RowSlot
           key={key}
-          data-row-motion={key}
-          // Its place in the list, for the stagger of the board's first rows (styles.css `data-board-arriving`).
-          style={{ "--row-i": i } as CSSProperties}
-          inert={leaving || undefined}
-          ref={(el) => {
-            if (el) nodes.current.set(key, el)
-            else nodes.current.delete(key)
-          }}
+          id={key}
+          index={i}
+          leaving={leaving}
+          startNear={i < FIRST_ROWS || arriving}
+          nodes={nodes}
         >
           <MobileThreadRow
             t={t}
@@ -792,7 +842,7 @@ const ThreadRows = memo(function ThreadRows({ rows, list, rowProps, onShownEmpty
             setOpenSwipe={rowProps.setOpenSwipe}
             openActions={rowProps.openActions}
           />
-        </div>
+        </RowSlot>
       ))}
     </>
   )

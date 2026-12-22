@@ -17,7 +17,7 @@ import "./styles.css"
 // (`?view=questions`). The Done tab holds three threads and the foot of an older page it has not read. A
 // running thread sends the board several deltas a second, and until 2026-12-18 each one re-rendered every
 // row of the open list. phoneBoardPush.e2e.test.ts drives `window.__phoneFixture` and counts renders with
-// the dev render scan (`?scan=1`). `&surface=desktop` draws the desktop's All projects list (ConsoleSidebar)
+// the dev render scan (`?scan=1`). `&done=600` puts that many threads in Done, for phoneLongList.e2e.test.ts. `&surface=desktop` draws the desktop's All projects list (ConsoleSidebar)
 // over the same board instead, with `&group=status` for the view whose every row wears its project's square.
 //
 //   http://localhost:5907/phone-board-push-fixture.html?scan=1&scope=console
@@ -88,7 +88,7 @@ const ids = {
   queued: ["q0", "q1", "q2", "q3", "q4"].map(key),
   // A pin, so the Queue tab draws the Pinned shelf, and with it the Pinned and Queue heads.
   pinned: ["pin0"].map(key),
-  done: ["d0", "d1", "d2"].map(key),
+  done: Array.from({ length: Number(params.get("done") ?? 3) }, (_, i) => key(`d${i}`, i)),
 }
 // Two of the queued threads ask a question each, for the questions feed.
 const asking = new Set(ids.queued.slice(0, 2))
@@ -166,14 +166,17 @@ window.__phoneFixture = {
   },
 }
 
+// `data-page-root` is what a pinned page lifts to hold the reader's place (lib/pageScrollLock), as routes.tsx marks it.
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={queryClient}>
     <MemoryRouter initialEntries={[path]}>
       <TooltipProvider>
+        <div data-page-root>
         <Routes>
           <Route path="/project/:slug" element={<MobileBoard />} />
           <Route path="/console" element={desktop ? <div className="w-[360px] text-sm"><ConsoleSidebar /></div> : <MobileBoard />} />
         </Routes>
+        </div>
       </TooltipProvider>
     </MemoryRouter>
   </QueryClientProvider>,
