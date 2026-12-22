@@ -31,7 +31,7 @@ const DELTAS = 12
 const settle = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const COUNTED = [
-  "MobileBoard", "PhoneBoardHeader", "ShelfHead", "ThreadRows", "MobileThreadRow", "SwipeRow", "MobileThreadMark", "BarTab", "PhoneTabBadge",
+  "MobileBoard", "PhoneBoardHeader", "ShelfHead", "ThreadRows", "MobileThreadRow", "FarRow", "SwipeRow", "MobileThreadMark", "BarTab", "PhoneTabBadge",
   "ConsoleSidebar", "ThreadRow", "RowSquare",
   "DoneMore", "StatusListView", "StatusListRow", "AppLink", "FeedItem", "FeedCard",
 ] as const
@@ -79,7 +79,7 @@ const fixtureCall = (page: Page, call: "rename" | "finish", id: string, title = 
   }, call, id, title)
 
 /** A fresh page on the fixture at a phone's width, on `view` (the board's tabs when empty), once `ready` draws. */
-async function open(scope: string, view: string, ready: (ids: Fixture["ids"]) => string) {
+async function open(scope: string, view: string, ready: (ids: Fixture["ids"]) => string, query = "") {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
   // The caller's finally closes it once this returns; a setup that throws first closes it here.
@@ -90,7 +90,7 @@ async function open(scope: string, view: string, ready: (ids: Fixture["ids"]) =>
     page.on("pageerror", (e) => errors.push(String(e)))
     // `load`, not network idle: the Done tab's read of an older page, the server's status and the counts are
     // all reads a fixture vite answers with a 404, on their own time.
-    await page.goto(`${baseUrl}/phone-board-push-fixture.html?scan=1&scope=${scope}&view=${view}`, { waitUntil: "load" })
+    await page.goto(`${baseUrl}/phone-board-push-fixture.html?scan=1&scope=${scope}&view=${view}${query}`, { waitUntil: "load" })
     await page.waitForFunction(() => Boolean((window as unknown as { __phoneFixture?: Fixture; __frizzScan?: Scan }).__phoneFixture && (window as unknown as { __frizzScan?: Scan }).__frizzScan))
     const ids = await fixture(page)
     await page.waitForSelector(ready(ids))
@@ -206,6 +206,25 @@ for (const scope of ["project", "console"] as const) {
 // THE DESKTOP'S ALL PROJECTS, the same class: its rows are memoized too (Sidebar.tsx ThreadRow), and each wears
 // its project's square, which a new element per row per render defeated, so every delta re-rendered every
 // row (ConsoleSidebar's `square`). By status, where every row wears one.
+// A LONG LIST draws each row away from the screen in its plain form (MobileBoard FarRow), which reads what the row
+// reads: hundreds of them, so they re-render as the rows do, when their own thread does.
+test("a long Done list re-renders the row, near or far, of the thread that changed, and no other", { skip: !baseUrl, timeout: 90_000 }, async () => {
+  const { browser, page, ids, errors } = await open("project", "", (ids) => `[data-mobile-thread-row="${ids.queued[0]}"]`, "&done=600")
+  try {
+    await page.click('[data-mobile-tab="done"]')
+    await page.waitForSelector(`[data-mobile-thread-row="${ids.done[1]}"]`)
+    await settle(300)
+    assert.ok(await page.$(`[data-row-motion="${ids.done[500]}"] [data-row-away]`), "a row far down the list is in its plain form")
+    const near = await measure(page, () => fixtureCall(page, "rename", ids.done[1]!, "Renamed near"))
+    assert.deepEqual({ list: near.ThreadRows, rows: near.MobileThreadRow, far: near.FarRow }, { list: 1, rows: 1, far: 0 })
+    const far = await measure(page, () => fixtureCall(page, "rename", ids.done[500]!, "Renamed far"))
+    assert.deepEqual({ list: far.ThreadRows, rows: far.MobileThreadRow, far: far.FarRow }, { list: 1, rows: 0, far: 1 })
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
 test("desktop All projects: a delta re-renders its own thread's row and no other", { skip: !baseUrl, timeout: 90_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
