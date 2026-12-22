@@ -75,6 +75,42 @@ test("a long phone list draws the rows near the screen and no others, wherever i
     assert.ok(Math.max(...slips) <= 1, `the reader's row slipped ${Math.max(...slips)}px`)
     await holds("after reading upwards")
 
+    // A SWIPE LEFT OPEN keeps the snooze step picked in it, however far the list is read meanwhile.
+    const swiped = await page.evaluate(() => {
+      const row = [...document.querySelectorAll("[data-mobile-thread-row]")].find((el) => el.getBoundingClientRect().top > 300)!
+      const { top, height } = row.getBoundingClientRect()
+      return { id: row.closest<HTMLElement>("[data-row-motion]")!.dataset.rowMotion!, y: top + height / 2 }
+    })
+    const cdp = await page.createCDPSession()
+    const touch = (type: string, x?: number) => cdp.send("Input.dispatchTouchEvent", { type: type as "touchMove", touchPoints: x === undefined ? [] : [{ x, y: swiped.y }] })
+    await touch("touchStart", 370)
+    for (let x = 360; x >= 60; x -= 20) await touch("touchMove", x)
+    await touch("touchEnd")
+    await frames()
+    const step = () => page.evaluate((id) => document.querySelector(`[data-row-motion="${id}"] [data-mobile-swipe-snooze]`)?.getAttribute("data-mobile-swipe-step"), swiped.id)
+    const picked = await step()
+    assert.ok(Number(picked) > 0, `the swipe picked a later step (${picked})`)
+    for (const by of [5000, -5000]) {
+      await page.evaluate((by) => scrollBy(0, by), by)
+      await frames()
+    }
+    assert.equal(await step(), picked, "the step picked is still there")
+
+    // A ROW THAT HAD THE FOCUS AS IT LEFT is undrawn once the focus has moved on.
+    for (let i = 0; i < 10; i++) {
+      await page.evaluate(() => {
+        const row = [...document.querySelectorAll<HTMLElement>("[data-mobile-thread-row]")].find((el) => el.getBoundingClientRect().top > 200)!
+        row.focus({ preventScroll: true })
+        scrollBy(0, 3000 * (scrollY > document.documentElement.scrollHeight / 2 ? -1 : 1))
+      })
+      await frames()
+    }
+    const farDrawn = await page.evaluate((open) => [...document.querySelectorAll("[data-mobile-thread-row]")].filter((el) => {
+      const { top, bottom } = el.getBoundingClientRect()
+      return (bottom < -1300 || top > innerHeight + 1300) && el !== document.activeElement && el.closest<HTMLElement>("[data-row-motion]")!.dataset.rowMotion !== open
+    }).length, swiped.id)
+    assert.equal(farDrawn, 0, "no row the focus has left is still drawn out of reach")
+
     // A LAYER OVER THE LIST pins the page (lib/pageScrollLock), which clips every row past the screen's edge.
     const place = () => page.evaluate(() => {
       const row = [...document.querySelectorAll("[data-mobile-thread-row]")].find((el) => el.getBoundingClientRect().top > 200)!

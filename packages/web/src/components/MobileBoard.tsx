@@ -422,6 +422,26 @@ interface RowListProps {
   openActions: (id: string) => void
 }
 
+/** What a row's second line says, and whether it has one: read by the row and by the box that stands in for it. */
+function useRowLine(t: ThreadView, list: PhoneList) {
+  const now = useNowMs()
+  const kind = sessionIndicatorKind(t)
+  const inMotion = rowInMotion(t)
+  const projectDir = useProjectDir()
+  const childThreads = useChildThreads(t.id)
+  // A PARENT QUEUED FOR ITS CHILD (ThreadView.queuedByChild): its own rest asks nothing, and the child held
+  // on the human has no row of its own here either (shared isChildThread), so the line names the child and
+  // wears its "!" — the phone's form of the desktop's child row under the parent.
+  const held = t.queuedByChild ? childThreads.filter((c) => childThreadState(c) === "attention") : []
+  const line = held.length
+    ? { text: held.length === 1 ? displayTitle(held[0]!) : `${held.length} child threads`, tail: held.length === 1 ? "needs you" : "need you" }
+    : rowSecondLine(t, kind, inMotion, now, projectDir, phoneLineReading(list, t, now, inMotion))
+  // What follows the line, kept whole while the line ellipsizes: the list's wake, then the agent count.
+  const tail = [line?.tail, agentSuffix(liveAgentCount(t), childThreads.filter((c) => childThreadState(c) === "running").length)].filter(Boolean).join(" · ")
+  return { now, inMotion, held, line, tail }
+}
+const ROW_LINE_CLASS = "flex min-w-0 text-[13.5px] leading-[19px] text-muted"
+
 /**
  * One thread, full width: the mark, the title with its right-hand reading, and one line under it.
  *
@@ -474,23 +494,10 @@ export const MobileThreadRow = memo(function MobileThreadRow({
     openActions(t.id)
   })
   const title = useShownTitle(t)
-  const now = useNowMs()
-  const kind = sessionIndicatorKind(t)
-  const inMotion = rowInMotion(t)
+  const { now, inMotion, held, line, tail } = useRowLine(t, list)
   const dim = rowDimmed(t)
   const strongInk = dim ? "text-fg/75" : "text-fg"
   const right = phoneColumnReading(list, t, now, inMotion)
-  const projectDir = useProjectDir()
-  const childThreads = useChildThreads(t.id)
-  // A PARENT QUEUED FOR ITS CHILD (ThreadView.queuedByChild): its own rest asks nothing, and the child held
-  // on the human has no row of its own here either (shared isChildThread), so the line names the child and
-  // wears its "!" — the phone's form of the desktop's child row under the parent.
-  const held = t.queuedByChild ? childThreads.filter((c) => childThreadState(c) === "attention") : []
-  const line = held.length
-    ? { text: held.length === 1 ? displayTitle(held[0]!) : `${held.length} child threads`, tail: held.length === 1 ? "needs you" : "need you" }
-    : rowSecondLine(t, kind, inMotion, now, projectDir, phoneLineReading(list, t, now, inMotion))
-  // What follows the line, kept whole while the line ellipsizes: the list's wake, then the agent count.
-  const tail = [line?.tail, agentSuffix(liveAgentCount(t), childThreads.filter((c) => childThreadState(c) === "running").length)].filter(Boolean).join(" · ")
   return (
     // GRAYED BY THE RAIL'S OWN RULE (groups.ts rowDimmed): a snoozed or done row, on every list, so a done
     // thread left pinned reads as done on the Pinned shelf rather than as one more handoff in the Queue.
@@ -545,7 +552,7 @@ export const MobileThreadRow = memo(function MobileThreadRow({
           {line || tail || project ? (
             // The wake and the agent count sit OUTSIDE the truncating span, so a long activity line
             // ellipsizes before them and never swallows them.
-            <span data-mobile-row-line className="flex min-w-0 text-[13.5px] leading-[19px] text-muted">
+            <span data-mobile-row-line className={ROW_LINE_CLASS}>
               {line ? (
                 <span className="min-w-0 truncate">
                   {held.length ? <span className="mr-1.5 inline-flex align-baseline"><ChildAttentionMark /></span> : null}
@@ -631,20 +638,57 @@ function MobileStartingRow({ project, last }: { project?: ProjectCard; last?: bo
 
 // The rows a list draws in its first render: a tall phone's screen and more. The rest wait to be near it.
 const FIRST_ROWS = 24
-// THE HEIGHT OF A ROW NOT DRAWN YET is its list's first row's, set on the list's element before it paints: Safari
-// on iOS anchors no scroll, so a box above the reader that is drawn taller or shorter moves what they are reading.
-const ROW_HEIGHT_VAR = "--row-height"
+// THE HEIGHT OF A ROW NOT DRAWN YET: Safari on iOS anchors no scroll, so a box above the reader that is drawn
+// taller or shorter moves what they are reading. A row is one of two heights, by whether it has a second line,
+// and both are measured on the list's first row before the list paints, and set on the list's element.
+const ROW_HEIGHT_VARS = { one: "--row-height-1", two: "--row-height-2" }
+
+/** Both heights of a drawn row, read by taking its second line away or giving it one. */
+function measureRowHeights(row: Element): { one: number; two: number } | null {
+  const content = row.firstElementChild
+  const text = row.querySelector("[data-mobile-row-title]")?.parentElement?.parentElement
+  if (!content || !text) return null
+  const height = () => content.getBoundingClientRect().height
+  const line = text.querySelector<HTMLElement>("[data-mobile-row-line]")
+  const drawn = height()
+  if (line) {
+    line.style.display = "none"
+    const one = height()
+    line.style.display = ""
+    return { one, two: drawn }
+  }
+  const probe = document.createElement("span")
+  probe.className = ROW_LINE_CLASS
+  probe.textContent = "x"
+  text.append(probe)
+  const two = height()
+  probe.remove()
+  return { one: drawn, two }
+}
+
+/** Stands in for a row away from the screen: as tall as it was, or as a row with as many lines is. */
+function RowBox({ t, list, named, was }: { t: ThreadView; list: PhoneList; named: boolean; was: number | undefined }) {
+  const { line, tail } = useRowLine(t, list)
+  const two = Boolean(line || tail || named)
+  // What it was holds until a line comes or goes while it is away.
+  const drawnAs = useRef(two)
+  return <div data-row-away style={{ height: was !== undefined && drawnAs.current === two ? was : two ? `var(${ROW_HEIGHT_VARS.two}, 65px)` : `var(${ROW_HEIGHT_VARS.one}, 45px)` }} />
+}
 
 /**
  * One row's place in its list: the element its motion plays on, which always stands, and the row in it while
- * it is near the screen (lib/nearScreen.ts has why). Away from it, a box as tall as the row was.
+ * it is near the screen (lib/nearScreen.ts has why), or `held` open. Away from it, `box`.
  */
-function RowSlot({ id, index, leaving, startNear, nodes, children }: {
+function RowSlot({ id, index, leaving, startNear, held, nodes, box, children }: {
   id: string
   index: number
   leaving: boolean
   startNear: boolean
+  /** Keep the row whatever its distance: a swipe left open has a snooze step picked in it. */
+  held: boolean
   nodes: RefObject<Map<string, HTMLDivElement>>
+  /** Stands in for the row, given the height it last had: undefined until it has been drawn once. */
+  box: (was: number | undefined) => React.ReactNode
   children: React.ReactNode
 }) {
   const ref = useRef<HTMLDivElement | null>(null)
@@ -662,7 +706,7 @@ function RowSlot({ id, index, leaving, startNear, nodes, children }: {
       inert={leaving || undefined}
       ref={attach}
     >
-      {near ? children : <div data-row-away style={{ height: height ?? `var(${ROW_HEIGHT_VAR}, 64px)` }} />}
+      {near || held ? children : box(height)}
     </div>
   )
 }
@@ -804,15 +848,16 @@ const ThreadRows = memo(function ThreadRows({ rows, list, rowProps, onShownEmpty
   // A few rows joining a list that stands are drawn at once: each opens to its own height, measured as it lands.
   const arriving = prev !== null && shown.length - prev.shown.length <= MAX_ANIMATED_CHANGES
 
-  // Once the list is long enough to hold a box: its rows are one height, and its element lives as long as it does.
+  // Once the list is long enough to hold a box: its element lives as long as it does.
   const measured = useRef(false)
   useLayoutEffect(() => {
     if (measured.current || shown.length <= FIRST_ROWS) return
     const first = nodes.current.get(shown[0]!.key)
-    const height = first?.firstElementChild?.getBoundingClientRect().height
-    if (!first?.parentElement || !height) return
+    const heights = first && measureRowHeights(first)
+    if (!first?.parentElement || !heights) return
     measured.current = true
-    first.parentElement.style.setProperty(ROW_HEIGHT_VAR, `${height}px`)
+    first.parentElement.style.setProperty(ROW_HEIGHT_VARS.one, `${heights.one}px`)
+    first.parentElement.style.setProperty(ROW_HEIGHT_VARS.two, `${heights.two}px`)
   })
 
   const empty = shown.length === 0
@@ -830,7 +875,9 @@ const ThreadRows = memo(function ThreadRows({ rows, list, rowProps, onShownEmpty
           index={i}
           leaving={leaving}
           startNear={i < FIRST_ROWS || arriving}
+          held={!leaving && rowProps.openSwipe === t.id}
           nodes={nodes}
+          box={(was) => <RowBox t={t} list={list} named={rowProps.project(t) !== undefined} was={was} />}
         >
           <MobileThreadRow
             t={t}

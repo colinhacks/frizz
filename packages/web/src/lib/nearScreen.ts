@@ -22,26 +22,40 @@ type Watched = { set: (near: boolean) => void; measure: (el: Element) => void }
 
 const watched = new WeakMap<Element, Watched>()
 let observer: IntersectionObserver | null = null
+// Rows that went out of reach and could not be undrawn then. The observer says so once, so they are looked at
+// again whenever it next speaks: a row that had the focus as it left would otherwise be drawn for good.
+const lingering = new Set<Element>()
+
+function isNear(el: Element): boolean {
+  const { top, bottom } = el.getBoundingClientRect()
+  return bottom > -NEAR_PX && top < window.innerHeight + NEAR_PX
+}
 
 function watch(el: Element, row: Watched): () => void {
   observer ??= new IntersectionObserver((entries) => {
     for (const { target, isIntersecting } of entries) {
-      const row = watched.get(target)
-      if (!row) continue
-      if (isIntersecting) row.set(true)
-      // Under a layer the page is pinned and clipped to the screen, so every row past its edge reads as gone.
-      // It is not: undrawing them would cost the layer its first frames, and closing it would draw them again.
-      // Nor does a row holding the focus go, which would drop it.
-      else if (!isPageScrollLocked() && !target.contains(document.activeElement)) {
-        row.measure(target)
-        row.set(false)
-      }
+      if (isIntersecting) {
+        lingering.delete(target)
+        watched.get(target)?.set(true)
+      } else lingering.add(target)
+    }
+    // Under a layer the page is pinned and clipped to the screen, so every row past its edge reads as gone.
+    // It is not: undrawing them would cost the layer its first frames, and closing it would draw them again.
+    if (isPageScrollLocked()) return
+    for (const el of lingering) {
+      if (el.contains(document.activeElement)) continue // undrawing it would drop the focus
+      lingering.delete(el)
+      const row = watched.get(el)
+      if (!row || isNear(el)) continue
+      row.measure(el)
+      row.set(false)
     }
   }, { rootMargin: `${NEAR_PX}px 0px` })
   watched.set(el, row)
   observer.observe(el)
   return () => {
     watched.delete(el)
+    lingering.delete(el)
     observer?.unobserve(el)
   }
 }
@@ -52,10 +66,7 @@ const mounting = new Map<Element, Watched>()
 function drawBeforePaint(el: Element, row: Watched): void {
   if (mounting.size === 0) {
     requestAnimationFrame(() => {
-      const near = [...mounting].filter(([el]) => {
-        const { top, bottom } = el.getBoundingClientRect()
-        return bottom > -NEAR_PX && top < window.innerHeight + NEAR_PX
-      })
+      const near = [...mounting].filter(([el]) => isNear(el))
       mounting.clear()
       if (near.length > 0) flushSync(() => near.forEach(([, row]) => row.set(true)))
     })
