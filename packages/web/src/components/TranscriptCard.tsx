@@ -458,7 +458,7 @@ export const CARD_PRIMARY_ACTION = `flex shrink-0 items-center gap-1 ${CARD_ACTI
 // THE SAME VERB AS A SPLIT BUTTON: the action, and a caret that opens its other forms. Built as the prompt
 // box's Send is (SendSplitButton): the shell paints the fill once, each half paints only its hover tint, and
 // the seam between them wears that same tint, so a lit half swallows it. Same height as CARD_PRIMARY_ACTION.
-const CARD_SPLIT_HALF = "flex items-center outline-none transition-colors hover:bg-bg/10 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-bg/60"
+const CARD_SPLIT_HALF = "flex items-center outline-none transition-colors hover:bg-bg/10 focus-visible:inset-ring focus-visible:inset-ring-bg/60"
 export const CARD_SPLIT = `relative flex shrink-0 items-stretch ${CARD_ACTION_RADIUS} bg-fg text-[11px] font-medium text-bg pointer-coarse:min-h-9 pointer-coarse:rounded-lg pointer-coarse:text-[13px]`
 export const CARD_SPLIT_ACTION = `${CARD_SPLIT_HALF} gap-1 rounded-l-[inherit] py-1 pl-2.5 pr-2 pointer-coarse:pl-3.5 pointer-coarse:pr-3`
 export const CARD_SPLIT_SEAM = "w-px bg-bg/10"
