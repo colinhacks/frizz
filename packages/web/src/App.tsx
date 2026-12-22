@@ -4,7 +4,7 @@ import { useSnapshot } from "valtio"
 import { closeGithubPicker, openGithubPicker, store, pushDrawer, resolveRoutedThread, topDrawer, topThreadSlug, showToast, toastShowing } from "./store.ts"
 import { useBoard, useBoardIsEmpty } from "./hooks.ts"
 import { closeDrawerAnimated } from "./lib/overlays.ts"
-import { pageHasScrollRange, pageScrollY } from "./lib/pageScrollLock.ts"
+import { pageHasScrollRange, pinPageBody } from "./lib/pageScrollLock.ts"
 import { useProjectsList } from "./lib/projectsQueries.ts"
 import { captureReaderPin, readerPinDrift } from "./lib/readerPin.ts"
 import { startRouter } from "./lib/router.ts"
@@ -117,30 +117,16 @@ export function App() {
     // phone's list holds the reader's row through a pinned page (lib/readerPin), which reads the pin.
     // A page with nothing to scroll takes no lock: there is nothing to stop, and pinning is not free.
     // The offset is the lock's reading, not the window's: the phone's Settings sheet pins `#root` in its
-    // own effect, which runs before this one, and under that pin the window reads 0 (lib/pageScrollLock).
+    // own effect, which runs before this one, and that pin owns the offset (lib/pageScrollLock).
     if (!pageHasScrollRange()) return
-    const y = pageScrollY()
-    const body = document.body
     // The phone row the reader was in as the overlay opened. Nothing anchors a pinned page, so whatever
     // arrives, grows or leaves above it meanwhile would otherwise hand the reader a different row on the
     // way back (lib/readerPin).
     const reader = captureReaderPin()
-    body.style.position = "fixed"
-    body.style.top = `-${y}px`
-    body.style.left = "0"
-    body.style.right = "0"
-    body.style.width = "100%"
-    return () => {
-      // Read while still pinned: the body's offset (moved by shiftLockedPage if the list held the reader
-      // through a change), and how far the reader's row has drifted beyond that.
-      const held = pageScrollY() + (reader ? readerPinDrift(reader) : 0)
-      body.style.position = ""
-      body.style.top = ""
-      body.style.left = ""
-      body.style.right = ""
-      body.style.width = ""
-      window.scrollTo(0, Math.max(0, held))
-    }
+    const unpin = pinPageBody()
+    // Read while still pinned: how far the reader's row has drifted beyond the lock's own offset (which
+    // shiftLockedPage moves if the list held the reader through a change).
+    return () => unpin(reader ? readerPinDrift(reader) : 0)
   }, [overlayOpen, isMobile])
 
   // GitHub availability drives two things: the picker TRIGGER (in the sidebar / brand-new view, gated

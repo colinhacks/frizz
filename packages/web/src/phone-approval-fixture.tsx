@@ -17,7 +17,7 @@ import "./styles.css"
 // RPC that holds the pending list and records every response. For phoneApprovals.e2e.test.ts and its
 // screenshots. `?theme=light` for the light palette; `?only=claude` for one request; `?fail=<id>` fails
 // the first response to that request, as a lost or refused response does, and its re-read finds it still
-// waiting.
+// waiting. `?form=1` for MCP forms (`&forms=2` for two) with a text field, in the stack a thread draws (`autoFocusFirst`).
 const params = new URLSearchParams(location.search)
 setThemePreference(params.get("theme") === "light" ? "light" : "dark")
 initFont()
@@ -44,6 +44,13 @@ let pending: InteractionRecord[] = [
     payload: { kind: "permission-approval", title: "Approve Read?", permission: "Read", preview: "~/.ssh/config", workingDirectoryLabel: "~/git/forge" } },
 ] as unknown as InteractionRecord[]
 if (params.get("only") === "claude") pending = pending.slice(0, 1)
+const form = params.get("form") === "1"
+if (form) pending = ["form", "form-2"].slice(0, Number(params.get("forms") ?? 1)).map((id, i) => (
+  { ...base, id, createdAt: `2026-12-02T12:0${i}:00.000Z`, provider: { kind: "claude", name: "Claude session broker" }, source: { kind: "mcp-server", id: "browser", label: "browser" },
+    allowedDecisions: [{ id: "accept", semantic: "accept", label: "Submit" }, { id: "decline", semantic: "decline", label: "Decline" }],
+    payload: { kind: "mcp-elicitation-form", title: "Which profile?", message: "A profile is needed first.", protocolVersion: "2025-06-18",
+      fields: [{ id: "profile", label: "Profile", input: "text", required: true, secret: false }] } }
+)) as unknown as InteractionRecord[]
 
 const resolved: { id: string; decisionId: string }[] = []
 let failing = params.get("fail")
@@ -102,7 +109,7 @@ function Page() {
         <header className="flex min-h-[56px] shrink-0 items-center border-b border-border px-4 text-[15px] font-semibold">Checking forge PRs</header>
         <div className="min-h-0 flex-1 overflow-y-auto">
           <p className="px-6 pt-4 text-[15px] leading-[22px] text-fg/85">I'll list the open pull requests and read their CI state.</p>
-          <InteractionStack thread={thread} className="px-6 pt-5" />
+          <InteractionStack thread={thread} className="px-6 pt-5" autoFocusFirst={form} />
         </div>
         <div data-thread-composer-box="fixture" data-phone-thread-bar="">
           <Composer

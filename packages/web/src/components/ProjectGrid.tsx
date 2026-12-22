@@ -41,7 +41,7 @@ import { DispatchSignInHost, NewThreadDialog } from "./NewThreadModal.tsx"
 import { FAB_CLEARANCE, PhoneNewThreadFab } from "./PhoneNewThreadSheet.tsx"
 import { HEADER_ROW_PX } from "../lib/phoneHeader.ts"
 import { projectsPageFrom } from "../lib/phoneScope.ts"
-import { pageHasScrollRange, pageScrollY } from "../lib/pageScrollLock.ts"
+import { pageHasScrollRange, pinPageBody } from "../lib/pageScrollLock.ts"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
 
 /**
@@ -417,23 +417,9 @@ function MobileProjectList({ projects, home }: { projects: readonly ProjectCard[
   // Lock the page scroll while the full-screen new-thread page is up, as App.tsx does on a board.
   useEffect(() => {
     if (!showNewThread || !pageHasScrollRange()) return
-    const y = pageScrollY()
     const path = location.pathname
-    const body = document.body
-    body.style.position = "fixed"
-    body.style.top = `-${y}px`
-    body.style.left = "0"
-    body.style.right = "0"
-    body.style.width = "100%"
-    return () => {
-      const held = pageScrollY()
-      body.style.position = ""
-      body.style.top = ""
-      body.style.left = ""
-      body.style.right = ""
-      body.style.width = ""
-      if (location.pathname === path) window.scrollTo(0, Math.max(0, held))
-    }
+    const unpin = pinPageBody()
+    return () => unpin(location.pathname === path ? 0 : null)
   }, [showNewThread])
   return (
     // No viewport height: a phone page is as tall as its rows (MobileBoard EmptyStage says why).

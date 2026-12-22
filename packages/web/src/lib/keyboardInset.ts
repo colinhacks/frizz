@@ -123,7 +123,8 @@ export function useUndoKeyboardPan(ref: RefObject<HTMLElement | null>, enabled: 
         const vv = window.visualViewport
         const root = document.documentElement
         const locked = document.body.hasAttribute(SCROLL_LOCK_ATTR)
-        const home = locked ? stood : 0
+        // No further than the page still goes: it lets its height go as the field takes the focus (lib/pageScrollLock).
+        const home = locked ? Math.min(stood, Math.max(0, root.scrollHeight - root.clientHeight)) : 0
         if (strayPan({
           scrollY: window.scrollY,
           home,
@@ -201,9 +202,16 @@ export function useKeyboardInset(ref: RefObject<HTMLElement | null>, enabled: bo
     // the focus change by a frame or two; re-reading on both costs nothing.
     window.addEventListener("focusin", measure)
     window.addEventListener("focusout", measure)
+    // And no event at all says that the panel has settled: over a scrolled page whose toolbar is shrunken, iOS
+    // lays every fixed box out a toolbar's height short as the keyboard rises, and at full height again a
+    // frame after its last viewport event. Read in between, the bar sat 40px down, under Safari's address pill
+    // (2026-12-22). So the boxes the bar is pinned in are watched themselves.
+    const boxes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure)
+    for (let e = ref.current?.parentElement; e && e !== document.body; e = e.parentElement) boxes?.observe(e)
     return () => {
       live = false
       cancelAnimationFrame(frame)
+      boxes?.disconnect()
       vv?.removeEventListener("resize", measure)
       vv?.removeEventListener("scroll", measure)
       window.removeEventListener("resize", measure)

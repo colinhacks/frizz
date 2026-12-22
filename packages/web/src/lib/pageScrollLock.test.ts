@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
+import { globSync, readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import test from "node:test"
-import { isPageScrollLocked, pageHasScrollRange, pageScrollY, pinPageRoot, shiftLockedPage, unpinPageRoot } from "./pageScrollLock.ts"
+import { isPageScrollLocked, pageHasScrollRange, pageScrollY, pinPageBody, pinPageRoot, shiftLockedPage, unpinPageRoot } from "./pageScrollLock.ts"
 
 function withDom<T>(body: { style: { position?: string; top?: string } }, scrollY: number, fn: () => T): T {
   const globals = globalThis as typeof globalThis & { window?: Window; document?: Document }
@@ -68,7 +70,10 @@ function withRootDom<T>(opts: { scrollY: number; body?: { position?: string; top
   root: { style: Record<string, string>; attr: string | null; scrollHeight: number }
   first: { style: { marginTop: string } }
   body: { style: { position?: string; top?: string } }
+  html: { style: { minHeight: string }; scrollHeight: number }
   scrolledTo: number[]
+  /** Puts the focus on an element that is a text field, or is not. */
+  focus: (field: boolean) => void
 }) => T): T {
   const globals = globalThis as typeof globalThis & { window?: Window; document?: Document }
   const previous = { window: globals.window, document: globals.document }
@@ -82,12 +87,26 @@ function withRootDom<T>(opts: { scrollY: number; body?: { position?: string; top
     setAttribute: (_: string, value: string) => { root.attr = value },
     removeAttribute: () => { root.attr = null },
   }
-  const body = { style: { position: "", top: "", ...opts.body } }
+  const body = { style: { position: "", top: "", setProperty(name: "position" | "top", value: string) { this[name] = value }, ...opts.body } }
+  const html = { style: { minHeight: "" }, scrollHeight: 2400 }
   const scrolledTo: number[] = []
+  const listeners = new Set<() => void>()
+  const doc = {
+    body,
+    documentElement: html,
+    activeElement: null as { matches: () => boolean } | null,
+    getElementById: (id: string) => (id === "root" ? root : null),
+    addEventListener: (_: string, listener: () => void) => listeners.add(listener),
+    removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
+  }
+  const focus = (field: boolean) => {
+    doc.activeElement = { matches: () => field }
+    for (const listener of listeners) listener()
+  }
   try {
-    globals.document = { body, getElementById: (id: string) => (id === "root" ? root : null) } as unknown as Document
+    globals.document = doc as unknown as Document
     globals.window = { scrollY: opts.scrollY, innerHeight: 844, scrollTo: (_x: number, y: number) => scrolledTo.push(y) } as unknown as typeof window
-    return fn({ root, first, body, scrolledTo })
+    return fn({ root, first, body, html, scrolledTo, focus })
   } finally {
     unpinPageRoot()
     globals.window = previous.window
@@ -100,7 +119,7 @@ test("pinning the root locks the page at its offset, and the lock reads and move
     assert.equal(pinPageRoot(), root)
     assert.equal(root.style.position, "fixed")
     assert.equal(first.style.marginTop, "-300px")
-    // The pinned document is one window tall, so the window reads 0; the lock does not.
+    // Whatever the window reads under the pin, the lock reads its own offset.
     ;(globalThis.window as { scrollY: number }).scrollY = 0
     assert.equal(isPageScrollLocked(), true)
     assert.equal(pageScrollY(), 300)
@@ -137,4 +156,65 @@ test("a root pin over the body lock starts at the body's offset and hands its ow
     assert.equal(root.attr, "color: red")
     assert.equal(pageScrollY(), 260)
   })
+})
+
+// A pin takes the page out of flow. Collapsed to one window with it, the document gave iOS Safari nothing to
+// scroll, and its toolbar grew back and resized the window while the sheet that locked the page was rising.
+test("the document keeps its height until the last pin is released", () => {
+  withRootDom({ scrollY: 300 }, ({ html, body, scrolledTo }) => {
+    pinPageRoot()
+    assert.equal(html.style.minHeight, "2400px")
+    const unpinBody = pinPageBody()
+    assert.equal(body.style.top, "-300px")
+    unpinPageRoot()
+    assert.equal(html.style.minHeight, "2400px", "the body's pin still holds it")
+    unpinBody(15)
+    assert.equal(html.style.minHeight, "")
+    assert.equal(body.style.position, "")
+    assert.deepEqual(scrolledTo, [315])
+  })
+})
+
+// With a field focused, iOS Safari scrolls a page that can scroll to center it over the keyboard, and leaves the
+// fixed layer that far off the screen: search opened over a scrolled list had its field above the top.
+test("the document lets its height go once a text field has the focus, and keeps the page's place", () => {
+  withRootDom({ scrollY: 300 }, ({ html, scrolledTo, focus }) => {
+    const unpin = pinPageBody()
+    focus(false)
+    assert.equal(html.style.minHeight, "2400px", "a button's focus brings no keyboard")
+    focus(true)
+    assert.equal(html.style.minHeight, "")
+    unpin(0)
+    assert.deepEqual(scrolledTo, [300])
+    // Focused before the page is locked, as a layer that opens on its field does.
+    const again = pinPageBody()
+    assert.equal(html.style.minHeight, "")
+    again(0)
+    focus(false)
+    pinPageBody()(0)
+    assert.equal(html.style.minHeight, "")
+  })
+})
+
+test("a page that replaced the one under the lock starts at its top, not where the locked one stood", () => {
+  withRootDom({ scrollY: 300 }, ({ scrolledTo }) => {
+    pinPageBody()(null)
+    assert.deepEqual(scrolledTo, [0])
+  })
+})
+
+/** Whether this source pins the body: a direct write to its place, or a fixed position in code that takes its style. */
+function pinsBody(source: string): boolean {
+  if (/\bbody\.style\.(position|top)\s*=[^=]/.test(source)) return true
+  return /\bbody\.style\b|\bstyle\b[^;\n]*=\s*document\.body\b/.test(source) && /(\bposition["']?\s*:|setProperty\(\s*["']position["']\s*,)\s*["']fixed["']/.test(source)
+}
+
+// Two components each carried the phone's pin by hand, so a fix to one left the other as it was.
+test("the page's body is pinned here and nowhere else", () => {
+  const src = fileURLToPath(new URL("../", import.meta.url))
+  const pins = globSync("**/*.{ts,tsx}", { cwd: src })
+    .filter((file) => !/\.test\.tsx?$/.test(file) && !/-fixture\.tsx$/.test(file))
+    .filter((file) => pinsBody(readFileSync(`${src}/${file}`, "utf8")))
+  assert.deepEqual(pins.map((file) => file.split("\\").join("/")), ["lib/pageScrollLock.ts"])
+  assert.ok(pinsBody(pinPageBody.toString()), "a copy of the helper in another file is caught")
 })

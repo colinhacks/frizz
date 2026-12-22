@@ -191,3 +191,33 @@ test("a send from the bar that fails keeps its error where the request is drawn"
     assert.deepEqual(await resolvedOn(page), [{ id: "bash", decisionId: "grant-turn" }])
   })
 })
+
+// Focused by script as a thread slides in, a form's field brings up no keyboard on iOS and lets go of the page's
+// height, so Safari's toolbar jumps mid-slide (lib/pageScrollLock). A mouse's page still opens on the field.
+test("a waiting form takes the focus on a desktop, and not on a touch screen", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  try {
+    for (const [touch, focused] of [[true, false], [false, true]] as const) {
+      const page = await browser.newPage()
+      await page.setViewport({ width: 390, height: 844, isMobile: touch, hasTouch: touch })
+      await page.goto(`${baseUrl}/phone-approval-fixture.html?form=1`, { waitUntil: "networkidle0" })
+      await page.waitForSelector('article[data-interaction-id="form"] input[name="profile"]')
+      assert.equal(await page.evaluate(() => document.activeElement?.matches('input[name="profile"]') ?? false), focused, touch ? "touch" : "mouse")
+      await page.close()
+    }
+    // The second form becomes the first as the one before it is answered elsewhere, with its field still standing.
+    const page = await browser.newPage()
+    const errors: string[] = []
+    page.on("pageerror", (e) => errors.push(String(e)))
+    page.on("console", (m) => { if (m.type() === "error" && !/404|favicon/i.test(m.text())) errors.push(m.text()) })
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await page.goto(`${baseUrl}/phone-approval-fixture.html?form=1&forms=2`, { waitUntil: "networkidle0" })
+    await page.waitForSelector('article[data-interaction-id="form-2"] input[name="profile"]')
+    await page.evaluate(() => (window as unknown as { phoneApprovalFixture: { answerElsewhere: (id: string) => void } }).phoneApprovalFixture.answerElsewhere("form"))
+    await page.waitForSelector('article[data-interaction-id="form"]', { hidden: true })
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})

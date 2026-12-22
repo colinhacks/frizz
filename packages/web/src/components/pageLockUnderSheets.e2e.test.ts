@@ -144,7 +144,9 @@ test("a sheet on a desktop locks the page without moving it, scrolled or not; th
     phone.on("pageerror", (error) => errors.push(String(error)))
     await phone.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
     await phone.goto(baseUrl!, { waitUntil: "domcontentloaded" })
-    await phone.waitForSelector("[data-mobile-board]")
+    // Its rows rise into place as the board arrives, and one pinned on its way up lands a few pixels off.
+    await phone.waitForSelector("[data-mobile-board] [data-mobile-thread-row]")
+    await phone.waitForFunction(() => !document.getAnimations().some((a) => a.effect instanceof KeyframeEffect && a.effect.target?.matches("[data-row-motion]")))
     await phone.evaluate(() => {
       const spacer = document.createElement("div")
       spacer.style.height = "2400px"
@@ -157,10 +159,13 @@ test("a sheet on a desktop locks the page without moving it, scrolled or not; th
       dispatchEvent(new PopStateEvent("popstate"))
     }, slug!)
     await phone.waitForFunction(() => document.body.style.position === "fixed", { timeout: 15_000 })
-    // The inline pin, not the computed position: the phone's sheet is a modal Radix dialog, whose own scroll
-    // lock (`body[data-scroll-locked]`) holds the body `position: relative !important` while it is open.
+    // Pinned in fact, not only inline: the phone's thread is a modal Radix dialog, whose own scroll lock holds a
+    // locked body `position: relative !important`, and the document is still scrolled under the pin.
     const pinned = await bodyLock(phone)
-    assert.deepEqual({ inline: pinned.inline, top: pinned.top, overflow: pinned.overflow }, { inline: "fixed", top: "-300px", overflow: "" }, "the phone pins the page at its offset")
+    assert.deepEqual({ inline: pinned.inline, computed: pinned.computed, top: pinned.top, overflow: pinned.overflow }, { inline: "fixed", computed: "fixed", top: "-300px", overflow: "" }, "the phone pins the page at its offset")
+    // The document stays as tall and as scrolled as it was: collapsed, it had iOS Safari grow its toolbar back,
+    // and resize the window, while the thread was still sliding in (lib/pageScrollLock holdDocumentHeight).
+    assert.equal(pinned.scrollY, 300, "the document keeps its scroll under the pin")
     await phone.goBack()
     await phone.waitForFunction(() => document.body.style.position === "", { timeout: 15_000 })
     assert.equal((await bodyLock(phone)).scrollY, 300, "and hands it back where it was")
@@ -222,15 +227,36 @@ test("the phone's Settings sheet holds the page through the lock, over the board
       await phone.click("[data-settings-done]")
       await phone.waitForFunction(() => !document.querySelector("[data-settings-sheet]"))
     }
+    // A finger drawn up the screen from `from` to `to`, in real touch input.
+    const cdp = await phone.createCDPSession()
+    const swipeUp = async (from: number, to: number) => {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 195, y: from }] })
+      for (let step = 1; step <= 8; step++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 195, y: from + ((to - from) * step) / 8 }] })
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+      await phone.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)))
+    }
+    const listTop = () => phone.$eval("[data-settings-sheet] [data-scroll-view]", (el) => el.scrollTop)
 
     await phone.click("[data-mobile-settings]")
     await settled()
+    // Its list scrolls once it has arrived, and not while it rises (lib/settingsSheetMotion).
+    await phone.waitForFunction(() => getComputedStyle(document.querySelector("[data-settings-sheet] [data-scroll-view]")!).overflowY === "auto")
     // The root holds the offset, and App's lock is taken beneath it rather than skipped.
-    assert.deepEqual(await pin(), { root: "fixed", margin: `-${y}px`, body: "fixed", bodyTop: `-${y}px`, scrollY: 0 })
+    assert.deepEqual(await pin(), { root: "fixed", margin: `-${y}px`, body: "fixed", bodyTop: `-${y}px`, scrollY: y })
+    // Nor does a finger on the sheet's header scroll the document behind it, which has the height to (ui/ModalSurface).
+    await swipeUp(48, 8)
+    assert.equal((await pin()).scrollY, y, "the document holds still under the sheet's header")
     // The row above the reader grows while Settings is up, as a row arriving above it would push it.
     await phone.evaluate(() => {
       document.querySelector<HTMLElement>("[data-mobile-board] [data-mobile-thread-row]")!.style.marginTop = "80px"
     })
+    // The black behind the receding page fills the screen, whatever the page's offset.
+    const backdrop = await phone.evaluate(() => {
+      const el = document.getElementById("root")!.previousElementSibling!
+      const { top, bottom } = el.getBoundingClientRect()
+      return { color: getComputedStyle(el).backgroundColor, top, bottom, screen: innerHeight }
+    })
+    assert.deepEqual(backdrop, { color: "rgb(0, 0, 0)", top: 0, bottom: backdrop.screen, screen: backdrop.screen })
     await done()
     assert.equal(await second(), readerTop, "closing lands where the reader's row went")
     assert.equal((await pin()).scrollY, y + 80)
@@ -240,7 +266,19 @@ test("the phone's Settings sheet holds the page through the lock, over the board
     await phone.evaluate((top) => window.scrollTo(0, top), y)
     await phone.waitForFunction((top) => window.scrollY === top, {}, y)
 
-    // Over a thread drawer the window reads 0, and the board must stay at the drawer lock's offset.
+    // Search opens on its field, whose keyboard has iOS scroll a page that can: the document has let its height go,
+    // and closing it still lands on the reader's row.
+    await phone.click("[data-mobile-search]")
+    await phone.waitForFunction(() => document.activeElement?.matches("[data-modal-surface] input"))
+    await phone.waitForFunction(() => document.body.style.position === "fixed")
+    assert.deepEqual(await phone.evaluate(() => [document.documentElement.scrollHeight <= innerHeight, window.scrollY]), [true, 0], "nothing is left to scroll behind a field")
+    await phone.click("[data-palette-close]")
+    await phone.waitForFunction(() => document.body.style.position === "" && !document.querySelector("[data-modal-surface]"))
+    assert.equal(await second(), readerTop, "closing search lands on the reader's row")
+    // The field that held the keyboard for search is put away on a timer (lib/focusInTap holdKeyboard).
+    await phone.waitForFunction(() => !document.querySelector("[data-keyboard-hold]"))
+
+    // Over a thread drawer the board must stay at the drawer lock's offset.
     await phone.evaluate((thread) => {
       history.pushState(null, "", `${location.pathname}?thread=${thread}`)
       dispatchEvent(new PopStateEvent("popstate"))
@@ -253,12 +291,29 @@ test("the phone's Settings sheet holds the page through the lock, over the board
     })
     await settled()
     assert.equal((await pin()).margin, `-${y}px`, "the board behind Settings stays at its locked offset")
+    // Its list scrolls under a finger: the drawer's own lock, with Settings holding none, cancelled every touch here.
+    await phone.waitForFunction(() => getComputedStyle(document.querySelector("[data-settings-sheet] [data-scroll-view]")!).overflowY === "auto")
+    await swipeUp(700, 400)
+    assert.ok((await listTop()) > 0, "Settings scrolls over a thread")
     await done()
-    assert.deepEqual(await pin(), { root: "", margin: "", body: "fixed", bodyTop: `-${y}px`, scrollY: 0 }, "the drawer's lock keeps the page")
+    assert.deepEqual(await pin(), { root: "", margin: "", body: "fixed", bodyTop: `-${y}px`, scrollY: y }, "the drawer's lock keeps the page")
     await phone.goBack()
     await phone.waitForFunction(() => document.body.style.position === "", { timeout: 15_000 })
     assert.equal((await pin()).scrollY, y)
     assert.equal(await second(), readerTop)
+
+    // Under reduced motion the sheet fades in where it rests, so its list scrolls from the first frame it is drawn.
+    await phone.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }])
+    const firstOverflow = await phone.evaluate(async () => {
+      document.querySelector<HTMLElement>("[data-mobile-settings]")!.click()
+      for (;;) {
+        await new Promise((resolve) => requestAnimationFrame(resolve))
+        const list = document.querySelector("[data-settings-sheet] [data-scroll-view]")
+        if (list) return getComputedStyle(list).overflowY
+      }
+    })
+    assert.equal(firstOverflow, "auto", "a sheet that does not move scrolls at once")
+    await done()
 
     assert.deepEqual(errors, [])
   } finally {

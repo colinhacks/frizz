@@ -49,7 +49,7 @@ interface Pin {
   root: HTMLElement
   /** The phone row the reader was in as the sheet opened. */
   reader: ReaderPin | null
-  bodyBackground: string
+  backdrop: HTMLElement
 }
 
 function pinPage(): Pin | null {
@@ -58,10 +58,13 @@ function pinPage(): Pin | null {
   const root = pinPageRoot()
   if (!root) return null
   Object.assign(root.style, { transformOrigin: "50% 0", willChange: "transform" })
-  const pin: Pin = { root, reader, bodyBackground: document.body.style.background }
-  // What shows around the page as it shrinks: black, as on every phone's own sheets.
-  document.body.style.background = "#000"
-  return pin
+  // What shows around the page as it shrinks: black, as on every phone's own sheets. A box of its own under
+  // `#root`, not the body's background: the page lock lifts the body by the scroll offset, so on a scrolled
+  // board its black ended partway down the screen and the page's own color showed below it.
+  const backdrop = document.createElement("div")
+  Object.assign(backdrop.style, { position: "fixed", inset: "0", background: "#000" })
+  root.before(backdrop)
+  return { root, reader, backdrop }
 }
 
 function unpinPage(pin: Pin) {
@@ -69,12 +72,13 @@ function unpinPage(pin: Pin) {
   pin.root.style.transition = "none"
   pin.root.style.transform = "none"
   unpinPageRoot(pin.reader ? readerPinDrift(pin.reader) : 0)
-  document.body.style.background = pin.bodyBackground
+  pin.backdrop.remove()
 }
 
 /**
  * Drives the sheet from `shown` (the entrance and the exit) and from the finger (a drag down closes it
- * through `onDismiss`, the same close as Done). Returns the two refs to hang on the sheet and its scrim.
+ * through `onDismiss`, the same close as Done). Returns the two refs to hang on the sheet and its scrim, and
+ * whether the sheet has arrived, when its list may scroll.
  */
 export function useSettingsSheetMotion({ shown, onDismiss }: { shown: boolean; onDismiss: () => void }) {
   // Elements as state as well as refs: ModalSurface's portal mounts them a commit after this hook first
@@ -137,6 +141,18 @@ export function useSettingsSheetMotion({ shown, onDismiss }: { shown: boolean; o
     draw(shown ? 1 : 0, shown ? SETTINGS_SHEET_OPEN_MS : SETTINGS_SHEET_CLOSE_MS)
   }, [shown, draw, sheetEl])
 
+  // THE SHEET'S LIST SCROLLS ONCE THE SHEET HAS ARRIVED (2026-12-22). A box that scrolls is a layer of its own on
+  // iOS, painted in tiles, and only those the page's own last frame found on screen. The rise runs without
+  // those frames, so on a slow phone the sheet came up with its lower third empty and filled it in afterwards.
+  // Until it scrolls, its rows are part of the sheet, which is painted whole. Under reduced motion it fades in
+  // where it rests, on screen from its first frame, so its list scrolls at once.
+  const [arrived, setArrived] = useState(reduced)
+  useEffect(() => {
+    if (!shown) return
+    const timer = window.setTimeout(() => setArrived(true), SETTINGS_SHEET_OPEN_MS)
+    return () => window.clearTimeout(timer)
+  }, [shown])
+
   // The one drag every phone layer closes on (lib/sheetMotion useSheetGesture): let go past a quarter of
   // the way, or flicked, it closes through `onDismiss`, the same close as Done, and short of that it rises
   // back on its entrance.
@@ -151,5 +167,5 @@ export function useSettingsSheetMotion({ shown, onDismiss }: { shown: boolean; o
     },
   })
 
-  return { sheetRef: sheetCallback, scrimRef: scrimCallback, reduced }
+  return { sheetRef: sheetCallback, scrimRef: scrimCallback, reduced, arrived }
 }
