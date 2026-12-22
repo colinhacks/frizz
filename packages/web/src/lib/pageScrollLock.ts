@@ -32,6 +32,12 @@
 // every fixed box was laid out again under a moving layer. Held at its height, the document stays where the
 // reader scrolled it and the toolbar stays as it was. What a finger could still scroll behind the overlay is
 // empty: everything on screen is fixed, and the unlock puts the offset back.
+//
+// UNTIL A TEXT FIELD TAKES THE FOCUS, which lets the height go. As its keyboard rises iOS Safari scrolls a page
+// that can scroll to center the field, fixed or not, and then leaves the fixed boxes that far off the screen:
+// search opened over a scrolled list stood 169px too high, its field out of sight (2026-12-22, on a real iPhone).
+// The toolbar has nothing to hold still for by then, since the keyboard is coming up over it. The height stays
+// let go until the last pin is released, as a page that grew back would only be scrolled again.
 
 // The document scroll offset, whether or not the page is locked. Under the lock the body is shifted
 // up by the captured offset, so `-body.style.top` is the real scrollY and every getBoundingClientRect
@@ -70,15 +76,31 @@ export function shiftLockedPage(delta: number): void {
   else if (isBodyLocked()) document.body.style.top = `-${Math.max(0, pageScrollY() + delta)}px`
 }
 
+// What brings a phone's keyboard up.
+const TEXT_FIELD = "textarea, [contenteditable='true'], input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file], [type=button], [type=submit])"
+
 let heightHolds = 0
 
 /** Keep the document as tall as it is now until every hold is released (see the header). */
 function holdDocumentHeight(): () => void {
-  const html = document.documentElement
-  if (heightHolds++ === 0) html.style.minHeight = `${html.scrollHeight}px`
-  return () => {
-    if (--heightHolds === 0) html.style.minHeight = ""
+  if (heightHolds++ === 0) {
+    const html = document.documentElement
+    html.style.minHeight = `${html.scrollHeight}px`
+    document.addEventListener("focusin", letHeightGoForTyping, true)
+    letHeightGoForTyping()
   }
+  return () => {
+    if (--heightHolds === 0) letHeightGo()
+  }
+}
+
+function letHeightGo(): void {
+  document.documentElement.style.minHeight = ""
+  document.removeEventListener("focusin", letHeightGoForTyping, true)
+}
+
+function letHeightGoForTyping(): void {
+  if (document.activeElement?.matches(TEXT_FIELD)) letHeightGo()
 }
 
 /**

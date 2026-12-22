@@ -123,7 +123,8 @@ export function useUndoKeyboardPan(ref: RefObject<HTMLElement | null>, enabled: 
         const vv = window.visualViewport
         const root = document.documentElement
         const locked = document.body.hasAttribute(SCROLL_LOCK_ATTR)
-        const home = locked ? stood : 0
+        // No further than the page still goes: it lets its height go as the field takes the focus (lib/pageScrollLock).
+        const home = locked ? Math.min(stood, Math.max(0, root.scrollHeight - root.clientHeight)) : 0
         if (strayPan({
           scrollY: window.scrollY,
           home,

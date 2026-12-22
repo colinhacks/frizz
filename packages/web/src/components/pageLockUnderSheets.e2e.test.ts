@@ -266,6 +266,18 @@ test("the phone's Settings sheet holds the page through the lock, over the board
     await phone.evaluate((top) => window.scrollTo(0, top), y)
     await phone.waitForFunction((top) => window.scrollY === top, {}, y)
 
+    // Search opens on its field, whose keyboard has iOS scroll a page that can: the document has let its height go,
+    // and closing it still lands on the reader's row.
+    await phone.click("[data-mobile-search]")
+    await phone.waitForFunction(() => document.activeElement?.matches("[data-modal-surface] input"))
+    await phone.waitForFunction(() => document.body.style.position === "fixed")
+    assert.deepEqual(await phone.evaluate(() => [document.documentElement.scrollHeight <= innerHeight, window.scrollY]), [true, 0], "nothing is left to scroll behind a field")
+    await phone.click("[data-palette-close]")
+    await phone.waitForFunction(() => document.body.style.position === "" && !document.querySelector("[data-modal-surface]"))
+    assert.equal(await second(), readerTop, "closing search lands on the reader's row")
+    // The field that held the keyboard for search is put away on a timer (lib/focusInTap holdKeyboard).
+    await phone.waitForFunction(() => !document.querySelector("[data-keyboard-hold]"))
+
     // Over a thread drawer the board must stay at the drawer lock's offset.
     await phone.evaluate((thread) => {
       history.pushState(null, "", `${location.pathname}?thread=${thread}`)

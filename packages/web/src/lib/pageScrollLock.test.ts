@@ -72,6 +72,8 @@ function withRootDom<T>(opts: { scrollY: number; body?: { position?: string; top
   body: { style: { position?: string; top?: string } }
   html: { style: { minHeight: string }; scrollHeight: number }
   scrolledTo: number[]
+  /** Puts the focus on an element that is a text field, or is not. */
+  focus: (field: boolean) => void
 }) => T): T {
   const globals = globalThis as typeof globalThis & { window?: Window; document?: Document }
   const previous = { window: globals.window, document: globals.document }
@@ -88,10 +90,23 @@ function withRootDom<T>(opts: { scrollY: number; body?: { position?: string; top
   const body = { style: { position: "", top: "", setProperty(name: "position" | "top", value: string) { this[name] = value }, ...opts.body } }
   const html = { style: { minHeight: "" }, scrollHeight: 2400 }
   const scrolledTo: number[] = []
+  const listeners = new Set<() => void>()
+  const doc = {
+    body,
+    documentElement: html,
+    activeElement: null as { matches: () => boolean } | null,
+    getElementById: (id: string) => (id === "root" ? root : null),
+    addEventListener: (_: string, listener: () => void) => listeners.add(listener),
+    removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
+  }
+  const focus = (field: boolean) => {
+    doc.activeElement = { matches: () => field }
+    for (const listener of listeners) listener()
+  }
   try {
-    globals.document = { body, documentElement: html, getElementById: (id: string) => (id === "root" ? root : null) } as unknown as Document
+    globals.document = doc as unknown as Document
     globals.window = { scrollY: opts.scrollY, innerHeight: 844, scrollTo: (_x: number, y: number) => scrolledTo.push(y) } as unknown as typeof window
-    return fn({ root, first, body, html, scrolledTo })
+    return fn({ root, first, body, html, scrolledTo, focus })
   } finally {
     unpinPageRoot()
     globals.window = previous.window
@@ -157,6 +172,27 @@ test("the document keeps its height until the last pin is released", () => {
     assert.equal(html.style.minHeight, "")
     assert.equal(body.style.position, "")
     assert.deepEqual(scrolledTo, [315])
+  })
+})
+
+// With a field focused, iOS Safari scrolls a page that can scroll to center it over the keyboard, and leaves the
+// fixed layer that far off the screen: search opened over a scrolled list had its field above the top.
+test("the document lets its height go once a text field has the focus, and keeps the page's place", () => {
+  withRootDom({ scrollY: 300 }, ({ html, scrolledTo, focus }) => {
+    const unpin = pinPageBody()
+    focus(false)
+    assert.equal(html.style.minHeight, "2400px", "a button's focus brings no keyboard")
+    focus(true)
+    assert.equal(html.style.minHeight, "")
+    unpin(0)
+    assert.deepEqual(scrolledTo, [300])
+    // Focused before the page is locked, as a layer that opens on its field does.
+    const again = pinPageBody()
+    assert.equal(html.style.minHeight, "")
+    again(0)
+    focus(false)
+    pinPageBody()(0)
+    assert.equal(html.style.minHeight, "")
   })
 })
 
