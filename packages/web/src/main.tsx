@@ -37,6 +37,7 @@ import { skipMotionAfterSwipeBack } from "./lib/swipedBack.ts"
 import { innerPath, isConsolePath, projectSlug } from "./lib/base-path.ts"
 import { projectScopedQueryKeyHash } from "./lib/queryKeyScope.ts"
 import { boundTranscriptCache } from "./lib/transcriptCacheBound.ts"
+import { isThreadPageAddress } from "./lib/pageRoute.ts"
 import { parseStandaloneThreadPath, threadPageIsStandalone } from "./lib/standaloneThreadRoute.ts"
 
 // The entry module ran, so the boot watchdog in index.html stands down: a chunk that fails to load from
@@ -77,7 +78,7 @@ if (!settingsFixture) watchForStaleBundle()
 // A page whose first paint is a thread — a full-screen page, a `?thread=` link, a drawer the route just
 // primed — needs the thread-surfaces chunk now, beside the board read; every other page fetches it once
 // its board has painted (components/lazySurfaces.tsx).
-if (!settingsFixture && (standaloneThreadSlug || threadParam(location.search) !== null || store.drawers.length > 0 || store.paneSlug)) {
+if (!settingsFixture && (standaloneThreadSlug || isThreadPageAddress(location.pathname) || threadParam(location.search) !== null || store.drawers.length > 0 || store.paneSlug)) {
   void loadThreadSurfaces()
 }
 

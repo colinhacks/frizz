@@ -7,7 +7,7 @@ import { App } from "./App.tsx"
 import { RootErrorPage } from "./components/ErrorBoundary.tsx"
 import { ProjectGrid } from "./components/ProjectGrid.tsx"
 import { ProjectRail, ProjectRailEdgeToggle, railInsetClass } from "./components/ProjectRail.tsx"
-import { StandaloneThreadPage } from "./components/lazySurfaces.tsx"
+import { PageFeedbackPage, StandaloneThreadPage } from "./components/lazySurfaces.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
 import { PageHosts } from "./components/PageHosts.tsx"
 import { applyLocation, isGridAddress, registerNavigate, routerSettled, threadParam } from "./lib/router.ts"
@@ -421,6 +421,19 @@ function ThreadPageRoute() {
   return <StandaloneThreadPage slug={thread!} />
 }
 
+/**
+ * An agent's HTML page, opened from a thread to be commented on (lib/pageRoute.ts): the page in a frame, and
+ * what is said on it goes to that thread. It is a tab of its own, but a page of the project, so its feed binds
+ * as a board's does: the bar names the thread, and the frame reloads when the worker rewrites the file.
+ */
+function FeedbackPageRoute() {
+  const { thread, slug } = useParams()
+  const ready = useProjectBinding(slug)
+  const path = new URLSearchParams(useLocation().search).get("path") ?? ""
+  if (!ready) return null
+  return <PageFeedbackPage key={path} slug={thread!} path={path} />
+}
+
 // One element on every route, so a move between them is not a remount (BoardRoute).
 const boardChildren = [
   { index: true, element: <BoardRoute /> },
@@ -428,6 +441,7 @@ const boardChildren = [
   { path: "questions", element: <BoardRoute /> },
   { path: "status/:status", element: <BoardRoute /> },
   { path: "thread/:thread", element: <BoardRoute /> },
+  { path: "thread/:thread/page", element: <FeedbackPageRoute /> },
 ]
 
 /**
@@ -471,6 +485,7 @@ export const router = createBrowserRouter([
       // supported.
       { path: "/status/:status", element: <BoardRoute /> },
       { path: "/thread/:thread", element: <BoardRoute /> },
+      { path: "/thread/:thread/page", element: <FeedbackPageRoute /> },
       { path: PROJECT_PATH, children: boardChildren },
       // The Console's own base (lib/base-path.ts): its threads are named by key, `/console?thread=<key>`
       // beside the sidebar and `/console/thread/<key>` full screen. The path was a drawer until 2026-11-07,

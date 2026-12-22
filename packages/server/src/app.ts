@@ -16,6 +16,7 @@ import { localImageEtag, localImageHeaders, localImageNotModified, localImageStr
 import { resolveLocalImageRequest } from "./local-image-renditions.ts"
 import { restoreToolImage } from "./transcript.ts"
 import { LOCAL_FILE_COMPRESS_MAX_BYTES, localFileHeaders, resolveServedLocalFile } from "./local-file.ts"
+import { pageBridgeEtag, withPageBridge } from "./page-bridge.ts"
 import { resolveProjectIconChoiceResponse, resolveProjectIconResponse } from "./project-icon.ts"
 import { resolveLocalVisualization } from "./local-visualization.ts"
 import { CALLER_HEADER, requestOriginFrom, withRequestOrigin } from "./audit.ts"
@@ -323,15 +324,24 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
     // route does an SVG. Read whole to do it, so only up to a size a read can hold. Every answer for such a
     // page says it varies with Accept-Encoding, the 304 and the uncompressed one too, so a cache keeps the
     // encodings apart (RFC 9110 §12.5.5).
+    //
+    // `feedback=1` is the page inside Frizz's own frame (web PageFeedbackPage): the same bytes with the script
+    // that reports selections and typed feedback appended, so an entity of its own, always read whole.
+    const feedback = file.html && c.req.query("feedback") === "1"
     const compressible = file.html && file.size >= MIN_COMPRESS_BYTES && file.size <= LOCAL_FILE_COMPRESS_MAX_BYTES
-    const headers: Record<string, string> = { ...localFileHeaders(file), ...(compressible ? { vary: "Accept-Encoding" } : {}) }
-    if (etagMatches(c.req.header("if-none-match"), file.etag)) {
+    const headers: Record<string, string> = { ...localFileHeaders(file, feedback), ...(feedback ? { etag: pageBridgeEtag(file.etag) } : {}), ...(compressible ? { vary: "Accept-Encoding" } : {}) }
+    if (etagMatches(c.req.header("if-none-match"), headers.etag!)) {
       const { "content-length": _length, ...unchanged } = headers
       return c.body(null, 304, unchanged)
     }
     // A HEAD runs this handler too, and an empty file has no span for createReadStream to express.
     if (c.req.method === "HEAD" || file.size === 0) return c.body(null, 200, headers)
     const encoding = compressible ? negotiateEncoding(c.req.header("accept-encoding")) : null
+    if (feedback) {
+      const { "content-length": _length, ...rest } = headers
+      const body = withPageBridge(await readFile(file.path))
+      return c.body(encoding ? compress(body, encoding) : body, 200, encoding ? { ...rest, "content-encoding": encoding } : rest)
+    }
     if (encoding) {
       const { "content-length": _length, ...rest } = headers
       const body = compress(await readFile(file.path), encoding)

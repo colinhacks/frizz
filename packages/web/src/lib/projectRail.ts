@@ -9,6 +9,7 @@ import { COLUMNS_QUERY, WIDE_QUERY } from "./breakpoints.ts"
 import { useMediaQuery } from "./mediaQuery.ts"
 import { useIsMobile } from "./mobile.ts"
 import { isGridAddress } from "./router.ts"
+import { isThreadPageAddress } from "./pageRoute.ts"
 import { parseStandaloneThreadPath } from "./standaloneThreadRoute.ts"
 import { withQueryParam } from "./queryParam.ts"
 
@@ -243,12 +244,13 @@ export const RAIL_WIDTH_QUERY = COLUMNS_QUERY
  *   · the `/` grid, which IS the rail, larger: every project's square with its queue badge. A column of
  *     the same squares beside it says everything twice. Which addresses are the grid is
  *     lib/router.ts `isGridAddress`.
- *   · a phone's full-screen thread page, which had no rail when it was a route of its own.
+ *   · a phone's full-screen thread page, which had no rail when it was a route of its own;
+ *   · an agent's HTML page (lib/pageRoute.ts), which has the window to itself.
  * A pure function of the location, so a test can ask it without a router.
  */
 export function routeShowsRail(pathname: string, search: string, phone: boolean): boolean {
   const onPhoneThreadPage = phone && !isConsolePath(pathname) && parseStandaloneThreadPath(innerPath(pathname)) !== null
-  return !isGridAddress(pathname, search) && !onPhoneThreadPage
+  return !isGridAddress(pathname, search) && !onPhoneThreadPage && !isThreadPageAddress(pathname)
 }
 
 /**

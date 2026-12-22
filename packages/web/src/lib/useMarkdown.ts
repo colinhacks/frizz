@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react"
+import { useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from "react"
 import { mdToHtml, mdInlineToHtml } from "./markdown.ts"
 import { githubRepoFor, subscribeGithubRepo } from "./githubAutolink.ts"
 import { githubRefsInHtml, noteGithubRefs } from "./githubHovercards.ts"
 import { localPathBaseFor, subscribeLocalPathBase, type LocalPathBase } from "./localPathBase.ts"
 import { useProjectScope } from "./projectScope.tsx"
+import { ThreadSlugContext } from "./threadContexts.ts"
 import { messageProseText } from "./transcriptComments.ts"
 
 // Memoized markdown rendering, for every surface that drops agent prose into `dangerouslySetInnerHTML`.
@@ -57,11 +58,13 @@ export function useMarkdownHtml(md: string, opts?: { baseDir?: string; asDocumen
   const base = useLocalPathBase()
   // The project a worker's `/thread/<slug>` link names on the Console (lib/base-path.ts prefixedAppRoute).
   const project = useProjectScope()
+  // The thread this prose is in, whose comments a page it links takes (lib/pageFeedback.ts threadPageHref).
+  const thread = useContext(ThreadSlugContext)
   const { baseDir, asDocument } = opts ?? {}
   const dir = baseDir ?? base.dir
   const html = useMemo(
-    () => mdToHtml(md, { baseDir: dir, homeDir: base.home, document: asDocument, project, githubRepo: repo }),
-    [md, dir, base.home, asDocument, project, repo],
+    () => mdToHtml(md, { baseDir: dir, homeDir: base.home, document: asDocument, project, thread, githubRepo: repo }),
+    [md, dir, base.home, asDocument, project, thread, repo],
   )
   useGithubHovercardRefs(html)
   return html
@@ -109,9 +112,10 @@ export function useInlineMarkdownHtml(md: string): string {
   const repo = useGithubRepoForLinks()
   const base = useLocalPathBase()
   const project = useProjectScope()
+  const thread = useContext(ThreadSlugContext)
   const html = useMemo(
-    () => mdInlineToHtml(md, { baseDir: base.dir, homeDir: base.home, project, githubRepo: repo }),
-    [md, base.dir, base.home, project, repo],
+    () => mdInlineToHtml(md, { baseDir: base.dir, homeDir: base.home, project, thread, githubRepo: repo }),
+    [md, base.dir, base.home, project, thread, repo],
   )
   useGithubHovercardRefs(html)
   return html

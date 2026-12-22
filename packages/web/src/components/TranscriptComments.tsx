@@ -49,6 +49,10 @@ import {
   buildMessageWithComments,
 } from "../lib/transcriptComments.ts"
 import { askAside } from "../lib/aside.ts"
+import type { LocalPathBase } from "../lib/localPathBase.ts"
+import { threadPageHref } from "../lib/pageRoute.ts"
+import { basename, isRooted, joinLike } from "../lib/paths.ts"
+import { useLocalPathBase } from "../lib/useMarkdown.ts"
 import { offersFork } from "../lib/forkDividers.ts"
 import { useThreadSnapshot, type ChatMessage } from "../hooks.ts"
 import { coalesceToolActivityMessages } from "../lib/toolActivity.ts"
@@ -142,7 +146,7 @@ export function useTranscriptComments(): TranscriptComments | null {
 }
 
 let idSeq = 0
-const newId = () => `c${Date.now().toString(36)}${(idSeq++).toString(36)}${Math.random().toString(36).slice(2, 6)}`
+export const newCommentId = () => `c${Date.now().toString(36)}${(idSeq++).toString(36)}${Math.random().toString(36).slice(2, 6)}`
 
 /** Keep the previous list while it holds the same comments in the same order, so a transcript delta
  *  that moves nothing re-renders nothing that reads the list. */
@@ -188,7 +192,7 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
     },
     cancelDraft: (which) => setDraft((was) => (which && was !== which ? was : null)),
     dirty,
-    add: (comment) => write((list) => [...list, { ...comment, id: newId() }]),
+    add: (comment) => write((list) => [...list, { ...comment, id: newCommentId() }]),
     update: (id, text) => write((list) => list.map((c) => (c.id === id ? { ...c, text } : c))),
     remove: (id) => {
       write((list) => list.filter((c) => c.id !== id))
@@ -207,8 +211,9 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
     restore: (back) => write((list) => [...back.filter((c) => !list.some((kept) => kept.id === c.id)), ...list]),
     focus,
     setFocus,
+    // The transcript's own. A comment on an HTML page is reached at the page (PageCommentLinks).
     nav: (dir) => {
-      const list = commentsRef.current
+      const list = commentsRef.current.filter((c) => !c.page)
       if (!list.length) return
       const at = list.findIndex((c) => c.id === focusRef.current.id)
       const next = list[at < 0 ? (dir > 0 ? 0 : list.length - 1) : (at + dir + list.length) % list.length]
@@ -901,9 +906,9 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
 
 /** The Comment button over a selection: the desktop's, and a touch screen's wherever no bar above the
  *  prompt box offers one (PhoneCommentsLine). */
-function SelectionCommentButton({ open, anchor, onClose, onStart }: {
+export function SelectionCommentButton({ open, anchor, onClose, onStart }: {
   open: boolean
-  anchor: ReturnType<typeof useRangeAnchor>
+  anchor: { readonly current: { getBoundingClientRect(): DOMRect; readonly contextElement: Element | undefined } }
   onClose: () => void
   onStart: () => void
 }): ReactElement | null {
@@ -961,7 +966,7 @@ function SelectionCommentButton({ open, anchor, onClose, onStart }: {
  * through that entry (lib/backDismiss). A tap on the scrim closes it only while its words are as they
  * were: Cancel throws changes away, never a stray tap, as the desktop card does.
  */
-function CommentSheet({ quote, lines, subject, saved, onSave, onDelete, onAskAside, onClose }: {
+export function CommentSheet({ quote, lines, subject, saved, onSave, onDelete, onAskAside, onClose }: {
   /** The passage, or for a comment on an edit's lines its location, with the rows under it. */
   quote: string
   lines?: readonly Pick<DiffCommentLine, "sign" | "text">[]
@@ -1020,10 +1025,10 @@ function CommentSheet({ quote, lines, subject, saved, onSave, onDelete, onAskAsi
 // 12px chevron paints 6px of its box, so on 20px squares the pair stood 13.00px apart in ink, as far as
 // the label stood from the first (13.53) — four marks at one spacing, nothing grouped (scripts/ink-gaps.mjs,
 // dsf 4, sans). On 14px squares: 8px between the arrows, 10px from the label, 12px to Discard.
-const NAV_ICON = "flex h-5 w-3.5 items-center justify-center rounded text-muted-60 outline-none transition-colors hover:bg-panel-2 hover:text-fg focus-visible:bg-panel-2"
+const NAV_ICON = "flex h-5 w-3.5 items-center justify-center rounded text-muted-60 outline-none transition-colors enabled:hover:bg-panel-2 enabled:hover:text-fg focus-visible:bg-panel-2 disabled:opacity-40"
 
 /** What a new comment on an edit's rows is about, as its card names it: by the numbers the card shows. */
-type Subject = { placeholder: string; label: string }
+export type Subject = { placeholder: string; label: string }
 function linesSubject(root: HTMLElement, draft: Draft, inCopy: boolean): Subject {
   const group = draft.diff ? diffGroupIn(root, draft.sourceId, draft.diff.editKey, inCopy) : null
   const shown = group ? [...group.querySelectorAll(`[${DIFF_ROW_ATTR}]`)].slice(draft.start, draft.end).map((row) => row.getAttribute("data-diff-num")) : []
@@ -1042,7 +1047,7 @@ function linesSubject(root: HTMLElement, draft: Draft, inCopy: boolean): Subject
  * 2026-11-18), so the band holds
  * Delete until the words change, and Cancel and Save once they have.
  */
-function CommentCard({ saved, subject, onSave, onCancel, onDelete, onAskAside, onDirty, onEngage, touch = false }: {
+export function CommentCard({ saved, subject, onSave, onCancel, onDelete, onAskAside, onDirty, onEngage, touch = false }: {
   /** Drawn in a touch screen's sheet (CommentSheet): 16px words in a box, and the sheet's 46px buttons. */
   touch?: boolean
   /** The words as they stand, "" for a new comment. */
@@ -1185,12 +1190,31 @@ function CommentCard({ saved, subject, onSave, onCancel, onDelete, onAskAside, o
   )
 }
 
-const GHOST_BUTTON = "rounded-md px-2 py-1 text-[12px] text-muted outline-none transition-colors hover:bg-panel-2 hover:text-fg focus-visible:bg-panel-2"
+export const GHOST_BUTTON = "rounded-md px-2 py-1 text-[12px] text-muted outline-none transition-colors hover:bg-panel-2 hover:text-fg focus-visible:bg-panel-2"
 
 // ── the count, on the line above the prompt box ────────────────────────────────────────────────────────
 // What the human has outstanding sits on the left of that line, the agent's live work on the right
 // (QueueOpsSummary). Pending comments are easy to forget — they are not in the prompt box, and they wait
 // silently until the next send — so the count stays in sight wherever the box is.
+
+/** The pages some of the pending comments are on, each a link to where they stand. */
+function PageCommentLinks({ slug, comments }: { slug: string; comments: readonly TranscriptComment[] }): ReactElement[] {
+  const pages = new Map<string, number>()
+  for (const { page } of comments) if (page) pages.set(page.path, (pages.get(page.path) ?? 0) + 1)
+  return [...pages].map(([path, on]) => (
+    <a
+      key={path}
+      data-page-comments-link={path}
+      href={threadPageHref(slug, path)}
+      target="_blank"
+      rel="noopener"
+      title={path}
+      className="min-w-0 truncate rounded-md px-1.5 py-0.5 text-muted-70 outline-none transition-colors hover:bg-panel-2 hover:text-fg/85 focus-visible:ring-1 focus-visible:ring-focus-ink-60"
+    >
+      {on === comments.length ? "on" : `${on} on`} {basename(path)}
+    </a>
+  ))
+}
 
 export function PendingCommentsCount(): ReactElement | null {
   const controller = useTranscriptComments()
@@ -1200,13 +1224,15 @@ export function PendingCommentsCount(): ReactElement | null {
     if (n === 0) setConfirming(false)
   }, [n])
   if (!controller || n === 0) return null
+  const here = controller.comments.some((c) => !c.page)
   return (
     <span data-pending-comments={n} className="flex min-w-0 items-baseline text-[11.5px] text-attention">
       <button
         type="button"
+        disabled={!here}
         onClick={() => controller.nav(1)}
         onMouseDown={(event) => event.preventDefault()}
-        className="flex shrink-0 items-baseline gap-1.5 whitespace-nowrap rounded-md px-1.5 py-0.5 outline-none transition-colors hover:bg-panel-2 focus-visible:ring-1 focus-visible:ring-focus-ink-60"
+        className="flex shrink-0 items-baseline gap-1.5 whitespace-nowrap rounded-md px-1.5 py-0.5 outline-none transition-colors enabled:hover:bg-panel-2 focus-visible:ring-1 focus-visible:ring-focus-ink-60"
       >
         {/* On the cap band, as the counts beside it are (QueueOpsSummary's OpsCount). */}
         <span aria-hidden className="relative block h-[1em] w-[1em] shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)]">
@@ -1214,6 +1240,7 @@ export function PendingCommentsCount(): ReactElement | null {
         </span>
         <span><span className="font-medium tabular-nums">{n}</span> comment{n === 1 ? "" : "s"}</span>
       </button>
+      <PageCommentLinks slug={controller.slug} comments={controller.comments} />
       {confirming ? (
         <span className="flex shrink-0 items-baseline gap-1 whitespace-nowrap pl-1 text-muted-70">
           Discard {n === 1 ? "it" : `all ${n}`}?
@@ -1226,10 +1253,10 @@ export function PendingCommentsCount(): ReactElement | null {
         </span>
       ) : (
         <span className="flex shrink-0 items-center self-center text-muted-60">
-          <button type="button" title="Previous comment" aria-label="Previous comment" onMouseDown={(event) => event.preventDefault()} onClick={() => controller.nav(-1)} className={NAV_ICON}>
+          <button type="button" title="Previous comment" aria-label="Previous comment" disabled={!here} onMouseDown={(event) => event.preventDefault()} onClick={() => controller.nav(-1)} className={NAV_ICON}>
             <ChevronUp size={12} strokeWidth={2} />
           </button>
-          <button type="button" title="Next comment" aria-label="Next comment" onMouseDown={(event) => event.preventDefault()} onClick={() => controller.nav(1)} className={NAV_ICON}>
+          <button type="button" title="Next comment" aria-label="Next comment" disabled={!here} onMouseDown={(event) => event.preventDefault()} onClick={() => controller.nav(1)} className={NAV_ICON}>
             <ChevronDown size={12} strokeWidth={2} />
           </button>
           <button type="button" onClick={() => setConfirming(true)} className="ml-0.5 rounded-md px-1.5 py-0.5 text-[11.5px] outline-none transition-colors hover:bg-panel-2 hover:text-fg/85 focus-visible:ring-1 focus-visible:ring-focus-ink-60">
@@ -1373,6 +1400,17 @@ export function PhoneCommentsLine(): ReactElement | null {
   )
 }
 
+const PENDING_ROW = "min-h-[60px] min-w-0 flex-1 py-3 pl-[18px] pr-1 text-left outline-none active:bg-hover"
+
+function PendingRowWords({ quote, text, on }: { quote: string; text: string; on?: string }): ReactElement {
+  return (
+    <>
+      <span className="line-clamp-1 border-l-2 border-accent/70 pl-2 text-[13px] leading-[18px] text-muted">{on && <span className="font-medium">{on} </span>}{quote}</span>
+      <span className="mt-1 line-clamp-3 block whitespace-pre-wrap text-[15px] leading-[21px] text-fg">{text}</span>
+    </>
+  )
+}
+
 /** Every pending comment, in transcript order: a tap opens one in its own sheet, the bin deletes it, and
  *  Discard asks once before it clears them all. */
 function PendingCommentsSheet({ onClose }: { onClose: () => void }): ReactElement | null {
@@ -1417,15 +1455,16 @@ function PendingCommentsSheet({ onClose }: { onClose: () => void }): ReactElemen
       <ul>
         {controller.comments.map((comment) => (
           <li key={comment.id} className="flex items-start border-border [&+li]:border-t">
-            <button
-              type="button"
-              data-pending-comment={comment.id}
-              onClick={() => dismiss(() => controller.show(comment.id))}
-              className="min-h-[60px] min-w-0 flex-1 py-3 pl-[18px] pr-1 text-left outline-none active:bg-hover"
-            >
-              <span className="line-clamp-1 border-l-2 border-accent/70 pl-2 text-[13px] leading-[18px] text-muted">{comment.quote}</span>
-              <span className="mt-1 line-clamp-3 block whitespace-pre-wrap text-[15px] leading-[21px] text-fg">{comment.text}</span>
-            </button>
+            {comment.page ? (
+              // On an HTML page: the row opens it, where the comment stands.
+              <a data-pending-comment={comment.id} href={threadPageHref(controller.slug, comment.page.path)} target="_blank" rel="noopener" className={PENDING_ROW}>
+                <PendingRowWords quote={comment.quote} text={comment.text} on={basename(comment.page.path)} />
+              </a>
+            ) : (
+              <button type="button" data-pending-comment={comment.id} onClick={() => dismiss(() => controller.show(comment.id))} className={PENDING_ROW}>
+                <PendingRowWords quote={comment.quote} text={comment.text} />
+              </button>
+            )}
             <button
               type="button"
               aria-label="Delete comment"
@@ -1447,12 +1486,34 @@ function PendingCommentsSheet({ onClose }: { onClose: () => void }): ReactElemen
 // (ChatView SentContextBody). A comment on an edit's lines quotes its location and,
 // under it in mono, the first three of its rows, the whole block one link back to them.
 
+const SENT_QUOTE = "block border-l-2 border-user-bubble-fg/25 pl-2 text-left text-[12px] leading-[17px] text-user-bubble-fg/60 outline-none transition-colors focus-visible:border-user-bubble-fg/60"
+
+/** What a sent comment on an HTML page was on: where it is, over the passage. A link to the page while a
+ *  thread is there to open it from. */
+function SentPageQuote({ slug, page, quote, base }: { slug?: string; page: NonNullable<SentComment["page"]>; quote: string; base: LocalPathBase }): ReactElement {
+  const path = isRooted(page.file) ? page.file : base.dir ? joinLike(base.dir, page.file) : null
+  const words = (
+    <>
+      <span data-sent-anchor="" className="line-clamp-2 font-medium">{page.location}</span>
+      {quote && <span className="line-clamp-2">{quote}</span>}
+    </>
+  )
+  if (!slug || !path) return <span className={SENT_QUOTE}>{words}</span>
+  return (
+    <a data-sent-page={path} href={threadPageHref(slug, path)} target="_blank" rel="noopener" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()} className={`${SENT_QUOTE} hover:border-user-bubble-fg/50 hover:text-user-bubble-fg/85`}>
+      {words}
+    </a>
+  )
+}
+
 export function SentCommentsList({ items, divided }: { items: readonly SentComment[]; divided: boolean }): ReactElement {
   const controller = useTranscriptComments()
+  const base = useLocalPathBase()
   return (
     <div data-sent-comments={items.length} className={`flex flex-col gap-2.5 whitespace-normal ${divided ? "mt-2.5 border-t border-user-bubble-fg/15 pt-2.5" : ""}`}>
       {items.map((item, i) => (
         <div key={i}>
+          {item.page ? <SentPageQuote slug={controller?.slug} page={item.page} quote={item.quote} base={base} /> : (
           <button
             type="button"
             title={controller ? (item.lines ? "Show these lines" : "Show this passage") : undefined}
@@ -1465,7 +1526,7 @@ export function SentCommentsList({ items, divided }: { items: readonly SentComme
               else controller?.revealQuote(item.quote)
             }}
             onKeyDown={(event) => event.stopPropagation()}
-            className={`${item.lines ? "" : "line-clamp-2"} block border-l-2 border-user-bubble-fg/25 pl-2 text-left text-[12px] leading-[17px] text-user-bubble-fg/60 outline-none transition-colors enabled:hover:border-user-bubble-fg/50 enabled:hover:text-user-bubble-fg/85 focus-visible:border-user-bubble-fg/60`}
+            className={`${item.lines ? "" : "line-clamp-2"} ${SENT_QUOTE} enabled:hover:border-user-bubble-fg/50 enabled:hover:text-user-bubble-fg/85`}
           >
             {item.lines ? (
               <>
@@ -1476,6 +1537,7 @@ export function SentCommentsList({ items, divided }: { items: readonly SentComme
               </>
             ) : item.quote}
           </button>
+          )}
           <p className="mt-1 whitespace-pre-wrap">{item.text}</p>
         </div>
       ))}

@@ -111,6 +111,9 @@ export const SidePane = lazySurface("SidePane", () => null)
 // The full-screen page. main.tsx fetches the chunk at boot on its URL, so this is drawn only while the
 // chunk is still on its way.
 export const StandaloneThreadPage = lazySurface("StandaloneThreadPage", (props) => <StandalonePageSkeleton slug={props.slug as string} />)
+// An agent's HTML page, framed to be commented on: main.tsx fetches the chunk at boot on its address, and
+// until it is in there is nothing of the page to draw a shape for.
+export const PageFeedbackPage = lazySurface("PageFeedbackPage", () => null)
 // A local Markdown file's reader, and the phone's ⋯ sheet: overlays, like the sheets above.
 export const MarkdownDrawer = lazySurface("MarkdownDrawer", () => null)
 export const ChangelogDrawer = lazySurface("ChangelogDrawer", () => null)

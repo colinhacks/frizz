@@ -27,6 +27,13 @@ import { joinComposerValue, splitComposerValue } from "./imagePaths.ts"
 // the list with an `isComment` that knows nothing of `diff`, and it keeps whatever passes its checks
 // through its read-modify-write, sending the location as a quote, where a record it did not recognize
 // would have been dropped on its next write.
+//
+// A COMMENT ON AN HTML PAGE the agent linked is the same record too, with a `page` beside it (written on the
+// page itself, components/PageFeedbackPage.tsx). So the thread's one count, one send and one restore carry it
+// with the rest, and an older tab keeps it as it keeps a `diff`. `sourceId` names the page rather than a
+// message, `start`/`end` are offsets into the page's text, and `quote` is the passage, or the words of the
+// element pointed at. What a feedback box on the page holds is one as well: the box is its passage, and its
+// value is the comment's text.
 
 export interface TranscriptComment {
   id: string
@@ -43,7 +50,32 @@ export interface TranscriptComment {
   text: string
   /** Set for a comment on the lines of an Edit card's diff. */
   diff?: DiffAnchor
+  /** Set for a comment on an HTML page. Never beside `diff`. */
+  page?: PageAnchor
 }
+
+/** Where on a page a comment is, in what the page's own script needs to find it again (server page-bridge.ts). */
+export interface PageAnchor {
+  /** The page's file, absolute. */
+  path: string
+  /** The file as the send names it: relative to the project where it is inside it. */
+  file: string
+  kind: "text" | "element" | "field"
+  selector: string
+  /** The element's tag, for one that was pointed at. */
+  tag?: string
+  /** The heading the place reads under. */
+  heading?: string
+  /** The words either side of a passage, which tell two of the same apart. */
+  prefix?: string
+  suffix?: string
+  /** A feedback box's name, and what its controls hold, for the page to put back after a reload. */
+  field?: string
+  state?: string
+}
+
+/** The `sourceId` of every comment on one page. */
+export const pageSourceId = (path: string): string => `page:${path}`
 
 export type DiffSign = "+" | "-" | " "
 
@@ -83,7 +115,19 @@ function isComment(value: unknown): value is TranscriptComment {
   return (
     typeof c.id === "string" && typeof c.sourceId === "string" && typeof c.quote === "string" && typeof c.text === "string" &&
     Number.isInteger(c.start) && Number.isInteger(c.end) && (c.start as number) >= 0 && (c.end as number) > (c.start as number) &&
-    (c.diff === undefined || isDiffAnchor(c.diff, (c.end as number) - (c.start as number)))
+    (c.diff === undefined || isDiffAnchor(c.diff, (c.end as number) - (c.start as number))) &&
+    (c.page === undefined || (c.diff === undefined && isPageAnchor(c.page)))
+  )
+}
+
+function isPageAnchor(value: unknown): value is PageAnchor {
+  if (!value || typeof value !== "object") return false
+  const p = value as Record<string, unknown>
+  const optional = [p.tag, p.heading, p.prefix, p.suffix, p.field, p.state]
+  return (
+    typeof p.path === "string" && typeof p.file === "string" && typeof p.selector === "string" &&
+    (p.kind === "text" || p.kind === "element" || (p.kind === "field" && typeof p.field === "string")) &&
+    optional.every((v) => v === undefined || typeof v === "string")
   )
 }
 
@@ -116,15 +160,18 @@ export function serializeStoredComments(comments: readonly TranscriptComment[]):
  * Transcript order: by the position of each comment's message in the list the surface draws, then by
  * where in the message its passage starts. A comment whose message is not in the list (paged out, or a
  * message the transcript no longer draws) keeps its place after the ones that are, in the order written.
+ * A page's comments come last, page by page, in the order they stand on it.
  */
 export function inTranscriptOrder(comments: readonly TranscriptComment[], messages: readonly { sourceId?: string }[]): TranscriptComment[] {
   const position = new Map<string, number>()
   messages.forEach((m, i) => {
     if (m.sourceId !== undefined && !position.has(m.sourceId)) position.set(m.sourceId, i)
   })
+  const pages = [...new Set(comments.filter((c) => c.page).map((c) => c.sourceId))]
+  const pageOf = (c: TranscriptComment) => (c.page ? pages.indexOf(c.sourceId) : -1)
   return comments
     .map((comment, written) => ({ comment, written, at: position.get(comment.sourceId) ?? Number.POSITIVE_INFINITY }))
-    .sort((a, b) => a.at - b.at || (a.at === Number.POSITIVE_INFINITY ? a.written - b.written : withinMessage(a.comment, b.comment) || a.written - b.written))
+    .sort((a, b) => a.at - b.at || pageOf(a.comment) - pageOf(b.comment) || (a.comment.page ? a.comment.start - b.comment.start || a.written - b.written : a.at === Number.POSITIVE_INFINITY ? a.written - b.written : withinMessage(a.comment, b.comment) || a.written - b.written))
     .map(({ comment }) => comment)
 }
 
@@ -157,12 +204,31 @@ function withinMessage(a: TranscriptComment, b: TranscriptComment): number {
 // ever sent reads differently; a fence rather than more blockquote, because the `+`/`-` signs and the
 // indentation are the point, and a fenced diff is what the worker itself writes.
 
-const HEADER_RE = /^Comments on your earlier messages \((\d+)\), each under the passage it is about:$/
+//
+// A comment on a page is a block whose first quote line is where it is (`> Your page plans/options.html,
+// under “Option B”:`) and whose second is the passage, or neither passage nor element: a feedback box, whose
+// value is the comment. A send holding one says so in its header, and no other message's header changes.
+
+const HEADER_RE = /^Comments on your (?:earlier messages|earlier messages and pages|page) \((\d+)\), each under the passage it is about:$/
 /** The quote line of a comment on an edit's lines, as `diffLocationLabel` writes it plus the colon. */
 const DIFF_LOCATION_RE = /^Your edit to .+:$/
 
-export function commentsHeader(n: number): string {
-  return `Comments on your earlier messages (${n}), each under the passage it is about:`
+/** The first quote line of a comment on a page, as `pageLocationLabel` writes it plus the colon. */
+const PAGE_LOCATION_RE = /^Your page (.+?)(?:, (?:under “.+”|at `.+`(?: under “.+”)?|feedback box “.+”))?:$/
+
+export function commentsHeader(n: number, on: "messages" | "page" | "both" = "messages"): string {
+  const what = on === "page" ? "page" : on === "both" ? "earlier messages and pages" : "earlier messages"
+  return `Comments on your ${what} (${n}), each under the passage it is about:`
+}
+
+/** Where on a page a comment is, as the send names it. A passage is found by its words and its heading, an
+ *  element that was pointed at by its selector, and a feedback box by the name its author gave it. */
+export function pageLocationLabel(page: PageAnchor): string {
+  const at = `Your page ${page.file}`
+  const under = page.heading ? `under “${normalizePassage(page.heading)}”` : ""
+  if (page.kind === "field") return `${at}, feedback box “${normalizePassage(page.field ?? "")}”`
+  if (page.kind === "element") return `${at}, at \`${page.selector}\`${under && ` ${under}`}`
+  return under ? `${at}, ${under}` : at
 }
 
 function quoted(passage: string): string {
@@ -199,12 +265,16 @@ export function diffFence(lines: readonly Pick<DiffCommentLine, "sign" | "text">
 }
 
 /** The comments as the worker reads them, or "" with none. */
-export function commentsWireText(comments: readonly Pick<TranscriptComment, "quote" | "text" | "diff">[]): string {
+export function commentsWireText(comments: readonly Pick<TranscriptComment, "quote" | "text" | "diff" | "page">[]): string {
   if (!comments.length) return ""
-  const blocks = comments.map((c) => (c.diff
-    ? `> ${normalizePassage(c.quote)}:\n\n${diffFence(c.diff.lines)}\n\n${c.text.trim()}`
-    : `${quoted(c.quote)}\n\n${c.text.trim()}`))
-  return `${commentsHeader(comments.length)}\n\n${blocks.join("\n\n")}`
+  const blocks = comments.map((c) => {
+    if (c.diff) return `> ${normalizePassage(c.quote)}:\n\n${diffFence(c.diff.lines)}\n\n${c.text.trim()}`
+    if (c.page) return `> ${pageLocationLabel(c.page)}:${c.page.kind !== "field" && normalizePassage(c.quote) ? `\n${quoted(c.quote)}` : ""}\n\n${c.text.trim()}`
+    return `${quoted(c.quote)}\n\n${c.text.trim()}`
+  })
+  const pages = new Set(comments.filter((c) => c.page).map((c) => c.page!.path)).size
+  const on = !pages ? "messages" : pages === 1 && comments.every((c) => c.page) ? "page" : "both"
+  return `${commentsHeader(comments.length, on)}\n\n${blocks.join("\n\n")}`
 }
 
 /**
@@ -212,7 +282,7 @@ export function commentsWireText(comments: readonly Pick<TranscriptComment, "quo
  * lines, which other surfaces find by their trailing position (lib/imagePaths.ts). With no comments the
  * value comes back as it was; with no words, the comments are the whole message.
  */
-export function buildMessageWithComments(value: string, comments: readonly Pick<TranscriptComment, "quote" | "text" | "diff">[]): string {
+export function buildMessageWithComments(value: string, comments: readonly Pick<TranscriptComment, "quote" | "text" | "diff" | "page">[]): string {
   const wire = commentsWireText(comments)
   if (!wire) return value
   const { prose, attachments } = splitComposerValue(value)
@@ -226,6 +296,8 @@ export interface SentComment {
   text: string
   /** The rows of an edit the comment is on, as the fence carried them. */
   lines?: Pick<DiffCommentLine, "sign" | "text">[]
+  /** The page the comment is on, as the send named it: `quote` is then the passage, or "" with none. */
+  page?: { file: string; location: string }
 }
 
 /**
@@ -276,7 +348,9 @@ export function parseSentComments(text: string): { note: string; items: SentComm
     }
     const comment = blockLines.slice(i + 1).join("\n").trim()
     if (!comment) return null
-    items.push({ quote: location, text: comment })
+    const onPage = PAGE_LOCATION_RE.exec(quote[0] ?? "")
+    if (onPage) items.push({ quote: quote.slice(1).join(" ").trim(), text: comment, page: { file: onPage[1], location: quote[0].slice(0, -1) } })
+    else items.push({ quote: location, text: comment })
   }
   if (items.length !== count) return null
   return { note, items }
