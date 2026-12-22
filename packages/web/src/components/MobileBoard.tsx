@@ -14,7 +14,7 @@ import { childThreadState } from "../lib/childThreads.ts"
 import { ChildAttentionMark } from "./AttentionMark.tsx"
 import { prefs } from "../lib/prefs.ts"
 import { BAR_PX, BAR_SLOTS_PX, HEADER_PX, HEADER_ROW_PX, UNDER_HEADER } from "../lib/phoneHeader.ts"
-import { needsAction, rowDimmed, sectionThreads, sessionIndicatorKind, shelfOnly, SPINNING_UP_TITLE } from "../groups.ts"
+import { rowDimmed, sectionThreads, sessionIndicatorKind, shelfOnly, SPINNING_UP_TITLE } from "../groups.ts"
 import { BoxSpinner } from "./BoxSpinner.tsx"
 import { dispatchMatchIds, unlandedDispatches, useConsolePendingDispatches, usePendingDispatches } from "../lib/pendingDispatch.ts"
 import { useNowMs } from "../lib/liveClock.ts"
@@ -25,7 +25,7 @@ import { mergeShownRows, prefersReducedMotion, type ShownRow } from "../lib/rowM
 import { useOptimisticallyPinned } from "../lib/optimisticPin.ts"
 import { rpc } from "../api/rpc.ts"
 import { showToast } from "../store.ts"
-import { formatSnoozeWake, snoozePresetInstant, type SnoozePreset } from "../lib/snooze.ts"
+import { formatSnoozeWake } from "../lib/snooze.ts"
 import {
   SWIPE_ACTION_W,
   SWIPE_OPEN,
@@ -33,9 +33,12 @@ import {
   SWIPE_SNOOZE_STEPS,
   swipeDragOffset,
   swipeSnoozeAnchor,
+  swipeSnoozeInstant,
+  swipeSnoozeProgress,
   swipeSnoozeStep,
   swipeSnoozeWashPercent,
   swipeSnoozeWidth,
+  type SwipeSnoozeStep,
 } from "../lib/swipeSnooze.ts"
 import { agentSuffix, liveAgentCount, rowSecondLine } from "../lib/mobileBoardRow.ts"
 import { phoneColumnReading, phoneLineReading, phoneLists, phoneQueueEmptyLine, rowInMotion, type PhoneList } from "../lib/phoneLists.ts"
@@ -140,7 +143,6 @@ import { useLabelFilter, useLabelFiltered } from "../lib/threadLabels.ts"
 //     (maintainer),
 //     and a tab of its own from then until 2026-12-02.
 //   · THE QUEUE STAYS ONE LIST, ordered by time alone as the desktop cue is (lib/mobileTriage phoneBands).
-//     Settings › Queue › Show can narrow it to the threads asking for an answer (prefs.phoneQueueShow).
 //
 // CHANGED 2026-11-30: THE HEADER SAYS WHERE YOU ARE, ON ONE LINE, and the bar says which list: the ‹, the
 // scope's mark and name, and the gear. Its second line, "3 need you · 5 working", is gone: the Queue badge
@@ -186,9 +188,9 @@ export function MobileThreadMark({ t }: { t: ThreadView }) {
 //
 // The two verbs are the two the queue actually needs away from a desk, and they are the SAME RPCs the
 // desktop header's snooze menu and check call (`setThreadSnooze`, `completeThread`), so a swipe and a
-// click cannot mean different things. Pulling past the open stop steps through every preset in
-// SNOOZE_PRESETS (1h → Tomorrow → 1d → 3d → 1w, lib/swipeSnooze.ts); releasing settles the row open
-// with that preset locked onto the Snooze button for a confirming tap.
+// click cannot mean different things. Pulling past the open stop scrubs through every hour (1h..23h)
+// and day up to a week (1d..6d, 1w, lib/swipeSnooze.ts); releasing settles the row open with that span
+// locked onto the Snooze button for a confirming tap.
 //
 // THE GESTURE, and the two details that decide whether it feels native rather than web:
 //
@@ -214,18 +216,19 @@ export function SwipeRow({
   leaving?: boolean
   onOpenChange: (open: boolean) => void
   /** Each resolves true when the row is leaving the list, and false when it stays (the verb failed or was declined). */
-  onSnooze: (preset: SnoozePreset) => Promise<boolean>
+  onSnooze: (step: SwipeSnoozeStep) => Promise<boolean>
   onDone: () => Promise<boolean>
   children: React.ReactNode
 }) {
   const [dx, setDx] = useState(0)
   const [dragging, setDragging] = useState(false)
   const [step, setStep] = useState(0)
-  const [stepTick, setStepTick] = useState(0)
   const start = useRef<{
     x: number
     y: number
     claimed: boolean
+    fromOpen: boolean
+    claimX: number
     baseOffset: number
     baseDist: number
     initialStep: number
@@ -246,7 +249,6 @@ export function SwipeRow({
     else if (!dragging && prefersReducedMotion()) {
       setExposed(false) // no transition to wait for
       setStep(0)
-      setStepTick(0)
     }
   }, [open, dismissed, dragging])
   const offset = open ? -SWIPE_OPEN : 0
@@ -254,6 +256,7 @@ export function SwipeRow({
   const currentStep = SWIPE_SNOOZE_STEPS[step]!
   const snoozeWidth = swipeSnoozeWidth(dx, dragging)
   const wash = swipeSnoozeWashPercent(step)
+  const progress = swipeSnoozeProgress(step)
   const snoozeStyle: CSSProperties = wash > 0
     ? {
         width: snoozeWidth,
@@ -283,20 +286,21 @@ export function SwipeRow({
           data-mobile-swipe-snooze-preset={currentStep.value}
           data-mobile-swipe-step={step}
           aria-label={currentStep.ariaLabel}
-          onClick={() => act(() => onSnooze(currentStep.value))}
+          onClick={() => act(() => onSnooze(currentStep))}
           className={`relative flex flex-col items-center justify-center before:pointer-events-none before:absolute before:inset-y-0 before:-left-[2px] before:w-[2px] before:bg-inherit before:content-[''] motion-reduce:transition-none ${
             dragging ? "transition-[background-color,color] duration-150" : "transition-[width,background-color,color] duration-200 ease-out"
           } ${wash > 0 ? "text-attention active:brightness-95" : "bg-elevated text-muted active:bg-panel-2"}`}
           style={snoozeStyle}
         >
           <Clock size={18} />
-          <span key={stepTick} className={`mt-[3px] whitespace-nowrap text-[11.5px] font-medium leading-[14px] ${stepTick > 0 ? "swipe-step-pop" : ""}`}>
+          <span className="mt-[3px] whitespace-nowrap text-[11.5px] font-medium leading-[14px] tabular-nums">
             {currentStep.label}
           </span>
-          <span aria-hidden data-mobile-swipe-pips className="mt-[4px] flex items-center gap-[3.5px]">
-            {SWIPE_SNOOZE_STEPS.map((s, i) => (
-              <span key={s.value} className={`size-[3px] rounded-full transition-colors duration-150 ${i <= step ? "bg-current" : "bg-current/25"}`} />
-            ))}
+          <span aria-hidden data-mobile-swipe-meter className="mt-[4px] flex h-[3px] w-[42px] overflow-hidden rounded-full bg-current/20">
+            <span
+              className={`h-full rounded-full bg-current ${dragging ? "" : "transition-[width] duration-150 motion-reduce:transition-none"}`}
+              style={{ width: `${progress}%` }}
+            />
           </span>
         </button>
         <button
@@ -322,7 +326,6 @@ export function SwipeRow({
           if (!open && !dismissed && !dragging) {
             setExposed(false)
             setStep(0)
-            setStepTick(0)
           }
         }}
         onPointerDown={(e) => {
@@ -333,6 +336,8 @@ export function SwipeRow({
             x: e.clientX,
             y: e.clientY,
             claimed: false,
+            fromOpen: open,
+            claimX: e.clientX,
             baseOffset,
             baseDist: open ? swipeSnoozeAnchor(initialStep) : 0,
             initialStep,
@@ -350,19 +355,20 @@ export function SwipeRow({
             // Undecided: let the browser scroll unless the movement is clearly sideways.
             if (Math.abs(moveX) < SWIPE_SLOP || Math.abs(moveX) <= Math.abs(moveY)) return
             s.claimed = true
+            // Re-dragging an already-open row measures steps past the claim point so SWIPE_SLOP never skips two hours.
+            s.claimX = s.fromOpen ? e.clientX : s.x
             setDragging(true)
             setExposed(true)
             if (s.initialStep !== step) setStep(s.initialStep)
             e.currentTarget.setPointerCapture(e.pointerId)
           }
           const nextDx = swipeDragOffset(s.baseOffset + moveX, s.rowWidth)
-          const nextStep = swipeSnoozeStep(Math.max(0, s.baseDist - moveX))
+          const nextStep = swipeSnoozeStep(Math.max(0, s.baseDist - (e.clientX - s.claimX)))
           s.dx = nextDx
           if (nextStep !== s.step) {
             s.step = nextStep
             setStep(nextStep)
-            setStepTick((n) => n + 1)
-            navigator.vibrate?.(8)
+            navigator.vibrate?.(5)
           }
           setDx(nextDx)
         }}
@@ -376,7 +382,6 @@ export function SwipeRow({
           if (!settled && s.dx === 0 && !open) {
             setExposed(false)
             setStep(0)
-            setStepTick(0)
           }
           onOpenChange(settled)
         }}
@@ -495,8 +500,8 @@ export const MobileThreadRow = memo(function MobileThreadRow({
         open={openSwipe}
         leaving={leaving}
         onOpenChange={onOpenSwipe}
-        onSnooze={async (preset) => {
-          const until = snoozePresetInstant(preset)
+        onSnooze={async (picked) => {
+          const until = swipeSnoozeInstant(picked)
           markSnoozed(t.id, until) // the row leaves the Queue on the swipe, as Done's does (lib/optimisticSnooze.ts)
           try {
             await rpc.setThreadSnooze({ slug: t.id, sessionId: t.sessionId ?? "", until, prompt: null })
@@ -1204,7 +1209,7 @@ export function MobileBoard() {
   const labelFilter = useLabelFilter()
   const filtering = labelFilter.length > 0
   const all = useLabelFiltered(useOptimisticallySnoozed(useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(boardThreads)))), labelFilter)
-  const { queueOrder, phoneQueueShow, questionsRow } = useSnapshot(prefs)
+  const { queueOrder, questionsRow } = useSnapshot(prefs)
   const sections = useMemo(() => sectionThreads(all, queueOrder), [all, queueOrder])
   // Every open question the feed draws, as the desktop row counts them: off the board itself, through the header's
   // label filter, which narrows the tab as it does the other lists (QuestionsFeed).
@@ -1225,15 +1230,12 @@ export function MobileBoard() {
   // relative to another only when one of them passes.
   const minute = Math.floor(now / 60_000)
   const lists = useSteadyLists(useMemo(() => phoneLists(sections, queueOrder, minute * 60_000), [sections, queueOrder, minute]))
-  // The Queue's rows as Settings › Queue › Show picks them: every waiting thread, or the asks alone, by the
-  // predicate the badges count asks with. A filter, never a re-sort: the asks keep the Queue's order.
-  const queueRows = useMemo(() => (phoneQueueShow === "asks" ? lists.queue.filter(needsAction) : lists.queue), [lists.queue, phoneQueueShow])
   // Counted with `boardAskThread` — the queue rows `needsAction` calls asks — which is also what the server
   // counts for the projects list's badges, so the shelf's badge and the Projects page's count one thing.
   // The shelf's are only the asks with no Queue row: one that has its Queue row (Settings › Queue › Include
   // pinned threads) is the Queue's to count, as the rail dots no such pin (pinWearsQueueDot).
   const shelfOnlyAsks = useMemo(() => lists.pinned.filter((t) => shelfOnly(t) && boardAskThread(t)).length, [lists.pinned])
-  const queueAsks = useMemo(() => queueRows.filter(boardAskThread).length, [queueRows])
+  const queueAsks = useMemo(() => lists.queue.filter(boardAskThread).length, [lists.queue])
   // The registry and every project's counts, for the header's mark and an empty Queue's first paint
   // (queueKnownEmpty below). Polled while the board is up: the desktop rail polls the same key the whole time
   // (ProjectRail), so this costs a phone what it costs a desktop.
@@ -1302,7 +1304,7 @@ export function MobileBoard() {
   // of them, and reads older pages as the tab is scrolled near its end (lib/doneHistory.ts, DoneMore).
   const doneList = useDoneList(lists.done, boardThreads)
   // The questions view draws cards, not rows: nothing here reads or holds a row of it.
-  const rows = statusView || tab === "questions" ? null : tab === "queue" ? queueRows : tab === "done" ? doneList.rows : lists[tab]
+  const rows = statusView || tab === "questions" ? null : tab === "done" ? doneList.rows : lists[tab]
   // Optimistic dispatches still in flight appear immediately as Running rows and bump the Running badge,
   // matching desktop Sidebar/ConsoleSidebar (lib/pendingDispatch).
   const projectPending = usePendingDispatches(undefined, board?.projectSlug)
@@ -1373,8 +1375,8 @@ export function MobileBoard() {
   useEffect(() => {
     runningHadRows.current = onRunning && (!listShownEmpty || starting.length > 0)
   })
-  const queueShownEmpty = onQueueTab && !!board ? listShownEmpty : queueRows.length === 0
-  // Count the whole Queue regardless of Show. Only add asks not already in the list.
+  const queueShownEmpty = onQueueTab && !!board ? listShownEmpty : lists.queue.length === 0
+  // Count the whole Queue plus pinned asks not already in the list.
   const lastQueueCount = useRef(0)
   if (lists.queue.length > 0) lastQueueCount.current = lists.queue.length
   const queueBadge = (lists.queue.length > 0 ? lists.queue.length : queueShownEmpty ? 0 : lastQueueCount.current) + shelfOnlyAsks
@@ -1423,8 +1425,7 @@ export function MobileBoard() {
   // the board is up) already say how many each project has queued, so a zero there draws the empty Queue at once,
   // as opening the Queue tab does, with no loader over it. When the board lands it agrees, and nothing
   // moves; if a row arrived in between, it arrives as any first row does and the aurora fades under it.
-  // Under Show's asks alone a zero still holds (the asks are a part of what `queued` counts). A pinned
-  // thread at rest is not counted, so a zero is no answer for a Queue that drew rows last time: its open
+  // A pinned thread at rest is not counted, so a zero is no answer for a Queue that drew rows last time: its open
   // shelf is in the length it remembers (placeholderRows), and its placeholder stays until the board lands.
   const scopeCounts = scopeProject ? projectCounts.data?.[scopeProject.id] : undefined
   const queueKnownEmpty = !board && queueKnownEmptyBeforeBoard(scopeCounts?.queued, placeholderRows)
@@ -1516,20 +1517,20 @@ export function MobileBoard() {
               </section>
             ) : null}
             {shelfShown ? (
-              <ShelfHead label={phoneQueueShow === "asks" ? "Needs you" : "Queue"} folded={queueFolded} asks={queueAsks} onToggle={toggleQueueFold} />
+              <ShelfHead label="Queue" folded={queueFolded} asks={queueAsks} onToggle={toggleQueueFold} />
             ) : null}
             {/* Mounted while the list is empty too, so its last row can fold away rather than vanish. Keyed
                 by the list and the scope: another list, or another project's, is drawn as it is. Folded, not
                 mounted, as the shelf. */}
             {queueFolded ? null : (
-              <div><ThreadRows key={rowsKey} rows={queueRows} list="queue" rowProps={rowProps} onShownEmptyChange={onShownEmptyChange} /></div>
+              <div><ThreadRows key={rowsKey} rows={lists.queue} list="queue" rowProps={rowProps} onShownEmptyChange={onShownEmptyChange} /></div>
             )}
             {/* The empty Queue draws nothing here when it has the screen: QueueAurora above is its whole empty
                 state. Under a shelf it is a line, on the rows' title column. */}
             {filtering && !shelfShown && listShownEmpty ? <EmptyBand inset={listInset} label={filteredEmptyLine(labelFilter)} /> : null}
             {shelfShown && !queueFolded && listShownEmpty ? (
               <p data-mobile-queue-empty className="m-0 py-2.5 pl-[46px] pr-4 text-[14px] leading-[19px] text-muted">
-                {phoneQueueEmptyLine(phoneQueueShow, shelfOnlyAsks)}
+                {phoneQueueEmptyLine(shelfOnlyAsks)}
               </p>
             ) : null}
           </>

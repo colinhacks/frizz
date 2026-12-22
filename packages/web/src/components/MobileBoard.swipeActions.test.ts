@@ -27,7 +27,7 @@ test("an open row's actions are reachable and start at the first snooze preset",
   assert.doesNotMatch(tag, /inert|aria-hidden/)
   assert.match(html, /data-mobile-swipe-snooze-preset="1h"/)
   assert.match(html, /data-mobile-swipe-step="0"/)
-  assert.match(html, /data-mobile-swipe-pips/)
+  assert.match(html, /data-mobile-swipe-meter/)
   assert.match(html, /data-mobile-swipe-done/)
 })
 

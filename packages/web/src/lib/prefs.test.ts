@@ -2,11 +2,13 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { parseStoredPrefs } from "./prefs.ts"
 
-test("a blob from before swipe-to-snooze retired snoozePreset drops the key and keeps the rest", () => {
-  const prefs = parseStoredPrefs(JSON.stringify({ snoozePreset: "3d", queueOrder: "lifo" }))
+test("a blob from before swipe-to-snooze and Queue Show retirement drops both keys and keeps the rest", () => {
+  const prefs = parseStoredPrefs(JSON.stringify({ snoozePreset: "3d", phoneQueueShow: "asks", queueOrder: "lifo" }))
   assert.equal(prefs.queueOrder, "lifo")
   assert.ok(!("snoozePreset" in prefs))
+  assert.ok(!("phoneQueueShow" in prefs))
   assert.ok(!("snoozePreset" in parseStoredPrefs(null)))
+  assert.ok(!("phoneQueueShow" in parseStoredPrefs(null)))
 })
 
 test("queue order defaults to FIFO and only accepts fifo/lifo", () => {

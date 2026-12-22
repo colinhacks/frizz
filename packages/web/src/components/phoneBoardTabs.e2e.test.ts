@@ -12,8 +12,6 @@ import test from "node:test"
 //   · The ‹ wears no badge while another project has asks, which wait on the Projects page; it opens that page
 //     with this board checked, and the checked row goes Back to the board, on the tab it left.
 //   · The Pinned shelf folds, wears its asks while folded, and stays folded across a reload.
-//   · Settings › Queue › Show › Needs you leaves only the asks in the Queue, and the Queue badge still counts
-//     the whole Queue.
 //   · The + opens the new-thread page.
 //
 // An isolated adhoc-stack with two projects. The board needs Queue rows of both kinds (asks and plain rests),
@@ -28,7 +26,7 @@ const url = process.env.FRIZZ_PHONE_BOARD_TABS_E2E_URL?.replace(/\/$/, "")
 
 const TABS = ["queue", "running", "snoozed", "done"] as const
 
-test("the phone board's four tabs, its ‹, its Pinned shelf, Show and its +", { skip: !url, timeout: 180_000 }, async () => {
+test("the phone board's four tabs, its ‹, its Pinned shelf and its +", { skip: !url, timeout: 180_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
   // The adhoc stack opens a project on its first read, and a project nobody has opened counts no asks, so the
@@ -186,23 +184,6 @@ test("the phone board's four tabs, its ‹, its Pinned shelf, Show and its +", {
       await settingsRpc.mutate("settingsSet", { ...settings, queuePinnedThreads: false })
     }
     await page.waitForFunction((id) => !document.querySelector(`[data-mobile-row-list="queue"][data-mobile-thread-row="${id}"]`), { timeout: 10_000 }, pinned.find((r) => isAsk(r.id))!.id)
-
-    // SETTINGS › QUEUE › SHOW › NEEDS YOU: the asks alone, in the Queue's order; the badge still the whole Queue.
-    await page.tap("[data-mobile-settings]")
-    const segments = '[data-setting="queue-show"] [data-segment]'
-    await page.waitForSelector(segments, { visible: true })
-    assert.equal(await page.$$eval(segments, (s) => s.length), 2)
-    // The second segment is the asks alone (SettingsDrawer QUEUE_SHOW_OPTIONS).
-    await page.$$eval(segments, (s) => (s[1] as HTMLElement).click())
-    await page.waitForFunction(() => JSON.parse(localStorage.getItem("frizz.prefs.v1") ?? "{}").phoneQueueShow === "asks", { timeout: 5_000 })
-    await page.keyboard.press("Escape")
-    await page.waitForFunction(() => document.querySelector('[data-setting="queue-show"]') === null, { timeout: 5_000 })
-    await page.waitForFunction((n) => document.querySelectorAll('[data-mobile-row-list="queue"]').length === n, { timeout: 5_000 }, queue.filter((r) => isAsk(r.id)).length)
-      .catch(async () => assert.fail(`Needs you left ${JSON.stringify(await rows())}`))
-    const narrowed = (await rows()).filter((r) => r.list === "queue")
-    assert.deepEqual(narrowed.map((r) => r.id), queue.filter((r) => isAsk(r.id)).map((r) => r.id), "only the asks, in the Queue's order")
-    assert.equal(await badge("queue"), queue.length + pinnedAsks, "the badge still counts the whole Queue")
-    assert.ok((await rows()).some((r) => r.list === "pinned" && !isAsk(r.id)), "Show narrows the Queue, not the shelf")
 
     // THE + opens the new-thread page.
     // The + keeps the gap around it: a thumb that lands short of the bar, past the disc's side or just above

@@ -65,7 +65,7 @@ for (const [surface, viewport] of [
       })
       for (const name of ["github", "changelog", "wrap-code"]) assert.ok(found.rows.some((r) => r.name === name), `${name} is a whole row`)
       for (const name of ["github", "changelog", "wrap-code", "theme", "allow-notifications"]) assert.ok(found.ends.some((r) => r.name === name), `${name} has a control at its end`)
-      for (const name of ["theme", "queue-order", "queue-show"]) assert.ok(!found.rows.some((r) => r.name === name), `${name} leaves the choice to its segments`)
+      for (const name of ["theme", "queue-order"]) assert.ok(!found.rows.some((r) => r.name === name), `${name} leaves the choice to its segments`)
       assert.deepEqual(found.rows.filter((r) => r.misses.length > 0), [], "no point of a whole row is dead")
       assert.deepEqual(found.ends.filter((r) => r.misses.length > 0 || r.short), [], "the end of every row is its control's")
       assert.deepEqual(found.robbed, [], "no target covers part of its neighbor")

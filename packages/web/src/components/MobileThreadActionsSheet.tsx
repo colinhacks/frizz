@@ -284,7 +284,7 @@ function ActionsList({ thread, title, underHeader, setView, startRename, dismiss
 
 // The desktop header's snooze menu, as a list: the same presets, the same `setThreadSnooze` and the same
 // toasts. Like that menu, every tap picks a span directly with no remembered default (the board's swipe
-// steps through the same presets by distance, lib/swipeSnooze.ts).
+// scrubs hourly through 1w by distance, lib/swipeSnooze.ts).
 interface SnoozePageProps {
   thread: ThreadView
   back: () => void

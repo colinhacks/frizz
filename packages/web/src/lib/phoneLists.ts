@@ -3,7 +3,6 @@ import { doneAt, lastActiveLabelAt, restIsWorking, sessionIndicatorKind, type Qu
 import { ageSpan, wakeReading } from "./activityTime.ts"
 import { wakeAt } from "./mobileBoardRow.ts"
 import { phoneBands } from "./mobileTriage.ts"
-import type { PhoneQueueShow } from "./prefs.ts"
 
 // THE PHONE BOARD'S LISTS, AND WHAT EACH ROW'S RIGHT-HAND COLUMN READS: one definition per list, holding
 // the instant the column reads, how it reads it, and what the list's order says about that instant.
@@ -160,7 +159,6 @@ export function phoneColumnOrder(list: PhoneList): ColumnOrder {
  * queued." under a badge of 1 (2026-12-03). The shelf is the only place this line is drawn; without one the
  * empty Queue is QueueAurora.
  */
-export function phoneQueueEmptyLine(show: PhoneQueueShow, pinnedAsks: number): string {
-  const other = pinnedAsks > 0 ? " else" : ""
-  return show === "asks" ? `Nothing${other} needs you.` : `Nothing${other} queued.`
+export function phoneQueueEmptyLine(pinnedAsks: number): string {
+  return `Nothing${pinnedAsks > 0 ? " else" : ""} queued.`
 }

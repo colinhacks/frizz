@@ -45,9 +45,8 @@ test("opted-in pins stay on the shelf but take one turn in queue order", () => {
   assert.deepEqual(bands.pinned, [question, report])
   assert.deepEqual(bands.queue, [first, report, question])
   assert.deepEqual(phoneQueue(threads, "lifo"), [question, report, first])
-  assert.equal(nextThreadNeedingYou(threads, first.id, "fifo", {}, "all"), report)
-  assert.equal(nextThreadNeedingYou(threads, report.id, "fifo", {}, "all"), question)
-  assert.equal(nextThreadNeedingYou(threads, first.id, "fifo", {}, "asks"), question)
+  assert.equal(nextThreadNeedingYou(threads, first.id, "fifo", {}), report)
+  assert.equal(nextThreadNeedingYou(threads, report.id, "fifo", {}), question)
 })
 
 test("a pinned thread is on the Pinned shelf alone, and the triage loop reaches its ask only from the shelf", () => {
@@ -87,18 +86,9 @@ test("Done moves on to the row below the one filed, and reaches the rows above i
   assert.equal(next("five", rows, { three: Date.now(), four: Date.now() }), "one", "then wraps to the top")
   assert.equal(next("three", rows, { three: Date.now() }), "four", "the filed row's own optimistic Done keeps its place")
   const movedOut = rows.filter((t) => t.id !== "three").concat({ ...rows[2]!, state: "archived" } as ThreadView)
-  assert.equal(nextThreadNeedingYou(movedOut, "three", "fifo", {}, "all", true)?.id, "four", "a Queue row the board already moved out goes back by its time")
-  assert.equal(nextThreadNeedingYou(movedOut, "three", "fifo", {}, "all", false)?.id, "one", "one opened from Snoozed or Running had no place: the top row")
+  assert.equal(nextThreadNeedingYou(movedOut, "three", "fifo", {}, true)?.id, "four", "a Queue row the board already moved out goes back by its time")
+  assert.equal(nextThreadNeedingYou(movedOut, "three", "fifo", {}, false)?.id, "one", "one opened from Snoozed or Running had no place: the top row")
   assert.equal(nextThreadNeedingYou(rows, "three", "lifo", {})?.id, "two", "Newest first walks the other way")
-})
-
-test("while the Queue lists the asks alone, the triage loop passes over the handoffs it hid", () => {
-  const handoff = rested("project-a~handoff", "2026-11-18T08:00:00Z")
-  const question = ask("project-a~question", "2026-11-18T09:00:00Z")
-  const threads = [handoff, question]
-  assert.equal(nextThreadNeedingYou(threads, "elsewhere", "fifo", {}, "all")?.id, "project-a~handoff", "control: every waiting row takes its turn")
-  assert.equal(nextThreadNeedingYou(threads, "elsewhere", "fifo", {}, "asks")?.id, "project-a~question")
-  assert.equal(nextThreadNeedingYou(threads, "project-a~question", "fifo", {}, "asks"), undefined, "back to the board when no ask is left")
 })
 
 test("a native ask from Running appears in the Queue at its time, in either direction", () => {

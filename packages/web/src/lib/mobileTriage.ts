@@ -67,9 +67,8 @@ export function phoneQueue(threads: readonly ThreadView[], direction = prefs.que
 /**
  * The next thread that needs you after `fromSlug`, in the phone queue's order. WHICH row (the one below,
  * wrapping; the pin rule) is groups `nextAfterDone`, the pick the desktop pane's Done reads too. This says
- * which rows take a turn: only one holding a queue card (an ask, or a rested handoff waiting to be read),
- * and an ask alone while Settings › Queue › Show lists the asks alone, so the loop never opens a row the
- * Queue tab hid. Skip running rows and shelf-only reports. Apply the board's optimistic archive
+ * which rows take a turn: only one holding a queue card (an ask, or a rested handoff waiting to be read).
+ * Skip running rows and shelf-only reports. Apply the board's optimistic archive
  * overlay so the loop cannot bounce back onto a thread just filed.
  *
  * `wasListed` says the filed thread was a row of the Queue tab when the action began (`listedInPhoneQueue`,
@@ -81,7 +80,6 @@ export function nextThreadNeedingYou(
   fromSlug: string,
   direction = prefs.queueOrder,
   archivingAt: Readonly<Record<string, number>> = archivingAtNow(),
-  show = prefs.phoneQueueShow,
   wasListed = false,
 ): ThreadView | undefined {
   const from = threads.find((t) => t.id === fromSlug)
@@ -94,7 +92,7 @@ export function nextThreadNeedingYou(
   const listed = [...pinned, ...queue].some((t) => t.id === fromSlug)
   const putBack = from !== undefined && !fromPinned && !listed && wasListed
   const rows = [...pinned.filter(shelfOnly), ...(putBack ? orderQueue([...queue, from], direction) : queue)]
-  return nextAfterDone(rows, (t) => t.id === fromSlug, fromPinned, shelfOnly, (t) => boardQueuedThread(t) && (show === "all" || needsAction(t)))
+  return nextAfterDone(rows, (t) => t.id === fromSlug, fromPinned, shelfOnly, boardQueuedThread)
 }
 
 /** Whether `slug` is a row of the phone's Queue tab (the Pinned shelf or the Queue) on the board right now. */
@@ -122,7 +120,7 @@ export function listedInPhoneQueue(slug: string): boolean {
 // `wasListed` is `listedInPhoneQueue(slug)` read before the action's round trip (see nextThreadNeedingYou).
 export function leaveFiledThread(slug: string, wasListed: boolean): void {
   const threads = (store.board?.threads ?? []) as ThreadView[]
-  const next = nextThreadNeedingYou(threads, slug, undefined, undefined, undefined, wasListed)
+  const next = nextThreadNeedingYou(threads, slug, undefined, undefined, wasListed)
   if (appPushedCurrentEntry() && !next) {
     history.back()
     return

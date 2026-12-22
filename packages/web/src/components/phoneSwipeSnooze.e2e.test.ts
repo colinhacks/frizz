@@ -3,10 +3,10 @@ import test from "node:test"
 
 // PROGRESSIVE SWIPE-TO-SNOOZE ON THE PHONE BOARD (MobileBoard SwipeRow, lib/swipeSnooze.ts).
 //
-// Swiping a row left uncovers Snooze (starting at 1h) and Done; continuing further left steps through
-// SNOOZE_PRESETS (1h → Tomorrow → 1d → 3d → 1w), stretching the Snooze tile flush with the row. Releasing
-// settles the row open with that preset locked onto Snooze for a confirming tap, and Settings › Queue no
-// longer carries a "Snooze length" row. Real server, real board, real touch gestures:
+// Swiping a row left uncovers Snooze (starting at 1h) and Done; continuing further left scrubs through every
+// hour (1h..23h) and day up to a week (1d..6d, 1w), stretching the Snooze tile flush with the row. Releasing
+// settles the row open with that span locked onto Snooze for a confirming tap, and Settings › Queue carries
+// neither Snooze length nor Show. Real server, real board, real touch gestures:
 //
 //   nub scripts/adhoc-stack.mjs --port=<port> --project=<abs a> > stack.log 2>&1
 //   nub scripts/seed-phone-board.mjs --home=<home> --project=<launcher.id>=<launcher.dir>=4,3,5,4,3,12
@@ -23,7 +23,7 @@ async function dragRow(page: Page, rowSelector: string, startX: number, moves: r
   await page.touchscreen.touchStart(startX, y)
   for (const x of moves) {
     await page.touchscreen.touchMove(x, y)
-    await new Promise((r) => setTimeout(r, 12))
+    await new Promise((r) => setTimeout(r, 10))
   }
   if (release) await page.touchscreen.touchEnd()
   return y
@@ -33,7 +33,7 @@ function steps(from: number, to: number, count = 12): number[] {
   return Array.from({ length: count }, (_, i) => from + ((to - from) * (i + 1)) / count)
 }
 
-test("swiping further left steps the snooze duration, locks on release, and snoozes on confirm", { skip: !url, timeout: 120_000 }, async () => {
+test("swiping further left scrubs every hour through 1w, locks on release, and snoozes on confirm", { skip: !url, timeout: 120_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
   const origin = new URL(url!).origin
@@ -47,13 +47,14 @@ test("swiping further left steps the snooze duration, locks on release, and snoo
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
 
     await page.goto(url!, { waitUntil: "networkidle2" })
-    await page.waitForSelector('[data-mobile-row-list="queue"]')
+    await page.waitForSelector('[data-mobile-row-list="queue"][data-mobile-thread-row]')
     await new Promise((r) => setTimeout(r, 300))
 
-    // Settings › Queue no longer offers a fixed Snooze length row.
+    // Settings › Queue carries neither Snooze length nor the phone-only Show filter.
     await page.tap("[data-mobile-settings]")
     await page.waitForSelector('[data-settings-group="Queue"]', { visible: true })
     assert.equal(await page.$('[data-setting="snooze-length"]'), null, "Snooze length is gone from Queue settings")
+    assert.equal(await page.$('[data-setting="queue-show"]'), null, "Show is gone from Queue settings")
     await page.keyboard.press("Escape")
     await page.waitForFunction(() => document.querySelector('[data-settings-group="Queue"]') === null, { timeout: 5_000 })
 
@@ -95,70 +96,74 @@ test("swiping further left steps the snooze duration, locks on release, and snoo
     const delta1h = Date.parse(snoozed1h.snoozedUntil) - before1h
     assert.ok(delta1h > 50 * 60_000 && delta1h < 70 * 60_000, `1h swipe snoozed ~1h out (got ${Math.round(delta1h / 60_000)}m)`)
 
-    // 2. Pulling further left walks every preset (1h → Tomorrow → 1d → 3d → 1w), stretches flush with
-    //    no gap, dials back on reverse drag (1w → 3d), settles open holding 3d, and confirms ~3d on tap.
+    // 2. Pulling further left scrubs through every hour (1h..23h) and day through 1w with zero seam gap,
+    //    dials back to 7h on reverse drag, settles open holding 7h, and confirms ~7h on tap.
     const secondSlug = await page.$eval(queueRow, (el) => el.getAttribute("data-mobile-thread-row")!)
     assert.notEqual(secondSlug, firstSlug)
     const rowSel = `[data-mobile-thread-row="${secondSlug}"]`
-    const y = await dragRow(page, rowSel, 360, steps(360, 210), false) // dist 150 → 1h
+    const startX = 360
+    const y = await dragRow(page, rowSel, startX, steps(startX, startX - 150, 10), false) // dist 150 → 1h
     assert.equal((await readSnooze(secondSlug)).preset, "1h")
 
-    const observed: string[] = ["1h"]
-    for (const targetX of [180, 152, 124, 96]) {
-      for (const x of steps(targetX + 28, targetX, 4)) {
-        await page.touchscreen.touchMove(x, y)
-        await new Promise((r) => setTimeout(r, 10))
-      }
+    const observed = new Set<string>(["1h"])
+    for (let dist = 164; dist <= 304; dist += 5) {
+      await page.touchscreen.touchMove(startX - dist, y)
+      await new Promise((r) => setTimeout(r, 8))
       const state = await readSnooze(secondSlug)
-      observed.push(state.preset!)
+      observed.add(state.preset!)
       assert.ok(Math.abs(state.seamGap) <= 1, `no seam gap at ${state.preset}: ${state.seamGap}px`)
       assert.ok(state.width > 76, `snooze tile stretches while pulling past open (${state.preset}: ${state.width}px)`)
     }
-    assert.deepEqual(observed, ["1h", "tomorrow", "1d", "3d", "1w"], "steps through every SNOOZE_PRESETS entry")
+    const expected = [
+      "1h", "2h", "3h", "4h", "5h", "6h", "7h", "8h", "9h", "10h", "11h", "12h",
+      "13h", "14h", "15h", "16h", "17h", "18h", "19h", "20h", "21h", "22h", "23h",
+      "1d", "2d", "3d", "4d", "5d", "6d", "1w",
+    ]
+    assert.deepEqual([...observed], expected, "scrubs every single hour 1h..23h and day 1d..6d through 1w")
 
-    // Reverse slightly from 1w (x=96, dist=264) back to 3d (x=124, dist=236), then release.
-    for (const x of steps(96, 124, 5)) {
+    // Reverse back to 7h (step 6: dist = 162 + 5 * 5 + 2 = 189), then release.
+    for (const x of steps(startX - 304, startX - 189, 10)) {
       await page.touchscreen.touchMove(x, y)
-      await new Promise((r) => setTimeout(r, 10))
+      await new Promise((r) => setTimeout(r, 8))
     }
-    assert.equal((await readSnooze(secondSlug)).preset, "3d", "dragging slightly right dials back down")
+    assert.equal((await readSnooze(secondSlug)).preset, "7h", "dragging right dials back to an exact hour")
     await page.touchscreen.touchEnd()
     await new Promise((r) => setTimeout(r, 300))
 
-    const settled3d = await readSnooze(secondSlug)
-    assert.equal(settled3d.preset, "3d", "release locks the chosen preset onto the Snooze button")
-    assert.equal(settled3d.width, 76, "settles back to the resting action width")
-    assert.equal(settled3d.inert, false)
+    const settled7h = await readSnooze(secondSlug)
+    assert.equal(settled7h.preset, "7h", "release locks 7h onto the Snooze button")
+    assert.equal(settled7h.width, 76, "settles back to the resting action width")
+    assert.equal(settled7h.inert, false)
 
-    const before3d = Date.now()
+    const before7h = Date.now()
     await page.$eval(rowSel, (el) =>
       el.parentElement!.parentElement!.querySelector<HTMLButtonElement>("[data-mobile-swipe-snooze]")!.click(),
     )
     await page.waitForFunction((slug) => !document.querySelector(`[data-mobile-thread-row="${slug}"]`), { timeout: 10_000 }, secondSlug)
-    const boardAfter3d = (await rpc.query("board")) as { threads: { id: string; snoozedUntil?: string }[] }
-    const snoozed3d = boardAfter3d.threads.find((t) => t.id === secondSlug)
-    assert.ok(snoozed3d?.snoozedUntil, "second thread got a snoozedUntil timestamp")
-    const delta3d = Date.parse(snoozed3d.snoozedUntil) - before3d
-    const threeDaysMs = 3 * 24 * 60 * 60_000
-    assert.ok(Math.abs(delta3d - threeDaysMs) < 5 * 60_000, `3d swipe snoozed ~3d out (off by ${Math.round((delta3d - threeDaysMs) / 1000)}s)`)
+    const boardAfter7h = (await rpc.query("board")) as { threads: { id: string; snoozedUntil?: string }[] }
+    const snoozed7h = boardAfter7h.threads.find((t) => t.id === secondSlug)
+    assert.ok(snoozed7h?.snoozedUntil, "second thread got a snoozedUntil timestamp")
+    const delta7h = Date.parse(snoozed7h.snoozedUntil) - before7h
+    const sevenHoursMs = 7 * 60 * 60_000
+    assert.ok(Math.abs(delta7h - sevenHoursMs) < 5 * 60_000, `7h swipe snoozed ~7h out (off by ${Math.round((delta7h - sevenHoursMs) / 1000)}s)`)
 
-    // 3. Re-dragging an already-open row left continues incrementing, and tapping the row closes and resets to 1h.
+    // 3. Re-dragging an already-open row nudges +1h per 5px past slop without skipping, and closing resets to 1h.
     const thirdSlug = await page.$eval(queueRow, (el) => el.getAttribute("data-mobile-thread-row")!)
     const thirdSel = `[data-mobile-thread-row="${thirdSlug}"]`
     await dragRow(page, thirdSel, 340, steps(340, 200))
     await new Promise((r) => setTimeout(r, 260))
     assert.equal((await readSnooze(thirdSlug)).preset, "1h")
-    // Drag left 45px from the open row: 152 + 45 = 197 → 1d.
-    await dragRow(page, thirdSel, 180, steps(180, 135))
+    // Move 10px left to claim slop, then 15px more (3 steps -> 4h).
+    await dragRow(page, thirdSel, 180, [175, 170, 165, 160, 155])
     await new Promise((r) => setTimeout(r, 260))
-    assert.equal((await readSnooze(thirdSlug)).preset, "1d", "second leftward drag on an open row increments")
+    assert.equal((await readSnooze(thirdSlug)).preset, "4h", "re-dragging an open row steps past slop without skipping")
     // Tap the row to close it, then re-open casually → back to 1h.
     const y3 = await page.$eval(thirdSel, (el) => { const r = el.getBoundingClientRect(); return r.y + r.height / 2 })
     await page.touchscreen.tap(60, y3)
     await new Promise((r) => setTimeout(r, 300))
     await dragRow(page, thirdSel, 340, steps(340, 200))
     await new Promise((r) => setTimeout(r, 260))
-    assert.equal((await readSnooze(thirdSlug)).preset, "1h", "closing resets the preset back to 1h")
+    assert.equal((await readSnooze(thirdSlug)).preset, "1h", "closing resets the duration back to 1h")
 
     assert.deepEqual(errors, [])
   } finally {
