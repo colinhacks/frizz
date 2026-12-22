@@ -13,6 +13,7 @@ import {
   isEditOf,
   messageEditKeys,
   messageEdits,
+  pageSourceId,
   parseSentComments,
   parseStoredComments,
   sentCommentEdit,
@@ -20,6 +21,7 @@ import {
   serializeStoredComments,
   trimOffsets,
   type DiffCommentLine,
+  type PageAnchor,
   type TranscriptComment,
 } from "./transcriptComments.ts"
 
@@ -381,4 +383,84 @@ test("a message's edits are keyed in the order it draws them, its parts where it
   // Two identical edits in one message: the newer of the two is the one before the send.
   const twice = [{ sourceId: "a1", tools: [{ edit: a }, { edit: { ...a } }] }, { sourceId: "u1", tools: [] }]
   assert.deepEqual(sentCommentEdit(twice, "u1", { quote: "Your edit to a.ts", lines: [{ sign: "+", text: "y" }] }), { sourceId: "a1", editKey: `${diffEditKey(a)}.1` })
+})
+
+const onPage = (over: Partial<TranscriptComment>, page: Partial<PageAnchor> = {}): TranscriptComment => {
+  const path = page.path ?? "/Users/me/repo/plans/options.html"
+  return comment({ sourceId: pageSourceId(path), page: { path, file: "plans/options.html", kind: "text", selector: "#b > p", ...page }, ...over })
+}
+
+test("a comment on a page is sent with where it is, and reads back as the bubble draws it", () => {
+  const list = [
+    onPage({ quote: "Quiet beside\nthe summary", text: "Louder.\n\nMuch louder." }, { heading: "Option B" }),
+    onPage({ quote: "Pay $42.00", text: "Rounder." }, { kind: "element", selector: "#b > button", tag: "button", heading: "Option B" }),
+    onPage({ quote: "", text: "Swap this picture." }, { kind: "element", selector: "body > img", tag: "img" }),
+    onPage({ quote: "Which one?", text: "Option A" }, { kind: "field", selector: "[data-feedback=pick]", field: "pick", state: "[true]" }),
+  ]
+  const wire = buildMessageWithComments("Go with A.", list)
+  assert.equal(wire, [
+    "Go with A.",
+    "",
+    commentsHeader(4, "page"),
+    "",
+    "> Your page plans/options.html, under “Option B”:",
+    "> Quiet beside the summary",
+    "",
+    "Louder.",
+    "",
+    "Much louder.",
+    "",
+    "> Your page plans/options.html, at `#b > button` under “Option B”:",
+    "> Pay $42.00",
+    "",
+    "Rounder.",
+    "",
+    "> Your page plans/options.html, at `body > img`:",
+    "",
+    "Swap this picture.",
+    "",
+    "> Your page plans/options.html, feedback box “pick”:",
+    "",
+    "Option A",
+  ].join("\n"))
+  const file = "plans/options.html"
+  assert.deepEqual(JSON.parse(JSON.stringify(parseSentComments(wire))), {
+    note: "Go with A.",
+    items: [
+      { quote: "Quiet beside the summary", text: "Louder.\n\nMuch louder.", page: { file, heading: "Option B" } },
+      { quote: "Pay $42.00", text: "Rounder.", page: { file, heading: "Option B", selector: "#b > button" } },
+      { quote: "", text: "Swap this picture.", page: { file, selector: "body > img" } },
+      { quote: "", text: "Option A", page: { file, field: "pick" } },
+    ],
+  })
+})
+
+test("a send of both names both in its header, and one of messages alone reads as it always has", () => {
+  const message = comment({ quote: "the passage", text: "why?" })
+  const both = commentsWireText([message, onPage({ quote: "Pay", text: "Shorter." })])
+  assert.ok(both.startsWith(commentsHeader(2, "both")))
+  assert.equal(parseSentComments(both)?.items.length, 2)
+  assert.ok(commentsWireText([message]).startsWith(commentsHeader(1)))
+  const twoPages = [onPage({ text: "a" }), onPage({ text: "b" }, { path: "/Users/me/repo/plans/report.md", file: "plans/report.md" })]
+  assert.ok(commentsWireText(twoPages).startsWith(commentsHeader(2, "both")))
+})
+
+test("pages come after the transcript, each page's comments together and in the order they stand on it", () => {
+  const report = { path: "/Users/me/repo/report.md", file: "report.md" }
+  const list = [
+    onPage({ id: "options-late", start: 40, end: 45 }),
+    onPage({ id: "report", start: 1, end: 5 }, report),
+    onPage({ id: "options-early", start: 3, end: 9 }),
+    comment({ id: "paged-out", sourceId: "gone" }),
+    comment({ id: "message", sourceId: "a1" }),
+  ]
+  assert.deepEqual(inTranscriptOrder(list, [{ sourceId: "a1" }]).map((c) => c.id), ["message", "paged-out", "options-early", "options-late", "report"])
+})
+
+test("a stored comment on a page survives a round trip, and one whose place is malformed is dropped", () => {
+  const good = onPage({ quote: "Pay", text: "Shorter." }, { heading: "Option B", prefix: "a ", suffix: " b" })
+  assert.deepEqual(parseStoredComments(serializeStoredComments([good])), [good])
+  for (const page of [{ selector: 3 }, { kind: "field" }, { kind: "other" }, { path: undefined }, { heading: 1 }]) {
+    assert.deepEqual(parseStoredComments(JSON.stringify([{ ...good, page: { ...good.page, ...page } }])), [], JSON.stringify(page))
+  }
 })

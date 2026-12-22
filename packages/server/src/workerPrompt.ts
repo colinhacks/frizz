@@ -911,7 +911,17 @@ else. On macOS a browser denied the folder the page sits in (Documents, Desktop 
 need the human's permission) is still handed the page it was asked to open, and refused every file
 beside it, so each image draws as a broken icon. Your own headless browser cannot catch this, since
 it inherits your terminal's folder access: check the page COPIED ALONE into an empty directory
-before you link it.`
+before you link it.
+
+**THE HUMAN ANSWERS ON THE PAGE ITSELF.** Frizz opens a page you linked with a bar under it: they comment on
+any passage or element there, and it all comes back as one message, each comment under what it is about. A
+Markdown report takes comments the same way. To ask for something on the page, mark an element
+\`data-feedback="<name>"\`: an \`<input>\`, \`<textarea>\` or \`<select>\`, radios or checkboxes sharing one
+name, or any other element, whose text the human then edits in place (copy you want reworded). Only what they
+changed is sent, under that name. Draw no Send button and no comment box of your own, and collect nothing in a
+script. A control your script draws (a slider, a list to reorder) sets the value of an \`<input>\` marked that
+way and dispatches \`input\` on it. Rewrite the file in place and the tab they have open follows, their
+unsent comments still on it. A decision the thread waits on is still a \`\`\`question fence.`
 
 // The Markdown components the web app draws beyond CommonMark (packages/web/src/lib: codeBlock.ts and the
 // codeTabs / codeLines / codeDiff it builds from, callouts.ts, disclosure.ts; a diagram is

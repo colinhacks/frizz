@@ -15,6 +15,8 @@ export type FromPage =
   | { type: "press" }
   | { type: "escape" }
   | { type: "scroll"; x: number; y: number }
+  /** Whether the caret is in one of the page's own boxes. */
+  | { type: "typing"; on: boolean }
   | { type: "selection"; anchor: PagePlace | null; rect: Rect | null }
   /** ⌘I over a selection, or an element pointed at while picking: open the card on it. */
   | { type: "comment" | "pick"; anchor: PagePlace; rect: Rect }
@@ -67,6 +69,7 @@ export function readFromPage(data: unknown): FromPage | null {
       const [x, y] = [num(m.x), num(m.y)]
       return x === undefined || y === undefined ? null : { type: "scroll", x, y }
     }
+    case "typing": return { type: "typing", on: m.on === true }
     case "selection": {
       const [anchor, rect] = [readPlace(m.anchor), readRect(m.rect)]
       return anchor && rect ? { type: "selection", anchor, rect } : { type: "selection", anchor: null, rect: null }

@@ -389,6 +389,14 @@ const BRIDGE = String.raw`(() => {
     const { start } = elementAnchor(field.elements[0])
     post({ type: "field", name: field.name, label: field.label, value: value === field.said ? null : value, state: JSON.stringify(stateOf(field)), start })
   }
+  // A rewritten page waits to take this one's place while the caret is in a box.
+  const tellTyping = () => {
+    const at = document.activeElement
+    post({ type: "typing", on: document.hasFocus() && Boolean(at && (at.isContentEditable || at.matches("textarea, input:not([type=radio]):not([type=checkbox]):not([type=button])"))) })
+  }
+  addEventListener("focusin", tellTyping)
+  addEventListener("focusout", () => setTimeout(tellTyping))
+  addEventListener("blur", tellTyping)
   addEventListener("input", tellField, true)
   addEventListener("change", tellField, true)
 
@@ -396,6 +404,14 @@ const BRIDGE = String.raw`(() => {
   function take(message) {
     switch (message.type) {
       case "state": {
+        // A box whose comment is gone was sent (or dropped in the thread): what it holds now is what the
+        // worker has, so a change back to the page's own default is news again.
+        for (const { anchor } of comments) {
+          const field = anchor.kind === "field" && fields.get(anchor.field)
+          if (!field || message.comments.some((c) => c.anchor.field === anchor.field)) continue
+          field.initial = stateOf(field)
+          field.said = readField(field)
+        }
         comments = message.comments
         draft = message.draft
         focus = message.focus
@@ -419,7 +435,7 @@ const BRIDGE = String.raw`(() => {
           const field = fields.get(name)
           try { if (field) writeField(field, JSON.parse(state)) } catch {}
         }
-        if (message.scroll) scrollTo(message.scroll.x, message.scroll.y)
+        if (message.scroll) scrollTo({ left: message.scroll.x, top: message.scroll.y, behavior: "instant" })
       }
     }
   }

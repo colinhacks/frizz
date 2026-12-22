@@ -33,6 +33,7 @@ import {
   messageProseText,
   normalizePassage,
   offsetsToRange,
+  pageSourceId,
   parseStoredComments,
   rangeToDiffRows,
   rangeToOffsets,
@@ -51,6 +52,9 @@ import {
 import { askAside } from "../lib/aside.ts"
 import type { LocalPathBase } from "../lib/localPathBase.ts"
 import { threadPageHref } from "../lib/pageRoute.ts"
+import { contextDisplayPath } from "../lib/composerContext.ts"
+import { openLocalPath } from "../lib/local-file-links.ts"
+import { isLocalHtmlFile } from "../lib/markdownTargets.ts"
 import { basename, isRooted, joinLike } from "../lib/paths.ts"
 import { useLocalPathBase } from "../lib/useMarkdown.ts"
 import { offersFork } from "../lib/forkDividers.ts"
@@ -80,6 +84,8 @@ import { fitTextareaHeight } from "../lib/textareaHeight.ts"
 export type Draft = Omit<TranscriptComment, "id" | "text">
 
 export interface TranscriptComments {
+  /** Set in a reader: a new comment there is on the reader's file rather than on a message (FileCommentLayer). */
+  onFile?(comment: Omit<TranscriptComment, "id">): Omit<TranscriptComment, "id">
   /** The thread the comments are on. */
   slug: string
   /** The pending comments, in transcript order. */
@@ -249,6 +255,41 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
       return () => setBars((n) => n - 1)
     },
   }), [slug, comments, draft, dirty, focus, reveal, write, key, selectionReady, bars])
+}
+
+// ── a Markdown file in a reader ──
+// A report the agent wrote takes the same comments its messages do, in the drawer and in the panel beside the
+// thread: the file's body is one more commentable passage, and the comments join the thread's own list, marked
+// with the file (`page`, lib/transcriptComments.ts), so its count, its send and its bubble carry them.
+
+const NO_MESSAGES: readonly ChatMessage[] = []
+const NOTHING_HIDDEN: HidesAwaiting = () => [false, false]
+
+/** Marks a reader's rendered body as what a comment on `path` is anchored in. */
+export const fileCommentAttrs = (path: string) => ({ [COMMENTABLE_ATTR]: "", "data-frizz-msg": pageSourceId(path) })
+
+/** The comments on one Markdown file, drawn over a reader's body. `root` is the reader's scroller. */
+export function FileCommentLayer({ slug, path, root, chord }: { slug: string; path: string; root: HTMLElement | null; chord?: boolean }): ReactElement {
+  const projectDir = useProjectDir()
+  const thread = useTranscriptCommentsController(slug, NO_MESSAGES, NOTHING_HIDDEN)
+  const comments = useStableList(thread.comments.filter((c) => c.page?.path === path))
+  const controller = useMemo<TranscriptComments>(() => {
+    const onFile: TranscriptComments["onFile"] = (comment) => {
+      const body = root && messageIn(root, comment.sourceId)
+      const range = body ? offsetsToRange(body, comment.start, comment.end) : null
+      const heading = body && range ? headingBefore(body, range) : undefined
+      return { ...comment, page: { path, file: contextDisplayPath(path, projectDir), kind: "text", selector: "", ...(heading ? { heading } : {}) } }
+    }
+    return { ...thread, comments, onFile, add: (comment) => thread.add(onFile(comment)) }
+  }, [thread, comments, path, projectDir, root])
+  return <TranscriptCommentsProvider value={controller}><TranscriptCommentLayer root={root} chord={chord} /></TranscriptCommentsProvider>
+}
+
+/** The heading a passage reads under, or none for a passage that is one. */
+function headingBefore(body: Element, range: Range): string | undefined {
+  if (elementOf(range.startContainer)?.closest("h1, h2, h3, h4, h5, h6")) return undefined
+  const before = [...body.querySelectorAll("h1, h2, h3, h4, h5, h6")].filter((heading) => range.comparePoint(heading, 0) < 0)
+  return before.at(-1)?.textContent?.trim() || undefined
 }
 
 // ── painting: the CSS Custom Highlight API ──────────────────────────────────────────────────────────────
@@ -447,7 +488,11 @@ function onTheWay(x: number, y: number, rects: DOMRect[]): boolean {
  * THE LAYER, one per surface, mounted by ThreadSurface inside its root. It owns no comment: it reads the
  * surface's controller, paints, and draws the Comment button and the card.
  */
-export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): ReactElement | null {
+export function TranscriptCommentLayer({ root, chord = true }: {
+  root: HTMLElement | null
+  /** False where ⌘I over a selection already means something else (the file viewer's reference chips). */
+  chord?: boolean
+}): ReactElement | null {
   const controller = useTranscriptComments()
   const layerThread = useThreadSnapshot(controller?.slug)
   const asideable = layerThread ? offersFork(layerThread) : false
@@ -601,7 +646,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
   // ⌘I over a selection in the transcript opens the editor: the chord that already means "take this
   // selection into my message" in the file viewer.
   useEffect(() => {
-    if (!root || !controller) return
+    if (!root || !controller || !chord) return
     const onKey = (event: KeyboardEvent) => {
       if (!matchesShortcut(event, "comment")) return
       const passage = readSelection(root, projectDir)
@@ -612,7 +657,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
     }
     document.addEventListener("keydown", onKey, true)
     return () => document.removeEventListener("keydown", onKey, true)
-  }, [root, controller, startDraft, projectDir])
+  }, [root, controller, startDraft, projectDir, chord])
 
   // POINTING AT A HIGHLIGHT shows its comment's card; a click on it, or into the card's box, pins it open.
   const hitTest = useCallback((x: number, y: number): string | null => {
@@ -778,7 +823,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
   // cancel: nothing is put back, so nothing can land on a card opened in the meantime. Never kept as a
   // comment by itself, which the next send would put in front of the thread.
   const askAsideOn = asideable && draft
-    ? (text: string) => askAside(controller.slug, buildMessageWithComments("", [{ quote: draft.quote, text, ...(draft.diff ? { diff: draft.diff } : {}) }]), { whenTaken: true })
+    ? (text: string) => askAside(controller.slug, buildMessageWithComments("", [controller.onFile?.({ ...draft, text }) ?? { ...draft, text }]), { whenTaken: true })
     : undefined
   // A TOUCH SCREEN WRITES IN A SHEET, not a card hung off the passage: a card under the passage went
   // behind the keyboard the moment its box took focus, its 13px box made iOS zoom the page, and its
@@ -786,7 +831,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
   if (coarse) {
     return (
       <>
-        {!controller.selectionBar && <SelectionCommentButton open={Boolean(selected && !selecting && !draft)} anchor={selectedAnchor} onClose={() => setSelected(null)} onStart={() => selected && startDraft(selected)} />}
+        {!controller.selectionBar && <SelectionCommentButton open={Boolean(selected && !selecting && !draft)} anchor={selectedAnchor} chord={chord} onClose={() => setSelected(null)} onStart={() => selected && startDraft(selected)} />}
         <SheetPresence>
           {draft && (
             <CommentSheet
@@ -906,8 +951,9 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
 
 /** The Comment button over a selection: the desktop's, and a touch screen's wherever no bar above the
  *  prompt box offers one (PhoneCommentsLine). */
-export function SelectionCommentButton({ open, anchor, onClose, onStart }: {
+export function SelectionCommentButton({ open, anchor, chord = true, onClose, onStart }: {
   open: boolean
+  chord?: boolean
   anchor: { readonly current: { getBoundingClientRect(): DOMRect; readonly contextElement: Element | undefined } }
   onClose: () => void
   onStart: () => void
@@ -949,7 +995,7 @@ export function SelectionCommentButton({ open, anchor, onClose, onStart }: {
             <span className="absolute inset-0 flex items-center justify-center"><MessageSquarePlus className="h-[1.1em] w-[1.1em]" strokeWidth={2} /></span>
           </span>
           Comment
-          {!coarse && <kbd className="ml-1 font-sans text-[10.5px] font-normal text-muted-60">⌘I</kbd>}
+          {!coarse && chord && <kbd className="ml-1 font-sans text-[10.5px] font-normal text-muted-60">⌘I</kbd>}
         </button>
       </PopoverContent>
     </Popover>
@@ -1197,22 +1243,29 @@ export const GHOST_BUTTON = "rounded-md px-2 py-1 text-[12px] text-muted outline
 // (QueueOpsSummary). Pending comments are easy to forget — they are not in the prompt box, and they wait
 // silently until the next send — so the count stays in sight wherever the box is.
 
-/** The pages some of the pending comments are on, each a link to where they stand. */
+/** Opens the file a comment is on: an HTML page in its own tab, a Markdown one in the reader beside or over
+ *  the thread, which has no address. */
+function CommentedFile({ slug, path, children, ...rest }: { slug: string; path: string; className: string; title?: string; children: ReactNode } & Record<`data-${string}`, string | undefined>): ReactElement {
+  return isLocalHtmlFile(path)
+    ? <a {...rest} href={threadPageHref(slug, path)} target="_blank" rel="noopener" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>{children}</a>
+    : <button {...rest} type="button" onClick={(event) => { event.stopPropagation(); openLocalPath(path) }} onKeyDown={(event) => event.stopPropagation()}>{children}</button>
+}
+
+/** The files some of the pending comments are on, each opening where they stand. */
 function PageCommentLinks({ slug, comments }: { slug: string; comments: readonly TranscriptComment[] }): ReactElement[] {
   const pages = new Map<string, number>()
   for (const { page } of comments) if (page) pages.set(page.path, (pages.get(page.path) ?? 0) + 1)
   return [...pages].map(([path, on]) => (
-    <a
+    <CommentedFile
       key={path}
+      slug={slug}
+      path={path}
       data-page-comments-link={path}
-      href={threadPageHref(slug, path)}
-      target="_blank"
-      rel="noopener"
       title={path}
       className="min-w-0 truncate rounded-md px-1.5 py-0.5 text-muted-70 outline-none transition-colors hover:bg-panel-2 hover:text-fg/85 focus-visible:ring-1 focus-visible:ring-focus-ink-60"
     >
       {on === comments.length ? "on" : `${on} on`} {basename(path)}
-    </a>
+    </CommentedFile>
   ))
 }
 
@@ -1456,10 +1509,9 @@ function PendingCommentsSheet({ onClose }: { onClose: () => void }): ReactElemen
         {controller.comments.map((comment) => (
           <li key={comment.id} className="flex items-start border-border [&+li]:border-t">
             {comment.page ? (
-              // On an HTML page: the row opens it, where the comment stands.
-              <a data-pending-comment={comment.id} href={threadPageHref(controller.slug, comment.page.path)} target="_blank" rel="noopener" className={PENDING_ROW}>
+              <CommentedFile slug={controller.slug} path={comment.page.path} data-pending-comment={comment.id} className={PENDING_ROW}>
                 <PendingRowWords quote={comment.quote} text={comment.text} on={basename(comment.page.path)} />
-              </a>
+              </CommentedFile>
             ) : (
               <button type="button" data-pending-comment={comment.id} onClick={() => dismiss(() => controller.show(comment.id))} className={PENDING_ROW}>
                 <PendingRowWords quote={comment.quote} text={comment.text} />
@@ -1488,21 +1540,21 @@ function PendingCommentsSheet({ onClose }: { onClose: () => void }): ReactElemen
 
 const SENT_QUOTE = "block border-l-2 border-user-bubble-fg/25 pl-2 text-left text-[12px] leading-[17px] text-user-bubble-fg/60 outline-none transition-colors focus-visible:border-user-bubble-fg/60"
 
-/** What a sent comment on an HTML page was on: where it is, over the passage. A link to the page while a
- *  thread is there to open it from. */
+/** What a sent comment on an HTML page was on: where it is in a reader's words, over the passage. The path and
+ *  the selector the worker was given are in the tooltip. A link to the page while a thread is there to open it from. */
 function SentPageQuote({ slug, page, quote, base }: { slug?: string; page: NonNullable<SentComment["page"]>; quote: string; base: LocalPathBase }): ReactElement {
   const path = isRooted(page.file) ? page.file : base.dir ? joinLike(base.dir, page.file) : null
   const words = (
     <>
-      <span data-sent-anchor="" className="line-clamp-2 font-medium">{page.location}</span>
+      <span data-sent-anchor="" className="line-clamp-2 font-medium">{basename(page.file)}{page.field ? `, “${page.field}”` : page.heading ? `, under “${page.heading}”` : ""}</span>
       {quote && <span className="line-clamp-2">{quote}</span>}
     </>
   )
   if (!slug || !path) return <span className={SENT_QUOTE}>{words}</span>
   return (
-    <a data-sent-page={path} href={threadPageHref(slug, path)} target="_blank" rel="noopener" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()} className={`${SENT_QUOTE} hover:border-user-bubble-fg/50 hover:text-user-bubble-fg/85`}>
+    <CommentedFile slug={slug} path={path} data-sent-page={path} title={page.selector ? `${path}\n${page.selector}` : path} className={`${SENT_QUOTE} hover:border-user-bubble-fg/50 hover:text-user-bubble-fg/85`}>
       {words}
-    </a>
+    </CommentedFile>
   )
 }
 

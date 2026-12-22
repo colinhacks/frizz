@@ -41,8 +41,10 @@ test("comments and feedback boxes on a linked page survive its rewrite and reach
   mkdirSync(dir, { recursive: true })
   const file = join(dir, "options.html")
   writeFileSync(file, pageHtml())
+  const report = join(dir, "report.md")
+  writeFileSync(report, "# Checkout report\n\nWhat was measured, and what to do about it.\n\n## Findings\n\nThe promo field takes the focus before the button does.\n")
   const turns = join(dir, "turns.json")
-  writeFileSync(turns, JSON.stringify({ think: 100, turns: [{ text: `Three options are ready: [the options page](${file}).` }], otherwise: { text: "On it." } }))
+  writeFileSync(turns, JSON.stringify({ think: 100, turns: [{ text: `Three options are ready: [the options page](${file}). The numbers are in [the report](${report}).` }], otherwise: { text: "On it." } }))
   if (shots) mkdirSync(shots, { recursive: true })
 
   const { slug } = await api.mutate("dispatch", { prompt: `[script file=${turns}] Mock up the button`, backend: "claude", model: "haiku", effort: "low" }) as { slug: string }
@@ -90,7 +92,6 @@ test("comments and feedback boxes on a linked page survive its rewrite and reach
     assert.equal(await frame.evaluate(() => window.origin), "null", "the page has no origin of Frizz's")
     assert.equal(await tab.evaluate(() => document.title), "Three options")
     const count = (n: number) => tab.waitForSelector(`[data-page-comments="${n}"]`, { timeout: 5000 })
-    const highlights = () => frame.evaluate(() => ({ soft: CSS.highlights.get("frizz-page-comment")?.size ?? 0, active: CSS.highlights.get("frizz-page-comment-active")?.size ?? 0 }))
     const lit = () => frame.evaluate(() => [...CSS.highlights.get("frizz-page-comment") ?? []].map((r) => (r as Range).toString()))
     const shot = async (name: string) => { if (shots) await tab.screenshot({ path: `${shots}/${name}.png` }) }
     const save = async (words: string) => {
@@ -119,9 +120,11 @@ test("comments and feedback boxes on a linked page survive its rewrite and reach
     const button = await tab.waitForSelector("[data-comment-button] button", { visible: true, timeout: 5000 })
     await shot("selection")
     await button!.click()
-    assert.equal((await highlights()).active, 1, "the passage being written on is lit")
+    // The passage being written on is lit, a frame after the card opens.
+    await frame.waitForFunction(() => CSS.highlights.get("frizz-page-comment-active")?.size === 1, { timeout: 5000 })
     await save("Say why this matters.")
     await count(1)
+    await frame.waitForFunction(() => CSS.highlights.get("frizz-page-comment")?.size === 1, { timeout: 5000 })
     assert.deepEqual(await lit(), [passage.text])
 
     // 3. AN ELEMENT, pointed at. The page's own click handler never hears it.
@@ -151,10 +154,17 @@ test("comments and feedback boxes on a linked page survive its rewrite and reach
     await (await frame.$('input[value="Option B"]'))!.click()
     await count(5)
 
-    // 5. THE WORKER REWRITES THE PAGE. It is reloaded where it stood, each comment is found again by its
-    // words, and what was typed into the boxes is put back. The note being typed in holds nothing up.
+    // 5. THE WORKER REWRITES THE PAGE while the caret is in one of its boxes. The new one waits until the caret
+    // leaves, then stands where the old one did: each comment is found again by its words, and what was typed
+    // into the boxes is put back.
+    await (await frame.$('[data-feedback="notes"]'))!.focus()
     writeFileSync(file, pageHtml("<p>A paragraph the worker added above all of them, which moves every offset and every line down the page.</p>"))
-    await tab.waitForFunction(() => document.querySelectorAll("[data-page-feedback] iframe").length === 2, { timeout: 15_000, polling: 20 }).catch(() => undefined)
+    await tab.waitForFunction(() => document.querySelectorAll("[data-page-feedback] iframe").length === 2, { timeout: 15_000 })
+    await tab.keyboard.type(", always")
+    await new Promise((r) => setTimeout(r, 1000))
+    assert.equal(await tab.$$eval("[data-page-feedback] iframe", (els) => els.length), 2, "the page being typed in is not taken away")
+    assert.equal(await frame.$eval('[data-feedback="notes"]', (el) => (el as HTMLTextAreaElement).value), "Keep the total, always")
+    await tab.click("[data-page-note]")
     await tab.waitForFunction(() => document.querySelectorAll("[data-page-feedback] iframe").length === 1, { timeout: 15_000 })
     frame = await framed()
     await frame.waitForFunction(() => document.body.textContent!.includes("the worker added above") && (CSS.highlights.get("frizz-page-comment")?.size ?? 0) === 1, { timeout: 15_000 })
@@ -163,12 +173,29 @@ test("comments and feedback boxes on a linked page survive its rewrite and reach
       pick: document.querySelector<HTMLInputElement>('[data-feedback="pick"]:checked')!.value,
       copy: document.querySelector<HTMLElement>('[data-feedback="copy"]')!.innerText,
       notes: document.querySelector<HTMLTextAreaElement>('[data-feedback="notes"]')!.value,
-    })), { pick: "Option B", copy: "Pay now", notes: "Keep the total" })
+    })), { pick: "Option B", copy: "Pay now", notes: "Keep the total, always" })
     await count(5)
 
-    // 6. THE THREAD counts them with its own, and links to the page they are on.
+    // 6. THE THREAD counts them with its own, and links to the page they are on. A Markdown report beside it
+    // takes comments through the transcript's own layer, into the same list.
     await thread.bringToFront()
     await thread.waitForSelector(`[data-thread-surface="${slug}"] [data-pending-comments="5"] a[data-page-comments-link]`, { timeout: 5000 })
+    await (await thread.$(`::-p-xpath(//*[@data-thread-surface="${slug}"]//*[contains(@class, "md-body")]//*[text()="the report"])`))!.click()
+    await thread.waitForSelector("[data-file-viewer-panel] .md-body p", { visible: true, timeout: 10_000 })
+    await new Promise((r) => setTimeout(r, 500))
+    const finding = await thread.$eval("[data-file-viewer-panel] .md-body h2 + p", (el) => { const range = document.createRange(); range.selectNodeContents(el); const r = range.getClientRects()[0]; return { left: r.left, right: r.right, y: r.top + r.height / 2 } })
+    await thread.mouse.move(finding.left + 1, finding.y)
+    await thread.mouse.down()
+    await thread.mouse.move(finding.right - 1, finding.y, { steps: 6 })
+    await thread.mouse.up()
+    await (await thread.waitForSelector("[data-comment-button] button", { visible: true, timeout: 5000 }))!.click()
+    await thread.waitForSelector("[data-comment-editor] textarea", { visible: true, timeout: 5000 })
+    await thread.keyboard.type("Fix this one first.")
+    if (shots) await thread.screenshot({ path: `${shots}/report-card.png` })
+    await thread.keyboard.down("Meta")
+    await thread.keyboard.press("Enter")
+    await thread.keyboard.up("Meta")
+    await thread.waitForSelector(`[data-thread-surface="${slug}"] [data-pending-comments="6"] button[data-page-comments-link]`, { timeout: 5000 })
     if (shots) await thread.screenshot({ path: `${shots}/thread-pending.png` })
 
     // 7. SEND, from the page, with a note.
@@ -204,14 +231,66 @@ test("comments and feedback boxes on a linked page survive its rewrite and reach
       "",
       `> Your page ${name}, feedback box “notes”:`,
       "",
-      "Keep the total",
+      "Keep the total, always",
     ].join("\n"))
 
-    // 8. THE SENT BUBBLE quotes each one, as a link back to the page.
+    // 8. THE SENT BUBBLE quotes each one, as a link back to the page. The report's comment was not the page's
+    // to send, and goes with the thread's own.
     await thread.bringToFront()
     await thread.waitForFunction((sel) => document.querySelectorAll(sel).length === 5, { timeout: 10_000 }, `[data-thread-surface="${slug}"] [data-sent-comments] a[data-sent-page]`)
-    assert.equal(await thread.$$eval("[data-pending-comments]", (els) => els.length), 0)
+    await thread.waitForSelector(`[data-thread-surface="${slug}"] [data-pending-comments="1"]`, { timeout: 5000 })
     if (shots) await thread.screenshot({ path: `${shots}/thread-sent.png` })
+
+    await thread.click(`[data-thread-surface="${slug}"] [data-composer-box] textarea`)
+    await thread.keyboard.type("And the report")
+    await thread.keyboard.press("Enter")
+    const sentReport = await deliveredMessage(api, slug, "And the report")
+    assert.match(sentReport, new RegExp(`Comments on your page \\(1\\).*\n\n> Your page ${dir.slice(projectDir.length + 1)}/report\\.md, under “Findings”:\n> The promo field.*\n\nFix this one first\\.$`, "s"))
+
+    // 9. WHAT WAS SENT IS THE NEW BASELINE: back to the page's own default is a change of mind, and goes out.
+    await tab.bringToFront()
+    await (await frame.$('input[value="Option A"]'))!.click()
+    await count(1)
+    await tab.click("[data-page-comments]")
+    await tab.waitForSelector("[data-page-comment-list] [data-page-comment]", { visible: true, timeout: 5000 })
+    await shot("list")
+    await tab.click('[data-page-comment-list] button[aria-label="Delete comment"]')
+    await count(0)
+    assert.equal(await frame.$eval('input[value="Option B"]', (el) => (el as HTMLInputElement).checked), true, "deleting it puts the box back")
+    assert.deepEqual(errors, [])
+
+    // 10. A PHONE: the same page, its bar, and the thumb's sheets in place of the cards.
+    const phone: Page = await browser.newPage()
+    await phone.setViewport({ width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, hasTouch: true })
+    await watch(phone)
+    await phone.goto(tab.url(), { waitUntil: "networkidle2" })
+    const small = (await (await phone.waitForSelector("[data-page-feedback] iframe"))!.contentFrame())!
+    await small.waitForSelector("frizz-page-comments")
+    // As a long press leaves it.
+    await small.evaluate(() => {
+      const range = document.createRange()
+      range.selectNodeContents(document.querySelector("#a")!)
+      getSelection()!.removeAllRanges()
+      getSelection()!.addRange(range)
+    })
+    await phone.waitForSelector("[data-page-pick].text-attention", { timeout: 5000 })
+    if (shots) await phone.screenshot({ path: `${shots}/phone-selection.png` })
+    await phone.tap("[data-page-pick]")
+    await phone.waitForSelector("[role=dialog] textarea", { visible: true, timeout: 5000 })
+    await phone.keyboard.type("Shorter on a phone")
+    await new Promise((r) => setTimeout(r, 400))
+    if (shots) await phone.screenshot({ path: `${shots}/phone-sheet.png` })
+    await phone.keyboard.down("Meta")
+    await phone.keyboard.press("Enter")
+    await phone.keyboard.up("Meta")
+    await phone.waitForSelector('[data-page-comments="1"]', { timeout: 5000 })
+    await new Promise((r) => setTimeout(r, 500))
+    if (shots) await phone.screenshot({ path: `${shots}/phone-pending.png` })
+    await phone.tap("[data-page-comments]")
+    await phone.waitForSelector("[data-page-comments-sheet] [data-page-comment]", { visible: true, timeout: 5000 })
+    await new Promise((r) => setTimeout(r, 500))
+    if (shots) await phone.screenshot({ path: `${shots}/phone-list.png` })
+    assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth), 390, "nothing runs off the phone's edge")
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

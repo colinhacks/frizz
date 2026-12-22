@@ -329,7 +329,8 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
     // that reports selections and typed feedback appended, so an entity of its own, always read whole.
     const feedback = file.html && c.req.query("feedback") === "1"
     const compressible = file.html && file.size >= MIN_COMPRESS_BYTES && file.size <= LOCAL_FILE_COMPRESS_MAX_BYTES
-    const headers: Record<string, string> = { ...localFileHeaders(file, feedback), ...(feedback ? { etag: pageBridgeEtag(file.etag) } : {}), ...(compressible ? { vary: "Accept-Encoding" } : {}) }
+    const { "content-length": fileLength, ...common } = localFileHeaders(file, feedback)
+    const headers: Record<string, string> = { ...common, ...(feedback ? { etag: pageBridgeEtag(file.etag) } : { "content-length": fileLength! }), ...(compressible ? { vary: "Accept-Encoding" } : {}) }
     if (etagMatches(c.req.header("if-none-match"), headers.etag!)) {
       const { "content-length": _length, ...unchanged } = headers
       return c.body(null, 304, unchanged)
@@ -338,9 +339,8 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
     if (c.req.method === "HEAD" || file.size === 0) return c.body(null, 200, headers)
     const encoding = compressible ? negotiateEncoding(c.req.header("accept-encoding")) : null
     if (feedback) {
-      const { "content-length": _length, ...rest } = headers
       const body = withPageBridge(await readFile(file.path))
-      return c.body(encoding ? compress(body, encoding) : body, 200, encoding ? { ...rest, "content-encoding": encoding } : rest)
+      return c.body(encoding ? compress(body, encoding) : body, 200, encoding ? { ...headers, "content-encoding": encoding } : headers)
     }
     if (encoding) {
       const { "content-length": _length, ...rest } = headers

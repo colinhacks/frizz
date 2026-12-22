@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react"
+import { useMemo, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { localFileUrl } from "../lib/consoleProjects.ts"
 import { useHomeDir, useLiveLocalFile } from "../hooks.ts"
@@ -11,10 +11,15 @@ import { splitFrontmatter } from "../lib/frontmatter.ts"
 import { browserShowsPdf, isLocalMarkdownFile, isLocalPdfFile, localFileDir } from "../lib/markdownTargets.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { tildePath } from "../lib/paths.ts"
+import { ProjectScope } from "../lib/projectScope.tsx"
+import { standaloneThreadSlug } from "../lib/standaloneThreadRoute.ts"
+import { keyProject } from "../lib/threadKey.ts"
+import { topThreadSlug } from "../store.ts"
 import { CodeBody } from "./CodeBody.tsx"
 import { OpenWithButton } from "./OpenWithButton.tsx"
 import { useMermaidIslands } from "./CodexRichOutput.tsx"
 import { useLightboxIslands } from "./Lightbox.tsx"
+import { FileCommentLayer, fileCommentAttrs } from "./TranscriptComments.tsx"
 import { Sheet } from "./ui/Sheet.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
 import { DocumentSkeleton, PdfSkeleton, SOURCE_TYPE_CLASS, SourceSkeleton } from "./SheetSkeleton.tsx"
@@ -118,6 +123,11 @@ export function MarkdownDrawer({ id, path, title, depth, widthDepth }: { id: num
   const raw = body.data?.markdown ?? ""
   const sourceHtml = useInnerHtml(useMemo(() => (markdown ? "" : highlightedSource(resolved, raw)), [markdown, raw, resolved]))
 
+  // The thread this was opened over, whose next message a comment on the file goes out with. Read once: the
+  // file stays that thread's whatever opens above it. None on a page with no thread, and then no comments.
+  const [thread] = useState(() => topThreadSlug() ?? standaloneThreadSlug())
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
+
   return (
     <Sheet id={id} depth={depth} widthDepth={widthDepth}>
       {(close) => (
@@ -128,7 +138,7 @@ export function MarkdownDrawer({ id, path, title, depth, widthDepth }: { id: num
               title and the path is the subtitle; neither needs a glyph to say "file". */}
           <SheetHeader title={title} subtitle={tildePath(resolved, homeDir)} subtitlePath onClose={close} />
           {/* A PDF's frame fills the body edge to edge; its viewer scrolls and pads itself. */}
-          <div data-scroll-view="one" className={`flex-1 min-h-0 ${pdf && body.data ? "flex flex-col" : "overflow-y-auto px-5 py-4"}`}>
+          <div ref={setScroller} data-scroll-view="one" className={`flex-1 min-h-0 ${pdf && body.data ? "flex flex-col" : "overflow-y-auto px-5 py-4"}`}>
             {pdf && body.data ? (
               <PdfView path={resolved} revision={body.data.modifiedAt} title={title} />
             ) : body.isLoading ? (
@@ -154,7 +164,8 @@ export function MarkdownDrawer({ id, path, title, depth, widthDepth }: { id: num
             ) : html ? (
               <>
                 {front && <Frontmatter source={front} />}
-                <div ref={ref} className="md-body" dangerouslySetInnerHTML={inner} />
+                <div ref={ref} {...fileCommentAttrs(resolved)} className="md-body" dangerouslySetInnerHTML={inner} />
+                {thread && <ProjectScope project={keyProject(thread)}><FileCommentLayer slug={thread} path={resolved} root={scroller} /></ProjectScope>}
                 {galleries}
                 {diagrams}
                 {body.data?.truncated && (

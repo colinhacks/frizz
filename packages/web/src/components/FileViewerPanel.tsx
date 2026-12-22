@@ -17,6 +17,7 @@ import { matchesShortcut } from "../lib/shortcuts.ts"
 import { BinaryFileNotice, Frontmatter, FOOTER_STYLE, OpenAction, PdfView } from "./MarkdownDrawer.tsx"
 import { useMermaidIslands } from "./CodexRichOutput.tsx"
 import { useLightboxIslands } from "./Lightbox.tsx"
+import { FileCommentLayer, fileCommentAttrs } from "./TranscriptComments.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
 import { DocumentSkeleton, PdfSkeleton, SOURCE_TYPE_CLASS, SourceSkeleton } from "./SheetSkeleton.tsx"
 
@@ -27,6 +28,9 @@ import { DocumentSkeleton, PdfSkeleton, SOURCE_TYPE_CLASS, SourceSkeleton } from
 //   · a Rendered ⇄ Source toggle (the source view shows the file verbatim, frontmatter included);
 //   · ⌘I over a selection in EITHER view stages that selection as a context item on the thread's
 //     composer — an `@file:line` chip inline in the prose at the caret (see lib/composerContext.ts).
+//
+// A rendered Markdown file takes comments as well, in both readers, through the button over a selection: a
+// comment is a remark ON a passage, where a chip is a passage named in a sentence.
 //
 // Line numbers for a source-view selection are exact (character offsets against the raw text); for a
 // rendered-view selection they are best-effort (whitespace-insensitive unique match), because the
@@ -93,6 +97,7 @@ export function FileViewerPanel({ slug, path, active }: { slug: string; path: st
   const renderedRef = useRef<HTMLDivElement>(null)
   const sourceRef = useRef<HTMLPreElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
   useLocalFileCodeLinks(renderedRef, html)
   // A ```lightbox fence renders as the gallery it is in the transcript, against the document's directory.
   const galleries = useLightboxIslands(renderedRef, html, baseDir)
@@ -218,7 +223,7 @@ export function FileViewerPanel({ slug, path, active }: { slug: string; path: st
       {/* A PDF's frame fills the body edge to edge; its viewer scrolls and pads itself. Keyed by the view:
           a line of the source sits nowhere near the same offset rendered, so the other view opens at its
           top rather than at an unrelated place. */}
-      <div key={view} className={`flex-1 min-h-0 ${pdf && body.data ? "flex flex-col" : "overflow-y-auto px-5 py-4"}`}>
+      <div key={view} ref={setScroller} className={`flex-1 min-h-0 ${pdf && body.data ? "flex flex-col" : "overflow-y-auto px-5 py-4"}`}>
         {pdf && body.data ? (
           <PdfView path={resolved} revision={body.data.modifiedAt} title={title} />
         ) : body.isLoading ? (
@@ -246,7 +251,8 @@ export function FileViewerPanel({ slug, path, active }: { slug: string; path: st
         ) : html ? (
           <>
             {front && <Frontmatter source={front} />}
-            <div ref={renderedRef} className="md-body" dangerouslySetInnerHTML={inner} />
+            <div ref={renderedRef} {...fileCommentAttrs(resolved)} className="md-body" dangerouslySetInnerHTML={inner} />
+            {active && <FileCommentLayer slug={slug} path={resolved} root={scroller} chord={false} />}
             {galleries}
             {diagrams}
           </>

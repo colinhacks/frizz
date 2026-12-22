@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { ArrowUp, ChevronLeft, MessageSquare, MessageSquarePlus, Trash2 } from "lucide-react"
+import { ArrowUp, Check, ChevronLeft, MessageSquare, MessageSquarePlus, Trash2 } from "lucide-react"
 import { backendFollowUps } from "@frizz/shared"
 import { useLiveLocalFile, useThreadSnapshot } from "../hooks.ts"
 import { useBackDismiss } from "../lib/backDismiss.ts"
@@ -14,6 +14,7 @@ import { LOCAL_FILE_POLL_MS, localFileQuery } from "../lib/localFileQuery.ts"
 import { isLocalHtmlFile } from "../lib/markdownTargets.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { fieldCommentId, placeOf, readFromPage, type FromPage, type PagePlace, type Rect, type ToPage } from "../lib/pageFeedback.ts"
+import { useKeyboardInset, useUndoKeyboardPan } from "../lib/keyboardInset.ts"
 import { basename } from "../lib/paths.ts"
 import { useSendMode } from "../lib/sendMode.ts"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
@@ -21,7 +22,6 @@ import { standaloneThreadHref } from "../lib/standaloneThreadRoute.ts"
 import { fitTextareaHeight } from "../lib/textareaHeight.ts"
 import { useTouchPrimary } from "../lib/touch.ts"
 import { buildMessageWithComments, inTranscriptOrder, pageSourceId, parseStoredComments, serializeStoredComments, type PageAnchor, type TranscriptComment } from "../lib/transcriptComments.ts"
-import { showToast } from "../store.ts"
 import { BoxSpinner } from "./BoxSpinner.tsx"
 import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
 import { CommentCard, CommentSheet, newCommentId, SelectionCommentButton, type Subject } from "./TranscriptComments.tsx"
@@ -96,6 +96,8 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
         rects.current = { draft: message.draft ?? rects.current.draft, focus: message.focus, selection: message.selection }
         return
       case "field": {
+        // A page can say its box changed whenever it likes. Until somebody has touched this tab, nobody typed it.
+        if (message.value !== null && navigator.userActivation?.hasBeenActive === false) return
         const id = fieldCommentId(path, message.name)
         const page: PageAnchor = { path, file: contextDisplayPath(path, projectDir), kind: "field", selector: `[data-feedback="${CSS.escape(message.name)}"]`, field: message.name, state: message.state }
         return write((list) => {
@@ -156,8 +158,13 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
   } as const
   const onDirty = useCallback((next: boolean) => { dirty.current = next }, [])
 
+  // A phone's keyboard covers the bottom of the page rather than shrinking it: the bar rises onto it.
+  const rootRef = useRef<HTMLDivElement>(null)
+  const keyboard = useKeyboardInset(rootRef, coarse)
+  useUndoKeyboardPan(rootRef, coarse)
+
   return (
-    <div data-page-feedback={path} className="fixed inset-0 flex flex-col bg-bg">
+    <div ref={rootRef} data-page-feedback={path} className="fixed inset-0 flex flex-col bg-bg" style={keyboard ? { paddingBottom: keyboard } : undefined}>
       <div className="relative min-h-0 flex-1">
         {failed ? (
           <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-[13px] text-muted">This page was moved or deleted.</p>
@@ -266,8 +273,8 @@ function PageFrame({ frame, title, hidden, mount }: { frame: Frame; title: strin
 
 /**
  * The frame the page is in, and the port into it. The worker rewriting the file is a new frame loaded BEHIND the
- * one being read, which takes over once its script has answered and has the reader's scroll and typed feedback
- * back: a new `src` on the same frame would blank the page, and leave a history entry for every rewrite.
+ * one being read, which takes over once its script has answered (and the reader is not typing in a box of the
+ * page) and has their scroll and typed feedback back: a new `src` on the same frame would blank the page, and leave a history entry for every rewrite.
  */
 function usePageFrames(path: string, comments: readonly Page[], onMessage: (message: FromPage) => void) {
   const live = useLiveLocalFile(path)
@@ -293,6 +300,23 @@ function usePageFrames(path: string, comments: readonly Page[], onMessage: (mess
   const pending = useRef(comments)
   pending.current = comments
   const [current, setCurrent] = useState<number | null>(null)
+  const shown = useRef<number | null>(null)
+  // The frame that has loaded and is waiting, and whether the reader's caret is in a box of the one it replaces:
+  // taking over then would drop the caret mid-word.
+  const ready = useRef<{ key: number; title: string } | null>(null)
+  const typing = useRef(false)
+  const takeOver = useRef(() => {
+    const next = ready.current
+    const port = next && ports.current.get(next.key)
+    ready.current = null
+    if (!next || !port) return
+    const fields = Object.fromEntries(pending.current.flatMap((c) => (c.page.field && c.page.state ? [[c.page.field, c.page.state]] : [])))
+    port.postMessage({ type: "restore", fields, scroll: scroll.current } satisfies ToPage)
+    shown.current = next.key
+    setFrames((list) => list.filter((frame) => frame.key >= next.key))
+    setCurrent(next.key)
+    handle.current({ type: "ready", title: next.title })
+  })
 
   useEffect(() => {
     const onHello = (event: MessageEvent) => {
@@ -306,12 +330,16 @@ function usePageFrames(path: string, comments: readonly Page[], onMessage: (mess
         const message = readFromPage(e.data)
         if (!message) return
         if (message.type === "ready") {
-          const fields = Object.fromEntries(pending.current.flatMap((c) => (c.page.field && c.page.state ? [[c.page.field, c.page.state]] : [])))
-          port1.postMessage({ type: "restore", fields, scroll: scroll.current } satisfies ToPage)
-          setFrames((list) => list.filter((frame) => frame.key >= key))
-          setCurrent(key)
-        } else if (message.type === "scroll") scroll.current = { x: message.x, y: message.y }
-        handle.current(message)
+          ready.current = { key, title: message.title }
+          return typing.current ? undefined : takeOver.current()
+        }
+        // The frame loading behind the one being read says nothing yet but that it is ready.
+        if (key !== shown.current) return
+        if (message.type === "scroll") scroll.current = { x: message.x, y: message.y }
+        else if (message.type === "typing") {
+          typing.current = message.on
+          if (!message.on && ready.current) takeOver.current()
+        } else handle.current(message)
       }
       ;(event.source as Window).postMessage({ frizz: "page-port" }, "*", [port2])
     }
@@ -355,6 +383,10 @@ function useFrameAnchors(rects: { readonly current: { draft: Rect | null; focus:
 // The thread it answers to, Comment, what is waiting to go, a note, and Send. Every one of them stands there
 // from the first frame, grayed while it has nothing to do.
 
+const SENT_MS = 2000
+// A label's box is its capitals, so centering it beside an icon, or in a fill, centers what the eye reads. By its
+// line box the words sat 0.4 to 0.9px high (ink-align, sans, 2026-12-22). A browser without `text-box` keeps that.
+const BAR_LABEL = "[text-box:trim-both_cap_alphabetic]"
 const BAR_BUTTON = "flex shrink-0 items-center justify-center gap-1.5 rounded-lg outline-none transition-colors focus-visible:ring-1 focus-visible:ring-focus-ink-60 disabled:opacity-40"
 
 function PageBar({ slug, path, comments, picking, selected, onComment, onShow, onRemove, write }: {
@@ -375,6 +407,13 @@ function PageBar({ slug, path, comments, picking, selected, onComment, onShow, o
   const noteKey = draftKey.pageNote(useProjectDir(), slug, path)
   const [note, setNote] = useDraft(noteKey)
   const [listOpen, setListOpen] = useState(false)
+  // Said on the button itself, for a moment: a toast would stand on top of it.
+  const [sent, setSent] = useState(false)
+  useEffect(() => {
+    if (!sent) return
+    const timer = setTimeout(() => setSent(false), SENT_MS)
+    return () => clearTimeout(timer)
+  }, [sent])
   const followUp = useEagerFollowUp(slug)
   const pickedMode = useSendMode()
   const running = thread?.runtime === "running"
@@ -399,14 +438,15 @@ function PageBar({ slug, path, comments, picking, selected, onComment, onShow, o
     write((list) => list.filter((c) => !ids.has(c.id)))
     setNote("")
     setListOpen(false)
+    setSent(true)
     // As the thread's own prompt box sends: steered into a running turn, or kept behind it where that is the
     // operator's choice or the backend's only way (ThreadComposerBox).
     const queue = pickedMode === "queue" || !backendFollowUps(thread?.backend).steer
     followUp.submit(outgoing, {
       ...(queue && running ? { hold: true } : {}),
       supersedes: takeSupersededFailure(noteKey, outgoing),
-      onSuccess: () => showToast("Sent"),
       onRollback: (failure) => {
+        setSent(false)
         mergeIntoDraft(noteKey, note)
         write((list) => [...taken.filter((c) => !list.some((kept) => kept.id === c.id)), ...list])
         noteFailedDraftOrigin(noteKey, { ...failure, text: note })
@@ -418,14 +458,15 @@ function PageBar({ slug, path, comments, picking, selected, onComment, onShow, o
   const count = (
     <button type="button" data-page-comments={n} disabled={n === 0} aria-label={`${n} comment${n === 1 ? "" : "s"}`} onClick={coarse ? () => setListOpen(true) : undefined} className={`${BAR_BUTTON} ${size} ${coarse ? "min-w-10 text-[14px]" : "min-w-8 text-[12.5px]"} px-2 ${n > 0 ? "text-attention hover:bg-hover" : "text-muted-60"}`}>
       <MessageSquare size={coarse ? 16 : 14} strokeWidth={2.1} aria-hidden />
-      <span className="font-medium tabular-nums">{n}</span>
+      <span className={`${BAR_LABEL} font-medium tabular-nums`}>{n}</span>
     </button>
   )
   return (
     <div data-page-bar className="flex shrink-0 items-end gap-1.5 border-t border-border bg-panel px-2 py-2 pb-[max(8px,env(safe-area-inset-bottom))]">
-      <a href={standaloneThreadHref(slug)} title={thread?.title} aria-label={thread?.title ?? "Thread"} className={`${BAR_BUTTON} ${size} justify-start text-muted hover:bg-hover hover:text-fg ${phone ? "w-8" : "min-w-0 max-w-[320px] shrink pl-1 pr-2.5 text-[12.5px]"}`}>
+      <a href={standaloneThreadHref(slug)} title={thread?.title} aria-label={thread?.title ?? "Thread"} className={`${BAR_BUTTON} ${size} text-muted hover:bg-hover hover:text-fg ${phone ? "-ml-1 -mr-1.5 w-10" : "min-w-0 max-w-[320px] shrink pl-1 pr-2.5 text-[12.5px]"}`}>
         <ChevronLeft size={16} aria-hidden className="shrink-0" />
-        {!phone && <span className="min-w-0 truncate">{thread?.title ?? slug}</span>}
+        {/* Clipped sideways alone: `truncate` would cut the descenders off a box that ends at the baseline. */}
+        {!phone && <span className={`${BAR_LABEL} min-w-0 text-ellipsis whitespace-nowrap [overflow-x:clip]`}>{thread?.title ?? slug}</span>}
       </a>
       {!phone && <span aria-hidden className={`flex ${size} w-[15px] shrink-0 items-center`}>{running && <BoxSpinner />}</span>}
       <span className={phone ? "hidden" : "min-w-0 flex-1"} />
@@ -439,10 +480,10 @@ function PageBar({ slug, path, comments, picking, selected, onComment, onShow, o
           onComment(held.current ?? selected)
           held.current = null
         }}
-        className={`${BAR_BUTTON} ${size} ${phone ? "w-10" : "px-2.5 text-[12.5px] font-medium"} ${picking ? "bg-attention/15 text-attention" : "text-fg/85 hover:bg-hover"}`}
+        className={`${BAR_BUTTON} ${size} ${phone ? "w-10" : "px-2.5 text-[12.5px] font-medium"} ${picking ? "bg-attention/15 text-attention" : selected ? "text-attention hover:bg-hover" : "text-fg/85 hover:bg-hover"}`}
       >
         <MessageSquarePlus size={coarse ? 17 : 15} strokeWidth={2} aria-hidden />
-        {!phone && "Comment"}
+        {!phone && <span className={BAR_LABEL}>Comment</span>}
       </button>
       {coarse ? (
         <>
@@ -452,7 +493,7 @@ function PageBar({ slug, path, comments, picking, selected, onComment, onShow, o
       ) : (
         <Popover open={listOpen} onOpenChange={setListOpen}>
           <PopoverTrigger asChild>{count}</PopoverTrigger>
-          <PopoverContent side="top" align="end" sideOffset={10} className="max-h-[min(420px,60vh)] w-[340px] overflow-y-auto py-1" data-page-comment-list="">
+          <PopoverContent side="top" align="end" sideOffset={16} className="max-h-[min(420px,60vh)] w-[340px] overflow-y-auto py-1" data-page-comment-list="">
             <PageCommentRows comments={comments} onShow={(c) => { setListOpen(false); onShow(c) }} onRemove={onRemove} />
           </PopoverContent>
         </Popover>
@@ -473,8 +514,8 @@ function PageBar({ slug, path, comments, picking, selected, onComment, onShow, o
         }}
         className={`block resize-none rounded-lg border border-border-strong bg-bg text-fg outline-none [overflow-wrap:anywhere] placeholder:text-muted focus:border-muted ${phone ? "min-w-0 flex-1" : "w-[clamp(220px,32vw,460px)]"} ${coarse ? "min-h-10 px-3 py-[8px] text-[16px] leading-[22px]" : "min-h-8 px-2.5 py-[6px] text-[12.5px] leading-[18px]"}`}
       />
-      <button type="button" data-page-send disabled={empty} aria-label="Send" onClick={send} className={`${BAR_BUTTON} ${size} bg-fg font-medium text-bg enabled:hover:opacity-90 disabled:opacity-30 ${phone ? "w-10 rounded-full" : "px-3 text-[12.5px]"}`}>
-        {phone ? <ArrowUp size={18} strokeWidth={2.4} aria-hidden /> : "Send"}
+      <button type="button" data-page-send disabled={empty} aria-label={empty && sent ? "Sent" : "Send"} onClick={send} className={`${BAR_BUTTON} ${size} bg-fg font-medium text-bg enabled:hover:opacity-90 ${sent ? "disabled:opacity-60" : "disabled:opacity-30"} ${phone ? "w-10" : "w-[54px] text-[12.5px]"}`}>
+        {phone ? empty && sent ? <Check size={18} strokeWidth={2.4} aria-hidden /> : <ArrowUp size={18} strokeWidth={2.4} aria-hidden /> : <span className={BAR_LABEL}>{empty && sent ? "Sent" : "Send"}</span>}
       </button>
     </div>
   )

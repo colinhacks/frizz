@@ -214,7 +214,7 @@ const HEADER_RE = /^Comments on your (?:earlier messages|earlier messages and pa
 const DIFF_LOCATION_RE = /^Your edit to .+:$/
 
 /** The first quote line of a comment on a page, as `pageLocationLabel` writes it plus the colon. */
-const PAGE_LOCATION_RE = /^Your page (.+?)(?:, (?:under “.+”|at `.+`(?: under “.+”)?|feedback box “.+”))?:$/
+const PAGE_LOCATION_RE = /^Your page (.+?)(?:, (?:under “(.+)”|at `(.+)`(?: under “(.+)”)?|feedback box “(.+)”))?:$/
 
 export function commentsHeader(n: number, on: "messages" | "page" | "both" = "messages"): string {
   const what = on === "page" ? "page" : on === "both" ? "earlier messages and pages" : "earlier messages"
@@ -296,8 +296,8 @@ export interface SentComment {
   text: string
   /** The rows of an edit the comment is on, as the fence carried them. */
   lines?: Pick<DiffCommentLine, "sign" | "text">[]
-  /** The page the comment is on, as the send named it: `quote` is then the passage, or "" with none. */
-  page?: { file: string; location: string }
+  /** Where on a page the comment is, as the send named it: `quote` is then the passage, or "" with none. */
+  page?: Pick<PageAnchor, "file" | "heading" | "field"> & { selector?: string }
 }
 
 /**
@@ -349,7 +349,10 @@ export function parseSentComments(text: string): { note: string; items: SentComm
     const comment = blockLines.slice(i + 1).join("\n").trim()
     if (!comment) return null
     const onPage = PAGE_LOCATION_RE.exec(quote[0] ?? "")
-    if (onPage) items.push({ quote: quote.slice(1).join(" ").trim(), text: comment, page: { file: onPage[1], location: quote[0].slice(0, -1) } })
+    if (onPage) {
+      const [, file, under, selector, elementUnder, field] = onPage
+      items.push({ quote: quote.slice(1).join(" ").trim(), text: comment, page: { file, heading: under ?? elementUnder, selector, field } })
+    }
     else items.push({ quote: location, text: comment })
   }
   if (items.length !== count) return null
