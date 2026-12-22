@@ -50,7 +50,11 @@ import { useLabelsEnabled } from "../lib/threadLabels.ts"
 import { phoneRestVerb } from "./PhoneDoneButton.tsx"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 
-// THE PHONE'S ⋯ SHEET — everything a thread can do that is not the bottom bar's one verb.
+// THE PHONE'S ⋯ SHEET — everything a thread can do that is not on its bottom bar.
+//
+// ON THE THREAD PAGE THE BAR HAS WHAT MOVES THE THREAD ON (Snooze and Mark done, in its caret's menu:
+// PhoneBarMenu, 2026-12-22), and this has what describes it: its goal, labels, files, pin, name and link, with
+// Fork and the recovery verbs. The board's long-press has no bar under it, so there it lists them all.
 //
 // What the desktop keeps in two places — the header (its icon strip, the context reading, snooze and mark
 // as done) and the prompt box's rail (the Goal) — is ONE list here (mockup v2 §4): Snooze, Goal, Files and links, a rule, then Pin, Rename, Copy link and the conditional
@@ -91,8 +95,9 @@ export interface ThreadActionsSheetProps {
    *  straight away (a "files" affordance, say) can name it. */
   initialView?: ThreadActionsView
   /** Opened under the thread page's header, which already shows the title, and the model and effort unless
-   *  its line was cut off before them (`modelInView: false`). */
-  underHeader?: { modelInView: boolean }
+   *  its line was cut off before them (`modelInView: false`). `barActs`: the page's bottom bar carries Snooze
+   *  and Mark done (PhoneBarMenu), so the list leaves both out. */
+  underHeader?: { modelInView: boolean; barActs: boolean }
 }
 
 export function ThreadActionsSheet({ slug, onClose, onFiled, initialView = "actions", underHeader }: ThreadActionsSheetProps) {
@@ -145,7 +150,7 @@ export function ThreadActionsSheet({ slug, onClose, onFiled, initialView = "acti
 function ActionsList({ thread, title, underHeader, setView, startRename, dismiss, closeNow, onFiled }: {
   thread: ThreadView
   title: string
-  underHeader: { modelInView: boolean } | undefined
+  underHeader: ThreadActionsSheetProps["underHeader"]
   setView: (view: ThreadActionsView) => void
   startRename: () => void
   dismiss: (then?: () => void) => void
@@ -171,6 +176,7 @@ function ActionsList({ thread, title, underHeader, setView, startRename, dismiss
   const labels = useShownLabels(thread)
   const labelsOn = useLabelsEnabled()
   const context = contextLine(thread.context)
+  const barActs = underHeader?.barActs === true
   const foot = [context, underHeader?.modelInView ? null : modelEffort].filter(Boolean).join(" · ")
 
   const copyLink = () => {
@@ -187,7 +193,7 @@ function ActionsList({ thread, title, underHeader, setView, startRename, dismiss
   return (
     <div data-thread-actions-list>
       {!underHeader && <SheetTitle>{title}</SheetTitle>}
-      {lifecycle.snooze && (
+      {lifecycle.snooze && !barActs && (
         <ActionRow
           data="snooze"
           icon={<AlarmClock size={19} />}
@@ -220,12 +226,11 @@ function ActionsList({ thread, title, underHeader, setView, startRename, dismiss
       {links.length > 0 && (
         <ActionRow data="files" icon={<FileText size={19} />} label="Files and links" value={String(links.length)} chevron onClick={() => setView("files")} />
       )}
-      {/* A RUNNING thread's Done lives here, not in the bottom bar: finishing a turn in flight is a
-          decision with a dialog behind it (mockup v2, "Working"). Same button, same confirmation path
-          as the desktop header's check — only the chrome is a row. So does the Done of a rest whose bar
-          offers Snooze in its place (phoneRestVerb, 2026-12-02): filing a thread that is waiting on
-          something to wake it is the deliberate choice, not the bar's one tap. */}
-      {lifecycle.archive && (running || phoneRestVerb(thread) === "snooze") && (
+      {/* Finishing a turn in flight is a decision with a dialog behind it (mockup v2, "Working"). Same button,
+          same confirmation path as the desktop header's check — only the chrome is a row. So is the Done of a
+          rest whose own verb is Snooze (phoneRestVerb, 2026-12-02). A finished thread is filed from the board
+          with a swipe, or from its own page. */}
+      {lifecycle.archive && !barActs && (running || phoneRestVerb(thread) === "snooze") && (
         <StateButton
           thread={thread}
           iconSize={19}
@@ -324,7 +329,11 @@ function useSnoozeApply(page: Omit<SnoozePageProps, "back">) {
   return { busy, error, setError, apply }
 }
 
-function SnoozeView({ thread, back, custom, dismiss, onFiled }: SnoozePageProps & { custom: () => void }) {
+export function SnoozeView({ thread, back, custom, dismiss, onFiled }: Omit<SnoozePageProps, "back"> & {
+  /** Absent where this page is the first one: the bar's caret on a finished thread (PhoneBarMenu). */
+  back: (() => void) | undefined
+  custom: () => void
+}) {
   const snoozedUntil = futureSnoozedUntil(thread)
   const { busy, apply } = useSnoozeApply({ thread, dismiss, onFiled })
   const pick = (preset: SnoozePreset) => {
@@ -353,7 +362,7 @@ function SnoozeView({ thread, back, custom, dismiss, onFiled }: SnoozePageProps 
   }
   return (
     <div data-thread-actions-snooze>
-      <SheetPageTitle back={back}>Snooze</SheetPageTitle>
+      {back ? <SheetPageTitle back={back}>Snooze</SheetPageTitle> : <SheetTitle>Snooze</SheetTitle>}
       {snoozedUntil && <p className="px-[18px] pb-2 text-[13px] text-muted">Snoozed until {formatSnoozeWake(snoozedUntil).replace(/^(Today|Tomorrow)/, (d) => d.toLowerCase())}</p>}
       {byActivity && <p data-thread-actions-snoozed-activity className="px-[18px] pb-2 text-[13px] text-muted">Snoozed until activity</p>}
       {SNOOZE_PRESETS.map((preset) => (
@@ -383,7 +392,7 @@ function SnoozeView({ thread, back, custom, dismiss, onFiled }: SnoozePageProps 
   )
 }
 
-function CustomSnoozeView({ thread, back, dismiss, onFiled }: SnoozePageProps) {
+export function CustomSnoozeView({ thread, back, dismiss, onFiled }: SnoozePageProps) {
   const snoozedUntil = futureSnoozedUntil(thread)
   const { busy, error, setError, apply } = useSnoozeApply({ thread, dismiss, onFiled })
   // Opens on the snooze already set, else a day out — the desktop dialog's seed.
@@ -657,7 +666,7 @@ export function useModelEffortLabel(thread: ThreadView | undefined): string | nu
 // a fixed column so every label starts on one line, the label at 15.5px, the value muted at the far end.
 const ROW_CLASS = "flex min-h-[50px] w-full items-center gap-[14px] px-[18px] text-left text-[15.5px] leading-[21px] text-fg outline-none transition-colors active:bg-hover focus-visible:bg-hover disabled:opacity-45"
 
-function ActionRow({ icon, label, mark, value, chevron, trailing, onClick, disabled, data }: {
+export function ActionRow({ icon, label, mark, value, chevron, trailing, onClick, disabled, data }: {
   icon: ReactNode
   label: string
   /** Drawn before the value, centered on the row: the Labels row's dots. */

@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
 import { QueryClientContext } from "@tanstack/react-query"
 import { ArrowUp, FileText, Loader2, Mic, Paperclip, Plus, X } from "lucide-react"
@@ -78,12 +78,12 @@ function uploadBase(project: string | undefined): string {
 // THE PHONE LAYOUTS (below the 700px breakpoint; the caller decides, with useIsMobile). Same draft,
 // same attachment intake, same keyboard rules, same send — only the shell around the textarea differs.
 //
-//   "bar"  — a thread's bottom bar (the approved phone design, 2026-09-30). At rest it is ONE row: a
-//            round + (attach), a pill field, and one verb on the right. The verb follows the draft: with
-//            text it is Send; with none it is whatever the caller passes as `idlePrimary` (the thread's
-//            Done, or the resting card's Snooze where the rest wakes by itself), or a disabled ↑. Focus or text opens the field into a box whose second row carries
-//            the + , the caller's `tools` (the model chip) and the verb. `override` is the seam for a
-//            bar that is not a prompt at all — see PhoneBarApi.
+//   "bar"  — a bottom bar. At rest it is ONE row, and focus or text opens it into a box whose second row
+//            carries the + (attach), the caller's `tools` (the model chip) and Send. A THREAD's row is one
+//            shape ending in a caret (PhoneBarControls, 2026-12-22): the reply field while the agent works,
+//            and otherwise the caller's own row (`override`), a white button and its caret. The + is in the
+//            open box alone there: a file goes with words. A bar with no caret (a sub-agent's steer, taking
+//            over a session) keeps the row it had until then: a round +, a pill field and a round ↑.
 //   "page" — the new-thread page: the textarea fills the space it is given, and the tool row (+ and
 //            `tools`) sits under it. The page's own header carries the send.
 //
@@ -112,17 +112,25 @@ const phoneIconSize = (compact: boolean) => compact ? 18 : 20
 export interface PhoneBarApi {
   /** Switch the bar back to the prompt and focus it (opens the keyboard: call it from a tap). */
   editReply: () => void
+  /** The bar's caret, for the end of the row's own button (PhoneSplitButton). */
+  caret?: ReactNode
 }
 
 export type PhoneComposerLayout =
   | {
       layout: "bar"
       tools?: ReactNode
-      // The verb when the draft is empty. `compact` is true inside the open box's toolbar (36px),
-      // false in the resting row (42px).
-      idlePrimary?: (compact: boolean) => ReactNode
-      // THE ANSWER SEAM. When set, the resting bar renders this INSTEAD of its row — a thread with open
-      // questions shows [keyboard] + "Answer N questions" there. The textarea stays mounted (hidden),
+      // THE CARET that ends a thread's bar in every state (PhoneBarControls PhoneBarCaret): on the resting row's
+      // button or field, and on the open box's Send. The caller owns what it opens, so a sheet stays up while
+      // the bar under it goes from one state to the other.
+      caret?: (at: "button" | "field" | "box", armed: boolean) => ReactNode
+      // Send's word beside that caret: how the message goes out while the agent works (SendSplitButton).
+      sendWord?: string
+      // Keep the box open with no words and no focus: its caret's sheet is up over it, or something else is
+      // waiting for its Send.
+      heldOpen?: boolean
+      // THE ROW THAT IS NOT A PROMPT. When set, the resting bar renders this INSTEAD of its field: the thread's
+      // verb at rest, its open questions' Answer, an approval's pills. The textarea stays mounted (hidden),
       // so `editReply` can focus it inside the same tap and iOS still raises the keyboard; once the
       // field has focus or text, the ordinary prompt row returns, and the override comes back when it
       // is empty and blurred again.
@@ -133,8 +141,8 @@ export type PhoneComposerLayout =
       // Long-press (≈500ms) on Send. Only passed where interrupt-and-send is allowed
       // (canInterruptAndSend); without it a long press is an ordinary send.
       onLongPressSend?: () => void
-      // Something to send besides the words: a passage comment waiting under the box. It arms Send as
-      // words do (the desktop box's `staged`), so a comment alone can be sent.
+      // Something to send besides the words: an answer staged on a card, a tick, a passage comment waiting under
+      // the box. It arms Send as words do (the desktop box's `staged`), so each can be sent alone.
       armed?: boolean
     }
   | { layout: "page"; tools?: ReactNode }
@@ -550,7 +558,8 @@ export function Composer({
   // (PhoneAttachTray), and its single row rides the tray down. Until 2026-12-18 it folded once the fall had
   // landed, a second change of layout that dropped the bar and the transcript above it by the toolbar's
   // height in one frame.
-  const interacting = focused || held || (tray !== "closed" && tray !== "leaving")
+  const heldOpen = phone?.layout === "bar" && phone.heldOpen === true
+  const interacting = focused || held || heldOpen || (tray !== "closed" && tray !== "leaving")
   const draftHeld = phone?.layout === "bar" && !!phone.draftHeld && !interacting
   const hasContent = value.trim().length > 0
   const drafted = hasContent || attachments.length > 0 || pending.length > 0
@@ -721,8 +730,8 @@ export function Composer({
     onSubmit()
   }
 
-  // Something to send: words in the box, or — on a thread composer — an answer staged on a card, or on the
-  // phone bar a passage comment waiting under it. The button and the keys read the same one.
+  // Something to send: words in the box, or — on a thread composer — an answer staged on a card or a passage
+  // comment waiting under it. The button and the keys read the same one.
   const armed = hasContent || (send?.staged ?? 0) > 0 || (phone?.layout === "bar" && Boolean(phone.armed))
   // Where each rail mark sits, and the padding every text row keeps clear of the absolutely-placed rail.
   const rail = composerRail({ lead: Boolean(railLead), mic: micShown, sendWidth: send && !phone ? (send.steerable === false ? SEND_SOLO_WIDTH : sendSplitWidth(send.mode)) : undefined })
@@ -921,7 +930,8 @@ export function Composer({
   }, [trayOpen])
   useLayoutEffect(() => {
     const lost = !document.activeElement || document.activeElement === document.body
-    if (restoreAttachFocus.current && lost) attachRef.current?.focus({ preventScroll: true })
+    // A thread's bar has no + at rest: the row's first button takes the focus in its place.
+    if (restoreAttachFocus.current && lost) (attachRef.current ?? phoneRootRef.current?.querySelector<HTMLElement>("button:not(:disabled)"))?.focus({ preventScroll: true })
     restoreAttachFocus.current = false
   }, [tray])
   // YIELDING: the prompt has the focus back and the keyboard is on its way. The tray holds the slot until the
@@ -1032,7 +1042,7 @@ export function Composer({
       </button>
     )
     const textarea = (
-      <div className={page ? "relative flex flex-1 flex-col" : "relative"}>
+      <div className={page ? "relative flex flex-1 flex-col" : "relative min-w-0 flex-1"}>
         {backdropSegments && (
           <div
             ref={contextRef}
@@ -1174,50 +1184,71 @@ export function Composer({
       )
     }
 
-    const override = !expanded && phone.override ? phone.override({ editReply: () => taRef.current?.focus() }) : null
-    const sendButton = (compact: boolean) => (
-      <button
-        type="button"
-        data-phone-send
-        // Keep the caret: pressing Send must not blur the field (the desktop send's own rule).
-        onMouseDown={(e) => e.preventDefault()}
-        onContextMenu={(e) => e.preventDefault()}
-        onPointerDown={() => {
-          longPressedRef.current = false
-          clearTimeout(pressTimerRef.current)
-          if (!canSend || !phone.onLongPressSend) return
-          const fire = phone.onLongPressSend
-          pressTimerRef.current = setTimeout(() => {
-            longPressedRef.current = true
-            navigator.vibrate?.(12)
-            closeTray()
-            fire()
-          }, LONG_PRESS_MS)
-        }}
-        onPointerUp={() => clearTimeout(pressTimerRef.current)}
-        onPointerLeave={() => clearTimeout(pressTimerRef.current)}
-        onPointerCancel={() => clearTimeout(pressTimerRef.current)}
-        onClick={() => {
-          // A tap that sends ends the press, whatever became of its pointerup. iOS Safari can deliver the
-          // click while the long-press timer is still armed (a pointerup late or lost to a re-render), and the
-          // timer then fired 500ms later with the words this send had just cleared, as a send-now that
-          // interrupts the turn: two identical bubbles, 430ms and 575ms apart in the audit log (2026-12-01,
-          // 2026-12-07), and the only two interrupts ever logged.
-          clearTimeout(pressTimerRef.current)
-          // The long press already sent; the click that ends it must not send again.
-          if (longPressedRef.current) {
-            longPressedRef.current = false
-            return
-          }
-          // Sent from under the tray: what it was open for has gone with the message.
+    const caret = phone.caret
+    const override = !expanded && phone.override ? phone.override({ editReply: () => taRef.current?.focus(), caret: caret?.("button", true) }) : null
+    const sendWord = phone.sendWord ?? "Send"
+    const sendProps = {
+      type: "button",
+      "data-phone-send": "",
+      // Keep the caret: pressing Send must not blur the field (the desktop send's own rule).
+      onMouseDown: (e: ReactMouseEvent) => e.preventDefault(),
+      onContextMenu: (e: ReactMouseEvent) => e.preventDefault(),
+      onPointerDown: () => {
+        longPressedRef.current = false
+        clearTimeout(pressTimerRef.current)
+        if (!canSend || !phone.onLongPressSend) return
+        const fire = phone.onLongPressSend
+        pressTimerRef.current = setTimeout(() => {
+          longPressedRef.current = true
+          navigator.vibrate?.(12)
           closeTray()
-          onSubmit()
-        }}
-        disabled={!canSend}
-        title={phone.onLongPressSend ? "Send · hold to send now" : "Send"}
-        aria-label="Send"
-        // The ↑ is solid whenever it is the verb; with nothing to send it is the same disc, dimmed.
-        // `[-webkit-touch-callout:none]` + `select-none`: a long press must not raise iOS's callout.
+          fire()
+        }, LONG_PRESS_MS)
+      },
+      onPointerUp: () => clearTimeout(pressTimerRef.current),
+      onPointerLeave: () => clearTimeout(pressTimerRef.current),
+      onPointerCancel: () => clearTimeout(pressTimerRef.current),
+      onClick: () => {
+        // A tap that sends ends the press, whatever became of its pointerup. iOS Safari can deliver the
+        // click while the long-press timer is still armed (a pointerup late or lost to a re-render), and the
+        // timer then fired 500ms later with the words this send had just cleared, as a send-now that
+        // interrupts the turn: two identical bubbles, 430ms and 575ms apart in the audit log (2026-12-01,
+        // 2026-12-07), and the only two interrupts ever logged.
+        clearTimeout(pressTimerRef.current)
+        // The long press already sent; the click that ends it must not send again.
+        if (longPressedRef.current) {
+          longPressedRef.current = false
+          return
+        }
+        // Sent from under the tray: what it was open for has gone with the message.
+        closeTray()
+        onSubmit()
+      },
+      disabled: !canSend,
+      title: phone.onLongPressSend ? `${sendWord} · hold to send now` : sendWord,
+      "aria-label": sendWord,
+    } as const
+    // `[-webkit-touch-callout:none]` + `select-none` on both: a long press must not raise iOS's callout.
+    //
+    // THE THREAD'S SEND says how the message goes out, and ends in the bar's caret, which is live whether or not
+    // there is anything to send. With nothing to send the pill is the quiet fill rather than a faded white one:
+    // the caret on it is not disabled, so the pill cannot look it.
+    const sendSplit = caret && (
+      <div data-phone-split className={`flex h-[36px] shrink-0 rounded-full transition-colors ${canSend || busy ? "bg-fg text-bg" : "bg-panel-2 text-muted"}`}>
+        <button
+          {...sendProps}
+          className="relative flex select-none items-center justify-center rounded-l-full pl-[14px] pr-[9px] text-[14px] font-semibold leading-[20px] outline-none [-webkit-touch-callout:none] after:absolute after:inset-x-0 after:-inset-y-[4px] after:content-[''] enabled:active:bg-bg/15 focus-visible:bg-bg/15"
+        >
+          {/* Level in the pill by the line height above, set and not inherited (PhoneBarControls PHONE_BAR_LABEL). */}
+          {busy ? <PhoneSendGlyph compact busy /> : <span>{sendWord}</span>}
+        </button>
+        {caret("box", canSend)}
+      </div>
+    )
+    // The ↑ is solid whenever there is something to send; with nothing it is the same disc, dimmed.
+    const sendDisc = (compact: boolean) => (
+      <button
+        {...sendProps}
         className={`relative flex shrink-0 select-none items-center justify-center rounded-full bg-fg text-bg [-webkit-touch-callout:none] disabled:opacity-35 ${
           compact ? "size-[36px] after:absolute after:-inset-[4px] after:content-['']" : "size-[42px]"
         }`}
@@ -1225,7 +1256,6 @@ export function Composer({
         <PhoneSendGlyph compact={compact} busy={Boolean(busy)} />
       </button>
     )
-    const primary = (compact: boolean) => (armed ? sendButton(compact) : (phone.idlePrimary?.(compact) ?? sendButton(compact)))
 
     return (
       <div ref={phoneRootRef} data-phone-composer="bar" data-phone-composer-open={expanded ? "" : undefined} className="relative bg-bg">
@@ -1236,10 +1266,10 @@ export function Composer({
             // tap that asked for it, which is what makes iOS raise the keyboard at all.
             className={override ? "pointer-events-none absolute h-0 w-0 overflow-hidden opacity-0" : "flex min-w-0 items-end gap-2"}
           >
-            {!expanded && attachButton(42)}
+            {!expanded && !caret && attachButton(42)}
             <div
               className={`relative min-w-0 flex-1 border border-border-strong bg-panel ${
-                expanded ? "rounded-[20px] pb-2" : "rounded-[21px]"
+                expanded ? "rounded-[20px] pb-2" : "flex rounded-[21px]"
               }`}
             >
               {suggestMenu}
@@ -1250,11 +1280,12 @@ export function Composer({
                   {attachButton(36)}
                   <PhoneBarHoldContext.Provider value={setHeld}>{phone.tools}</PhoneBarHoldContext.Provider>
                   <span className="flex-1" />
-                  {primary(true)}
+                  {sendSplit ?? sendDisc(true)}
                 </div>
               )}
+              {!expanded && caret?.("field", false)}
             </div>
-            {!expanded && primary(false)}
+            {!expanded && !caret && sendDisc(false)}
           </div>
         </div>
         {keyboardSpacer}

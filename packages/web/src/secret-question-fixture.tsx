@@ -56,6 +56,8 @@ function Sheet() {
     onChip: () => {},
     onText: (_q, _path, _multi, next) => setText(next),
     untouch: () => {},
+    recommended: () => "none",
+    toggleRecommended: () => {},
     dismiss: () => {},
     dismissing: false,
     submit: () => {},

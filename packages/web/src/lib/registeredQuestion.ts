@@ -14,6 +14,7 @@
 // absent follow-up means "not asked", never "asked and skipped".
 import type { AskedOption, AskedQuestion, RegisteredQuestionView, QuestionAnswer } from "@frizz/shared"
 import { optionLetter, type BlockAnswer, type ParsedQuestion } from "./questionBlocks.ts"
+import type { QuestionPick } from "./registeredPicks.ts"
 
 
 /** How one option renders: the chip's LABEL LINE, and optionally a block-markdown BODY inside the chip.
@@ -112,7 +113,7 @@ export function liveQuestionNodes(
 /** The text a node's answer carries: what is in its box, trimmed. A box still holding the question's
  *  starting text (`prefill`) untouched carries nothing, so a template nobody filled in never rides a send
  *  made for something else: a note in the prompt box, or another question's answer. Once the human has
- *  been in the box (a click into it, or the phone sheet's Continue), the same text is theirs and is the
+ *  been in the box (a click into it, or the phone page's "Use as written"), the same text is theirs and is the
  *  answer. Until 2026-12-12 even that counted as nothing, so a right guess could not be confirmed as it
  *  stood; the human typed a stray "." onto it to get past. */
 export function typedAnswerText(answer: BlockAnswer | undefined): string {
@@ -125,6 +126,33 @@ export function nodeAnswered(spec: AskedQuestion, answer: BlockAnswer | undefine
   if (typedAnswerText(answer)) return true
   if (spec.kind === "multi") return (answer.chosenSet ?? []).length > 0
   return answer.chosen !== null
+}
+
+/** What the star puts on one question: its recommended option, or on a `multi` every recommended one. Null
+ *  where there is nothing to accept: no recommendation, a value only the human holds, or a `danger` question,
+ *  whose card exists so that somebody reads it before picking. */
+function recommendedPick(spec: AskedQuestion): QuestionPick | null {
+  if (spec.secret || spec.danger) return null
+  const recommended = (spec.options ?? []).flatMap((option, i) => (option.recommended ? [i] : []))
+  if (recommended.length === 0) return null
+  return spec.kind === "multi" ? { chosen: null, chosenSet: recommended } : { chosen: recommended[0], chosenSet: [] }
+}
+
+/** ACCEPTING THE RECOMMENDATIONS, by path: a pick for every live question nothing has been answered on yet
+ *  that carries one, and for the follow-ups those picks open. A question already answered, by hand or by an
+ *  earlier tap, is left alone. */
+export function recommendedPicks(spec: AskedQuestion, answers: ReadonlyMap<string, BlockAnswer>): Map<string, QuestionPick> {
+  const picks = new Map<string, QuestionPick>()
+  const filled = new Map(answers)
+  // Each pick can open follow-ups, so the live list is read again after every one. It ends: a pick answers
+  // the question it lands on.
+  for (;;) {
+    const next = liveQuestionNodes(spec, filled).find((node) => !nodeAnswered(node.spec, filled.get(node.path)) && recommendedPick(node.spec))
+    if (!next) return picks
+    const pick = recommendedPick(next.spec)!
+    picks.set(next.path, pick)
+    filled.set(next.path, { text: "", ...filled.get(next.path), ...pick })
+  }
 }
 
 /** Fold the staged answers back into the payload the worker receives, or undefined when the ROOT is

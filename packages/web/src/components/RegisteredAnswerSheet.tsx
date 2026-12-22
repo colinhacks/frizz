@@ -1,9 +1,10 @@
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
-import { Check } from "lucide-react"
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react"
+import { Check, X } from "lucide-react"
 import type { AskedOption, RegisteredQuestionView } from "@frizz/shared"
 import { useBackDismiss } from "../lib/backDismiss.ts"
-import { answerSteps, answerSummary, firstOpenStep, oneLineDescription, plainInline, stepAfter, stepAfterPick, type AnswerStep } from "../lib/answerSheet.ts"
-import { nodeAnswered } from "../lib/registeredQuestion.ts"
+import { answerSteps, answeredCount, firstOpenStep, oneLineDescription, type AnswerStep } from "../lib/answerSheet.ts"
+import { focusInTap } from "../lib/focusInTap.ts"
+import { usePresence } from "../lib/presence.ts"
 import { useMarkdownHtml } from "../lib/useMarkdown.ts"
 import { fitTextareaHeight } from "../lib/textareaHeight.ts"
 import { draftKey, useDraft, useProjectDir, useThreadSessionId } from "../lib/drafts.ts"
@@ -11,29 +12,28 @@ import { joinComposerValue, splitComposerValue } from "../lib/imagePaths.ts"
 import { usePromptBoxReply } from "../lib/sendScope.tsx"
 import { LinkedHtml } from "./LinkedHtml.tsx"
 import { SecretCaption } from "./SecretCaption.tsx"
-import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_QUIET, SHEET_BUTTON_SOLID, SheetKeyboardFooter } from "./MobileBottomSheet.tsx"
-import { InlineLabel, QUESTION_PROSE } from "./PhoneQuestionCards.tsx"
+import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
+import { InlineLabel, QUESTION_PROSE, RecommendedButton, useSendAnswers } from "./PhoneQuestionCards.tsx"
 import { OptionHitRow } from "./OptionHitRow.tsx"
 import { RecommendedStar, confirmPrefillOnClick, untouchPrefillOnMultiClick } from "./QuestionBlockCard.tsx"
-import { RegisteredAnsweringContext, type RegisteredAnswering } from "./RegisteredQuestionCards.tsx"
+import { FollowUpRow, RegisteredAnsweringContext, type RegisteredAnswering } from "./RegisteredQuestionCards.tsx"
 
-// ANSWERING REGISTERED QUESTIONS ON A PHONE (mockup v2 §3): a bottom sheet, one question per step, then
-// a review step that is the only one that sends. Opened from the bottom bar's "Answer" (ChatView); the
-// transcript keeps the questions in view behind it as compact, read-only cards (PhoneQuestionCards).
+// ANSWERING REGISTERED QUESTIONS ON A PHONE: one full page with every open question on it, each with its
+// options, a box for an answer of your own, and one Send under them all (approved 2026-12-22). Opened from the
+// bottom bar's "Answer", or at its own question by a tap on a card (ChatView); the transcript keeps the
+// questions in view behind it as compact, read-only cards (PhoneQuestionCards).
+//
+// Until then it was a sheet that asked one question per step and ended on a review of them all (mockup v2 §3).
+// Three questions were four screens, and what one question said was out of sight while the next was answered.
+// The page is the review: every answer is on it, and changing one is a tap where it stands.
 //
 // IT OWNS NO ANSWER STATE. Every pick, toggle and typed answer goes through the thread's ONE
 // RegisteredAnswering (the provider ChatView mounts), which is the same state the desktop cards read —
 // so the send is the desktop's send (same RPC, same payload, same optimistic settle), and closing the
-// sheet halfway keeps everything picked. All the sheet holds is which step is on screen.
-//
-// A SINGLE-CHOICE TAP ADVANCES. It is the whole saving over the 2026-08-18 sheet's Continue-per-step:
-// the tap records the pick and the next step (a follow-up the pick opened, the next question, or the
-// review) replaces it at once. A multi-select and a free-text step cannot know when the human is done,
-// so they carry Continue. Nothing sends until the review — so a mis-tap never sends by itself, even on
-// a thread with one question (that 2026-08-18 reason for "Continue" is kept without its extra tap).
+// page halfway keeps everything picked, on the cards and for the bar's own Send.
 //
 // MOUNTED MEANS OPEN, and it takes its own history entry (lib/backDismiss): a phone's Back closes the
-// sheet, not the thread under it. Back INSIDE the sheet (the footer's Back) walks the steps instead.
+// page, not the thread under it.
 export function RegisteredAnswerSheet({ questions, startAt, onClose }: {
   questions: readonly RegisteredQuestionView[]
   /** The question to open at: the one whose card in the transcript was tapped. */
@@ -43,103 +43,99 @@ export function RegisteredAnswerSheet({ questions, startAt, onClose }: {
   const a = useContext(RegisteredAnsweringContext)
   const dismiss = useBackDismiss(onClose)
   const steps = a ? answerSteps(questions, a.answersOf) : []
-  // `null` is the review. Opens where the human left off: the first step with nothing staged on it. A
-  // card's tap names its own question instead, and opens on that question's first step.
-  const [at, setAt] = useState<string | null>(() => (a ? steps.find((s) => s.q.id === startAt)?.key ?? firstOpenStep(steps, a.answersOf) : null))
-  // A step's free-text row, opened by "Write a different answer…". Per step, so moving on closes it.
-  const [writing, setWriting] = useState(false)
+  // Opens where the human left off: the first question with nothing on it. A card's tap names its own instead.
+  const [first] = useState(() => (a ? steps.find((s) => s.q.id === startAt)?.key ?? firstOpenStep(steps, a.answersOf) : null))
 
   // Every question left the open list (answered in another tab, withdrawn by the worker): nothing to
-  // answer, so the sheet goes rather than showing an empty review.
+  // answer, so the page goes rather than standing empty.
   const empty = questions.length === 0
   useEffect(() => {
     if (empty) dismiss()
   }, [empty, dismiss])
 
   if (!a || !a.slug || empty) return null
-  // A step the list no longer holds (its branch closed under it) falls through to the review.
-  const index = at === null ? -1 : steps.findIndex((s) => s.key === at)
-  const step = index === -1 ? undefined : steps[index]
-  const go = (key: string | null) => {
-    setWriting(false)
-    setAt(key)
-  }
-
-  const position = step ? index : steps.length
-  const dots = (
-    <span aria-hidden className="flex gap-[5px]">
-      {Array.from({ length: steps.length + 1 }, (_, i) => (
-        <i key={i} className={`size-[6px] rounded-full ${i <= position ? "bg-fg" : "bg-border-strong"}`} />
-      ))}
-    </span>
-  )
-
+  const title = steps.length === 1 ? "1 question" : `${steps.length} questions`
   return (
     <MobileBottomSheet
-      title={step ? `Question ${index + 1} of ${steps.length}` : "Review your answers"}
+      title={title}
       onRequestClose={() => dismiss()}
       dataAttr="data-answer-sheet"
-      scrollKey={step ? step.key : "review"}
-      footer={
-        step ? (
-          <StepFooter a={a} step={step} first={index === 0} writing={writing} onBack={() => go(steps[index - 1]?.key ?? step.key)} onNext={() => go(stepAfter(steps, step.key))} />
-        ) : (
-          <ReviewFooter a={a} slug={a.slug} onSent={() => dismiss()} />
-        )
-      }
+      scrollKey="answers"
+      opensAt={(scroller) => {
+        const at = [...scroller.querySelectorAll<HTMLElement>("[data-answer-step]")].findIndex((el) => el.dataset.answerStep === first)
+        // The first question is read from the top of the page, with the space over it.
+        if (at < 1) return 0
+        return scroller.querySelectorAll("[data-answer-step]")[at].getBoundingClientRect().top - scroller.getBoundingClientRect().top
+      }}
+      page={{
+        header: (
+          // The thread header's row (MobileThreadHeader), so the × is where the ← it covers was.
+          <header className="flex min-h-14 shrink-0 items-center gap-0.5 border-b border-border bg-panel py-1 pl-1 pr-[18px]">
+            <button type="button" aria-label="Close" data-answer-close onClick={() => dismiss()} className="flex size-11 shrink-0 items-center justify-center rounded-full text-fg/90 outline-none active:bg-hover focus-visible:bg-hover">
+              <X aria-hidden size={21} strokeWidth={2.1} />
+            </button>
+            <div className="min-w-0 flex-1 truncate pl-0.5 text-[16.5px] font-semibold tracking-[-0.01em]">{title}</div>
+          </header>
+        ),
+      }}
+      footer={<AnswerFooter a={a} slug={a.slug} questions={questions} steps={steps} onSent={() => dismiss()} />}
     >
-      <div data-answer-step={step ? step.key : "review"} className="flex items-center gap-2 px-[18px] pb-1 text-[12.5px] text-muted">
-        {dots}
-        <span>
-          {step ? `Question ${index + 1} of ${steps.length}` : "Review"}
-          {step && step.depth > 1 && " · follow-up"}
-          {step?.spec.danger && <span className="text-danger-soft"> · destructive</span>}
-        </span>
-      </div>
-      {step ? (
-        <QuestionStep
-          key={step.key}
-          a={a}
-          step={step}
-          writing={writing}
-          onWrite={() => setWriting(true)}
-          onPick={(optIdx) => {
-            const next = stepAfterPick(questions, a.answersOf, step, optIdx)
-            // Never a toggle-off: re-tapping the option already kept keeps it and moves on.
-            if (a.answerFor(step.q, step.path).chosen !== optIdx) a.onChip(step.q, step.path, false, optIdx)
-            go(next)
-          }}
-        />
-      ) : (
-        <ReviewStep a={a} steps={steps} onChange={(key) => go(key)} />
-      )}
+      {questions.map((q, i) => {
+        const [root, ...followUps] = steps.filter((s) => s.q.id === q.id)
+        return (
+          <div key={q.id} data-answer-registration={q.id}>
+            <Question a={a} step={root} n={i + 1} />
+            <FollowUps a={a} steps={followUps} />
+          </div>
+        )
+      })}
+      <AnswerNote slug={a.slug} />
     </MobileBottomSheet>
   )
 }
 
-// ── a question step ─────────────────────────────────────────────────────────────────────────────
+// ── a question ──────────────────────────────────────────────────────────────────────────────────
 
-function QuestionStep({ a, step, writing, onWrite, onPick }: {
-  a: RegisteredAnswering
-  step: AnswerStep
-  writing: boolean
-  onWrite: () => void
-  onPick: (optIdx: number) => void
-}) {
+const followUpKey = (step: AnswerStep) => step.key
+
+/** The questions a pick opened, right under it, each opening and closing with the pick (lib/presence). */
+function FollowUps({ a, steps }: { a: RegisteredAnswering; steps: readonly AnswerStep[] }) {
+  const { entries, settle } = usePresence(steps, followUpKey)
+  return entries.map(({ key, item: step, phase }) => (
+    <FollowUpRow key={key} rowKey={key} phase={phase} settle={settle}>
+      <Question a={a} step={step} />
+    </FollowUpRow>
+  ))
+}
+
+function Question({ a, step, n }: { a: RegisteredAnswering; step: AnswerStep; n?: number }) {
   const html = useMarkdownHtml(step.spec.question)
   // A ```question fence's context below its `---` — the table or diff the human needs to answer cold.
   const contextHtml = useMarkdownHtml(step.spec.context?.trim() ?? "")
+  const ref = useRef<HTMLElement>(null)
+  // The box is open because its row was tapped. Closed again by a pick, which is the answer then.
+  const [writing, setWriting] = useState(false)
   const answer = a.answerFor(step.q, step.path)
   const options = step.spec.options ?? []
   const multi = step.spec.kind === "multi"
-  // A free-text answer already typed on a single-choice step (and no chip over it) opens the box, so a
-  // step revisited through Back or Change shows what was written rather than a closed row.
-  const textOpen = !a.readAndAnswerHost && (options.length === 0 || writing || (!multi && answer.chosen === null && answer.text.trim() !== ""))
+  // An answer already typed keeps its box open: on a single choice while no option is picked over it, on a
+  // `multi` beside whatever is.
+  const textOpen = !a.readAndAnswerHost && (options.length === 0 || writing || (answer.text.trim() !== "" && (multi || answer.chosen === null)))
+  const write = () => focusInTap(() => ref.current?.querySelector<HTMLTextAreaElement>("[data-answer-text]"), { commit: () => setWriting(true), caretAtEnd: true })
+  const caption = [n === undefined && "Follow-up", step.spec.danger && "Destructive"].filter(Boolean)
   return (
-    <div data-answer-question>
-      <LinkedHtml className={`px-[18px] pb-3 pt-1 text-[17px] font-semibold leading-[23px] text-fg ${QUESTION_PROSE}`} html={html} />
+    <section ref={ref} data-answer-step={step.key} data-answer-question className="pt-6">
+      {caption.length > 0 && (
+        <div className="px-[18px] pb-0.5 text-[12.5px] leading-[17px] text-muted">
+          {caption.map((word, i) => <span key={word as string} className={word === "Destructive" ? "text-danger-soft" : ""}>{i > 0 && " · "}{word}</span>)}
+        </div>
+      )}
+      <div data-answer-ask className="flex gap-2.5 px-[18px] pb-3 text-[17px] font-semibold leading-[23px] text-fg">
+        {n !== undefined && <span className="shrink-0 tabular-nums text-accent">{n}</span>}
+        <LinkedHtml className={`min-w-0 flex-1 ${QUESTION_PROSE}`} html={html} />
+      </div>
       {/* The context at the card body's scale and strength (`card-md` makes the markdown inherit both), so
-          the question above stays the ask. Scrolls sideways rather than widening the sheet: a table is
+          the question above stays the ask. Scrolls sideways rather than widening the page: a table is
           the commonest thing a worker puts here. */}
       {contextHtml && (
         <div data-question-context className="card-md min-w-0 overflow-x-auto px-[18px] pb-3 text-fg/75">
@@ -154,31 +150,45 @@ function QuestionStep({ a, step, writing, onWrite, onPick }: {
               option={option}
               multi={multi}
               on={multi ? (answer.chosenSet ?? []).includes(i) : answer.chosen === i}
-              onClick={() => (multi ? a.onChip(step.q, step.path, true, i) : onPick(i))}
+              onClick={() => {
+                a.onChip(step.q, step.path, multi, i)
+                if (!multi) setWriting(false)
+              }}
             />
           ))}
           {!textOpen && !a.readAndAnswerHost && (
-            <button type="button" data-answer-write onClick={onWrite} className={`${ROW} text-left`}>
+            <button type="button" data-answer-write onClick={write} className={`${ROW} text-left`}>
               <Mark multi={multi} on={false} dashed />
-              <span className="text-[15.5px] font-medium leading-[21px] text-muted">{multi ? "Add a note…" : "Write a different answer…"}</span>
+              <span className="text-[15.5px] font-medium leading-[21px] text-muted">{OWN_ANSWER}</span>
             </button>
           )}
+          {textOpen && <FreeText a={a} step={step} placeholder={OWN_ANSWER} />}
         </div>
       )}
-      {textOpen && step.spec.secret && <SecretText a={a} step={step} text={answer.text} />}
-      {textOpen && !step.spec.secret && (
-        <FreeText
-          a={a}
-          step={step}
-          // Autofocus only when the human asked for the box (the row tap). A free-text QUESTION opening
-          // on its own would raise the keyboard over the question before it has been read.
-          autoFocus={writing}
-          placeholder={options.length === 0 ? "Type your answer…" : multi ? "Add a note…" : "Write a different answer…"}
-        />
+      {textOpen && options.length === 0 && (step.spec.secret ? <SecretText a={a} step={step} text={answer.text} /> : <FreeText a={a} step={step} placeholder="Type your answer…" />)}
+      {/* THE WORKER'S STARTING TEXT IS NO ANSWER UNTIL IT IS CONFIRMED (registeredQuestion typedAnswerText), and a
+          filled box over a dim Send reads as a broken page. A tap in the box confirms it, as the desktop's does,
+          but nothing says so; this says so. */}
+      {textOpen && step.spec.prefill !== undefined && answer.text === step.spec.prefill && (
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={!answer.prefilled}
+          data-answer-as-written
+          data-on={!answer.prefilled || undefined}
+          onClick={() => (answer.prefilled ? a.onText(step.q, step.path, multi, answer.text) : a.untouch(step.q, step.path))}
+          className="flex w-full items-start gap-3 px-[18px] py-3 text-left outline-none active:bg-hover focus-visible:bg-hover"
+        >
+          <Mark multi on={!answer.prefilled} />
+          <span className="text-[15.5px] font-medium leading-[21px] text-fg">Use as written</span>
+        </button>
       )}
-    </div>
+    </section>
   )
 }
+
+/** One wording for every question's own box, a `multi`'s included: "Add a note…" is the page's, under them all. */
+const OWN_ANSWER = "Write your own answer…"
 
 const ROW_LAYOUT = "flex w-full items-start gap-3 border-t border-border px-[18px] py-3"
 export const ROW = `${ROW_LAYOUT} outline-none active:bg-hover focus-visible:bg-hover`
@@ -250,7 +260,7 @@ export function Mark({ multi, on, dashed = false }: { multi: boolean; on: boolea
   )
 }
 
-function FreeText({ a, step, autoFocus, placeholder }: { a: RegisteredAnswering; step: AnswerStep; autoFocus: boolean; placeholder: string }) {
+function FreeText({ a, step, placeholder }: { a: RegisteredAnswering; step: AnswerStep; placeholder: string }) {
   const ref = useRef<HTMLTextAreaElement>(null)
   const { text, prefilled } = a.answerFor(step.q, step.path)
   const untouched = prefilled === true
@@ -261,12 +271,10 @@ function FreeText({ a, step, autoFocus, placeholder }: { a: RegisteredAnswering;
     if (!el) return
     fitTextareaHeight(el, (collapsed) => collapsed.scrollHeight + collapsed.offsetHeight - collapsed.clientHeight)
   }, [text])
-  useEffect(() => {
-    if (autoFocus) ref.current?.focus()
-  }, [autoFocus])
+  const alone = (step.spec.options ?? []).length === 0
   return (
-    // Under option rows it needs its own air; straight under the question, the question's 12px is it.
-    <div className={`px-[18px] ${(step.spec.options ?? []).length === 0 ? "" : "pt-3"}`}>
+    // The last row of the options' list, in their place; straight under the question, the question's 12px is its air.
+    <div className={`px-[18px] ${alone ? "" : "border-t border-border py-3"}`}>
       <textarea
         data-scroll-view="one"
         ref={ref}
@@ -274,19 +282,18 @@ function FreeText({ a, step, autoFocus, placeholder }: { a: RegisteredAnswering;
         data-1p-ignore
         // The sheet, not the drawer under it, owns this Escape (see ThreadSheet's data-claims-escape).
         data-claims-escape
-        // A free-text QUESTION opens with room to write; a "different answer" beside options is one line
-        // that grows.
-        rows={(step.spec.options ?? []).length === 0 ? 3 : 1}
+        // A free-text QUESTION has room to write; an answer of your own beside options is one line that grows.
+        rows={alone ? 3 : 1}
         value={text}
         placeholder={placeholder}
         onChange={(e) => a.onText(step.q, step.path, multi, e.target.value)}
         // SINGLE: the box taking focus is the human choosing to write instead, and it drops the chip —
-        // the producers' shared contract (RegisteredQuestionCards onText), so what the review shows and
+        // the producers' shared contract (RegisteredQuestionCards onText), so what the page shows and
         // what the payload carries cannot disagree.
         onFocus={() => {
           if (!multi && !untouched) a.onText(step.q, step.path, false, text)
         }}
-        // The worker's starting text untouched is confirmed by a tap in the box (or by Continue), never by
+        // The worker's starting text untouched is confirmed by a tap in the box, never by
         // focus alone, which a keyboard reaches by tabbing past (QuestionBlockCard's box does the same). A
         // completed tap, not a touch: a swipe that starts in the box scrolls the sheet and confirms nothing,
         // and a selection made in it copies rather than confirms.
@@ -298,10 +305,10 @@ function FreeText({ a, step, autoFocus, placeholder }: { a: RegisteredAnswering;
   )
 }
 
-/** The sheet's text box, for an answer typed in and for the note under the review: one look for both. */
+/** The page's text box, for an answer typed in and for the note under them all: one look for both. */
 const SHEET_TEXTAREA = "block max-h-[40vh] w-full resize-none overflow-y-auto rounded-[12px] border border-border-strong bg-bg px-3 py-[11px] text-[16px] leading-[22px] text-fg outline-none placeholder:text-faint focus:border-fg/40"
 
-/** A SECRET step's box: a password field, so the phone keyboard neither predicts nor learns what is
+/** A SECRET question's box: a password field, so the phone keyboard neither predicts nor learns what is
  *  pasted, and its value stays in the answering state's memory (RegisteredQuestionCards). No autofocus,
  *  for the same reason as a free-text question: the keyboard would cover the question. */
 function SecretText({ a, step, text }: { a: RegisteredAnswering; step: AnswerStep; text: string }) {
@@ -327,85 +334,7 @@ function SecretText({ a, step, text }: { a: RegisteredAnswering; step: AnswerSte
   )
 }
 
-function StepFooter({ a, step, first, writing, onBack, onNext }: {
-  a: RegisteredAnswering
-  step: AnswerStep
-  first: boolean
-  writing: boolean
-  onBack: () => void
-  onNext: () => void
-}) {
-  const answer = a.answerFor(step.q, step.path)
-  const answered = nodeAnswered(step.spec, answer)
-  // The box still holds the worker's starting text untouched: no answer yet, but Continue confirms it as
-  // it stands, which makes it the answer (registeredQuestion typedAnswerText).
-  const untouched = answer.prefilled === true
-  const options = step.spec.options ?? []
-  const typedInstead = step.spec.kind !== "multi" && answer.chosen === null && answer.text.trim() !== ""
-  // Continue where a tap cannot mean "done": a multi-select, a free-text question, and a single-choice
-  // step the human is writing an answer on instead of picking one.
-  const continues = step.spec.kind === "multi" || options.length === 0 || writing || typedInstead
-  // THE QUIET BUTTON SAYS WHAT IT DOES TO THE ANSWER. It read "Skip", which beside a prefilled box was
-  // taken for "send it as it is" (2026-12-12), so it names the outcome instead, in the words the review
-  // then shows on that question's row (NO_ANSWER; "Leave unanswered" pushed Continue off a 390px screen).
-  // Beside an untouched starting text it leaves the box as it is: that text is no answer until confirmed.
-  // Once something the human chose is kept on a single-choice step, the same button is just "Next".
-  return (
-    <SheetFooter>
-      <button type="button" data-answer-back disabled={first} onClick={onBack} className={`${BTN} ${QUIET} disabled:opacity-35`}>
-        Back
-      </button>
-      <span className="flex-1" />
-      {!(continues && answered) && (
-        <button type="button" data-answer-skip onClick={onNext} className={`${BTN} ${QUIET}`}>
-          {answered ? "Next" : NO_ANSWER}
-        </button>
-      )}
-      {continues && (
-        <button
-          type="button"
-          data-answer-continue
-          disabled={!answered && !untouched}
-          onClick={() => {
-            if (untouched) a.onText(step.q, step.path, step.spec.kind === "multi", answer.text)
-            onNext()
-          }}
-          className={`${BTN} ${SOLID} px-6 disabled:opacity-35`}
-        >
-          Continue
-        </button>
-      )}
-    </SheetFooter>
-  )
-}
-
-// ── the review ───────────────────────────────────────────────────────────────────────────────────
-
-function ReviewStep({ a, steps, onChange }: { a: RegisteredAnswering; steps: readonly AnswerStep[]; onChange: (key: string) => void }) {
-  const rows = steps.map((s) => ({ s, said: answerSummary(s.spec, a.answerFor(s.q, s.path)) }))
-  const count = rows.filter((r) => r.said !== null).length
-  // The review's Send is the prompt box's (ReviewFooter), so the note box exists only where there is one.
-  const replies = usePromptBoxReply() !== null
-  return (
-    <div data-answer-review>
-      <div className="px-[18px] pb-3 pt-1 text-[17px] font-semibold leading-[23px] text-fg">
-        {count === 0 ? "No answers yet" : `${count} answer${count === 1 ? "" : "s"}`}
-      </div>
-      <div className="border-b border-border">
-        {rows.map(({ s, said }) => (
-          <button key={s.key} type="button" data-answer-change={s.key} onClick={() => onChange(s.key)} className="block w-full border-t border-border px-[18px] py-2.5 text-left outline-none active:bg-hover focus-visible:bg-hover">
-            <span className="line-clamp-2 block text-[13px] leading-[18px] text-muted">{plainQuestion(s.spec.question)}</span>
-            <span className="mt-0.5 flex items-baseline justify-between gap-2.5">
-              <span className={`min-w-0 whitespace-pre-line break-words text-[15.5px] leading-[21px] ${said === null ? "text-muted" : "font-medium text-fg"}`}>{said ?? NO_ANSWER}</span>
-              <span className="shrink-0 text-[13.5px] text-muted">Change</span>
-            </span>
-          </button>
-        ))}
-      </div>
-      {replies && a.slug && <ReviewNote slug={a.slug} />}
-    </div>
-  )
-}
+// ── the note and the send ─────────────────────────────────────────────────────────────────────
 
 /** THE NOTE IS THE PROMPT BOX'S DRAFT, edited from here (the approved mockup drew it; the desktop's box
  *  is the same note, its placeholder "Add a note to send with your answer…"). One draft, so words typed
@@ -416,7 +345,8 @@ function useNoteDraft(slug: string) {
   return useDraft(draftKey.followUp(useProjectDir(), slug, useThreadSessionId(slug)))
 }
 
-function ReviewNote({ slug }: { slug: string }) {
+function AnswerNote({ slug }: { slug: string }) {
+  const replies = usePromptBoxReply() !== null
   const [draft, setDraft] = useNoteDraft(slug)
   const { prose, attachments } = splitComposerValue(draft)
   const ref = useRef<HTMLTextAreaElement>(null)
@@ -424,8 +354,10 @@ function ReviewNote({ slug }: { slug: string }) {
     const el = ref.current
     if (el) fitTextareaHeight(el, (collapsed) => collapsed.scrollHeight + collapsed.offsetHeight - collapsed.clientHeight)
   }, [prose])
+  // The page's Send is the prompt box's (useSendAnswers), so the note box exists only where there is one.
+  if (!replies) return <div className="h-6" />
   return (
-    <div className="px-[18px] pt-3">
+    <div className="px-[18px] py-6">
       <textarea
         data-scroll-view="one"
         ref={ref}
@@ -443,47 +375,40 @@ function ReviewNote({ slug }: { slug: string }) {
   )
 }
 
-function ReviewFooter({ a, slug, onSent }: { a: RegisteredAnswering; slug: string; onSent: () => void }) {
-  const reply = usePromptBoxReply()
-  // A NOTE GOES ON ITS OWN. Every question left at No answer and a note written under them used to leave
-  // Send disabled, so the note could only go by closing the sheet and sending it from the bar (2026-12-16).
-  // It leaves as the bar would send it: a message, with the questions still open behind it.
+/** The bar's own star and white button (PhoneAnswerBar), where the bar has them, so neither moves under the
+ *  thumb as the page comes up over it. Send says how much of the page is answered while some of it is not: what
+ *  is left goes unanswered, and the worker reads it as that. */
+function AnswerFooter({ a, slug, questions, steps, onSent }: {
+  a: RegisteredAnswering
+  slug: string
+  questions: readonly RegisteredQuestionView[]
+  steps: readonly AnswerStep[]
+  onSent: () => void
+}) {
+  const send = useSendAnswers()
+  const count = answeredCount(steps, a.answersOf)
+  // A NOTE GOES ON ITS OWN. With nothing answered and a note written, Send used to stay disabled, so the note
+  // could only go by closing the page and sending it from the bar (2026-12-16). It leaves as the bar would send
+  // it: a message, with the questions still open behind it.
   const [draft] = useNoteDraft(slug)
+  const reply = usePromptBoxReply()
   const noteOnly = a.staged === 0 && reply !== null && draft.trim() !== ""
-  const send = () => {
-    // THE PROMPT BOX'S SEND, as on the desktop: the staged answers and the box's words (the note above)
-    // leave as ONE turn, the server settling the answers and composing them above the note
-    // (FollowUpInput.answers). Until 2026-12-09 this called answerQuestions on its own and the words in the
-    // bar went as a separate reply; a surface with no prompt box still sends the answers alone. LITERAL:
-    // the note is a note, so one that opens on `/login` or `/fork` is sent as words, never run as a
-    // command that would take the send and leave the answers behind.
-    if (!reply?.run({ literal: true })) a.submit()
-    // Nothing advances after a send (unlike Done): the worker resumes on this thread.
-    onSent()
-  }
   return (
-    <SheetFooter>
-      <button type="button" data-answer-send disabled={(a.staged === 0 && !noteOnly) || a.sending} onClick={send} className={`${BTN} ${SOLID} flex-1 disabled:opacity-35`}>
-        {a.sending ? "Sending…" : noteOnly ? "Send note" : a.staged === 1 ? "Send answer" : "Send answers"}
+    <div data-answer-footer className="flex shrink-0 items-center gap-2 border-t border-border/60 px-2.5 pt-2">
+      <RecommendedButton questions={questions} />
+      <button
+        type="button"
+        data-answer-send
+        disabled={(a.staged === 0 && !noteOnly) || a.sending}
+        onClick={() => {
+          send()
+          // Nothing advances after a send (unlike Mark done): the worker resumes on this thread.
+          onSent()
+        }}
+        className="flex h-[42px] min-w-0 flex-1 items-center justify-center rounded-full bg-fg px-4 text-[15px] font-semibold text-bg active:opacity-90 disabled:opacity-35"
+      >
+        <span className="-translate-y-[0.045em]">{a.sending ? "Sending…" : noteOnly ? "Send note" : count > 0 && count < steps.length ? `Send ${count} of ${steps.length}` : "Send"}</span>
       </button>
-    </SheetFooter>
+    </div>
   )
-}
-
-// ── chrome ───────────────────────────────────────────────────────────────────────────────────────
-
-const BTN = SHEET_BUTTON
-/** A step's quiet button and the review row of a question left without an answer: one wording, so the
- *  button says what the review will show. */
-const NO_ANSWER = "No answer"
-const QUIET = SHEET_BUTTON_QUIET
-const SOLID = SHEET_BUTTON_SOLID
-
-function SheetFooter({ children }: { children: ReactNode }) {
-  return <SheetKeyboardFooter dataAttr="data-answer-footer">{children}</SheetKeyboardFooter>
-}
-
-/** The question as one plain line for the review row: its first paragraph, markdown marks dropped. */
-function plainQuestion(md: string): string {
-  return plainInline(md.trim().split(/\n\s*\n/)[0] ?? "")
 }

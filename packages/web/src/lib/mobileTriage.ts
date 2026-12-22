@@ -262,9 +262,9 @@ type SnoozedThread = Pick<ThreadView, "id" | "sessionId" | "snoozedUntil" | "sno
 
 /**
  * The triage loop's event-SNOOZE ("until new activity"), then on to the next thread, as Done does. Three
- * doors fire it: the bottom bar's Snooze (PhoneSnoozeButton), the Snooze in Done's "End this session?"
+ * doors fire it: the bottom bar's Snooze (PhoneRestBar), the Snooze in Done's "End this session?"
  * dialog, and the resting card's own where the bar carries none (AwaitingBackgroundCard AwaitingSnooze).
- * The ⋯ sheet's Snooze page sends its own (it has a sheet to close first) and leaves the same way, through
+ * The sheets' Snooze page sends its own (it has a sheet to close first) and leaves the same way, through
  * `leaveFiledThread` and `undoSnoozeAction`. EVERY SNOOZE ON THE PHONE'S THREAD PAGE MOVES ON: the sheet's
  * times and the card's left the reader on the thread they had just put away until 2026-12-21, though the
  * desktop's alarm-clock menu has always moved the pane.

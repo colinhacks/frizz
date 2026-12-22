@@ -11,6 +11,8 @@ import { scrollTranscriptToTop } from "../lib/transcriptTop.ts"
 import { useShownTitle } from "../lib/pendingRename.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { MOBILE_STATE_WORD, mobileThreadAge, mobileThreadState, turnStartedAt } from "../lib/mobileThread.ts"
+import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
+import { usePhoneApprovals } from "../lib/phoneApprovals.ts"
 import { ThreadActionsSheet, useModelEffortLabel } from "./MobileThreadActionsSheet.tsx"
 
 // THE PHONE THREAD HEADER (mockup v2 §2). The desktop drawer's header is two rows — title and "Last
@@ -48,9 +50,9 @@ import { ThreadActionsSheet, useModelEffortLabel } from "./MobileThreadActionsSh
 // opened from that board said nowhere whose it was. Before the model and effort, which is what gives way
 // when the line runs out.
 //
-// Everything the desktop header and the prompt box's rail hold — Snooze, Goal, the registered files,
-// Rename, Copy link, and Retry / Restart worker where the header offers them — is in the ⋯ sheet
-// (ThreadActionsSheet).
+// The rest of what the desktop header and the prompt box's rail hold — Goal, the registered files, Pin,
+// Rename, Copy link, Fork, and Retry / Restart worker where the header offers them — is in the ⋯ sheet
+// (ThreadActionsSheet). Snooze and Mark done are the bottom bar's (PhoneBarMenu).
 export function MobileThreadHeader({ slug, onClose }: { slug: string; onClose: () => void }) {
   const thread = useThreadSnapshot(slug)
   const title = useShownTitle(thread)
@@ -62,6 +64,11 @@ export function MobileThreadHeader({ slug, onClose }: { slug: string; onClose: (
   // moves it, so the loop walks on from its place (lib/mobileTriage `nextThreadNeedingYou`).
   const listedAtOpen = useRef(false)
   const subtitleRef = useRef<HTMLDivElement>(null)
+  // The bottom bar's caret has Snooze and Mark done (PhoneBarMenu), but not every bar has one: an approval
+  // waiting for an answer takes the row, and a read-and-answer session's has no prompt to put it on. There the
+  // sheet keeps them, or they would be nowhere.
+  const readAndAnswerHost = useReadAndAnswerHost()
+  const barActs = usePhoneApprovals() === null && !readAndAnswerHost
   const now = useNowMs()
   const running = thread?.runtime === "running" || thread?.runtime === "spawning"
   // The same transcript query the conversation below already holds (one observer more, no extra read):
@@ -151,7 +158,7 @@ export function MobileThreadHeader({ slug, onClose }: { slug: string; onClose: (
       </button>
       {/* Mark as done and Snooze from the sheet leave the thread the way the bottom bar's do — the next
           thread that needs you, or back to the board — not the desktop close (lib/mobileTriage). */}
-      <SheetPresence>{sheetOpen && <ThreadActionsSheet slug={slug} underHeader={{ modelInView: !subtitleClipped }} onClose={() => setSheetOpen(false)} onFiled={() => leaveFiledThread(slug, listedAtOpen.current)} />}</SheetPresence>
+      <SheetPresence>{sheetOpen && <ThreadActionsSheet slug={slug} underHeader={{ modelInView: !subtitleClipped, barActs }} onClose={() => setSheetOpen(false)} onFiled={() => leaveFiledThread(slug, listedAtOpen.current)} />}</SheetPresence>
     </header>
   )
 }

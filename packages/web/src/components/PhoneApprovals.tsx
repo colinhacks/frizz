@@ -1,5 +1,5 @@
 import { useEffect, useState, type MouseEvent } from "react"
-import { ChevronUp, Keyboard, ShieldCheck } from "lucide-react"
+import { ChevronUp, ShieldCheck } from "lucide-react"
 import type { InteractionRecord } from "@frizz/shared"
 import { useBackDismiss } from "../lib/backDismiss.ts"
 import { phoneApprovalBarChoices, phoneApprovalDecisions, phoneApprovalSubject } from "../lib/phoneApprovals.ts"
@@ -8,6 +8,7 @@ import { ApprovalDetails, type ApprovalPayload } from "./ApprovalDetails.ts"
 import type { CanonicalInteractionDecision } from "../lib/typedInteractions.ts"
 import { useInteractionResponder } from "./InteractionCards.tsx"
 import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_QUIET, SHEET_BUTTON_SOLID, SheetKeyboardFooter } from "./MobileBottomSheet.tsx"
+import { PhoneReplyButton } from "./PhoneBarControls.tsx"
 import { Mark, ROW } from "./RegisteredAnswerSheet.tsx"
 
 // THE PHONE'S APPROVALS (lib/phoneApprovals has the why): the bottom bar answers the oldest waiting
@@ -58,11 +59,7 @@ export function PhoneApprovalBar({ record, siblings, position, onMore, onReply }
         {position && position.count > 1 && <span className="shrink-0 tabular-nums text-muted">{position.index} of {position.count}</span>}
       </button>
       <div className="flex min-w-0 items-center gap-2">
-        {onReply && (
-          <button type="button" onClick={onReply} aria-label="Write a reply instead" title="Write a reply instead" className={ROUND}>
-            <Keyboard aria-hidden size={19} strokeWidth={1.8} />
-          </button>
-        )}
+        {onReply && <PhoneReplyButton onClick={onReply} />}
         {deny && (
           <button
             type="button"

@@ -30,7 +30,8 @@ async function openConfirm(query = "mode=executing"): Promise<{ page: Page; erro
   page.on("console", (m) => { if (m.type() === "error" && !/404|favicon/i.test(m.text())) errors.push(m.text()) })
   page.on("pageerror", (e) => errors.push(String(e)))
   await page.goto(`${baseUrl}/completion-lifecycle-fixture.html?${query}`, { waitUntil: "networkidle0" })
-  await page.click("button[aria-label='Mark as done']")
+  // The desktop's check, or the phone bar's button once it counts a press (PhoneRestBar).
+  await (await page.waitForSelector("button[aria-label='Mark as done'], [data-phone-done][data-armed]"))!.click()
   await page.waitForSelector("[role=dialog] [data-dialog-default]")
   // Radix places the focus a frame after the dialog mounts.
   await page.waitForFunction(() => document.activeElement?.closest("[role=dialog]") != null)
@@ -91,7 +92,7 @@ for (const [query, labels] of [
   ["mode=executing", ["Mark as done"]],
   ["mode=executing&ops=many", ["Mark as done"]],
   ["mode=executing&ops=one", ["Snooze until activity", "Mark as done"]],
-  ["mode=executing&ops=one&phone=1", ["Snooze until activity", "Mark as done"]],
+  ["mode=executing&ops=one&phone=1", ["Snooze until activity", "Mark done"]],
 ] as const) {
   test(`the footer for ${query} offers ${labels.join(" and ")}`, { skip: !baseUrl, timeout: 60_000 }, async () => {
     const { page, errors } = await openConfirm(query)
@@ -131,7 +132,7 @@ test("under a finger, the × answers 18px from its centre on every side", { skip
     try {
       await page.setViewport({ width: 390, height: 844, isMobile: touch, hasTouch: touch })
       await page.goto(`${baseUrl}/completion-lifecycle-fixture.html?mode=executing&ops=one&phone=1`, { waitUntil: "networkidle0" })
-      await page.click("[data-phone-done]")
+      await (await page.waitForSelector("[data-phone-done][data-armed]"))!.click()
       await page.waitForSelector("[role=dialog] [data-dialog-default]")
       // The dialog pops in on a transform, so its × is measured once it has come to rest.
       await page.waitForFunction(() => document.querySelector("[role=dialog]")!.getAnimations().length === 0)

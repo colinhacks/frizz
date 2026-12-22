@@ -128,7 +128,7 @@ import { ThreadLinks } from "./ThreadLinks.tsx"
 import { TRANSCRIPT_META_LABEL_CLASS, transcriptMetaChevronClass } from "../lib/transcriptMetaLabels.ts"
 import { InteractionStack } from "./InteractionCards.tsx"
 import { flashQuestionCard } from "../lib/questionFlash.ts"
-import { answeredRow, RegisteredAnsweringContext, ClosedQuestionCard, InvalidQuestionFence, RefusedQuestionCard, RefusedQuestionReference, RegisteredQuestionCard, RegisteredQuestionStack, SettledQuestionCard, SettledQuestionStack, UnregisteredQuestionCard, type FenceQuestionRow, type SettledQuestion } from "./RegisteredQuestionCards.tsx"
+import { answeredRow, ClosedQuestionCard, InvalidQuestionFence, RefusedQuestionCard, RefusedQuestionReference, RegisteredQuestionCard, RegisteredQuestionStack, SettledQuestionCard, SettledQuestionStack, UnregisteredQuestionCard, type FenceQuestionRow, type SettledQuestion } from "./RegisteredQuestionCards.tsx"
 // The shared card chrome and THE question card both live in their own modules now, so every
 // surface can render them without importing the thread view. QuestionBlockCard in particular is
 // shared with the native-AskUserQuestion path, which reaches it through InteractionCards.tsx —
@@ -167,7 +167,6 @@ import { applyHeldCorrectionsUnlessReaderScrolls, isIOSWebKit } from "../lib/ios
 import { markSmoothScroll, smoothScrollInFlight } from "../lib/smoothScroll.ts"
 import { buildVirtualTranscriptMessageRows, earlierLoadGate, initialTranscriptOffset, NO_READER_SCROLL, nextReaderScroll, nextTailFollow, readerMovement, TAIL_FOLLOW_PX, tailFollowBand, tailHold, type ReaderScroll, type VirtualTranscriptMessageRow } from "../lib/virtualTranscript.ts"
 import { withoutRedundantRestDividers } from "../lib/restDividers.ts"
-import { answerSteps } from "../lib/answerSheet.ts"
 import { coalesceToolActivityMessages, editedFileCount, historicalToolActivityMessages, isPictureTool, isSettledAsk, isToolActivityException, liveRuntimeStartedAt, liveToolActivityRun, liveToolActivityTail, settledToolActivityLabel, thinkingToolActivityLabel, toolActivityLabel, type ListedLive, type ToolActivityMessage } from "../lib/toolActivity.ts"
 import { CodexDirectiveCard, MermaidDiagram } from "./CodexRichOutput.tsx"
 import { LightboxGallery } from "./Lightbox.tsx"
@@ -331,20 +330,15 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
   }
   // Trimmed off the head of a long thread's live window, the anchor is gone: show everything still held.
   const windowStart = windowStartId ? Math.max(0, messages.findIndex((m) => m.sourceId === windowStartId)) : 0
-  // A read-and-answer session's sheet steps through what it may answer. The rest stay in the list, saying where.
+  // A read-and-answer session's page asks what it may answer. The rest stay in the list, saying where.
   const readAndAnswerHost = useReadAndAnswerHost()
   const sheetQuestions = useMemo(
     () => (readAndAnswerHost ? openQuestions.filter((q) => !questionNeedsMachine(q.spec)) : openQuestions),
     [readAndAnswerHost, openQuestions],
   )
-  // The bar's "Answer N questions" counts what the sheet steps through: each root, plus every follow-up
-  // a staged pick has opened (lib/answerSheet), so picking an option that asks more raises it.
-  const answering = useContext(RegisteredAnsweringContext)
-  const sheetQuestionCount = answering ? answerSteps(sheetQuestions, answering.answersOf).length : sheetQuestions.length
-  // ON A PHONE the registered cards are read-only and answering is a sheet (PhoneQuestionCards,
+  // ON A PHONE the registered cards are read-only and answering is a page of its own (PhoneQuestionCards,
   // RegisteredAnswerSheet), opened from the bottom bar's "Answer" or by a tap on a card it can answer. Null
-  // off the phone page. A card is numbered by its place among the questions the sheet steps through, which
-  // are the ones drawn.
+  // off the phone page. A card is numbered by its place among the questions drawn.
   const phoneQuestions = useMemo<PhoneQuestions | null>(
     () => (phone
       ? {
@@ -421,9 +415,9 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
     () => (phone && barApproval
       ? (api) => <PhoneApprovalBar key={barApproval.id} record={barApproval} siblings={pendingInteractions ?? []} position={phoneApprovals?.positionOf(barApproval.id)} onMore={() => setApprovalSheetId(barApproval.id)} onReply={api.editReply} />
       : phone && answersInSheet
-      ? (api) => <PhoneAnswerBar count={sheetQuestionCount} onAnswer={() => { setAnswerSheetAt(undefined); setAnswerSheetOpen(true) }} onReply={readAndAnswerHost ? undefined : api.editReply} />
+      ? (api) => <PhoneAnswerBar questions={sheetQuestions} onAnswer={() => { setAnswerSheetAt(undefined); setAnswerSheetOpen(true) }} onReply={readAndAnswerHost ? undefined : api.editReply} caret={api.caret} />
       : undefined),
-    [phone, barApproval, pendingInteractions, phoneApprovals, answersInSheet, sheetQuestionCount, readAndAnswerHost],
+    [phone, barApproval, pendingInteractions, phoneApprovals, answersInSheet, sheetQuestions, readAndAnswerHost],
   )
   // …and the Working line's clock starts at that send. Until the turn lands, the newest landed message
   // is the rest's own, which would caption the fresh run with the hours since the agent last spoke.
@@ -6154,7 +6148,7 @@ export function FenceCard({ fenceKind, body, hints, pastRest }: { fenceKind: Fen
   if (canAct && fenceThread) doneThreadRef.current = fenceThread
   const doneThread = canAct && fenceThread ? fenceThread : doneThreadRef.current
   // ON A PHONE THE CARD CARRIES NO VERB. The button below exists to be redundant with the header's
-  // check; the phone's header has none, and its bottom bar's Done (PhoneDoneButton) is that stable control —
+  // check; the phone's header has none, and its bottom bar's Mark done (PhoneRestBar) is that stable control —
   // so the card's copy would only draw the same verb twice, one above the other (the 2026-09-30 capture of
   // the phone thread flagged exactly that, and the approved design draws the card without it).
   const isMobile = useIsMobile()

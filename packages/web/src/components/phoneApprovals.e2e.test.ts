@@ -154,7 +154,7 @@ test("with a draft in the prompt, the bar gives way and the card's own control s
   await onFixture("?only=claude", async (page) => {
     await page.waitForSelector('[data-phone-approval-bar="bash"]')
     // A steer typed and left: the composer draws its prompt, not the bar.
-    await page.tap('[data-phone-approval-bar] button[aria-label="Write a reply instead"]')
+    await page.tap('[data-phone-approval-bar] [data-phone-bar-reply]')
     await page.keyboard.type("also check the release branch")
     await page.tap("header")
     await page.waitForSelector("[data-phone-approval-bar]", { hidden: true, timeout: 5_000 })

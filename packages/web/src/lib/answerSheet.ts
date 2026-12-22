@@ -1,16 +1,14 @@
-// THE PHONE ANSWER SHEET'S STEP MODEL (components/RegisteredAnswerSheet.tsx), kept pure so the walk is
-// testable without a browser.
+// THE PHONE ANSWER PAGE'S QUESTIONS (components/RegisteredAnswerSheet.tsx), kept pure so the list is testable
+// without a browser.
 //
 // One STEP per live question node, across every open registration on the thread, in the order the
 // desktop cards draw them: each root, then the follow-ups its taken option opens (lib/registeredQuestion
-// liveQuestionNodes — the same walk, so a follow-up is a step exactly while the desktop would draw its
-// card). A review step always follows the last one; it is not in this list.
+// liveQuestionNodes — the same walk, so a follow-up is on the page exactly while the desktop would draw its
+// card).
 //
-// The list is DERIVED FROM THE STAGED ANSWERS, so it changes under the sheet: picking an option that
-// carries follow-ups inserts steps right after it, and picking a different option removes them. The
-// sheet therefore addresses a step by its KEY (`<question id>|<node path>`), never by its index, and
-// computes "the step after this pick" against the answers the pick is about to produce
-// (`stepAfterPick`) — the new list is not on screen yet in the tap that asks for it.
+// The list is DERIVED FROM THE STAGED ANSWERS, so it changes under the page: picking an option that
+// carries follow-ups inserts steps right after it, and picking a different option removes them. So a step
+// is addressed by its KEY (`<question id>|<node path>`), never by its index.
 import type { AskedQuestion, RegisteredQuestionView } from "@frizz/shared"
 import type { BlockAnswer } from "./questionBlocks.ts"
 import { liveQuestionNodes, nodeAnswered } from "./registeredQuestion.ts"
@@ -35,29 +33,14 @@ export function answerSteps(questions: readonly RegisteredQuestionView[], answer
   )
 }
 
-/** The key of the step after `step` once option `optIdx` is chosen on it — which may be one of the
- *  follow-ups that pick opens — or null when the next step is the review. */
-export function stepAfterPick(questions: readonly RegisteredQuestionView[], answersOf: AnswersOf, step: AnswerStep, optIdx: number): string | null {
-  const after: AnswersOf = (q) => {
-    const base = answersOf(q)
-    if (q.id !== step.q.id) return base
-    const prev = base.get(step.path) ?? { chosen: null, chosenSet: [], text: "" }
-    return new Map(base).set(step.path, { ...prev, chosen: optIdx })
-  }
-  return stepAfter(answerSteps(questions, after), step.key)
+/** How many of `steps` have an answer. A box still holding the worker's starting text untouched is no answer
+ *  yet: the human confirms a guess, never sends it unseen. */
+export function answeredCount(steps: readonly AnswerStep[], answersOf: AnswersOf): number {
+  return steps.filter((s) => nodeAnswered(s.spec, answersOf(s.q).get(s.path))).length
 }
 
-/** The key of the step after `key` in `steps`, or null when that is the review. A key no longer in the
- *  list (its branch closed) also lands on the review rather than on a step the human never reached. */
-export function stepAfter(steps: readonly AnswerStep[], key: string): string | null {
-  const i = steps.findIndex((s) => s.key === key)
-  return i === -1 ? null : steps[i + 1]?.key ?? null
-}
-
-/** Where the sheet opens: the first step nothing has been staged on yet, else the review. So closing the
- *  sheet halfway and reopening it lands where the human left off, and a sheet opened over a finished set
- *  goes straight to the step that sends. A box still holding the worker's starting text untouched is no
- *  answer yet, so the sheet opens on it: the human confirms a guess, never sends it unseen. */
+/** The first step with no answer yet, or null once every one has. It is where the page opens, so closing it
+ *  halfway and reopening it lands where the human left off, and it is what turns the bar's Answer into Send. */
 export function firstOpenStep(steps: readonly AnswerStep[], answersOf: AnswersOf): string | null {
   return steps.find((s) => !nodeAnswered(s.spec, answersOf(s.q).get(s.path)))?.key ?? null
 }
@@ -66,31 +49,7 @@ export function firstOpenStep(steps: readonly AnswerStep[], answersOf: AnswersOf
  *  the value's length either. */
 export const SECRET_MASK = "••••••••"
 
-/** What the review row says was answered, or null for a step nothing was staged on. Reads the answer the
- *  way the payload will (registeredAnswer): a single-select's chip wins over text left beside it, a
- *  multi's text rides after its picks, and a free-text question is its text. */
-export function answerSummary(spec: AskedQuestion, answer: BlockAnswer | undefined): string | null {
-  if (!answer || !nodeAnswered(spec, answer)) return null
-  // The review row is on screen, so a secret shows only THAT it is filled, never what it is.
-  if (spec.secret) return SECRET_MASK
-  // A label is inline markdown (the option row renders it); in this one-line summary its marks are dropped.
-  // What the human TYPED is theirs, and is shown as typed.
-  const labels = (spec.options ?? []).map((o) => plainInline(o.label))
-  const text = answer.text.trim()
-  if (spec.kind === "multi") {
-    const picked = (answer.chosenSet ?? []).slice().sort((a, b) => a - b).flatMap((i) => (labels[i] === undefined ? [] : [labels[i]]))
-    return [picked.join(", "), text].filter(Boolean).join(" — ")
-  }
-  if (answer.chosen !== null && labels[answer.chosen] !== undefined) return labels[answer.chosen]
-  return text || null
-}
-
-/** Inline markdown as one plain line: emphasis and code marks dropped, a link reduced to its text. */
-export function plainInline(md: string): string {
-  return md.replace(/[`*_~]/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").trim()
-}
-
-/** An option's description as the sheet's muted line, when it is ONE line. A multi-line description is
+/** An option's description as the page's muted line, when it is ONE line. A multi-line description is
  *  the option's rich body (a list, a diff) and renders as markdown instead — see optionParts. */
 export function oneLineDescription(description: string | undefined): string | undefined {
   const trimmed = description?.trim()

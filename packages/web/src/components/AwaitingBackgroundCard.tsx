@@ -1316,7 +1316,7 @@ export { showsRestingCard }
 
 /** What the resting card's snooze slot holds for this rest: its Snooze (the event-snooze, "until new
  *  activity"), the readout of a park the worker already made (`watching`), or nothing. ONE rule, read by
- *  the card and by the phone's bottom bar, which carries the verb in the card's place (PhoneSnoozeButton):
+ *  the card and by the phone's bottom bar, which carries the verb in the card's place (PhoneRestBar):
  *  the bar used to restate the card's conditions, which is how two doors drift. Read off the thread's
  *  `lastFence`, the fence the resting card states; the card's comment on `slot` gives each exclusion.
  *
@@ -1368,8 +1368,8 @@ export const BG_SNOOZE_EXPLAINER = "Hides card until new activity is detected"
  *  there is no card to fade and the click just re-renders the slot.
  *
  *  ON A PHONE it is the triage loop's Snooze, the bar's own (lib/mobileTriage): the card draws this only
- *  where the bar carries none (a read-and-answer session, a bar taken by "Answer N questions"), and it
- *  moves on to the next thread as the bar's does. */
+ *  where the bar carries none (a read-and-answer session, a bar taken by the open questions' Answer), and
+ *  it moves on to the next thread as the bar's does. */
 function AwaitingSnooze({ thread, onSnooze, onSnoozeFailed }: {
   thread: Parameters<typeof snoozeUntilActivityAndAdvance>[0]
   onSnooze?: () => void
@@ -1398,7 +1398,7 @@ function AwaitingSnooze({ thread, onSnooze, onSnoozeFailed }: {
     <>
       {/* A SPLIT BUTTON (maintainer 2026-12-22): the word parks the thread until activity, as it always has,
           and the caret opens the header alarm clock's own rows, for a time instead. NOT ON A PHONE, where a
-          snooze's times are a page of the ⋯ sheet and no menu floats over the thread. */}
+          snooze's times are a sheet (PhoneBarMenu) and no menu floats over the thread. */}
       {phone ? (
         <button type="button" onClick={snooze} disabled={busy} onMouseDown={(e) => e.preventDefault()} title={BG_SNOOZE_EXPLAINER} className={`disabled:opacity-45 ${CARD_PRIMARY_ACTION}`}>
           {face}
@@ -1708,8 +1708,8 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
           (AwaitingSteps).
 
           ON A PHONE THE CARD CARRIES NO SNOOZE, as its done card carries no Mark as done (ChatView): the
-          bottom bar's Snooze, beside its Done, is that control wherever the bar draws it (PhoneSnoozeButton). In the card it sat
-          mid-transcript and scrolled away, and the bar under it offered only Done. The worker's own park
+          bottom bar's Snooze is that control wherever the bar draws it (PhoneRestBar), with a caret for a time
+          instead. In the card it sat mid-transcript and scrolled away, and the bar under it offered only Done. The worker's own park
           is a readout, not a verb, so it stays. */}
       {snoozable && thread && !snoozeInBar ? (
         <CardActions data-awaiting-snooze>

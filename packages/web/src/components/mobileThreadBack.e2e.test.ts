@@ -456,7 +456,8 @@ test("Done on a phone opens the next thread in place, so one Back leaves the loo
       if (new URLSearchParams(location.search).get("thread") !== slug) return false
       if (document.querySelectorAll("[data-mobile-thread-back]").length !== 1) return false
       if (document.getAnimations().some(animation => animation.playState === "running")) return false
-      const done = document.querySelector("[data-phone-done]")
+      // Armed: a press in its first moment on screen is ignored (PhoneRestBar), as it may be the last one's double.
+      const done = document.querySelector("[data-phone-done][data-armed]")
       if (!done) return false
       const r = done.getBoundingClientRect()
       return !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest("[data-phone-done]")
@@ -497,11 +498,11 @@ test("Done on a phone opens the next thread in place, so one Back leaves the loo
   }
 })
 
-// A SNOOZE FROM THE ⋯ SHEET LEAVES AS DONE DOES (MobileThreadActionsSheet `snoozeLanded`): the next thread
+// A SNOOZE FROM THE BAR'S CARET LEAVES AS DONE DOES (MobileThreadActionsSheet SnoozeView): the next thread
 // that needs you, in the snoozed one's own history entry. Its times and its custom time closed the sheet and
 // left the reader on the thread they had just put away (2026-12-21). Undo comes back to the thread in the
 // park the snooze replaced, not merely awake.
-test("a snooze from the phone's actions sheet opens the next thread, and Undo puts the old park back", { skip: !url, timeout: 60_000 }, async () => {
+test("a snooze from the phone bar's caret opens the next thread, and Undo puts the old park back", { skip: !url, timeout: 60_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
   const api = createRpcClient(`${new URL(url!).origin}/`)
@@ -536,8 +537,8 @@ test("a snooze from the phone's actions sheet opens the next thread, and Undo pu
       await tap('[data-mobile-tab="queue"]')
       await tap('[data-mobile-thread-row="open-thread"]')
       await onThread("open-thread", `${how}: the row did not open its thread`)
-      await tap("[data-mobile-thread-more]")
-      await tap("[data-thread-action='snooze']")
+      // A finished thread's caret opens straight on the times.
+      await tap("[data-phone-bar-menu]")
       await pick()
       await onThread("done-thread", `${how}: the snooze stayed on the thread it put away`)
       assert.ok((await thread("open-thread")).snoozedUntil, `${how}: the thread is not snoozed`)
@@ -549,8 +550,7 @@ test("a snooze from the phone's actions sheet opens the next thread, and Undo pu
     const earlier = new Date(Date.now() + 5 * 3_600_000).toISOString()
     await snooze("open-thread", earlier)
     await page.goto(`${url}?thread=open-thread`, { waitUntil: "networkidle2" })
-    await tap("[data-mobile-thread-more]")
-    await tap("[data-thread-action='snooze']")
+    await tap("[data-phone-bar-menu]")
     await tap("[data-thread-action='snooze-1w']")
     await onThread("done-thread", "a new time for a snoozed thread did not move on")
     assert.notEqual((await thread("open-thread")).snoozedUntil, earlier)
@@ -559,10 +559,9 @@ test("a snooze from the phone's actions sheet opens the next thread, and Undo pu
     assert.equal((await thread("open-thread")).snoozedUntil, earlier, "Undo put back the time the snooze replaced")
 
     // Wake now is no snooze: it stays on the thread it woke.
-    await tap("[data-mobile-thread-more]")
-    await tap("[data-thread-action='snooze']")
+    await tap("[data-phone-bar-menu]")
     await tap("[data-thread-action='snooze-wake']")
-    await page.waitForFunction(() => !document.querySelector("[data-thread-actions-sheet]"), { timeout: 10_000 })
+    await page.waitForFunction(() => !document.querySelector("[data-phone-bar-sheet]"), { timeout: 10_000 })
     await onThread("open-thread", "Wake now left the thread")
     assert.deepEqual(errors, [])
   } finally {

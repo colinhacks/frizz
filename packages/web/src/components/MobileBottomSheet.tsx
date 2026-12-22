@@ -29,6 +29,11 @@ import { Z_MODAL } from "../lib/layers.ts"
 // scroller (a question's steps, the ⋯ sheet's sub-pages): each new one starts at its top, rather than as
 // far down as the last was scrolled. Required, so a sheet that comes to page cannot forget it: one that
 // only ever shows one view passes a constant.
+//
+// `page` makes it the whole screen, for a sheet that is a page to work through rather than a menu (the answer
+// page, RegisteredAnswerSheet): the caller's header in place of the grab bar, and the new-thread page's own slide
+// (NewThreadModal). There is no swipe on it, since nothing shows behind it to go back to; its × and Back close it.
+// `opensAt` says how far down the sheet opens, for one that opens on something other than its top.
 export function MobileBottomSheet({
   title,
   onRequestClose,
@@ -37,6 +42,8 @@ export function MobileBottomSheet({
   className = "",
   dataAttr,
   scrollKey,
+  page,
+  opensAt,
 }: {
   // The accessible name. Rendered by the caller inside the sheet (it is often a row with a back arrow);
   // this is the screen-reader title only.
@@ -47,6 +54,8 @@ export function MobileBottomSheet({
   className?: string
   dataAttr?: string
   scrollKey: string
+  page?: { header: ReactNode }
+  opensAt?: (scroller: HTMLElement) => number
 }) {
   const { phase, onTransitionEnd } = useSheetPhase()
   // Elements as state, for the swipe's listeners: Radix's portal mounts them a commit after this.
@@ -59,12 +68,16 @@ export function MobileBottomSheet({
   }, [])
   const requestCloseRef = useRef(onRequestClose)
   requestCloseRef.current = onRequestClose
-  useSheetDrag(content, scrim, () => requestCloseRef.current())
+  useSheetDrag(page ? null : content, scrim, () => requestCloseRef.current())
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
   // The old page is taken before the scroll resets, so it leaves from where it was read.
   usePageCrossing(scrollKey, { scroller: () => scroller, active: phase === "open", resize: content })
+  const opensAtRef = useRef(opensAt)
+  opensAtRef.current = opensAt
   useLayoutEffect(() => {
-    if (scroller) scroller.scrollTop = 0
+    if (!scroller) return
+    scroller.scrollTop = 0
+    scroller.scrollTop = opensAtRef.current?.(scroller) ?? 0
   }, [scrollKey, scroller])
   const [footerSlot, setFooterSlot] = useState<HTMLDivElement | null>(null)
   const keyboardRef = useRef<HTMLDivElement>(null)
@@ -74,7 +87,7 @@ export function MobileBottomSheet({
     <RadixDialog.Root open={phase !== "leaving"} onOpenChange={(open) => { if (!open) onRequestClose() }}>
       {/* Drawn through its exit, closed (lib/sheetMotion keepMovedFocus). */}
       <RadixDialog.Portal forceMount>
-        <RadixDialog.Overlay ref={setScrim} data-sheet-phase={phase} className={`phone-sheet-scrim fixed inset-0 ${Z_MODAL} bg-scrim-50`} />
+        <RadixDialog.Overlay ref={setScrim} data-sheet-phase={phase} className={page ? `phone-page-scrim fixed inset-0 ${Z_MODAL} bg-scrim-40` : `phone-sheet-scrim fixed inset-0 ${Z_MODAL} bg-scrim-50`} />
         <RadixDialog.Content
           ref={setContentEl}
           data-sheet-phase={phase}
@@ -89,11 +102,13 @@ export function MobileBottomSheet({
           onCloseAutoFocus={keepMovedFocus}
           // Close THIS layer and stop there: the thread under it must not also unwind on one keystroke.
           onEscapeKeyDown={handleDialogEscape}
-          className={`fixed inset-x-0 bottom-0 ${Z_MODAL} flex max-h-[86%] flex-col overflow-hidden rounded-t-[14px] border-t border-border-strong bg-panel [--sheet-gap:14px] pb-[calc(var(--sheet-gap)+env(safe-area-inset-bottom))] shadow-[0_-20px_60px_-10px_var(--sheet-shadow)] outline-none phone-sheet ${className}`}
+          className={page
+            ? `fixed inset-0 ${Z_MODAL} flex flex-col overflow-hidden bg-bg [--sheet-gap:10px] pt-[env(safe-area-inset-top)] pb-[max(var(--sheet-gap),env(safe-area-inset-bottom))] outline-none phone-page ${className}`
+            : `fixed inset-x-0 bottom-0 ${Z_MODAL} flex max-h-[86%] flex-col overflow-hidden rounded-t-[14px] border-t border-border-strong bg-panel [--sheet-gap:14px] pb-[calc(var(--sheet-gap)+env(safe-area-inset-bottom))] shadow-[0_-20px_60px_-10px_var(--sheet-shadow)] outline-none phone-sheet ${className}`}
         >
           <RadixDialog.Title className="sr-only">{title}</RadixDialog.Title>
-          <div aria-hidden className="mx-auto mt-[6px] mb-[6px] h-[5px] w-[36px] shrink-0 rounded-full bg-muted/35" />
-          <div ref={setScroller} data-scroll-view={scrollKey} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          {page ? page.header : <div aria-hidden className="mx-auto mt-[6px] mb-[6px] h-[5px] w-[36px] shrink-0 rounded-full bg-muted/35" />}
+          <div ref={setScroller} data-scroll-view={scrollKey} className={`min-h-0 flex-1 overflow-y-auto overscroll-contain ${page ? "bg-panel" : ""}`}>
             <FooterSlot.Provider value={footerSlot}>{children}</FooterSlot.Provider>
           </div>
           {/* Reset, so a sheet opened from inside another's body draws its footer here, not in the outer slot. */}

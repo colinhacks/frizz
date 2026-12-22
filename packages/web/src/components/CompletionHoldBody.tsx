@@ -3,7 +3,7 @@ import { completionHoldSummary } from "../lib/threadLifecycle.ts"
 import { ChildOpRow } from "./ChildOpRow.tsx"
 
 // THE BODY OF "End this session?", on the desktop header's check (ThreadLifecycle) and the phone bar's
-// Done (PhoneDoneButton) alike. Ending a session kills its whole process tree, so this names what is about
+// Mark done (usePhoneDone) alike. Ending a session kills its whole process tree, so this names what is about
 // to die: the executing turn and/or every live sub-agent and background shell. The human clicked Done
 // believing the thread was finished, and the specific work listed here is the correction.
 //

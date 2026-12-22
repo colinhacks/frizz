@@ -515,7 +515,7 @@ export async function checkSurfaceStates({ page, url, font, palette, out, check,
   await contrast('phone-projects')
   await shot('phone-projects')
   await page.goto(`${url}/thread/theme-question`, { waitUntil: 'networkidle2' })
-  // A phone lists a thread's questions compactly and answers them in a sheet its bar's Answer opens.
+  // A phone lists a thread's questions compactly and answers them on a page its bar's Answer opens.
   await page.waitForSelector('[data-compact-questions] [data-compact-option]')
   await contrast('phone-question')
   await shot('phone-question')
@@ -524,6 +524,13 @@ export async function checkSurfaceStates({ page, url, font, palette, out, check,
   await stillAndHittable('[data-answer-sheet] [data-answer-step]')
   await contrast('phone-answer-sheet')
   await shot('phone-answer-sheet')
+  await page.click('[data-answer-close]')
+  await page.waitForSelector('[data-answer-sheet]', { hidden: true })
+  await stillAndHittable('[data-phone-bar-menu]')
+  await page.click('[data-phone-bar-menu]')
+  await stillAndHittable('[data-phone-bar-sheet] [data-thread-action="mark-done"]')
+  await contrast('phone-bar-menu')
+  await shot('phone-bar-menu')
   await page.goto(url, { waitUntil: 'networkidle2' })
   // The board's ⋯ sheet went away with the 2026-09-30 phone redesign; its gear opens the Settings
   // sheet, whose Status group carries the connection and quota readings the ⋯ sheet held.

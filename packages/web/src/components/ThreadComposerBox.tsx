@@ -21,13 +21,19 @@ import { useEagerFollowUp, type EagerFollowUpCallbacks } from "../lib/eagerCompo
 import { backendFollowUps } from "@frizz/shared"
 import { canInterruptAndSend } from "../lib/composerKeyboard.ts"
 import { useIsMobile } from "../lib/mobile.ts"
-import { PhoneDoneButton, PhoneSnoozeButton, phoneRestVerb } from "./PhoneDoneButton.tsx"
+import { PhoneRestBar, phoneRestVerb, usePhoneDone } from "./PhoneDoneButton.tsx"
+import { PhoneBarCaret } from "./PhoneBarControls.tsx"
+import { PhoneBarMenu } from "./PhoneBarMenu.tsx"
+import { SEND_MODE_WORD } from "./SendSplitButton.tsx"
+import { leaveFiledThread, listedInPhoneQueue } from "../lib/mobileTriage.ts"
+import { isOptimisticallySteering, useSteeredAt } from "../lib/steering.ts"
+import { threadLifecycleAvailability } from "../lib/threadLifecycle.ts"
 import { RecurringPromptControl } from "./RecurringPromptControl.tsx"
 import type { PhoneBarApi } from "./Composer.tsx"
 import { RegisteredAnsweringContext } from "./RegisteredQuestionCards.tsx"
 import { SendScopeContext, useRecommendedPresent, type ComposerSendOptions } from "../lib/sendScope.tsx"
 import { useStepsAnswer } from "../lib/stepsAnswer.ts"
-import { sendPlaceholder, setSendMode, useSendMode } from "../lib/sendMode.ts"
+import { sendPlaceholder, setSendMode, useSendMode, type SendMode } from "../lib/sendMode.ts"
 import { QueueDismissContext, RestSnoozeInBarContext } from "../lib/threadContexts.ts"
 import { QueuedRunContext } from "../lib/threadContexts.ts"
 import { useThreadSurfaceBox } from "./ThreadSurface.tsx"
@@ -124,6 +130,7 @@ function boxView(thread: ThreadView) {
     forkable: offersFork(thread),
     canInterrupt: canInterruptAndSend(thread),
     restVerb: phoneRestVerb(thread),
+    actionable: threadLifecycleAvailability(thread).archive,
   }
 }
 
@@ -157,11 +164,10 @@ const LocalThreadComposerBox = memo(function LocalThreadComposerBox({
   // than rows hanging beneath it. Composed by the caller — this component does not decide which ops a
   // surface shows.
   above?: ReactNode
-  // THE PHONE BAR'S THIRD STATE. While set, the drawer's resting phone bar renders this in place of
-  // its row — a thread with open registered questions shows [keyboard] + "Answer N questions" there.
-  // `api.editReply()` (the keyboard button) switches back to the prompt and focuses it inside the same
-  // tap; the override returns once the field is empty and blurred. Ignored above the phone breakpoint.
-  // See PhoneComposerLayout in Composer.tsx.
+  // WHAT THE RESTING PHONE BAR DRAWS INSTEAD OF THE THREAD'S OWN VERB: its open questions' star and Answer, an
+  // approval's pills. `api.editReply()` (the keyboard button) switches back to the prompt and focuses it inside
+  // the same tap; the override returns once the field is empty and blurred. `api.caret` is the bar's caret, for
+  // the end of its button. Ignored above the phone breakpoint. See PhoneComposerLayout in Composer.tsx.
   phoneBarOverride?: (api: PhoneBarApi) => ReactNode
   // Hold the bar's layout while a sheet edits its draft (PhoneComposerLayout).
   phoneBarDraftHeld?: boolean
@@ -276,19 +282,25 @@ const LocalThreadComposerBox = memo(function LocalThreadComposerBox({
   // preempted — `runtime === "running"` is exactly "process alive, turn in flight". The backend policy
   // (Claude only; Codex steers, ACP queues) lives in canInterruptAndSend, pinned by its test.
   const canInterrupt = thread?.canInterrupt ?? false
-  // THE PHONE BAR — the drawer's composer below the phone breakpoint. Its right-hand verb follows the thread: while it rests, Done or
-  // Snooze (phoneRestVerb), Send once there is text, a dimmed ↑ while a turn runs.
+  // THE PHONE BAR — the thread's composer below the phone breakpoint. At rest it is the thread's one verb, Done
+  // or Snooze (phoneRestVerb), or its reply field while a turn runs, each ending in the same caret
+  // (PhoneBarControls has the whole set).
   const isMobile = useIsMobile()
   // NOT on /full at a narrow width: that page keeps the desktop header, so its box is the desktop box
   // too — the Goal rides this rail and nowhere else on desktop chrome, and the phone bar has no rail.
   const phoneBar = phoneChrome ?? isMobile
-  const turnRunning = thread?.runtime === "running" || thread?.runtime === "spawning"
+  // JUST SENT READS AS WORKING, before the board says so (lib/steering). The answers' Send is where Mark done
+  // would come up: for the beat between the two, a second tap on it would have filed the thread.
+  const steeredAt = useSteeredAt()[slug]
+  const board = steeredAt === undefined ? undefined : threadSnapshotBySlug(slug)
+  const justSent = board !== undefined && isOptimisticallySteering(board, steeredAt)
+  const turnRunning = justSent || thread?.runtime === "running" || thread?.runtime === "spawning"
   // The resting row's ONE verb (phoneRestVerb): Done, or the resting card's Snooze where the rest wakes by
-  // itself, never both. The Snooze rides the resting row only: once the field opens, the bar is a prompt.
-  const restVerb = thread?.restVerb ?? null
+  // itself, never both.
+  const restVerb = justSent ? null : thread?.restVerb ?? null
   const canSnooze = restVerb === "snooze"
   // …and the card drops its own button while it does (RestSnoozeInBarContext). Not while a `phoneBarOverride`
-  // ("Answer N questions", an approval) takes the resting row: the bar draws no Snooze then, so the card's
+  // (the questions' Answer, an approval) takes the resting row: the bar draws no Snooze then, so the card's
   // stays. A layout effect, so the card never paints a frame with both. Focusing the field hides the bar's
   // for as long as the reply is being written, without handing it back to the card.
   const setSnoozeInBar = useContext(RestSnoozeInBarContext)?.setCarried
@@ -298,6 +310,31 @@ const LocalThreadComposerBox = memo(function LocalThreadComposerBox({
     setSnoozeInBar(true)
     return () => setSnoozeInBar(false)
   }, [setSnoozeInBar, barSnooze])
+  // THE CARET'S MENU (PhoneBarMenu) and the dialog Mark done can raise are held here, over every state of the bar:
+  // the row the caret sat in can fold away under them.
+  const phoneDone = usePhoneDone(slug)
+  // What the resting row's white button does, so the menu leaves it out. As it stood when the caret was tapped:
+  // a turn ending under the open menu would take a row out from under the finger.
+  const barVerb = phoneBarOverride ? null : restVerb
+  const [barMenu, setBarMenu] = useState<{ slug: string; at: "row" | "box"; verb: "done" | "snooze" | null; listed: boolean } | null>(null)
+  const openMenu = barMenu?.slug === slug ? barMenu : null
+  const menuOpen = openMenu !== null
+  const openRowMenu = useCallback(() => setBarMenu({ slug, at: "row", verb: barVerb, listed: listedInPhoneQueue(slug) }), [slug, barVerb])
+  const openBoxMenu = useCallback(() => setBarMenu({ slug, at: "box", verb: null, listed: listedInPhoneQueue(slug) }), [slug])
+  const nothingToOpen = thread?.actionable ? undefined : thread?.foreign ? "This session is not Frizz’s yet: a message takes it over" : "This thread is done: a message reopens it"
+  const caret = useCallback(
+    (at: "button" | "field" | "box", armed: boolean) => at === "box"
+      ? <PhoneBarCaret size="box" fill={armed ? "solid" : "dim"} open={menuOpen} disabledWhy={nothingToOpen} onOpen={openBoxMenu} />
+      : <PhoneBarCaret size="row" fill={at === "button" ? "solid" : "field"} open={menuOpen} disabledWhy={nothingToOpen} onOpen={openRowMenu} />,
+    [menuOpen, nothingToOpen, openBoxMenu, openRowMenu],
+  )
+  // While there is a turn to wait behind, the open box's Send says how the message goes out, and its caret has the
+  // choice, as on the desktop (SendSplitButton). At rest both ways send at once, so there it is only "Send".
+  const choosesMode = behind && steerable && thread?.foreign !== true
+  const pickSendMode = (next: SendMode) => {
+    setSendMode(next)
+    focusInTap(() => boxRef.current?.querySelector("textarea"), { commit: () => setBarMenu(null) })
+  }
   // THE GOAL rides the rail on every desktop surface that steers a Frizz-owned session — the same
   // threads the lifecycle verbs in the header serve. The phone reaches it from the header's ⋯ sheet.
   const goal = thread && thread.kind === "session" && thread.foreign !== true ? <WithThread slug={slug}>{(whole) => <RecurringPromptControl thread={whole} />}</WithThread> : undefined
@@ -555,25 +592,26 @@ const LocalThreadComposerBox = memo(function LocalThreadComposerBox({
             onInterruptSubmit={canInterrupt ? () => send(true) : undefined}
             slashSuggest={slashSuggest}
             // An external session keeps its own sentence (it says what sending does); otherwise the verb
-            // is the thread's state: steering a turn in flight, or replying to one at rest.
-            placeholder={thread?.foreign ? placeholder : turnRunning ? (steerable ? "Steer…" : "Queue…") : "Reply…"}
+            // is what a send does now: a note on the answers staged on the cards, a steer or a queued message
+            // while a turn runs, or a reply to a thread at rest.
+            placeholder={thread?.foreign ? placeholder : answersStaged > 0 ? "Add a note…" : !turnRunning && !behind ? "Reply…" : mode === "queue" ? "Queue…" : turnRunning ? "Steer…" : "Reply…"}
             busy={controls.busy}
             fileDrop={fileDrop}
             onUploadingChange={onUploadingChange}
             phone={{
               layout: "bar",
               tools: controls.phoneTools,
-              // `null` in the open box's toolbar on a snoozing rest: the Snooze is the resting row's alone, and
-              // the toolbar falls back to its dimmed send.
-              idlePrimary: restVerb === "done" && thread
-                ? (compact) => <WithThread slug={slug}>{(whole) => <PhoneDoneButton thread={whole} compact={compact} />}</WithThread>
-                : barSnooze && thread
-                  ? (compact) => (compact ? null : <WithThread slug={slug}>{(whole) => <PhoneSnoozeButton thread={whole} />}</WithThread>)
-                  : undefined,
-              override: phoneBarOverride,
+              caret,
+              sendWord: choosesMode ? SEND_MODE_WORD[mode] : undefined,
+              // A comment saved on the transcript is a message with no words in the box: the resting row has no
+              // Send for it, so the box stands open on its own. Over open questions the bar's own Send takes it.
+              heldOpen: openMenu?.at === "box" || (staged > 0 && !phoneBarOverride),
+              override: phoneBarOverride ?? (restVerb
+                ? (api) => <WithThread slug={slug}>{(whole) => <PhoneRestBar thread={whole} verb={restVerb} done={phoneDone} onReply={api.editReply} caret={api.caret} />}</WithThread>
+                : undefined),
               draftHeld: phoneBarDraftHeld,
               onLongPressSend: canInterrupt ? () => send(true) : undefined,
-              armed: pendingComments > 0,
+              armed: staged > 0,
             }}
           />
         </div>
@@ -581,6 +619,19 @@ const LocalThreadComposerBox = memo(function LocalThreadComposerBox({
             says why). Keyed on the question, which an aside keeps once the server takes it and hands back its
             id, so a new one asked while one is up rises fresh and the one on screen does not rise twice. */}
         <SheetPresence>{aside && <AsideSheet key={aside.question} {...asideProps(aside)} />}</SheetPresence>
+        <SheetPresence>
+          {openMenu && (
+            <PhoneBarMenu
+              slug={slug}
+              verb={openMenu.verb}
+              send={openMenu.at === "box" && choosesMode ? { mode, onMode: pickSendMode } : undefined}
+              onMarkDone={phoneDone.markDone}
+              onClose={() => setBarMenu(null)}
+              onFiled={() => leaveFiledThread(slug, openMenu.listed)}
+            />
+          )}
+        </SheetPresence>
+        {phoneDone.dialog}
         {controls.status}
         <SheetPresence>{signInFor && <SignInModal backend={signInFor} onClose={() => setSignInFor(null)} onAuthed={() => setSignInFor(null)} />}</SheetPresence>
         <SheetPresence>{logoutFor && <LogoutConfirmModal backend={logoutFor} onClose={() => setLogoutFor(null)} />}</SheetPresence>

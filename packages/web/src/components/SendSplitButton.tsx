@@ -48,9 +48,11 @@ import type { SendMode } from "../lib/sendMode.ts"
 // draws all three faces, if the font, the type size, a word or the glyph changes.
 const LABEL_PAD_LEFT = 9
 const CARET_PAD_LEFT = 4.5
-const WORD: Record<SendMode, string> = { steer: "Steer", queue: "Queue" }
+/** The send button's face, here and on the phone. */
+export const SEND_MODE_WORD: Record<SendMode, string> = { steer: "Steer", queue: "Queue" }
 
-const ROWS: readonly { mode: SendMode; name: string; says: string }[] = [
+/** The two ways a send goes out, as this menu and the phone's (PhoneBarMenu) both list them. */
+export const SEND_MODE_ROWS: readonly { mode: SendMode; name: string; says: string }[] = [
   { mode: "steer", name: "Send as steer", says: "The agent reads it at its next step." },
   // The queue goes out one message per turn (2026-10-20), and the row says so: until then it read "Frizz
   // holds it until the agent comes to rest", and everything queued went out at that one rest.
@@ -99,7 +101,7 @@ export const SendSplitButton = memo(function SendSplitButton({
   // fade would show the same colour through and nothing would change. The divider wears the same tint.
   const hover = armed ? "hover:bg-bg/10" : ""
   const title = !running ? "Send (Enter)" : steerable ? `${ROW_NAME[mode]} (Enter · ⌘⏎ sends now)` : "Send to queue: it waits for this turn to end (Enter)"
-  const word = steerable ? WORD[mode] : "Send"
+  const word = steerable ? SEND_MODE_WORD[mode] : "Send"
   return (
     // THE PILL PAINTS THE FILL, ONCE, and its halves paint only their hover tint. With each piece painting
     // its own, the press put the edges between them between device pixels, both edges were antialiased over
@@ -170,7 +172,7 @@ export const SendSplitButton = memo(function SendSplitButton({
             className={`${OPAQUE_PORTAL_SURFACE_CLASS} w-[304px] rounded-lg p-1`}
           >
             <RadixMenu.RadioGroup value={mode} onValueChange={(next) => onMode(next as SendMode)}>
-              {ROWS.map((row, i) => {
+              {SEND_MODE_ROWS.map((row, i) => {
                 const on = row.mode === mode
                 return (
                   <Fragment key={row.mode}>

@@ -811,7 +811,6 @@ test("on a phone's answer sheet, a picture in an option opens the viewer without
     await (await page.$("[data-answer-sheet] [data-lightbox-tile]"))!.tap()
     await page.waitForSelector("[data-lightbox]")
     assert.deepEqual(await viewer(page), { counter: "1 / 2", title: "sheet-desktop-1440x900.png", caption: "Desktop", picture: "/fixture/lightbox/sheet-desktop-1440x900.png" })
-    // A pick here would also have moved the sheet on to its next step, taking the other option with it.
     assert.deepEqual(await page.evaluate(() => window.__sheetPicks), [], "looking at the gallery picked its option")
     await (await page.$("[data-lightbox] button[aria-label='Close']"))!.tap()
     await page.waitForFunction(() => !document.querySelector("[data-lightbox]"))

@@ -149,6 +149,8 @@ function AnswerSheet() {
     },
     onText: () => {},
     untouch: () => {},
+    recommended: () => "none",
+    toggleRecommended: () => {},
     dismiss: () => {},
     dismissing: false,
     submit: () => {},

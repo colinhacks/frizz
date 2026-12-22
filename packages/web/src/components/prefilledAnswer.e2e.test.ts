@@ -8,9 +8,8 @@ const baseUrl = process.env.FRIZZ_PREFILLED_ANSWER_E2E_URL
 
 // A `text` QUESTION'S STARTING TEXT GOES BACK AS ITS ANSWER ONCE THE HUMAN CONFIRMS IT, AND NEVER BEFORE. A
 // worker asked with a two-line guess in `prefill` and "if both guesses are right, send the box back
-// unchanged", and the human could not: an unedited prefill counted as no answer, so the sheet's Continue and
-// Send stayed disabled, the note beside it could not go either, and "Skip" read as "send it as it is"
-// (2026-12-12). Untouched, it still rides nothing, so a template nobody filled in never goes out with a
+// unchanged", and the human could not: an unedited prefill counted as no answer, so the phone's Send stayed
+// disabled, and the note beside it could not go either (2026-12-12). Untouched, it still rides nothing, so a template nobody filled in never goes out with a
 // message meant for something else. The fixture's ?prefill=1 is that question; it echoes every RPC it stubs
 // onto the window.
 const PREFILL = "main\norigin"
@@ -46,19 +45,13 @@ async function openSheet(page: Awaited<ReturnType<typeof open>>["page"]) {
   await sheetSettled(page)
 }
 
-/** The sheet's own animations have finished: a tap during a step's transition can land on the dialog
- *  rather than the box it aimed at, and the typing after it goes nowhere. */
+/** The page has slid in: a tap during its transition can land on the dialog rather than the box it aimed at,
+ *  and the typing after it goes nowhere. */
 async function sheetSettled(page: Awaited<ReturnType<typeof open>>["page"]) {
   await page.waitForFunction(() => {
     const sheet = document.querySelector("[data-answer-sheet]")
     return !!sheet && sheet.getAnimations({ subtree: true }).length === 0
   })
-}
-
-/** Wait for the review step to show and settle, so the note box takes the tap. */
-async function toReview(page: Awaited<ReturnType<typeof open>>["page"]) {
-  await page.waitForSelector("[data-answer-review]")
-  await sheetSettled(page)
 }
 
 test("a prefilled answer sent unchanged from the phone's sheet leaves as the prefill, with the note beside it", {
@@ -74,8 +67,8 @@ test("a prefilled answer sent unchanged from the phone's sheet leaves as the pre
     // Every footer button is on screen at a phone's width.
     const right = await page.$$eval("[data-answer-footer] button", (bs) => Math.max(...bs.map((b) => b.getBoundingClientRect().right)))
     assert.ok(right <= 390, `the footer fits the screen (right edge ${right}px)`)
-    await page.tap("[data-answer-continue]:not([disabled])")
-    await toReview(page)
+    await page.tap("[data-answer-as-written][aria-checked=false]")
+    await page.waitForSelector("[data-answer-as-written][aria-checked=true]")
     await page.tap("[data-answer-note]")
     await page.keyboard.type("Push the tags too.")
     await page.tap("[data-answer-send]:not([disabled])")
@@ -90,35 +83,40 @@ test("a prefilled answer sent unchanged from the phone's sheet leaves as the pre
   }
 })
 
-test("No answer on a prefilled step leaves the question unanswered and the starting text in place", {
+test("an untouched prefill is no answer on the phone's page, and unchecking it makes it none again", {
   skip: !baseUrl,
   timeout: 60_000,
 }, async () => {
   const { browser, page, errors } = await open(true)
   try {
     await openSheet(page)
-    await page.tap("[data-answer-skip]")
-    await toReview(page)
-    assert.equal(await page.$eval("[data-answer-send]", (el) => (el as HTMLButtonElement).disabled), true, "nothing is staged to send")
-    // Back on the step, the starting text is still there to fill in, and still no answer.
-    await page.tap("[data-answer-change]")
-    await page.waitForSelector("[data-answer-text]")
+    const sendDisabled = () => page.$eval("[data-answer-send]", (el) => (el as HTMLButtonElement).disabled)
+    assert.equal(await sendDisabled(), true, "nothing is staged to send")
+    await page.tap("[data-answer-as-written]")
+    await page.waitForSelector("[data-answer-as-written][aria-checked=true]")
+    assert.equal(await sendDisabled(), false, "checked, it is the answer")
+    await page.tap("[data-answer-as-written]")
+    await page.waitForSelector("[data-answer-as-written][aria-checked=false]")
+    assert.equal(await sendDisabled(), true, "unchecked, it is none")
     assert.equal(await page.$eval("[data-answer-text]", (el) => (el as HTMLTextAreaElement).value), PREFILL)
+    // Words of your own are the answer, and there is no starting text left to check.
+    await page.focus("[data-answer-text]")
+    await page.keyboard.type("!")
+    assert.equal(await page.$("[data-answer-as-written]"), null)
+    assert.equal(await sendDisabled(), false, "an edited box is the answer")
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
   }
 })
 
-test("a note under questions all left at No answer sends on its own, as the bar would send it", {
+test("a note under questions left unanswered sends on its own, as the bar would send it", {
   skip: !baseUrl,
   timeout: 60_000,
 }, async () => {
   const { browser, page, errors, sent } = await open(true)
   try {
     await openSheet(page)
-    await page.tap("[data-answer-skip]")
-    await toReview(page)
     await page.tap("[data-answer-note]")
     await page.keyboard.type("Ask me again after the deploy.")
     await page.tap("[data-answer-send]:not([disabled])")
@@ -240,7 +238,7 @@ test("a swipe from the phone's box and a right-click on the desktop's leave an u
     for (let i = 1; i <= 6; i++) await phone.page.touchscreen.touchMove(box.x, box.y - i * 20)
     await phone.page.touchscreen.touchEnd()
     await new Promise((r) => setTimeout(r, 300))
-    assert.equal(await phone.page.$("[data-answer-skip]") !== null, true, "the step still offers no answer")
+    assert.equal(await phone.page.$eval("[data-answer-as-written]", (el) => el.getAttribute("aria-checked")), "false", "the box still holds no answer")
     assert.deepEqual(phone.errors, [])
   } finally {
     await phone.browser.close()

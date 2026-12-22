@@ -37,7 +37,7 @@ import { withQuestionOwners, type OwnerMessage } from "../lib/questionOwners.ts"
 import { useInlineMarkdownHtml } from "../lib/useMarkdown.ts"
 import { LinkedHtml } from "./LinkedHtml.tsx"
 import type { PairedAnswer } from "../lib/answersMessage.ts"
-import { ROOT_PATH, liveQuestionNodes, nodeAnswered, questionNeedsMachine, registeredAnswer, settledQuestionNodes, toParsedQuestion } from "../lib/registeredQuestion.ts"
+import { ROOT_PATH, liveQuestionNodes, nodeAnswered, questionNeedsMachine, recommendedPicks, registeredAnswer, settledQuestionNodes, toParsedQuestion } from "../lib/registeredQuestion.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { decodeQuestionPick, encodeQuestionPick, questionSpecAt } from "../lib/registeredPicks.ts"
 import { AnswersCard } from "./AnswersCard.tsx"
@@ -63,6 +63,12 @@ export interface RegisteredAnswering {
   /** Return a box still holding its question's starting text, unedited, to untouched: no answer again. A
    *  box whose text the human changed is left alone. */
   untouch: (q: RegisteredQuestionView, path: string) => void
+  /** THE PHONE BAR'S STAR over these questions (PhoneQuestionCards RecommendedButton): `off` while a tap
+   *  would pick something, `on` once it has and nothing is left to pick, `none` where there is nothing to
+   *  accept and nothing of the star's to take back. */
+  recommended: (questions: readonly RegisteredQuestionView[]) => "off" | "on" | "none"
+  /** Pick every recommendation still unanswered, or, from `on`, take back exactly what the star picked. */
+  toggleRecommended: (questions: readonly RegisteredQuestionView[]) => void
   dismiss: (id: string) => void
   dismissing: boolean
   /** Send EVERY staged answer on the thread — placed or at an anchor, this rest's or an older one.
@@ -101,6 +107,9 @@ export const RegisteredAnsweringContext = createContext<RegisteredAnswering | nu
  *  until 2026-12-12, so a box marked "1" that still reads its starting text is read as untouched. */
 const PREFILL_EDITED = "2"
 
+/** The mark on a pick the star made (lib/drafts questionStarred). */
+const STARRED = "1"
+
 /** The state behind every registered card on a surface. `thread` undefined (a stack that found a
  *  provider above it) yields an inert state nobody reads — hooks cannot be conditional. */
 const NO_QUESTIONS: readonly RegisteredQuestionView[] = []
@@ -130,12 +139,7 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
   // Picks and text share the draft store, so queue, drawer, fullscreen (in this tab or another) and
   // project remounts all see the same staged answer. Secrets stay strictly in memory outside this
   // subscription.
-  const textKeys = useMemo(
-    () => (slug ? questions.flatMap((q) => (q.spec.secret ? [] : allPaths(q).flatMap((path) => [
-      draftKey.question(projectDir, slug, q.id, path), draftKey.questionPick(projectDir, slug, q.id, path), draftKey.questionEdited(projectDir, slug, q.id, path),
-    ]))) : []),
-    [projectDir, slug, questions],
-  )
+  const textKeys = useMemo(() => (slug ? questions.flatMap((q) => draftKeysOf(projectDir, slug, q)) : []), [projectDir, slug, questions])
   const persistedText = useDraftValues(textKeys)
   const answerFor = (q: RegisteredQuestionView, path: string): BlockAnswer => {
     if (q.spec.secret) return { chosen: null, chosenSet: [], text: secrets.get(q.id) ?? "" }
@@ -158,6 +162,9 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
   }
   const answersOf = (q: RegisteredQuestionView): ReadonlyMap<string, BlockAnswer> =>
     new Map(allPaths(q).map((path) => [path, answerFor(q, path)]))
+  // A pick the star made that nobody has touched since.
+  const starred = (q: RegisteredQuestionView, path: string): boolean =>
+    slug !== undefined && !q.spec.secret && Boolean(persistedText.get(draftKey.questionStarred(projectDir, slug, q.id, path)))
 
   // EVERY answered question goes in ONE call. A per-question send would half-wake the turn: the worker
   // would come back to a payload it cannot act on and would have to ask for the rest again.
@@ -232,10 +239,7 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
       ],
     }))
   }
-  const draftKeysOf = (owner: string, pairs: typeof stagedPairs) =>
-    pairs.map(({ q }) => ({ id: q.id, keys: q.spec.secret ? [] : allPaths(q).flatMap((path) => [
-      draftKey.question(projectDir, owner, q.id, path), draftKey.questionPick(projectDir, owner, q.id, path), draftKey.questionEdited(projectDir, owner, q.id, path),
-    ]) }))
+  const draftsOf = (owner: string, pairs: typeof stagedPairs) => pairs.map(({ q }) => ({ id: q.id, keys: draftKeysOf(projectDir, owner, q) }))
 
   const sendAlone = () => {
     if (!slug || staged.length === 0 || send.isPending) return
@@ -249,7 +253,7 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
     // moved to the running band once the delivery landed (lib/steering.ts).
     markSteered(slug)
     settleOptimistically(slug, stagedPairs)
-    send.mutate({ answers: staged, drafts: draftKeysOf(slug, stagedPairs) })
+    send.mutate({ answers: staged, drafts: draftsOf(slug, stagedPairs) })
   }
   // THE PROMPT BOX'S SEND TAKES THEM (lib/sendScope). The same local truth as `sendAlone`, minus what
   // that send already does for itself: it dissolves the queue card and marks the row steered, and its
@@ -257,7 +261,7 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
   const take = (): RegisteredTake | null => {
     if (!slug || staged.length === 0) return null
     const pairs = stagedPairs
-    const drafts = draftKeysOf(slug, pairs)
+    const drafts = draftsOf(slug, pairs)
     const settle = () => void queryClient.invalidateQueries({ queryKey: settledQuestionsKey(slug) })
     const forget = () => {
       setSecrets((prev) => {
@@ -306,6 +310,7 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
         ? { ...pick, chosenSet: pick.chosenSet.includes(optIdx) ? pick.chosenSet.filter((v) => v !== optIdx) : [...pick.chosenSet, optIdx] }
         : { ...pick, chosen: pick.chosen === optIdx ? null : optIdx }
       draftStore.set(key, encodeQuestionPick(spec, next))
+      draftStore.clear(draftKey.questionStarred(projectDir, slug, q.id, path))
     },
     onText: (q, path, isMulti, text) => {
       if (!slug || readAndAnswerHost) return
@@ -314,6 +319,7 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
         return
       }
       draftStore.set(draftKey.question(projectDir, slug, q.id, path), text)
+      draftStore.clear(draftKey.questionStarred(projectDir, slug, q.id, path))
       if (questionSpecAt(q.spec, path)?.prefill !== undefined) draftStore.set(draftKey.questionEdited(projectDir, slug, q.id, path), PREFILL_EDITED)
       // SINGLE: the free-text box taking over — a keystroke OR just focusing it — drops the chosen chip,
       // as the fence producer does. The card's onFocus calls this with the text unchanged for exactly
@@ -327,6 +333,27 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
       if ((draftStore.get(key) ?? spec.prefill) !== spec.prefill) return
       draftStore.clear(key)
       draftStore.clear(draftKey.questionEdited(projectDir, slug, q.id, path))
+    },
+    recommended: (asked) => {
+      if (!slug || !asked.length) return "none"
+      if (asked.some((q) => recommendedPicks(q.spec, answersOf(q)).size > 0)) return "off"
+      return asked.some((q) => liveQuestionNodes(q.spec, answersOf(q)).some((node) => starred(q, node.path))) ? "on" : "none"
+    },
+    toggleRecommended: (asked) => {
+      if (!slug) return
+      const picks = asked.flatMap((q) => [...recommendedPicks(q.spec, answersOf(q))].map(([path, pick]) => ({ q, path, pick })))
+      for (const { q, path, pick } of picks) {
+        const spec = questionSpecAt(q.spec, path)
+        if (!spec) continue
+        draftStore.set(draftKey.questionPick(projectDir, slug, q.id, path), encodeQuestionPick(spec, pick))
+        draftStore.set(draftKey.questionStarred(projectDir, slug, q.id, path), STARRED)
+      }
+      if (picks.length > 0) return
+      // Every path, a branch closed since included: a pick left behind there would come back with the branch.
+      for (const q of asked) for (const path of allPaths(q).filter((path) => starred(q, path))) {
+        draftStore.clear(draftKey.questionPick(projectDir, slug, q.id, path))
+        draftStore.clear(draftKey.questionStarred(projectDir, slug, q.id, path))
+      }
     },
     dismiss: (id) => dismiss.mutate(id),
     dismissing: dismiss.isPending,
@@ -354,6 +381,8 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
     onChip: (q, path, isMulti, optIdx) => latest.current.onChip(q, path, isMulti, optIdx),
     onText: (q, path, isMulti, text) => latest.current.onText(q, path, isMulti, text),
     untouch: (q, path) => latest.current.untouch(q, path),
+    recommended: (asked) => latest.current.recommended(asked),
+    toggleRecommended: (asked) => latest.current.toggleRecommended(asked),
     dismiss: (id) => latest.current.dismiss(id),
     dismissing,
     submit: () => latest.current.submit(),
@@ -815,8 +844,9 @@ function FollowUps<N extends { path: string; depth: number }>({ nodes, body }: {
 /** ONE follow-up, in the frame that opens and closes it: a one-row grid whose track runs between `0fr` and
  *  `1fr`, which is how CSS animates a height it does not know (styles.css `.question-followup`). A leaving
  *  row takes no clicks (styles.css) and is hidden from assistive tech. NOT `inert`, which would also keep
- *  the focus out mid-collapse. */
-function FollowUpRow({ rowKey, phase, settle, children }: { rowKey: string; phase: PresencePhase; settle: (key: string) => void; children: ReactNode }) {
+ *  the focus out mid-collapse. The phone's answer page opens its follow-ups in the same frame
+ *  (RegisteredAnswerSheet). */
+export function FollowUpRow({ rowKey, phase, settle, children }: { rowKey: string; phase: PresencePhase; settle: (key: string) => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   const holdStaticGrowth = useContext(TranscriptStaticGrowthContext)
   // Notify the enclosing transcript synchronously in layout before paint, ResizeObserver, or parent
@@ -981,6 +1011,13 @@ function allPaths(q: RegisteredQuestionView): string[] {
   }
   walk(q.spec, ROOT_PATH)
   return out
+}
+
+/** Every draft key one question's answer lives under, over its whole tree. None for a secret, which is never
+ *  drafted. */
+function draftKeysOf(projectDir: string | undefined, slug: string, q: RegisteredQuestionView): string[] {
+  if (q.spec.secret) return []
+  return allPaths(q).flatMap((path) => [draftKey.question, draftKey.questionPick, draftKey.questionEdited, draftKey.questionStarred].map((key) => key(projectDir, slug, q.id, path)))
 }
 
 /** Is this question answered enough to send? Exported for the board card, which shows a count. */

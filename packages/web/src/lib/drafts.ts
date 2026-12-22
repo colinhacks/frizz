@@ -265,6 +265,9 @@ export const draftKey = {
   // Set once the human has typed in a box that opened on the question's starting text (`prefill`): the
   // store keeps no empty value, so without it a box cleared on purpose would open on the template again.
   questionEdited: (projectDir: string | undefined, slug: string, id: string, path: string) => `${draftKey.question(projectDir, slug, id, path)}:edited`,
+  // Set beside a pick the phone bar's star made (RegisteredQuestionCards toggleRecommended), so a second tap
+  // takes back those picks and no others. Dropped the moment the human touches the question by hand.
+  questionStarred: (projectDir: string | undefined, slug: string, id: string, path: string) => `${draftKey.question(projectDir, slug, id, path)}:starred`,
   // There is no `settings:` key: the Settings drawer autosaves, so the server IS its draft store. A
   // sessionStorage mirror could only ever hold the ~500ms of typing the debounce has not written yet,
   // and it outlived the save — a stale entry that reappeared over the stored value on the next open.

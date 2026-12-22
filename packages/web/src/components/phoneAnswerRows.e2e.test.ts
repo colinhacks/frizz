@@ -47,11 +47,9 @@ test("a recommended option's row is the height of the others on the phone's answ
 })
 
 // A LINK IN AN OPTION OPENS, AND PICKS NOTHING. The row was one `<button>` around the option's markdown, so
-// a tap on an `owner/repo#123` in it picked the option, and the pick moved the sheet on to the next step
-// (2026-12-04). The fixture's SQLite option carries a
+// a tap on an `owner/repo#123` in it picked the option (2026-12-04). The fixture's SQLite option carries a
 // link and an `owner/repo#123` reference in its one-line description, and the JSON option a link and a
-// disclosure in its multi-line body; a pick of either would replace the question on screen (SQLite opens a follow-up, JSON
-// the review).
+// disclosure in its multi-line body.
 test("a link in an option on the phone's answer sheet opens without picking the option, and the row still picks", {
   skip: !baseUrl,
   timeout: 60_000,
@@ -70,8 +68,6 @@ test("a link in an option on the phone's answer sheet opens without picking the 
       const sheet = document.querySelector("[data-answer-sheet]")
       return !!sheet && sheet.getAnimations({ subtree: true }).length === 0
     })
-    const question = () => page.$eval("[data-answer-question]", (el) => el.firstElementChild!.textContent)
-    const asked = await question()
     // Which link the tap reached, read in the page: a tap that landed on a neighbor opens a tab too, and the
     // new tab's own URL arrives only once the network answers (github.com redirects an issue number that is
     // a pull request).
@@ -80,6 +76,7 @@ test("a link in an option on the phone's answer sheet opens without picking the 
     }, true))
     for (const href of ["https://example.com/sqlite", "https://github.com/colinhacks/frizz/issues/42", "https://example.com/json-format"]) {
       const link = (await page.$(`[data-answer-option] a[href="${href}"]`))!
+      await link.evaluate((el) => el.scrollIntoView({ block: "center" }))
       const box = (await link.boundingBox())!
       // A real tap at the link's pixels, so the hit test decides what receives it; the tab it opens is known
       // by its opener, and the link that opened it by the click the page saw.
@@ -88,14 +85,13 @@ test("a link in an option on the phone's answer sheet opens without picking the 
       const tab = await (await opened).page()
       await tab?.close()
       assert.equal(await page.evaluate(() => (window as unknown as { tapped?: string }).tapped), href, `the tap aimed at ${href} reached another link`)
-      assert.equal(await question(), asked, `the tap on ${href} moved the sheet on`)
       assert.equal(await page.$$eval("[data-answer-option][data-on]", (rows) => rows.length), 0, `the tap on ${href} picked an option`)
     }
     // A disclosure's summary in the body is live the same way: the tap opens the section and picks nothing.
     const summary = (await page.$("[data-answer-option] details > summary"))!
+    await summary.evaluate((el) => el.scrollIntoView({ block: "center" }))
     const sbox = (await summary.boundingBox())!
     await page.touchscreen.tap(sbox.x + 24, sbox.y + sbox.height / 2)
-    assert.equal(await question(), asked, "the tap on the summary moved the sheet on")
     assert.equal(await page.$eval("[data-answer-option] details", (d) => (d as HTMLDetailsElement).open), true, "the tap on the summary left the section closed")
     assert.equal(await page.$$eval("[data-answer-option][data-on]", (rows) => rows.length), 0, "the tap on the summary picked an option")
     // The button no longer wraps the text, so the text has to reach it as its description: the trade-off
@@ -104,11 +100,12 @@ test("a link in an option on the phone's answer sheet opens without picking the 
       (b.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean).map((id) => document.getElementById(id)?.textContent?.trim() ?? "").join(" | ")))
     assert.equal(described[0], "transactional, one settings.db to back up (why, colinhacks/frizz#42)")
     assert.match(described[1], /^No dependency, hand-editable\.[^]*Format: the spec/)
-    // The control: the JSON row's label, off the link, picks it, and the pick moves the sheet to the review.
+    // The control: the JSON row's label, off the link, picks it.
     const row = (await page.$$("[data-answer-option]"))[1]
+    await row.evaluate((el) => el.scrollIntoView({ block: "center" }))
     const box = (await row.boundingBox())!
     await page.touchscreen.tap(box.x + box.width - 24, box.y + 14)
-    await page.waitForSelector("[data-answer-review]")
+    await page.waitForFunction(() => document.querySelectorAll("[data-answer-option]")[1].hasAttribute("data-on"))
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
@@ -124,14 +121,14 @@ async function phoneThread(url: string, draft?: string) {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
   try {
-    return await openReview(browser, url, draft)
+    return await openAnswered(browser, url, draft)
   } catch (error) {
     await browser.close()
     throw error
   }
 }
 
-async function openReview(browser: import("puppeteer").Browser, url: string, draft?: string) {
+async function openAnswered(browser: import("puppeteer").Browser, url: string, draft?: string) {
   const page = await browser.newPage()
   const errors: string[] = []
   page.on("pageerror", (e) => errors.push(String(e)))
@@ -152,7 +149,7 @@ async function openReview(browser: import("puppeteer").Browser, url: string, dra
       const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
       const bar = document.querySelector<HTMLElement>("[data-phone-composer]")!
       await frame()
-      document.querySelector<HTMLElement>("[data-phone-answer-reply]")!.click()
+      document.querySelector<HTMLElement>("[data-phone-bar-reply]")!.click()
       await frame()
       const first = bar.offsetHeight
       await frame()
@@ -165,7 +162,8 @@ async function openReview(browser: import("puppeteer").Browser, url: string, dra
   }
   const layout = () => page.evaluate(() => ({
     bar: document.querySelector<HTMLElement>("[data-phone-composer]")!.offsetHeight,
-    answer: !!document.querySelector("[data-phone-answer-open]"),
+    // The Answer row, whose button is Send once something is picked.
+    answer: !!document.querySelector("[data-phone-answer-open], [data-phone-answer-send]"),
     top: document.querySelector("[data-drawer-transcript-scroll]")!.scrollTop,
   }))
   // Start at the tail, where every pixel the bar gains shifts the transcript.
@@ -184,22 +182,19 @@ async function openReview(browser: import("puppeteer").Browser, url: string, dra
   const before = await layout()
   await page.tap(draft ? "[data-question-id]" : "[data-phone-answer-open]")
   await page.waitForSelector("[data-answer-option] button")
-  // The sheet's own animations have finished: a tap during a step's transition can land on the dialog
-  // rather than the control it aimed at, and the typing after it goes nowhere.
-  const settled = () => page.waitForFunction(() => {
+  // The page has slid in: a tap during its transition can land on the dialog rather than the control it aimed at.
+  await page.waitForFunction(() => {
     const sheet = document.querySelector("[data-answer-sheet]")
     return !!sheet && sheet.getAnimations({ subtree: true }).length === 0
   })
-  await settled()
-  // The fixture's one question: a tap on its first option (SQLite) moves the sheet to the review.
+  // The fixture's one question, answered with its first option (SQLite).
   await page.tap("[data-answer-option] button")
-  await page.waitForSelector("[data-answer-review]")
-  await settled()
+  await page.waitForSelector("[data-answer-option][data-on]")
   const rpcs = () => page.evaluate(() => (window as unknown as { rpcs: Array<{ rpc: string; body: { message?: string; answers?: Array<{ chosen: string[] }> } }> }).rpcs)
   return { browser, page, errors, rpcs, layout, before }
 }
 
-test("a note written on the phone's answer review leaves with the answers, as one follow-up", {
+test("a note written on the phone's answer page leaves with the answers, as one follow-up", {
   skip: !baseUrl,
   timeout: 60_000,
 }, async () => {
@@ -237,7 +232,7 @@ test("answers picked on the phone's sheet ride the bar's own Send with the words
     // Close the sheet with the pick staged, and reply from the bar instead.
     await page.keyboard.press("Escape")
     await page.waitForSelector("[data-answer-sheet]", { hidden: true })
-    await page.tap("[data-phone-answer-reply]")
+    await page.tap("[data-phone-bar-reply]")
     await page.keyboard.type("SQLite, and keep the JSON export.")
     await page.tap("[data-phone-send]")
     await page.waitForFunction(() => (window as unknown as { rpcs: unknown[] }).rpcs.length > 0)
@@ -278,7 +273,7 @@ test("a note that opens on a slash command still leaves with the answers, as wor
   }
 })
 
-// The review edits the bar's own draft. Neither opening over an existing draft (a tap on the card)
+// The page's note is the bar's own draft. Neither opening over an existing draft (a tap on the card)
 // nor typing into an empty one may move the thread. The bar fits the note once, after the exit.
 for (const draft of ["", "Keep a copy of the current settings in the local project directory before importing."]) {
   test(`the phone thread stays still behind the answer sheet over ${draft ? "a multiline draft" : "the Answer row"}`, {
@@ -339,6 +334,78 @@ test("when the phone's last question leaves under the answer sheet, the bar open
     await page.evaluate(() => window.dispatchEvent(new Event("fixture-questions-gone")))
     await page.waitForSelector("[data-answer-sheet]", { hidden: true })
     await page.waitForSelector("[data-phone-composer-open]", { timeout: 2_000 })
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+// THE STAR ACCEPTS WHAT THE WORKER RECOMMENDS, WHERE THE QUESTIONS STAND, and a second tap takes back exactly
+// that: an answer picked by hand, before the star or after it, is never the star's to change (2026-12-22). The
+// thread asks three questions (?many=1), and the recommended option of one opens two follow-ups that recommend
+// nothing: the bar still says Answer there, and the page opens on what the star left.
+test("the phone bar's star picks the recommendations, undoes only its own picks, and they leave as one follow-up", {
+  skip: !baseUrl,
+  timeout: 60_000,
+}, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  const errors: string[] = []
+  try {
+    const page = await browser.newPage()
+    page.on("pageerror", (e) => errors.push(String(e)))
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+    await page.evaluateOnNewDocument(() => {
+      const w = window as unknown as { rpcs: unknown[] }
+      w.rpcs = []
+      window.addEventListener("fixture-rpc", (e) => w.rpcs.push((e as CustomEvent).detail))
+    })
+    await page.goto(`${baseUrl}/registered-question-fixture.html?font=sans&phone=1&many=1`, { waitUntil: "networkidle0" })
+    const star = "[data-phone-composer] [data-phone-answer-star]"
+    await page.waitForSelector(star)
+    const state = () => page.evaluate((star) => ({
+      star: document.querySelector<HTMLElement>(star)!.dataset.phoneAnswerStar,
+      picked: [...document.querySelectorAll("[data-compact-option][data-on]")].length,
+    }), star)
+    assert.deepEqual(await state(), { star: "off", picked: 0 })
+
+    await page.tap(star)
+    await page.waitForFunction((star) => document.querySelector<HTMLElement>(star)!.dataset.phoneAnswerStar === "on", {}, star)
+    const accepted = await state()
+    assert.ok(accepted.picked >= 3, `every question shows its pick (${accepted.picked})`)
+    assert.ok(await page.$("[data-phone-answer-open]"), "two follow-ups are still open, so the button still answers")
+    await page.tap(star)
+    await page.waitForFunction((star) => document.querySelector<HTMLElement>(star)!.dataset.phoneAnswerStar === "off", {}, star)
+    assert.deepEqual(await state(), { star: "off", picked: 0 }, "the second tap takes it all back")
+
+    // An answer picked by hand, against the recommendation, stands through the star and its undo.
+    await page.tap("[data-phone-answer-open]")
+    await page.waitForSelector("[data-answer-option] button")
+    await page.waitForFunction(() => document.querySelector("[data-answer-sheet]")!.getAnimations({ subtree: true }).length === 0)
+    await (await page.$$("[data-answer-step]"))[0].$$("[data-answer-option] > button").then((rows) => rows[1].tap())
+    await page.waitForSelector("[data-answer-option][data-on]")
+    await page.tap("[data-answer-close]")
+    await page.waitForSelector("[data-answer-sheet]", { hidden: true })
+    const mine = await page.$eval("[data-compact-option][data-on]", (el) => el.textContent)
+    await page.tap(star)
+    await page.waitForFunction((star) => document.querySelector<HTMLElement>(star)!.dataset.phoneAnswerStar === "on", {}, star)
+    assert.equal(await page.$eval("[data-compact-option][data-on]", (el) => el.textContent), mine, "the star left the answer picked by hand")
+    await page.tap(star)
+    await page.waitForFunction((star) => document.querySelector<HTMLElement>(star)!.dataset.phoneAnswerStar === "off", {}, star)
+    assert.deepEqual(await page.$$eval("[data-compact-option][data-on]", (els) => els.map((el) => el.textContent)), [mine], "its undo did too")
+
+    await page.tap(star)
+    await page.waitForFunction((star) => document.querySelector<HTMLElement>(star)!.dataset.phoneAnswerStar === "on", {}, star)
+    await page.tap("[data-phone-answer-open]")
+    await page.waitForSelector("[data-answer-send]")
+    await page.waitForFunction(() => document.querySelector("[data-answer-sheet]")!.getAnimations({ subtree: true }).length === 0)
+    const steps = await page.$$eval("[data-answer-step]", (els) => els.map((el) => el.querySelector("[data-on]") !== null))
+    assert.equal(steps.filter((answered) => !answered).length, 2, `the two follow-ups are left (${steps})`)
+    await page.tap("[data-answer-send]")
+    await page.waitForFunction(() => (window as unknown as { rpcs: unknown[] }).rpcs.length > 0)
+    await new Promise((r) => setTimeout(r, 300))
+    const sent = await page.evaluate(() => (window as unknown as { rpcs: Array<{ rpc: string; body: { answers?: unknown[] } }> }).rpcs)
+    assert.deepEqual(sent.map((s) => [s.rpc, s.body.answers?.length]), [["followUp", 3]], "one request, with all three answers")
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { AskedQuestion } from "@frizz/shared"
 import type { BlockAnswer } from "./questionBlocks.ts"
-import { ROOT_PATH, childPath, liveQuestionNodes, nodeAnswered, questionNeedsMachine, registeredAnswer, settledQuestionNodes, toParsedQuestion } from "./registeredQuestion.ts"
+import { ROOT_PATH, childPath, liveQuestionNodes, nodeAnswered, questionNeedsMachine, recommendedPicks, registeredAnswer, settledQuestionNodes, toParsedQuestion } from "./registeredQuestion.ts"
 
 const blank: BlockAnswer = { chosen: null, chosenSet: [], text: "" }
 const pick = (i: number): BlockAnswer => ({ chosen: i, chosenSet: [], text: "" })
@@ -301,4 +301,40 @@ test("a question's starting text is no answer until the human has been in the bo
   assert.deepEqual(registeredAnswer({ id: "qst_4", spec: guess }, new Map([[ROOT_PATH, typed("main\nupstream")]])), { questionId: "qst_4", question: "Which branch and remote does the release go to?", chosen: [], text: "main\nupstream" })
   // Emptied, it is no answer, as any blank box is.
   assert.equal(registeredAnswer({ id: "qst_4", spec: guess }, new Map([[ROOT_PATH, typed("  \n")]])), undefined)
+})
+
+// ---- the phone's star ----
+
+test("the star picks each recommendation still unanswered, every one of a multi's, and what those picks go on to ask", () => {
+  const spec: AskedQuestion = {
+    question: "Which store?",
+    kind: "question",
+    options: [
+      {
+        label: "SQLite",
+        recommended: true,
+        followUps: [
+          { question: "Which tables?", kind: "multi", options: [{ label: "Settings", recommended: true }, { label: "Logs" }, { label: "Drafts", recommended: true }] },
+          { question: "What is it called?", kind: "question" },
+        ],
+      },
+      { label: "A JSON file", followUps: [{ question: "Pretty-printed?", kind: "question", options: [{ label: "Yes", recommended: true }, { label: "No" }] }] },
+    ],
+  }
+  assert.deepEqual([...recommendedPicks(spec, new Map())], [
+    [ROOT_PATH, { chosen: 0, chosenSet: [] }],
+    [childPath(ROOT_PATH, 0, 0), { chosen: null, chosenSet: [0, 2] }],
+  ])
+  // An answer the human gave stands, and the star goes on from the branch IT opened.
+  assert.deepEqual([...recommendedPicks(spec, new Map([[ROOT_PATH, pick(1)]]))], [[childPath(ROOT_PATH, 1, 0), { chosen: 0, chosenSet: [] }]])
+  assert.deepEqual([...recommendedPicks(spec, new Map([[ROOT_PATH, typed("Postgres")]]))], [])
+})
+
+test("the star leaves alone what somebody has to read or type: a danger question, a secret, a question with no recommendation", () => {
+  assert.deepEqual([...recommendedPicks({ ...STORE, danger: true }, new Map())], [])
+  assert.deepEqual([...recommendedPicks({ question: "The one-time code", kind: "question", secret: true }, new Map())], [])
+  assert.deepEqual([...recommendedPicks({ ...STORE, options: [{ label: "SQLite" }, { label: "A JSON file" }] }, new Map())], [])
+  // …and a danger question a recommendation leads to stays unanswered under it.
+  const leads: AskedQuestion = { question: "Reset it?", kind: "question", options: [{ label: "Yes", recommended: true, followUps: [{ ...STORE, danger: true }] }, { label: "No" }] }
+  assert.deepEqual([...recommendedPicks(leads, new Map()).keys()], [ROOT_PATH])
 })
