@@ -18,8 +18,8 @@ export default definePreset("contrast", {
     faint: "#95989f", // L 0.68 C 0.01 H 264
     accent: "#f8cf33", // L 0.866 C 0.165 H 93
     onAccent: "#050506",
-    userBubble: "#e6e8eb", // L 0.93 C 0.004 H 264
-    userBubbleFg: "#050506",
+    userBubble: "#2c2e33", // L 0.3 C 0.008 H 264
+    userBubbleFg: "#fcfcfc",
     controlBorder: "#4b4d52",
     controlStrong: "#66696f",
     scrollbar: "#53555a", // L 0.45 C 0.008 H 264

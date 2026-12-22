@@ -1443,14 +1443,14 @@ function PendingCommentsSheet({ onClose }: { onClose: () => void }): ReactElemen
 
 // ── a sent message's comments, in its bubble ────────────────────────────────────────────────────────────
 // Each comment under the passage it quotes. A quote is a link back to its passage while the transcript
-// still draws it. The bubble is the one LIGHT surface in the transcript, so the tints are `bg/…`, as the
-// ⌘I chips in it are (ChatView SentContextBody). A comment on an edit's lines quotes its location and,
+// still draws it. The tints are the bubble's own ink (`user-bubble-fg/…`), as the ⌘I chips in it are
+// (ChatView SentContextBody). A comment on an edit's lines quotes its location and,
 // under it in mono, the first three of its rows, the whole block one link back to them.
 
 export function SentCommentsList({ items, divided }: { items: readonly SentComment[]; divided: boolean }): ReactElement {
   const controller = useTranscriptComments()
   return (
-    <div data-sent-comments={items.length} className={`flex flex-col gap-2.5 whitespace-normal ${divided ? "mt-2.5 border-t border-bg/15 pt-2.5" : ""}`}>
+    <div data-sent-comments={items.length} className={`flex flex-col gap-2.5 whitespace-normal ${divided ? "mt-2.5 border-t border-user-bubble-fg/15 pt-2.5" : ""}`}>
       {items.map((item, i) => (
         <div key={i}>
           <button
@@ -1465,7 +1465,7 @@ export function SentCommentsList({ items, divided }: { items: readonly SentComme
               else controller?.revealQuote(item.quote)
             }}
             onKeyDown={(event) => event.stopPropagation()}
-            className={`${item.lines ? "" : "line-clamp-2"} block border-l-2 border-bg/25 pl-2 text-left text-[12px] leading-[17px] text-user-bubble-fg/60 outline-none transition-colors enabled:hover:border-bg/50 enabled:hover:text-user-bubble-fg/85 focus-visible:border-bg/60`}
+            className={`${item.lines ? "" : "line-clamp-2"} block border-l-2 border-user-bubble-fg/25 pl-2 text-left text-[12px] leading-[17px] text-user-bubble-fg/60 outline-none transition-colors enabled:hover:border-user-bubble-fg/50 enabled:hover:text-user-bubble-fg/85 focus-visible:border-user-bubble-fg/60`}
           >
             {item.lines ? (
               <>

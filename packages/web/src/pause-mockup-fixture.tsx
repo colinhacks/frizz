@@ -283,7 +283,7 @@ function ComposerGhost({ paused }: { paused?: boolean }) {
 function QueuedBubble({ children }: { children: ReactNode }) {
   return (
     <div className="flex justify-end">
-      <div className="max-w-[78%] rounded-xl rounded-br-sm bg-user-bubble px-3.5 py-3 text-[14px] text-bg opacity-50">{children}</div>
+      <div className="max-w-[78%] rounded-xl rounded-br-sm bg-user-bubble px-3.5 py-3 text-[14px] text-user-bubble-fg opacity-50">{children}</div>
     </div>
   )
 }
