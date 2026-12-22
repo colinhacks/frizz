@@ -181,7 +181,7 @@ export function SettingsDrawer({ offerUpdate = false }: {
 const HEADER_CORNER_TARGET = "relative after:absolute after:-top-[21px] after:-bottom-[3px] after:-left-2 after:-right-2"
 
 function PhoneSettingsSheet({ shown, closing, onClose, saveState, children }: { shown: boolean; closing: boolean; onClose: () => void; saveState: SaveState; children: ReactNode }) {
-  const { sheetRef, scrimRef, reduced } = useSettingsSheetMotion({ shown, onDismiss: onClose })
+  const { sheetRef, scrimRef, reduced, arrived } = useSettingsSheetMotion({ shown, onDismiss: onClose })
   // BACK CLOSES SETTINGS FIRST, as it does every other phone layer (lib/backDismiss): with no history entry
   // of its own, a swipe in from the left edge went Back under the sheet, to the page that opened it or past it.
   useBackClosesLayer(true, closing, onClose)
@@ -261,7 +261,7 @@ function PhoneSettingsSheet({ shown, closing, onClose, saveState, children }: { 
             inert={changelog.shown}
             className={`absolute inset-0 flex flex-col transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${changelog.shown ? "-translate-x-1/4 opacity-0" : ""}`}
           >
-            <div data-scroll-view="one" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[calc(28px+env(safe-area-inset-bottom))]">
+            <div data-scroll-view="one" className={`min-h-0 flex-1 ${arrived ? "overflow-y-auto" : "overflow-hidden"} overscroll-contain px-4 pb-[calc(28px+env(safe-area-inset-bottom))]`}>
               <SettingsPages.Provider value={openPage}>{children}</SettingsPages.Provider>
             </div>
           </div>

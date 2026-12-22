@@ -157,10 +157,13 @@ test("a sheet on a desktop locks the page without moving it, scrolled or not; th
       dispatchEvent(new PopStateEvent("popstate"))
     }, slug!)
     await phone.waitForFunction(() => document.body.style.position === "fixed", { timeout: 15_000 })
-    // The inline pin, not the computed position: the phone's sheet is a modal Radix dialog, whose own scroll
-    // lock (`body[data-scroll-locked]`) holds the body `position: relative !important` while it is open.
+    // Pinned in fact, not only inline: the phone's thread is a modal Radix dialog, whose own scroll lock holds a
+    // locked body `position: relative !important`, and the document is still scrolled under the pin.
     const pinned = await bodyLock(phone)
-    assert.deepEqual({ inline: pinned.inline, top: pinned.top, overflow: pinned.overflow }, { inline: "fixed", top: "-300px", overflow: "" }, "the phone pins the page at its offset")
+    assert.deepEqual({ inline: pinned.inline, computed: pinned.computed, top: pinned.top, overflow: pinned.overflow }, { inline: "fixed", computed: "fixed", top: "-300px", overflow: "" }, "the phone pins the page at its offset")
+    // The document stays as tall and as scrolled as it was: collapsed, it had iOS Safari grow its toolbar back,
+    // and resize the window, while the thread was still sliding in (lib/pageScrollLock holdDocumentHeight).
+    assert.equal(pinned.scrollY, 300, "the document keeps its scroll under the pin")
     await phone.goBack()
     await phone.waitForFunction(() => document.body.style.position === "", { timeout: 15_000 })
     assert.equal((await bodyLock(phone)).scrollY, 300, "and hands it back where it was")
@@ -225,12 +228,21 @@ test("the phone's Settings sheet holds the page through the lock, over the board
 
     await phone.click("[data-mobile-settings]")
     await settled()
+    // Its list scrolls once it has arrived, and not while it rises (lib/settingsSheetMotion).
+    await phone.waitForFunction(() => getComputedStyle(document.querySelector("[data-settings-sheet] [data-scroll-view]")!).overflowY === "auto")
     // The root holds the offset, and App's lock is taken beneath it rather than skipped.
-    assert.deepEqual(await pin(), { root: "fixed", margin: `-${y}px`, body: "fixed", bodyTop: `-${y}px`, scrollY: 0 })
+    assert.deepEqual(await pin(), { root: "fixed", margin: `-${y}px`, body: "fixed", bodyTop: `-${y}px`, scrollY: y })
     // The row above the reader grows while Settings is up, as a row arriving above it would push it.
     await phone.evaluate(() => {
       document.querySelector<HTMLElement>("[data-mobile-board] [data-mobile-thread-row]")!.style.marginTop = "80px"
     })
+    // The black behind the receding page fills the screen, whatever the page's offset.
+    const backdrop = await phone.evaluate(() => {
+      const el = document.getElementById("root")!.previousElementSibling!
+      const { top, bottom } = el.getBoundingClientRect()
+      return { color: getComputedStyle(el).backgroundColor, top, bottom, screen: innerHeight }
+    })
+    assert.deepEqual(backdrop, { color: "rgb(0, 0, 0)", top: 0, bottom: backdrop.screen, screen: backdrop.screen })
     await done()
     assert.equal(await second(), readerTop, "closing lands where the reader's row went")
     assert.equal((await pin()).scrollY, y + 80)
@@ -240,7 +252,7 @@ test("the phone's Settings sheet holds the page through the lock, over the board
     await phone.evaluate((top) => window.scrollTo(0, top), y)
     await phone.waitForFunction((top) => window.scrollY === top, {}, y)
 
-    // Over a thread drawer the window reads 0, and the board must stay at the drawer lock's offset.
+    // Over a thread drawer the board must stay at the drawer lock's offset.
     await phone.evaluate((thread) => {
       history.pushState(null, "", `${location.pathname}?thread=${thread}`)
       dispatchEvent(new PopStateEvent("popstate"))
@@ -254,7 +266,7 @@ test("the phone's Settings sheet holds the page through the lock, over the board
     await settled()
     assert.equal((await pin()).margin, `-${y}px`, "the board behind Settings stays at its locked offset")
     await done()
-    assert.deepEqual(await pin(), { root: "", margin: "", body: "fixed", bodyTop: `-${y}px`, scrollY: 0 }, "the drawer's lock keeps the page")
+    assert.deepEqual(await pin(), { root: "", margin: "", body: "fixed", bodyTop: `-${y}px`, scrollY: y }, "the drawer's lock keeps the page")
     await phone.goBack()
     await phone.waitForFunction(() => document.body.style.position === "", { timeout: 15_000 })
     assert.equal((await pin()).scrollY, y)

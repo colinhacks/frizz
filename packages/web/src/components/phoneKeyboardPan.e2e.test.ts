@@ -54,6 +54,24 @@ for (const { layer, query, screen, visible } of cases) {
         const act = document.querySelector("[data-sheet-act]")
         return document.querySelector(sel)!.getBoundingClientRect().bottom <= visible && (!act || act.getBoundingClientRect().bottom <= visible)
       }, { timeout: 5_000 }, field, visible)
+      // Over a shrunken toolbar iOS lays the page out short as the keyboard rises, then at full height with no
+      // viewport event to say so: the bar follows its panel's own box.
+      if (layer === "thread page") {
+        const short = (px: number) => page.$eval(field, (el, px) => {
+          let panel = el.parentElement!
+          while (getComputedStyle(panel).position !== "fixed") panel = panel.parentElement!
+          panel.style.height = px ? `${panel.offsetHeight - px}px` : ""
+        }, px)
+        const fieldBottom = () => page.$eval(field, (el) => Math.round(el.getBoundingClientRect().bottom))
+        const before = await fieldBottom()
+        const frames = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+        await short(40)
+        await page.evaluate(() => window.visualViewport!.dispatchEvent(new Event("resize")))
+        await frames()
+        await short(0)
+        await frames()
+        assert.equal(await fieldBottom(), before, "the field is back where it was on the keyboard")
+      }
     } finally {
       await browser.close()
     }

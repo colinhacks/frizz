@@ -5,8 +5,8 @@
 // consequences of the pin bite anything that wants to scroll the page WHILE a drawer is on screen or
 // sliding out:
 //
-//   1. `window.scrollY` reads 0 and the document collapses to viewport height, so `window.scrollTo`
-//      is silently clamped to a no-op. Every measurement has to come off the lock's own offset.
+//   1. The page no longer follows the document's scroll: `window.scrollTo` moves nothing on screen.
+//      Every measurement has to come off the lock's own offset, never `window.scrollY`.
 //   2. The unlock RESTORES the offset, so even a scroll that did land would be undone. (Restores it
 //      corrected for the reader's row: whatever moved it while the page was pinned — a row arriving
 //      above it, or growing — is made up on the way back, lib/readerPin.)
@@ -23,7 +23,15 @@
 // or to the window. It ran beside this module until 2026-12-01, where nothing here could see it: under it
 // the page read as unlocked at offset 0, App took no lock of its own (the pinned document had no scroll
 // range left), so a row that arrived above the reader while Settings was open moved them; and opened over
-// a thread drawer, where the window's offset is already 0, it pinned the board at its top.
+// a thread drawer, it pinned the board at its top.
+//
+// THE DOCUMENT KEEPS ITS HEIGHT UNDER EITHER PIN (2026-12-22, `holdDocumentHeight`). A pin takes the page out
+// of flow, and the document used to collapse to one window with it. iOS Safari grows its shrunken toolbar
+// back over a page with nothing to scroll, so opening Settings or a thread from a scrolled list resized the
+// window about 80ms in, halfway up the sheet's rise: the toolbar jumped from small to full in one frame and
+// every fixed box was laid out again under a moving layer. Held at its height, the document stays where the
+// reader scrolled it and the toolbar stays as it was. What a finger could still scroll behind the overlay is
+// empty: everything on screen is fixed, and the unlock puts the offset back.
 
 // The document scroll offset, whether or not the page is locked. Under the lock the body is shifted
 // up by the captured offset, so `-body.style.top` is the real scrollY and every getBoundingClientRect
@@ -62,7 +70,39 @@ export function shiftLockedPage(delta: number): void {
   else if (isBodyLocked()) document.body.style.top = `-${Math.max(0, pageScrollY() + delta)}px`
 }
 
-type RootPin = { root: HTMLElement; first: HTMLElement | null; y: number; rootStyle: string | null; firstMargin: string }
+let heightHolds = 0
+
+/** Keep the document as tall as it is now until every hold is released (see the header). */
+function holdDocumentHeight(): () => void {
+  const html = document.documentElement
+  if (heightHolds++ === 0) html.style.minHeight = `${html.scrollHeight}px`
+  return () => {
+    if (--heightHolds === 0) html.style.minHeight = ""
+  }
+}
+
+/**
+ * Pin the body at the page's offset: the phone's page lock (App.tsx says why the phone pins). Returns the
+ * unlock, which lands the page at the offset the lock then holds plus `drift` (see `unpinPageRoot`), or
+ * leaves the window's scroll alone for `null`, when the page under the overlay is no longer the one it locked.
+ */
+export function pinPageBody(): (drift: number | null) => void {
+  const y = pageScrollY()
+  const { style } = document.body
+  const release = holdDocumentHeight()
+  // Important, over a modal Radix layer's own lock: react-remove-scroll holds a locked body `position: relative
+  // !important`, which on a document still scrolled to the offset would lift the page by it a second time.
+  style.setProperty("position", "fixed", "important")
+  Object.assign(style, { top: `-${y}px`, left: "0", right: "0", width: "100%" })
+  return (drift) => {
+    const held = pageScrollY()
+    Object.assign(style, { position: "", top: "", left: "", right: "", width: "" })
+    release()
+    if (drift !== null) window.scrollTo(0, Math.max(0, held + drift))
+  }
+}
+
+type RootPin = { root: HTMLElement; first: HTMLElement | null; y: number; rootStyle: string | null; firstMargin: string; releaseHeight: () => void }
 
 let rootPin: RootPin | null = null
 
@@ -85,7 +125,7 @@ export function pinPageRoot(): HTMLElement | null {
   // sheet showed its top and closing landed the reader at the top every time (colinhacks/frizz#140).
   const first = root.querySelector<HTMLElement>(":scope > [data-page-root]")
   const y = pageScrollY()
-  rootPin = { root, first, y, rootStyle: root.getAttribute("style"), firstMargin: first?.style.marginTop ?? "" }
+  rootPin = { root, first, y, rootStyle: root.getAttribute("style"), firstMargin: first?.style.marginTop ?? "", releaseHeight: holdDocumentHeight() }
   Object.assign(root.style, { position: "fixed", inset: "0", overflow: "hidden" })
   setRootPinY(rootPin, y)
   return root
@@ -104,6 +144,7 @@ export function unpinPageRoot(drift = 0): void {
   if (pin.rootStyle === null) pin.root.removeAttribute("style")
   else pin.root.setAttribute("style", pin.rootStyle)
   if (pin.first) pin.first.style.marginTop = pin.firstMargin
+  pin.releaseHeight()
   const y = Math.max(0, pin.y + drift)
   if (isBodyLocked()) document.body.style.top = `-${y}px`
   else window.scrollTo(0, y)
