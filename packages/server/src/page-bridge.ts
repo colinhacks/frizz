@@ -220,7 +220,7 @@ const BRIDGE = String.raw`(() => {
       else if (anchor.kind === "element") frame(place.getBoundingClientRect(), lit ? "border: 2px solid rgb(234, 179, 8); background: rgba(250, 204, 21, .22)" : "border: 1.5px solid rgba(234, 179, 8, .8); background: rgba(250, 204, 21, .1)")
       else if (lit) frame(place.getBoundingClientRect(), "border: 2px solid rgb(234, 179, 8)")
     }
-    if (picking && hovered && hovered.isConnected) frame(hovered.getBoundingClientRect(), "border: 1.5px dashed rgb(202, 138, 4)")
+    if (picking && hovered && hovered.isConnected && ![...places.values()].includes(hovered)) frame(hovered.getBoundingClientRect(), "border: 1.5px dashed rgb(202, 138, 4)")
     if (typeof Highlight === "function" && CSS.highlights) {
       CSS.highlights.set("frizz-page-comment", new Highlight(...soft))
       const top = new Highlight(...active)
@@ -357,8 +357,9 @@ const BRIDGE = String.raw`(() => {
       else if (el.localName === "select") [...el.options].forEach((o, j) => { o.selected = Boolean(state[i] && state[i][j]) })
       else if (el.matches(CONTROL)) el.value = state[i]
       else el.innerText = state[i]
-      el.dispatchEvent(new Event("input", { bubbles: true }))
     })
+    // Said once all of it is in place: a group read halfway through has nothing picked.
+    for (const el of field.elements) el.dispatchEvent(new Event("input", { bubbles: true }))
   }
   const stateOf = (field) => field.elements.map((el) => (el.type === "radio" || el.type === "checkbox" ? el.checked : el.localName === "select" ? [...el.options].map((o) => o.selected) : el.matches(CONTROL) ? el.value : el.innerText))
   function gatherFields() {

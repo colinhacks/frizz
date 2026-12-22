@@ -282,7 +282,7 @@ export function FileCommentLayer({ slug, path, root, chord }: { slug: string; pa
     }
     return { ...thread, comments, onFile, add: (comment) => thread.add(onFile(comment)) }
   }, [thread, comments, path, projectDir, root])
-  return <TranscriptCommentsProvider value={controller}><TranscriptCommentLayer root={root} chord={chord} /></TranscriptCommentsProvider>
+  return <CommentLayer root={root} controller={controller} chord={chord} />
 }
 
 /** The heading a passage reads under, or none for a passage that is one. */
@@ -488,12 +488,17 @@ function onTheWay(x: number, y: number, rects: DOMRect[]): boolean {
  * THE LAYER, one per surface, mounted by ThreadSurface inside its root. It owns no comment: it reads the
  * surface's controller, paints, and draws the Comment button and the card.
  */
-export function TranscriptCommentLayer({ root, chord = true }: {
+export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): ReactElement | null {
+  return <CommentLayer root={root} controller={useTranscriptComments()} />
+}
+
+/** The layer over one root: a thread's transcript, or a reader's file (FileCommentLayer). */
+function CommentLayer({ root, controller, chord = true }: {
   root: HTMLElement | null
+  controller: TranscriptComments | null
   /** False where ⌘I over a selection already means something else (the file viewer's reference chips). */
   chord?: boolean
 }): ReactElement | null {
-  const controller = useTranscriptComments()
   const layerThread = useThreadSnapshot(controller?.slug)
   const asideable = layerThread ? offersFork(layerThread) : false
   const coarse = useTouchPrimary()

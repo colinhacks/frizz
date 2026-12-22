@@ -25,6 +25,7 @@ import { buildMessageWithComments, inTranscriptOrder, pageSourceId, parseStoredC
 import { BoxSpinner } from "./BoxSpinner.tsx"
 import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
 import { CommentCard, CommentSheet, newCommentId, SelectionCommentButton, type Subject } from "./TranscriptComments.tsx"
+import { PageFrame } from "./PageFrame.tsx"
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "./ui/Popover.tsx"
 
 // AN AGENT'S HTML PAGE, OPENED TO BE COMMENTED ON (maintainer 2026-12-22, who picked a tab of its own over a
@@ -56,7 +57,9 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
   const [raw] = useDraft(key)
   const comments = useMemo(() => inTranscriptOrder(parseStoredComments(raw).filter((c) => c.page?.path === path), []) as Page[], [raw, path])
   const write = useCallback((change: (list: TranscriptComment[]) => TranscriptComment[]) => {
-    draftStore.set(key, serializeStoredComments(change(parseStoredComments(draftStore.get(key)))))
+    const was = draftStore.get(key)
+    const next = serializeStoredComments(change(parseStoredComments(was)))
+    if (next !== was) draftStore.set(key, next)
   }, [key])
 
   const [draft, setDraft] = useState<PagePlace | null>(null)
@@ -96,6 +99,7 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
         rects.current = { draft: message.draft ?? rects.current.draft, focus: message.focus, selection: message.selection }
         return
       case "field": {
+        boxes.current.set(message.name, message.state)
         // A page can say its box changed whenever it likes. Until somebody has touched this tab, nobody typed it.
         if (message.value !== null && navigator.userActivation?.hasBeenActive === false) return
         const id = fieldCommentId(path, message.name)
@@ -133,6 +137,15 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
     setFocus(comment.id)
   }
 
+  // What each box holds as far as the page knows. A box filled in on another device, or in another tab, says
+  // something else here, and is put into the page.
+  const boxes = useRef(new Map<string, string>())
+  useEffect(() => {
+    const elsewhere = comments.filter((c) => c.page.field && c.page.state && boxes.current.get(c.page.field) !== c.page.state)
+    if (!elsewhere.length) return
+    for (const c of elsewhere) boxes.current.set(c.page.field!, c.page.state!)
+    post({ type: "restore", fields: Object.fromEntries(elsewhere.map((c) => [c.page.field, c.page.state])), scroll: null })
+  }, [post, comments])
   useEffect(() => {
     post({ type: "state", comments: comments.map((c) => ({ id: c.id, anchor: placeOf(c) })), draft, focus, picking })
   }, [post, comments, draft, focus, picking])
@@ -164,92 +177,94 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
   useUndoKeyboardPan(rootRef, coarse)
 
   return (
-    <div ref={rootRef} data-page-feedback={path} className="fixed inset-0 flex flex-col bg-bg" style={keyboard ? { paddingBottom: keyboard } : undefined}>
-      <div className="relative min-h-0 flex-1">
-        {failed ? (
-          <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-[13px] text-muted">This page was moved or deleted.</p>
-        ) : frames.map((frame, i) => (
-          // A rewritten page loads behind the one being read, and takes its place once it is ready.
-          <PageFrame key={frame.key} frame={frame} title={basename(path)} hidden={i > 0} mount={mount} />
-        ))}
+    <PageFrame className="fixed inset-0">
+      <div ref={rootRef} data-page-feedback={path} className="flex h-full flex-col bg-bg" style={keyboard ? { paddingBottom: keyboard } : undefined}>
+        <div className="relative min-h-0 flex-1">
+          {failed ? (
+            <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-[13px] text-muted">This page was moved or deleted.</p>
+          ) : frames.map((frame, i) => (
+            // A rewritten page loads behind the one being read, and takes its place once it is ready.
+            <FramedPage key={frame.key} frame={frame} title={basename(path)} hidden={i > 0} mount={mount} />
+          ))}
+        </div>
+        <PageBar
+          slug={slug}
+          path={path}
+          comments={comments}
+          picking={picking}
+          onComment={(held) => {
+            if (held) startDraft(held, rects.current.selection)
+            else {
+              setDraft(null)
+              setFocus(null)
+              setPicking((on) => !on)
+            }
+          }}
+          selected={selected}
+          onShow={show}
+          onRemove={remove}
+          write={write}
+        />
+
+        {/* A touch screen's Comment button is the bar's: one floated by the selection would sit under the
+            browser's own menu over it. */}
+        {!coarse && <SelectionCommentButton open={Boolean(selected && !draft)} anchor={anchorOf.selection} onClose={() => setSelected(null)} onStart={() => selected && startDraft(selected, rects.current.selection)} />}
+
+        {coarse ? (
+          <>
+            <SheetPresence>
+              {draft && <CommentSheet key={`${draft.selector}:${draft.start}`} quote={draft.quote || `<${draft.tag}>`} subject={NEW_COMMENT[draft.kind as "text" | "element"]} saved="" onClose={() => setDraft(null)} onSave={(text) => add(draft, text)} />}
+            </SheetPresence>
+            <SheetPresence>
+              {open && <CommentSheet key={open.id} quote={open.quote || `<${open.page.tag}>`} saved={open.text} onClose={() => setFocus(null)} onSave={(text) => write((list) => list.map((c) => (c.id === open.id ? { ...c, text } : c)))} onDelete={() => remove(open)} />}
+            </SheetPresence>
+          </>
+        ) : (
+          <>
+            {draft && (
+              <Popover open onOpenChange={(next) => { if (!next) setDraft(null) }}>
+                <PopoverAnchor virtualRef={anchorOf.draft} />
+                <PopoverContent {...card} data-comment-editor="">
+                  <CommentCard
+                    key={`${draft.selector}:${draft.start}`}
+                    saved=""
+                    subject={NEW_COMMENT[draft.kind as "text" | "element"]}
+                    onDirty={onDirty}
+                    onSave={(text) => {
+                      add(draft, text)
+                      setDraft(null)
+                    }}
+                    onCancel={() => setDraft(null)}
+                  />
+                </PopoverContent>
+              </Popover>
+            )}
+            {open && (
+              <Popover open onOpenChange={(next) => { if (!next) setFocus(null) }}>
+                <PopoverAnchor virtualRef={anchorOf.focus} />
+                <PopoverContent {...card} data-comment-popover={open.id} onOpenAutoFocus={(event) => event.preventDefault()}>
+                  <CommentCard
+                    key={open.id}
+                    saved={open.text}
+                    onDirty={onDirty}
+                    onSave={(text) => {
+                      write((list) => list.map((c) => (c.id === open.id ? { ...c, text } : c)))
+                      setFocus(null)
+                    }}
+                    onCancel={() => setFocus(null)}
+                    onDelete={() => remove(open)}
+                  />
+                </PopoverContent>
+              </Popover>
+            )}
+          </>
+        )}
       </div>
-      <PageBar
-        slug={slug}
-        path={path}
-        comments={comments}
-        picking={picking}
-        onComment={(held) => {
-          if (held) startDraft(held, rects.current.selection)
-          else {
-            setDraft(null)
-            setFocus(null)
-            setPicking((on) => !on)
-          }
-        }}
-        selected={selected}
-        onShow={show}
-        onRemove={remove}
-        write={write}
-      />
-
-      {/* A touch screen's Comment button is the bar's: one floated by the selection would sit under the
-          browser's own menu over it. */}
-      {!coarse && <SelectionCommentButton open={Boolean(selected && !draft)} anchor={anchorOf.selection} onClose={() => setSelected(null)} onStart={() => selected && startDraft(selected, rects.current.selection)} />}
-
-      {coarse ? (
-        <>
-          <SheetPresence>
-            {draft && <CommentSheet key={`${draft.selector}:${draft.start}`} quote={draft.quote || `<${draft.tag}>`} subject={NEW_COMMENT[draft.kind as "text" | "element"]} saved="" onClose={() => setDraft(null)} onSave={(text) => add(draft, text)} />}
-          </SheetPresence>
-          <SheetPresence>
-            {open && <CommentSheet key={open.id} quote={open.quote || `<${open.page.tag}>`} saved={open.text} onClose={() => setFocus(null)} onSave={(text) => write((list) => list.map((c) => (c.id === open.id ? { ...c, text } : c)))} onDelete={() => remove(open)} />}
-          </SheetPresence>
-        </>
-      ) : (
-        <>
-          {draft && (
-            <Popover open onOpenChange={(next) => { if (!next) setDraft(null) }}>
-              <PopoverAnchor virtualRef={anchorOf.draft} />
-              <PopoverContent {...card} data-comment-editor="">
-                <CommentCard
-                  key={`${draft.selector}:${draft.start}`}
-                  saved=""
-                  subject={NEW_COMMENT[draft.kind as "text" | "element"]}
-                  onDirty={onDirty}
-                  onSave={(text) => {
-                    add(draft, text)
-                    setDraft(null)
-                  }}
-                  onCancel={() => setDraft(null)}
-                />
-              </PopoverContent>
-            </Popover>
-          )}
-          {open && (
-            <Popover open onOpenChange={(next) => { if (!next) setFocus(null) }}>
-              <PopoverAnchor virtualRef={anchorOf.focus} />
-              <PopoverContent {...card} data-comment-popover={open.id} onOpenAutoFocus={(event) => event.preventDefault()}>
-                <CommentCard
-                  key={open.id}
-                  saved={open.text}
-                  onDirty={onDirty}
-                  onSave={(text) => {
-                    write((list) => list.map((c) => (c.id === open.id ? { ...c, text } : c)))
-                    setFocus(null)
-                  }}
-                  onCancel={() => setFocus(null)}
-                  onDelete={() => remove(open)}
-                />
-              </PopoverContent>
-            </Popover>
-          )}
-        </>
-      )}
-    </div>
+    </PageFrame>
   )
 }
 
-function PageFrame({ frame, title, hidden, mount }: { frame: Frame; title: string; hidden: boolean; mount: (key: number, element: HTMLIFrameElement | null) => void }): ReactElement {
+function FramedPage({ frame, title, hidden, mount }: { frame: Frame; title: string; hidden: boolean; mount: (key: number, element: HTMLIFrameElement | null) => void }): ReactElement {
   const ref = useRef<HTMLIFrameElement>(null)
   // An effect, not a ref callback: one written inline is called with null on every render, which closes the port.
   useLayoutEffect(() => {
@@ -493,7 +508,7 @@ function PageBar({ slug, path, comments, picking, selected, onComment, onShow, o
       ) : (
         <Popover open={listOpen} onOpenChange={setListOpen}>
           <PopoverTrigger asChild>{count}</PopoverTrigger>
-          <PopoverContent side="top" align="end" sideOffset={16} className="max-h-[min(420px,60vh)] w-[340px] overflow-y-auto py-1" data-page-comment-list="">
+          <PopoverContent side="top" align="end" sideOffset={16} className="max-h-[min(420px,60vh)] w-[340px] overflow-y-auto py-1 [scrollbar-gutter:auto]" data-page-comment-list="" data-scroll-view="one">
             <PageCommentRows comments={comments} onShow={(c) => { setListOpen(false); onShow(c) }} onRemove={onRemove} />
           </PopoverContent>
         </Popover>

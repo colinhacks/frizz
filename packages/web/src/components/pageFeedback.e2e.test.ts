@@ -154,6 +154,25 @@ test("comments and feedback boxes on a linked page survive its rewrite and reach
     await (await frame.$('input[value="Option B"]'))!.click()
     await count(5)
 
+    // Another device (a profile of its own, which nobody touches) opens the page with the boxes as they are
+    // here, takes a change made here while it is open, and loses none of it to having been opened.
+    const other = await (await browser.createBrowserContext()).newPage()
+    await other.goto(tab.url(), { waitUntil: "networkidle2" })
+    await other.waitForSelector('[data-page-comments="5"]', { timeout: 10_000 })
+    const theirs = (await (await other.waitForSelector("[data-page-feedback] iframe"))!.contentFrame())!
+    const holds = (pick: string, notes: string) => theirs.waitForFunction((pick, notes) =>
+      document.querySelector<HTMLInputElement>('[data-feedback="pick"]:checked')?.value === pick && document.querySelector<HTMLTextAreaElement>('[data-feedback="notes"]')?.value === notes, { timeout: 10_000 }, pick, notes)
+    await holds("Option B", "Keep the total")
+    await tab.bringToFront()
+    await (await frame.$('[data-feedback="notes"]'))!.focus()
+    await tab.keyboard.type("!")
+    await holds("Option B", "Keep the total!")
+    await tab.keyboard.press("Backspace")
+    await holds("Option B", "Keep the total")
+    await new Promise((r) => setTimeout(r, 500))
+    await count(5)
+    await other.browserContext().close()
+
     // 5. THE WORKER REWRITES THE PAGE while the caret is in one of its boxes. The new one waits until the caret
     // leaves, then stands where the old one did: each comment is found again by its words, and what was typed
     // into the boxes is put back.
