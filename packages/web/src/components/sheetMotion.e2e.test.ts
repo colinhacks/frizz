@@ -448,9 +448,8 @@ test("a dialog swapped for another grows out of it, the scrim never dipping", { 
       return { w: Math.round(r.width), h: Math.round(r.height), ghost: el.querySelector("[data-page-leaving]") !== null, scrim: getComputedStyle(document.querySelector(".dialog-scrim")!).opacity }
     })
     const list = await size()
-    await page.click("[data-fixture-step]")
-    await sleep(80)
-    const mid = await size()
+    let mid = list
+    await midCrossing(page, () => page.click("[data-fixture-step]"), async () => { mid = await size() })
     await sleep(600)
     const form = await size()
     assert.equal(form.w, 640)
@@ -462,9 +461,8 @@ test("a dialog swapped for another grows out of it, the scrim never dipping", { 
     assert.equal(form.ghost, false)
     assert.equal(await page.$$eval("[role=dialog]", (d) => d.length), 1, "one dialog, not two")
 
-    await page.click("[data-dialog-back]")
-    await sleep(80)
-    const back = await size()
+    let back = form
+    await midCrossing(page, () => page.click("[data-dialog-back]"), async () => { back = await size() })
     assert.ok(back.w < form.w - 5 && back.w > list.w + 5, `back, it shrinks through the sizes between (${form.w} → ${back.w} → ${list.w})`)
     await sleep(600)
     const end = await size()
