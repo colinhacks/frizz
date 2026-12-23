@@ -191,13 +191,14 @@ export function useKeyboardInset(ref: RefObject<HTMLElement | null>, enabled: bo
     // (2026-12-01). While a field takes the focus over a scrolled list, iOS pans the page by hundreds of pixels
     // and back, and for a frame the box and the visual viewport are read from either side of the jump
     // (2026-12-23). The same inset again renders nothing. With no field focused and none just left there is no
-    // keyboard to follow, so a bar nobody is typing in is read once.
+    // keyboard to follow, so a bar nobody is typing in is read once. A field in a page framed here has the focus
+    // inside its frame, and the frame is what has it here (PageFeedbackPage).
     const settle = () => {
       until = performance.now() + SETTLE_MS
       frame ||= requestAnimationFrame(read)
     }
     const measure = () => {
-      if (document.activeElement?.matches("textarea, input, [contenteditable='true']")) settle()
+      if (document.activeElement?.matches("textarea, input, iframe, [contenteditable='true']")) settle()
       else frame ||= requestAnimationFrame(read)
     }
     measure()

@@ -224,7 +224,7 @@ test("a field tapped while the phone's new-thread page slides away keeps the foc
 // Press, and stop the page crossing it starts at 90ms, for as many readings as a test wants. A sleep and then a
 // round trip per reading raced the fade, and lost on a busy machine: the old page was gone before it was looked at.
 // The old page's arrival is heard in the commit that draws it, before a frame of the crossing has run.
-async function midCrossing(page: Page, press: () => Promise<void>, read: () => Promise<void>): Promise<void> {
+async function midCrossing(page: Page, press: () => Promise<void>, read: () => Promise<unknown>): Promise<void> {
   const held = await page.evaluateHandle(() => {
     const crossing = new Promise<Animation[]>((resolve) => {
       const watch = new MutationObserver(() => {
@@ -244,7 +244,8 @@ async function midCrossing(page: Page, press: () => Promise<void>, read: () => P
   await press()
   await held.evaluate(({ crossing }) => crossing)
   await read()
-  await held.evaluate(async ({ crossing }) => { for (const animation of await crossing) animation.play() })
+  // Only what is still held: `play` would start one that turning back has cancelled over again.
+  await held.evaluate(async ({ crossing }) => { for (const animation of await crossing) if (animation.playState === "paused") animation.play() })
 }
 
 // A SHEET THAT PAGES MOVES BETWEEN ITS PAGES (lib/sheetMotion usePageCrossing), on sheet-motion-fixture.html
@@ -478,16 +479,15 @@ test("a dialog swapped for another grows out of it, the scrim never dipping", { 
 test("a page turned back from before it has arrived leaves as faint as it was", { skip: !baseUrl, timeout: 60_000 }, async () => {
   const { page, errors, close } = await openPage("?pages")
   try {
-    await page.tap("[data-fixture-step]")
-    await sleep(30)
-    // Read in one frame with Back, so a loaded machine changes how far the page got, never what is asserted.
-    const { arriving, copies } = await page.$eval(SHEET, async (sheet) => {
+    let arriving = 0
+    let copies: number[] = []
+    await midCrossing(page, () => page.tap("[data-fixture-step]"), async () => ({ arriving, copies } = await page.$eval(SHEET, async (sheet) => {
       const arriving = Number(getComputedStyle(sheet.querySelector("[data-scroll-view]:not([data-page-leaving])")!).opacity)
       ;(sheet.querySelector("[data-sheet-back]") as HTMLElement).click()
       await new Promise(requestAnimationFrame)
       // The project's page is the copy holding its Back button; the list's own copy may still be fading beside it.
       return { arriving, copies: [...sheet.querySelectorAll("[data-page-leaving]:has([data-sheet-back])")].map((el) => Number(getComputedStyle(el).opacity)) }
-    })
+    })))
     assert.ok(arriving < 0.9, `the project's page is still arriving when Back is pressed (${arriving})`)
     assert.equal(copies.length, 1, "the project's page is drawn while it leaves")
     assert.ok(copies[0] <= arriving + 0.1, `the project's page leaves from where it was (${arriving} → ${copies[0]})`)
@@ -518,9 +518,11 @@ test("a swapped dialog's leaving copy keeps its scroll", { skip: !baseUrl, timeo
       return el.scrollTop
     })
     assert.ok(read > 200, `the list scrolls (${read})`)
+    let copy = 0
     // Clicked where it is, without scrolling it into view first.
-    await page.$eval("[data-fixture-step]", (el) => (el as HTMLElement).click())
-    const copy = await page.$eval("[role=dialog] [data-page-leaving] [data-dialog-body]", (el) => el.scrollTop)
+    await midCrossing(page, () => page.$eval("[data-fixture-step]", (el) => (el as HTMLElement).click()), async () => {
+      copy = await page.$eval("[role=dialog] [data-page-leaving] [data-dialog-body]", (el) => el.scrollTop)
+    })
     assert.equal(copy, read, "the copy is as far down as the list was")
   } finally {
     await context.close()
@@ -577,3 +579,37 @@ for (const { name, after, misread } of [
     }
   })
 }
+
+// A page framed on the phone keeps its focus to itself, so all Frizz sees is that the frame has it. A misreading
+// there was the last one: the bar stayed 150px above the keyboard, with no event to say the page had settled.
+test("a bar under a framed page lands on the keyboard after a misreading", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  if (!sharedBrowser) {
+    const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+    sharedBrowser = await launchHeadless({ protocolTimeout: 30_000 })
+  }
+  const context = await sharedBrowser.createBrowserContext()
+  const page = await context.newPage()
+  try {
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+    await page.goto(`${baseUrl}/sheet-motion-fixture.html?frame`, { waitUntil: "networkidle0" })
+    const field = await (await (await page.$("iframe"))!.contentFrame())!.waitForSelector("input")
+    await field!.focus()
+    assert.equal(await page.evaluate(() => document.activeElement?.tagName), "IFRAME")
+    // Past what the focus itself asked to be read again.
+    await sleep(1200)
+    const gap = await page.evaluate(async () => {
+      const visible = innerHeight - 330
+      let shown = visible - 150
+      Object.defineProperty(VisualViewport.prototype, "height", { configurable: true, get: () => shown })
+      const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+      window.visualViewport!.dispatchEvent(new Event("resize"))
+      await wait(150)
+      shown = visible
+      await wait(300)
+      return visible - document.querySelector("[data-fixture-act]")!.getBoundingClientRect().bottom
+    })
+    assert.ok(Math.abs(gap) <= 1, `the bar stands on the keyboard: ${gap}px above it`)
+  } finally {
+    await context.close()
+  }
+})
