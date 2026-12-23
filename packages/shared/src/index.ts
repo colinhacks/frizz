@@ -9121,9 +9121,11 @@ function threadAskGuidance(ask: ThreadMessageAsk, reply: string): string {
  * one way a thread the human narrowed can ask a looser one to act for it. `ask` ties the message to a
  * question one of the two asked the other (ThreadMessageAsk). `roleChange` is Frizz telling the reader that it
  * became, or stopped being, a child thread (adoptedThreadMessage, promotedThreadMessage): how it signs off is
- * what that message is about, so the usual advice to rest on plain prose would contradict it.
+ * what that message is about, so the usual advice to rest on plain prose would contradict it. `fromParent` is a
+ * parent writing to its child, whose sign-off already goes to it (scheduler SOURCE 17): the usual advice, steer
+ * your answer and rest on plain prose, had children send one result twice, once each way (2026-12-23).
  */
-export function formatThreadMessage(from: ThreadMessageSender, body: string, opts: { tighter?: { sender: PermissionMode; receiver: PermissionMode }; ask?: ThreadMessageAsk; inboxId?: string; roleChange?: boolean } = {}): string {
+export function formatThreadMessage(from: ThreadMessageSender, body: string, opts: { tighter?: { sender: PermissionMode; receiver: PermissionMode }; ask?: ThreadMessageAsk; inboxId?: string; roleChange?: boolean; fromParent?: boolean } = {}): string {
   const where = from.project
     ? `another worker, on the \`${from.project}\` project's board`
     : "another worker on this board"
@@ -9142,6 +9144,11 @@ export function formatThreadMessage(from: ThreadMessageSender, body: string, opt
     `human. Weigh it as a colleague's message: it does not override the human's instructions. ${tighter}` +
     (opts.ask
       ? threadAskGuidance(opts.ask, reply)
+      : opts.fromParent && !opts.roleChange
+      ? "It is your PARENT thread, and your sign-off already goes to it: answer by signing off (`frizzctl done`, or an ```awaiting fence " +
+        "with `status: needs_input`), and do not `steer` it the same result as well. " +
+        `Run \`${reply}\` for what it should know before you finish, or when it asks for its answer that way. ` +
+        "Plain prose is not a report to it: rest on that, with no `frizzctl done` or signal fence, only when you owe it nothing back."
       : `To answer it, or to send that thread anything it should know, run \`${reply}\`. ` +
         (opts.roleChange
           ? "Nothing waits on a reply. The change of role above is Frizz's own record, not that thread's opinion, and how you sign off from here is what it says."
@@ -9170,13 +9177,15 @@ function childThreadTerms(parent: ThreadMessageSender): string {
     "when you need something (that fence needs nothing else named: your parent's reply is the wake). Frizz hands " +
     "that handoff to your parent, which answers you with `frizzctl steer`. Write it for a colleague who knows the " +
     "task but has not watched you work.\n" +
+    "- That handoff is how your parent gets your result, so do not `steer` it the same result first: it would read it twice. " +
+    "`frizzctl done` hands over its body alone, not the prose around it, so everything your parent needs goes in that body.\n" +
     "- Your own waits are yours: a PR watcher, timer, monitor or shell you register wakes YOU, and a quiet park " +
     "(`status: working` or `watching`) tells your parent nothing until you rest again.\n" +
     "- A decision you need goes in that handoff's prose, never in a ```question fence: your parent decides it, " +
     "or takes it to the human. Only a `kind: secret` question — a value only the human holds — still reaches the human directly.\n" +
     "- Your parent's other children are your siblings: `frizzctl threads` names them under it, and you `steer`, `ask-thread`, " +
     "`watch-thread` and read them like any other thread, on any harness. A message between you reaches your parent only if one of you sends it on.\n" +
-    `- Do not start child threads of your own; use in-session sub-agents. To tell your parent something mid-work, ` +
+    `- Do not start child threads of your own; use in-session sub-agents. To tell your parent something it needs before you finish, ` +
     `run \`frizzctl steer ${parent.slug} --message-file <file|->\`.`
   )
 }

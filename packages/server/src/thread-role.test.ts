@@ -320,6 +320,27 @@ test("children of one parent message, ask and watch each other on any harness, a
   assert.equal(w.handed.length, 1)
 })
 
+// The usual advice under another thread's message is to steer the answer back and rest on plain prose. A child
+// whose sign-off already goes to its parent then sent one result twice (2026-12-23).
+test("only its parent's message tells a child that its sign-off is the answer", async (t) => {
+  const w = world(t)
+  for (const slug of ["lead", "sibling", "worker"]) w.thread(slug)
+  for (const slug of ["sibling", "worker"]) w.storage.setParentSlug(slug, "lead")
+  const answersBySigningOff = async (from: string, to: string) => {
+    w.told.length = 0
+    await w.router.steerThread.handler({ input: { from, to, message: "Fix the resolver too." } })
+    assert.deepEqual(w.told.map((m) => m.slug), [to])
+    const signOff = /your sign-off already goes to it/.test(w.told[0]!.text)
+    assert.equal(/To answer it, or to send that thread anything/.test(w.told[0]!.text), !signOff, "never both")
+    return signOff
+  }
+  assert.equal(await answersBySigningOff("lead", "worker"), true)
+  assert.equal(await answersBySigningOff("sibling", "worker"), false)
+  assert.equal(await answersBySigningOff("worker", "lead"), false)
+  await w.promote("lead", "worker")
+  assert.equal(await answersBySigningOff("lead", "worker"), false, "it reports to the human now")
+})
+
 test("a child's rest is handed over at the next sweep, however lately a wake of its own started the turn", async (t) => {
   const w = world(t)
   w.thread("lead", { turn: "in-flight" })

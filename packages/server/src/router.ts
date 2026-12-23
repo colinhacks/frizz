@@ -1436,7 +1436,8 @@ export function createRouter(ctx: AppContext) {
       ? { sender: sent.sender.permissionMode, receiver: receiver.permissionMode }
       : undefined
     const id = randomUUID()
-    const message = formatThreadMessage(sent.from, sent.message, { tighter, ask: sent.ask, inboxId: id, roleChange: sent.roleChange })
+    const fromParent = !sent.from.project && target.parent_slug === sent.from.slug
+    const message = formatThreadMessage(sent.from, sent.message, { tighter, ask: sent.ask, inboxId: id, roleChange: sent.roleChange, fromParent })
     const label = sent.ask ? `${sent.ask.kind} ${sent.ask.id}: ` : ""
     const preview = tighter ? "Sender has tighter permissions; open for details" : deliverableInputText(sent.message).trim().replace(/\s+/g, " ").slice(0, 120)
     const peer = { id, sender: [sent.from.project, sent.from.slug].filter(Boolean).join("/"), preview: label + preview }
