@@ -1638,6 +1638,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
           ? {
               liveDaemons: () => liveBrokerRecords(project.stateDir).map((r) => ({ sessionId: r.sessionId, createdAt: r.createdAt })),
               retire: (input) => claudeBroker.retireDaemon(input),
+              lastInputAt: (row) => claudeBroker.lastInputAt(row.session_id),
               runtimeHold: (row) => claudeLiveWorkHold(claudeBroker.liveWork(row.slug, row.session_id)),
               settled: (row) => claudeSettled(claudeBroker.liveWork(row.slug, row.session_id)),
             }

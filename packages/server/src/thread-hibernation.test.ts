@@ -254,19 +254,27 @@ test("idle age takes the NEWEST activity reading, not just lastActivityAt", () =
   )
 })
 
+// The transcript shows a message once the agent has read it. Until then a thread that was just woken reads
+// exactly like the rested one it was, and the wake would be ended seconds after it began.
+test("a message Frizz has just handed over counts as activity before the transcript shows it", () => {
+  assert.equal(decideDefault({ ...restingFor(30), settled: () => true, lastInputAtMs: NOW - 3_000 }).hibernate, false)
+  assert.equal(decideDefault({ ...restingFor(30), settled: () => true, lastInputAtMs: NOW - 31 * 60_000 }).hibernate, true)
+})
+
 // ---- the sweep ------------------------------------------------------------------------------------
 
 type SweepOver = Partial<Omit<Parameters<typeof sweepHibernationOnce>[0], "backends">> & {
   liveDaemons?: HibernationBackendDeps["liveDaemons"]
   retire?: HibernationBackendDeps["retire"]
   runtimeHold?: HibernationBackendDeps["runtimeHold"]
+  lastInputAt?: HibernationBackendDeps["lastInputAt"]
   settled?: HibernationBackendDeps["settled"]
   antigravity?: HibernationBackendDeps | null
 }
 
 function sweepDeps(over: SweepOver = {}) {
   const retired: { threadSlug: string; sessionId: string; reason: string }[] = []
-  const { liveDaemons, retire, runtimeHold, settled, antigravity, ...rest } = over
+  const { liveDaemons, retire, runtimeHold, lastInputAt, settled, antigravity, ...rest } = over
   const deps = {
     backends: {
       claude: {
@@ -274,6 +282,7 @@ function sweepDeps(over: SweepOver = {}) {
         retire: retire ?? ((input: { threadSlug: string; sessionId: string; reason: "hibernate" }) => { retired.push(input); return true }),
         runtimeHold: runtimeHold ?? (() => undefined),
         settled: settled ?? (() => false),
+        ...(lastInputAt ? { lastInputAt } : {}),
       },
       antigravity: antigravity ?? null,
     },
@@ -298,6 +307,7 @@ test("the sweep puts a settled thread to sleep in minutes, and never one with a 
   const telemetry = () => tele({ lastActivityAt: TEN_MINUTES_AGO })
   assert.equal(sweepHibernationOnce(sweepDeps({ telemetry }).deps).hibernated.length, 0)
   assert.equal(sweepHibernationOnce(sweepDeps({ telemetry, settled: () => true }).deps).hibernated.length, 1)
+  assert.equal(sweepHibernationOnce(sweepDeps({ telemetry, settled: () => true, lastInputAt: () => NOW - 1_000 }).deps).hibernated.length, 0)
   const { deps, retired } = sweepDeps({ runtimeHold: () => "background-tasks" })
   assert.deepEqual(sweepHibernationOnce(deps).blocked, [{ slug: "fix-the-queue", blockedBy: "background-tasks" }])
   assert.deepEqual(retired, [])

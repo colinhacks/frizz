@@ -152,6 +152,10 @@ export interface HibernationCandidate {
   pendingInteractions: number
   /** BrokerRecord.createdAt for the daemon under consideration. */
   daemonStartedAtMs: number
+  /** When Frizz last handed the agent a message, if it knows. The transcript shows a message only once the
+   *  agent has read it, and a cold wake takes seconds to get there: a sweep that lands in between would
+   *  read the old rest and end the process the message is on its way to. */
+  lastInputAtMs?: number
   /** The backend's own reading of work the telemetry above cannot see (a Claude Workflow run, an
    *  Antigravity sub-agent, a schedule inside the agent), or why it cannot read it. Asked LAST, once
    *  nothing cheaper has refused: it may read the transcript. Required, because every caller of the
@@ -277,7 +281,7 @@ export function hibernationVerdict(
 
   const last = lastActivityMs(tele)
   if (Number.isNaN(last)) return { hibernate: false, blockedBy: "no-activity-timestamp" }
-  const idle = opts.nowMs - last
+  const idle = opts.nowMs - Math.max(last, candidate.lastInputAtMs ?? 0)
   if (idle < Math.min(opts.settledIdleMs ?? opts.idleMs, opts.idleMs)) return { hibernate: false, blockedBy: "not-idle-long-enough" }
   const held = candidate.runtimeHold()
   if (held) return { hibernate: false, blockedBy: held }
@@ -293,6 +297,8 @@ export interface HibernationBackendDeps {
   retire: (input: { threadSlug: string; sessionId: string; reason: "hibernate" }) => boolean
   /** HibernationCandidate.runtimeHold, for one row. */
   runtimeHold: (row: SessionRow) => HibernationBlock | undefined
+  /** HibernationCandidate.lastInputAtMs, for one row. */
+  lastInputAt?: (row: SessionRow) => number | undefined
   /** HibernationCandidate.settled, for one row. Required: a backend that cannot tell says so here. */
   settled: (row: SessionRow) => boolean
 }
@@ -369,6 +375,7 @@ export function sweepHibernationOnce(deps: HibernationDeps): HibernationResult {
           // A store that cannot be read answers "there might be one", never "there is none".
           pendingInteractions: (() => { try { return deps.pendingInteractions(row.slug, daemon.sessionId) } catch { return 1 } })(),
           daemonStartedAtMs: instant(daemon.createdAt),
+          lastInputAtMs: daemon.port.lastInputAt?.(row),
           runtimeHold: () => daemon.port.runtimeHold(row),
           settled: () => daemon.port.settled(row),
         },
