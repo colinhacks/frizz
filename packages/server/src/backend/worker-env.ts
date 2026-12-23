@@ -50,6 +50,18 @@ export function isFrizzInternalEnvKey(key: string): boolean {
   return key.startsWith(FRIZZ_INTERNAL_PREFIX)
 }
 
+/**
+ * The environment a daemon of Frizz's own starts from: this process's, without the mark that says which thread
+ * a process belongs to. A server started from an agent's shell carries that agent's `FRIZZ_THREAD`. A daemon
+ * that kept it would be that thread's to the orphan reaper (orphan-reaper.ts), which ends what a thread leaves
+ * behind once its agent is gone: the agent host, with every thread's turn in it, soon after the thread that
+ * started the server went to sleep.
+ */
+export function daemonEnvironment(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const { FRIZZ_THREAD: _tag, ...env } = source
+  return env
+}
+
 /** The environment a dispatched worker starts from: `source` (frizz's own process env by default) with
  *  frizz's control-plane variables removed and undefined values dropped. Callers merge their per-thread
  *  `workerEnv` on top — that is what puts the FRIZZ_ variables a worker DOES need back, with this

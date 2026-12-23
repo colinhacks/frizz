@@ -19,10 +19,15 @@ import { connectClaudeBroker } from "./claude-broker-client.ts"
 import { readClaudeBrokerExit } from "./claude-broker-diagnostics.ts"
 import { claudeBrokerRecordPath, forkBroker, killBroker, liveBrokerRecord } from "./claude-broker-host.ts"
 import { forkArmedToCrash } from "./daemon.fixtures/crash-on-cue.ts"
+import { enumerateProcs } from "../orphan-reaper.ts"
 
 const FAKE_CLAUDE = fileURLToPath(new URL("./claude-agent-sdk.fixtures/fake-claude-cli.mjs", import.meta.url))
 const FAKE_ACP = fileURLToPath(new URL("./acp.fixtures/fake-acp-agent.mjs", import.meta.url))
 const POSIX = process.platform === "win32" && "a signal runs no handler on Windows"
+
+// A server started from an agent's shell carries that agent's mark, and so would every host it starts. The orphan
+// reaper ends whatever carries the mark of a thread whose agent is gone.
+process.env.FRIZZ_THREAD = "started-the-server"
 
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
 async function until(what: string, holds: () => boolean, withinMs = 15_000): Promise<void> {
@@ -80,6 +85,11 @@ test("every thread's agent runs under one process, ending one ends one, and the 
   const host = claudes[0].hostPid!
   assert.deepEqual(records.map((r) => r.hostPid), records.map(() => host), "one host, whichever agent and however many asked at once")
   assert.equal(new Set(records.map((r) => r.daemonPid)).size, 5, "and an agent of its own for each thread")
+  if (process.platform !== "win32") {
+    const running = (await enumerateProcs()).find((proc) => proc.pid === host)
+    assert.ok(running, "the host is running")
+    assert.equal(running.slug, null, "and belongs to no thread, whichever shell the server was started from")
+  }
 
   assert.equal(killBroker(p.dir, claudes[0].sessionId), true)
   await stopAcpDaemon(p.dir, "s1")

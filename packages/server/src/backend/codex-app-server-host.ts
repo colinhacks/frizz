@@ -31,6 +31,7 @@ import { daemonMayBeSignalled, type DaemonIdentityDeps } from "./daemon-identity
 import { endDaemonTree } from "./daemon-tree.ts"
 import { stopNativeListener } from "./codex-app-server-native.ts"
 import { frizzIpcPath } from "./ipc-path.ts"
+import { daemonEnvironment } from "./worker-env.ts"
 import { codexAppServerArgv } from "./codex-mcp.ts"
 import { applyLaunchPrefix } from "@frizz/shared"
 import { recordedLaunchPrefix } from "./launch-prefix.ts"
@@ -280,7 +281,7 @@ function forkDaemon(options: CodexAppServerHostOptions, launchPrefix: string[]):
     cwd: options.cwd,
     // The daemon's OWN environment only needs the handoff; the app-server's environment travels in
     // the payload and is applied by the daemon, keeping the audited env allowlist authoritative.
-    env: { ...process.env, FRIZZ_CODEX_APP_SERVER_DAEMON: payload },
+    env: { ...daemonEnvironment(), FRIZZ_CODEX_APP_SERVER_DAEMON: payload },
     detached: true,
     stdio: "ignore",
     // Belt to the daemon's own braces: a detached process owns no console on Windows, so anything

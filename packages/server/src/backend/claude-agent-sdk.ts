@@ -2309,7 +2309,8 @@ export function claudeSpawn(prefix: readonly string[], onStderr: (text: string) 
     if (child.pid !== undefined) observer.spawned?.(child.pid)
     const closed = new Promise<void>((resolve) => { child.stderr.once("close", () => resolve()) })
     child.once("exit", (code, signal) => {
-      observer.exited?.(code, signal, Promise.race([closed, new Promise<void>((resolve) => { setTimeout(resolve, STDERR_DRAIN_MS) })]))
+      // Unref'd: the agent host has other threads to stay up for, and nothing else waits for this one's words.
+      observer.exited?.(code, signal, Promise.race([closed, new Promise<void>((resolve) => { setTimeout(resolve, STDERR_DRAIN_MS).unref() })]))
     })
     // The SDK words a failed spawn as a failure of the CLAUDE executable, which with a prefix it may
     // well not be. The bridge checks the prefix's command before forking (launchPrefixArgv); this line

@@ -58,9 +58,10 @@ export function firstTokenBasename(command: string): string {
 export function isSessionRoot(command: string): boolean {
   const base = firstTokenBasename(command)
   if (base === "claude" || base === "codex") return true
-  // A node-launched agent CLI still carries --session-id; belt-and-suspenders so a session process
-  // is never mistaken for reapable aux regardless of how it was invoked.
-  return /(?:^|\s)--session-id(?:\s|=)/.test(command)
+  // A node-launched agent CLI still carries --session-id, or --resume and the session's id once it has been
+  // started again; belt-and-suspenders so a session process is never mistaken for reapable aux regardless
+  // of how it was invoked.
+  return /(?:^|\s)(?:--session-id[\s=]|--resume[\s=][\da-f]{8}-[\da-f]{4}-)/.test(command)
 }
 
 /**

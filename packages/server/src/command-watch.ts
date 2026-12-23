@@ -52,6 +52,7 @@ import { homedir, userInfo } from "node:os"
 import { join } from "node:path"
 import { StringDecoder } from "node:string_decoder"
 import { COMMAND_WATCH_FALLBACK, COMMAND_WATCH_OUTPUT_MAX_BYTES, COMMAND_WATCH_RUN_TIMEOUT_MS, MONITOR_BATCH_MS, MONITOR_EVENT_MAX_LINES, MONITOR_LINE_MAX_CHARS, MONITOR_SERVER_MAX_RUNNING, type MonitorStatus } from "@frizz/shared"
+import { daemonEnvironment } from "./backend/worker-env.ts"
 import type { CommandWatchRow, SessionRow } from "./storage.ts"
 
 /** How a check ended. `exit` is the only outcome with an exit status; exit 0 is the only pass. */
@@ -789,13 +790,11 @@ export function createCommandWatchService(opts: CommandWatchServiceOptions): Com
 /** The environment a check runs with, given the server's own and the thread's Frizz variables. Git and
  *  `gh` are told never to prompt: there is nobody at a terminal, and stdin is closed.
  *
- *  FRIZZ_THREAD is dropped rather than inherited: it is the orphan reaper's ownership tag
- *  (orphan-reaper.ts), and a check carrying a thread's tag with no live session root behind it would be
- *  reaped as an orphan. The thread's identity rides FRIZZ_THREAD_SLUG, which `frizzctl` reads first. */
+ *  FRIZZ_THREAD is dropped rather than inherited (daemonEnvironment): a check carrying a thread's tag with
+ *  no live session root behind it would be reaped as an orphan. The thread's identity rides FRIZZ_THREAD_SLUG, which `frizzctl` reads first. */
 export function commandWatchEnvironment(
   base: Record<string, string | undefined>,
   frizz: Record<string, string>,
 ): Record<string, string | undefined> {
-  const { FRIZZ_THREAD: _tag, ...rest } = base
-  return { ...rest, ...frizz, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" }
+  return { ...daemonEnvironment(base), ...frizz, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" }
 }

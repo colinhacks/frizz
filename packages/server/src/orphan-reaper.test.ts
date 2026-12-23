@@ -46,6 +46,8 @@ test("isSessionRoot: claude/codex binary or --session-id anywhere", () => {
   assert.ok(isSessionRoot("/opt/claude"))
   assert.ok(isSessionRoot("codex --cd /x -m gpt"))
   assert.ok(isSessionRoot("node /path/cli.js --session-id zzz")) // node-launched agent
+  assert.ok(isSessionRoot("node /path/cli.js --resume 11111111-1111-4111-8111-111111111111 --verbose")) // …started again
+  assert.ok(!isSessionRoot("node /path/downloader --resume part-3"))
   assert.ok(!isSessionRoot("node /path/chrome-devtools-mcp"))
   assert.ok(!isSessionRoot("Google Chrome for Testing --remote-debugging-port=0"))
 })

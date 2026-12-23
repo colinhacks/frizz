@@ -20,6 +20,13 @@ const DETACHED: Record<string, string> = {
   "open-external.ts": "the system opener for a link, likewise",
 }
 
+// …and none is started as some thread's own (worker-env.ts daemonEnvironment has the story).
+test("no detached process inherits the server's environment whole", () => {
+  for (const file of Object.keys(DETACHED)) {
+    assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), "utf8"), /env: \{ \.\.\.process\.env\b/u, `${file}: start it from daemonEnvironment()`)
+  }
+})
+
 test("every detached spawn in the server says what ends it", () => {
   const root = fileURLToPath(new URL(".", import.meta.url))
   const found = globSync("**/*.ts", { cwd: root })

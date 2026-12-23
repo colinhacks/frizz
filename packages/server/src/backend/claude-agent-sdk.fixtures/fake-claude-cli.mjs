@@ -122,7 +122,7 @@ lines.on("close", () => {
 
 process.on("SIGTERM", () => {
   record({ kind: "signal", signal: "SIGTERM" })
-  process.exit(0)
+  process.exit(143) // as Claude Code's own handler does
 })
 
 // Both spellings: the SDK passed `--session-id <id>` through 0.3.207 and `--session-id=<id>` from

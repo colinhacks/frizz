@@ -12,6 +12,7 @@ import { frizzRoots } from "../frizz-paths.ts"
 import type { AcpAgentConfig } from "./acp-daemon.ts"
 import type { ClaudeBrokerConfig } from "./claude-agent-broker.ts"
 import { frizzIpcPath } from "./ipc-path.ts"
+import { daemonEnvironment } from "./worker-env.ts"
 
 export interface AgentHostConfig {
   socketPath: string
@@ -124,7 +125,7 @@ async function launch(entry: string, socketPath: string, timeoutMs: number): Pro
     // Never a project's folder: it outlives any one project, and a folder something runs in cannot be
     // unmounted, nor on Windows renamed or deleted.
     cwd: dir,
-    env: { ...process.env, FRIZZ_AGENT_HOST: JSON.stringify(config) },
+    env: { ...daemonEnvironment(), FRIZZ_AGENT_HOST: JSON.stringify(config) },
     detached: true,
     stdio: "ignore",
     // A detached process owns no console on Windows; keep it from ever being handed a visible one.
