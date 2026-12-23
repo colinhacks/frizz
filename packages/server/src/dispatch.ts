@@ -515,7 +515,7 @@ export function composePrompt(sessionId: string, prompt: string, kind: BackendKi
       : "Name it in a sub-agent's prompt when you want its notes to land somewhere you can read; give each child its OWN file rather than having them all edit one."
   const scratch =
     `Your scratch directory is \`${scratchDirRelPath(sessionId, projectDir)}/\` — yours to use however you like, for as many files as you like. It is EMPTY and nothing is expected in it: a single direct task usually needs nothing, and writing notes is never a substitute for doing the work. ${children} Nothing here is read automatically; if you ever want a note to come back after a compaction, \`frizzctl goal start --post-compaction\` re-sends a prompt of your choosing — one that can link a file here — into the emptied window.`
-  // Codex can sign off correctly on a progress report, which the scheduler rightly leaves alone.
+  // Codex can put a valid signal under a progress report, which the scheduler cannot tell from a real one.
   // Put the stopping rule next to the task, where it can distinguish implementation from research.
   const progress = kind === "codex"
     ? "\n\nA final answer ends your turn. If asked to implement a change, report investigation or worktree setup in commentary and keep working in this turn. If the human must decide, put the choice in a ```question fence, even in a discussion."
