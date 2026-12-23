@@ -314,3 +314,46 @@ for (const height of [800, 500]) test(`two folds opened at once, then shut, slid
     await browser.close()
   }
 })
+
+// A FOLD OPENED WHILE ANOTHER IS STILL MOVING has a scroll and rows of its own to cover, and they take ITS clock: on
+// the first fold's, half run, half of each move landed in one frame (46px here). Every fold's clock is slowed until
+// it all but stands still, so any row that moves is one that jumped.
+test("a fold opened halfway through another's motion moves nothing on its first frames", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  try {
+    const page = await browser.newPage()
+    await page.evaluateOnNewDocument(() => {
+      const animate = Element.prototype.animate
+      Element.prototype.animate = function (keyframes, options) { return animate.call(this, keyframes, { ...(options as KeyframeAnimationOptions), duration: 1_000_000 }) }
+    })
+    await page.setViewport({ width: 1100, height: 500 })
+    await page.goto(`${baseUrl}/tool-batch-spacing-fixture.html`, { waitUntil: "networkidle0" })
+    await page.waitForSelector("[data-transcript-row-key]")
+    const { jump, scrolled } = await page.evaluate(async () => {
+      const frames = async (n: number) => { for (let i = 0; i < n; i++) await new Promise(requestAnimationFrame) }
+      const folds = [...document.querySelectorAll<HTMLElement>("[data-virtualized-transcript] [aria-expanded='false'][aria-controls]")]
+        .filter((el) => document.getElementById(el.getAttribute("aria-controls")!)?.hidden)
+      const rows = [...document.querySelectorAll("[data-transcript-row-key]")]
+      let scroller = rows[0].parentElement!
+      while (!/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement!
+      folds[0].click()
+      await frames(5)
+      for (const animation of document.getAnimations()) animation.currentTime = 500_000
+      await frames(2)
+      const tops = rows.map((row) => row.getBoundingClientRect().top)
+      const scrollTop = scroller.scrollTop
+      folds[1].click()
+      let jump = 0
+      for (let i = 0; i < 15; i++) {
+        await frames(1)
+        rows.forEach((row, at) => { jump = Math.max(jump, Math.abs(row.getBoundingClientRect().top - tops[at])) })
+      }
+      return { jump, scrolled: scroller.scrollTop - scrollTop }
+    })
+    assert.ok(scrolled > 20, `the second fold scrolled the transcript, by ${scrolled}px`)
+    assert.ok(jump < 1.5, `a row jumped ${jump}px`)
+  } finally {
+    await browser.close()
+  }
+})

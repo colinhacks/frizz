@@ -44,7 +44,7 @@ const LEAVE = { duration: 180, easing: "cubic-bezier(0.4, 0, 0.2, 1)" }
 const clip = (hidden: number) => `inset(-1000px -1000px ${(hidden * 100).toFixed(3)}% -1000px)`
 
 type Place = { el: Element; top: number }
-type Snapshot = { places: Place[]; page: Place | null; frame: number; scrollTop: number; covered: number; atTail: boolean; height: number; hidden: number }
+type Snapshot = { places: Place[]; page: Place | null; frame: number; scrollTop: number; atTail: boolean; height: number; hidden: number }
 
 const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches
 
@@ -71,19 +71,112 @@ const drawnTop = (el: Element, scroller: Element | null) => el.getBoundingClient
 const drawnSlide = (el: Element) => Number.parseFloat(getComputedStyle(el).translate.split(" ")[1] ?? "") || 0
 // The slide each element is on, whichever fold put it there: a second `translate` animation would replace it.
 const sliding = new WeakMap<Element, Animation>()
-// The folds moving in each transcript, in the order they started. Every one of them hears of a row the virtualizer
-// moves, and only the last slides it: two slides for one move would double it, and the last has the clock that has
-// just begun.
-const moving = new WeakMap<Element, Element[]>()
-// How much of each transcript's scrolling its folds have covered, all told. Two at the tail both see one scroll, and
-// each covers only what the others have not: their bodies' heights can add up to more than the transcript scrolled.
-const covered = new WeakMap<Element, number>()
-const coveredIn = (transcript: Element | null) => (transcript && covered.get(transcript)) ?? 0
-const transcriptOf = (el: Element) => el.closest<HTMLElement>("[data-virtualized-transcript]")
 
 const rowOf = (el: Element) => el.closest("[data-transcript-row-key]")
 const heightOf = (style: string | null) => /(?:^|;)\s*height:\s*([^;]+)/.exec(style ?? "")?.[1]
 const translateYOf = (style: string | null) => Number(/translateY\((-?[\d.]+)px\)/.exec(style ?? "")?.[1] ?? NaN)
+
+// A fold moving in a transcript: how it slides an element on its own clock, and how much of the tail's scroll is
+// its doing and not yet covered.
+interface Mover { slide: (el: Element, offset: number) => void; owed: number }
+interface TranscriptWatch { movers: Mover[]; onScroll: () => void; stop: () => void }
+const watches = new WeakMap<Element, TranscriptWatch>()
+const READER_MOVES = ["wheel", "touchstart", "pointerdown", "keydown"] as const
+
+// WHAT A TRANSCRIPT DOES WHILE A FOLD MOVES IN IT: the virtualizer places the rows below once it has measured the new
+// height, and the transcript scrolls after its tail. Both arrive a frame or two after the fold; until its reveal ends,
+// each is slid from where it was. HEARD ONCE HOWEVER MANY FOLDS ARE MOVING, and slid by the last to start, whose clock
+// has just begun. With a listener in each fold, two opened together covered every move twice and the rows overshot by
+// it, and one opened while another was moving had its scroll slid on the older clock, most of it already run: the rows
+// jumped by the rest. Returns the fold's way out; the last one out stops the listening.
+function joinWatch(transcript: HTMLElement, scroller: HTMLElement | null, top: number, mover: Mover): () => void {
+  const watch = watches.get(transcript) ?? startWatch(transcript, scroller, top)
+  watch.movers.push(mover)
+  // The scroll that follows the tail can land in this same frame, before the listener could see it.
+  watch.onScroll()
+  return () => {
+    watch.movers.splice(watch.movers.indexOf(mover), 1)
+    if (watch.movers.length === 0) watch.stop()
+  }
+}
+
+function startWatch(transcript: HTMLElement, scroller: HTMLElement | null, top: number): TranscriptWatch {
+  const movers: Mover[] = []
+  const slide = (row: Element, offset: number) => movers.at(-1)?.slide(row, offset)
+  const placed = new MutationObserver((records) => {
+    for (const record of records) {
+      const row = record.target as HTMLElement
+      // The transcript's own height, set as the virtualizer measures the row a fold is in: its room is read
+      // again here, in the same pass. A ResizeObserver hears of it a frame late (the rows' observer resized it,
+      // and a shallower target waits for the next frame), and that frame drew the closing body cut short. Its
+      // other style writes are `fitRoom`'s own.
+      if (row === transcript) {
+        if (heightOf(record.oldValue) !== heightOf(row.getAttribute("style"))) fitRoom()
+        continue
+      }
+      if (row.parentElement !== transcript) continue
+      const was = translateYOf(record.oldValue)
+      const now = translateYOf(row.style.transform)
+      if (Number.isFinite(was) && Number.isFinite(now)) slide(row, was - now)
+    }
+  })
+  // HOW FAR PAST ITS END THE TRANSCRIPT MAY DRAW while it clips (styles.css): to the end of the scroll range and
+  // no further, so nothing it draws there is scroll height. In a transcript shorter than the pane that is the
+  // empty pane below it, where a closing body is still on screen: clipped at the transcript's own end, all but
+  // its first lines vanished as it began to close (226px of a ten-line Reasoning body, Pullfrog on
+  // colinhacks/frizz#278). At the tail of a long one it is the scroller's bottom air.
+  const fitRoom = () => {
+    if (!scroller) return
+    // Measured without it: what it lets the transcript draw is scroll height until it is clipped again, so a room
+    // read with it in place only ever grows.
+    transcript.style.setProperty("--fold-room", "0px")
+    const end = transcript.getBoundingClientRect().bottom - (Number.parseFloat(getComputedStyle(transcript).paddingBottom) || 0)
+    const endInRange = end - scroller.getBoundingClientRect().top - scroller.clientTop + scroller.scrollTop
+    transcript.style.setProperty("--fold-room", `${Math.max(0, Math.floor(scroller.scrollHeight - endInRange))}px`)
+  }
+  // THE TAIL'S SCROLL, covered row by row and never on the transcript as a whole: a transform on the
+  // transcript is overflow, so it grew the scroll height, the tail followed that, and the two chased each other
+  // for frames. A row slid back to where it was drawn can still reach past the transcript's end at the tail, so
+  // the transcript clips its overflow while a fold moves (styles.css, `fitRoom`). Each fold takes what it owes of a
+  // scroll and leaves the next one the rest.
+  let scrollTop = top
+  const onScroll = () => {
+    if (!scroller) return
+    fitRoom()
+    const moved = scroller.scrollTop - scrollTop
+    scrollTop = scroller.scrollTop
+    let left = moved
+    for (const mover of movers) {
+      const take = mover.owed > 0 ? Math.min(Math.max(left, 0), mover.owed) : Math.max(Math.min(left, 0), mover.owed)
+      mover.owed -= take
+      left -= take
+    }
+    if (Math.abs(moved - left) >= 0.5) for (const row of transcript.children) slide(row, moved - left)
+  }
+  const readerMoved = () => { for (const mover of movers) mover.owed = 0 }
+  // And the scroll in a later frame, before its paint: the transcript follows its tail when its box resizes (ChatView
+  // syncTailFollow), and a close clamps the scroll when the box shrinks, both in a resize pass a scroll event
+  // reaches only a frame later. Read here, in the same pass, so that frame is not drawn uncovered (the reader
+  // jumped by the whole tail scroll for one frame, then slid, 2026-12-09).
+  const resized = typeof ResizeObserver === "function" ? new ResizeObserver(onScroll) : null
+  placed.observe(transcript, { attributes: true, attributeFilter: ["style"], attributeOldValue: true, subtree: true })
+  resized?.observe(transcript)
+  scroller?.addEventListener("scroll", onScroll, { passive: true })
+  for (const type of READER_MOVES) scroller?.addEventListener(type, readerMoved, { passive: true })
+  const watch: TranscriptWatch = {
+    movers,
+    onScroll,
+    stop: () => {
+      watches.delete(transcript)
+      placed.disconnect()
+      resized?.disconnect()
+      scroller?.removeEventListener("scroll", onScroll)
+      for (const type of READER_MOVES) scroller?.removeEventListener(type, readerMoved)
+    },
+  }
+  watches.set(transcript, watch)
+  return watch
+}
 
 export function Fold({ open, id, timing: clock, children }: {
   open: boolean
@@ -121,7 +214,6 @@ export function Fold({ open, id, timing: clock, children }: {
       page: page && { el: page, top: drawnTop(page, scroller) },
       frame: scroller?.clientHeight ?? innerHeight,
       scrollTop: scroller?.scrollTop ?? 0,
-      covered: coveredIn(transcriptOf(fold)),
       atTail: !!scroller && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 30,
       height: fold.getBoundingClientRect().height,
       hidden,
@@ -223,88 +315,19 @@ export function Fold({ open, id, timing: clock, children }: {
     }
     for (const { el, top } of before.places) if (el.isConnected) slideFrom(el, top)
 
-    // The transcript's rows below this one, moved by the virtualizer once it has measured the new height, and the
-    // scroll the transcript makes to follow its tail. Both arrive a frame or two after this; until the reveal
-    // ends, each move is slid from where it was.
-    const transcript = transcriptOf(fold)
-    const watch = transcript && new MutationObserver((records) => {
-      for (const record of records) {
-        const row = record.target as HTMLElement
-        // The transcript's own height, set as the virtualizer measures the row this fold is in: its room is read
-        // again here, in the same pass. A ResizeObserver hears of it a frame late (the rows' observer resized it,
-        // and a shallower target waits for the next frame), and that frame drew the closing body cut short. Its
-        // other style writes are `fitRoom`'s own.
-        if (row === transcript) {
-          if (heightOf(record.oldValue) !== heightOf(row.getAttribute("style"))) fitRoom()
-          continue
-        }
-        if (row.parentElement !== transcript) continue
-        const was = translateYOf(record.oldValue)
-        const now = translateYOf(row.style.transform)
-        if (Number.isFinite(was) && Number.isFinite(now) && moving.get(transcript)?.at(-1) === fold) slide(row, was - now)
-      }
-    })
-    if (transcript) moving.set(transcript, [...(moving.get(transcript) ?? []), fold])
-    if (transcript) watch!.observe(transcript, { attributes: true, attributeFilter: ["style"], attributeOldValue: true, subtree: true })
-    // THE TAIL'S SCROLL, covered row by row and never on the transcript as a whole: a transform on the
-    // transcript is overflow, so it grew the scroll height, the tail followed that, and the two chased each other
-    // for frames. A row slid back to where it was drawn can still reach past the transcript's end at the tail, so
-    // the transcript clips its overflow while a fold moves (styles.css, `fitRoom`). Only the scroll this fold caused is covered: the
-    // reader was at the tail, and no more than the height the body added or took away. A correction the
-    // transcript makes for anything else (a row above measured) is its own, and is drawn as it lands.
-    let scrollTop = before.scrollTop
-    let coveredThen = before.covered
-    let owed = transcript && before.atTail ? fold.getBoundingClientRect().height - before.height : 0
-    let reader = false
-    const readerMoved = () => { reader = true }
-    // HOW FAR PAST ITS END THE TRANSCRIPT MAY DRAW while it clips (styles.css): to the end of the scroll range and
-    // no further, so nothing it draws there is scroll height. In a transcript shorter than the pane that is the
-    // empty pane below it, where a closing body is still on screen: clipped at the transcript's own end, all but
-    // its first lines vanished as it began to close (226px of a ten-line Reasoning body, Pullfrog on
-    // colinhacks/frizz#278). At the tail of a long one it is the scroller's bottom air.
-    const fitRoom = () => {
-      if (!scroller || !transcript) return
-      // Measured without it: what it lets the transcript draw is scroll height until it is clipped again, so a room
-      // read with it in place only ever grows.
-      transcript.style.setProperty("--fold-room", "0px")
-      const end = transcript.getBoundingClientRect().bottom - (Number.parseFloat(getComputedStyle(transcript).paddingBottom) || 0)
-      const endInRange = end - scroller.getBoundingClientRect().top - scroller.clientTop + scroller.scrollTop
-      transcript.style.setProperty("--fold-room", `${Math.max(0, Math.floor(scroller.scrollHeight - endInRange))}px`)
-    }
-    const onScroll = () => {
-      fitRoom()
-      if (!scroller || !transcript || reader) return
-      const moved = scroller.scrollTop - scrollTop - (coveredIn(transcript) - coveredThen)
-      scrollTop = scroller.scrollTop
-      coveredThen = coveredIn(transcript)
-      const take = owed > 0 ? Math.min(Math.max(moved, 0), owed) : Math.max(Math.min(moved, 0), owed)
-      if (Math.abs(take) < 0.5) return
-      owed -= take
-      coveredThen += take
-      covered.set(transcript, coveredThen)
-      for (const row of transcript.children) slide(row, take)
-    }
-    scroller?.addEventListener("scroll", onScroll, { passive: true })
-    for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) scroller?.addEventListener(type, readerMoved, { passive: true })
-    // The scroll that follows the tail can land in this same frame, before the listener could see it.
-    onScroll()
-    // And in a later one, before its paint: the transcript follows its tail when its box resizes (ChatView
-    // syncTailFollow), and a close clamps the scroll when the box shrinks, both in a resize pass a scroll event
-    // reaches only a frame later. Read here, in the same pass, so that frame is not drawn uncovered (the reader
-    // jumped by the whole tail scroll for one frame, then slid, 2026-12-09).
-    const resized = transcript && typeof ResizeObserver === "function" ? new ResizeObserver(onScroll) : null
-    if (transcript) resized?.observe(transcript)
+    // Only the scroll this fold caused is covered: the reader was at the tail, and no more than the height the body
+    // added or took away. A correction the transcript makes for anything else (a row above measured) is its own,
+    // and is drawn as it lands.
+    const transcript = fold.closest<HTMLElement>("[data-virtualized-transcript]")
+    const owed = before.atTail ? fold.getBoundingClientRect().height - before.height : 0
+    const leave = transcript && joinWatch(transcript, scroller, before.scrollTop, { slide, owed })
 
     // A cancelled reveal settles too: a reversal cancels it, but that has already re-run this effect, so `current`
     // drops it; anything else (the node taken out of the document and put back) would leave the fold mid-motion.
     void animation.finished.then(settle, settle)
     return () => {
       current = false
-      if (transcript) moving.set(transcript, (moving.get(transcript) ?? []).filter((other) => other !== fold))
-      watch?.disconnect()
-      resized?.disconnect()
-      scroller?.removeEventListener("scroll", onScroll)
-      for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) scroller?.removeEventListener(type, readerMoved)
+      leave?.()
     }
   }, [phase])
 
