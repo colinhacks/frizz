@@ -178,11 +178,13 @@ Never `mkdir ~/.frizz` yourself, and if you find one on a machine whose state is
 
 `--creds` remains for the other backends that need a login in the sandbox (Codex, and opencode's
 `~/.local/share/opencode`, ARCHITECTURE.md § ACP backend); after dispatching one, run the AGENTS.md log query and
-confirm no `SecurityAgent` started. **A real agent there opens a browser nobody asked it for**, to check its
-own page: on 2026-12-22 an OpenCode worker started the installed Chrome 30 times. The stack writes the
-browser rule where OpenCode and Antigravity read their global instructions
-(`scripts/lib/adhoc-worker-env.mjs`), which asks and does not enforce, so put the rule in your prompt
-too. HOME's keychain is also why a bare temp HOME fails
+confirm no `SecurityAgent` started. **A real agent does things nobody asked for**:
+on 2026-12-22 an OpenCode worker started the installed Chrome 30 times to check its own page, and another read
+its way out of its repository. So on macOS the stack runs OpenCode, Antigravity and every ACP agent under a
+sandbox that starts no installed browser or Xcode tool and reads nothing of the operator's outside the project
+(`scripts/lib/adhoc-agent-guard.mjs`). An agent that cannot read a file it needs is that block; put the file in
+the project. It does not cover Codex, and OpenCode only when it is on PATH, so still put the browser rule in your
+prompt and the throwaway project in `/private/tmp`. HOME's keychain is also why a bare temp HOME fails
 `AUTH_REQUIRED:claude` (the macOS login keychain lives at `$HOME/Library/Keychains`, so redirecting HOME
 hides the credential even though it is user-scoped).
 

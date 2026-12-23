@@ -1,6 +1,9 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { fileRpc, localFileUrl } from "./consoleProjects.ts"
-import { openLightbox, pushMarkdownDrawer, showToast, store } from "../store.ts"
+import { isPlainLeftClick } from "./standaloneThreadRoute.ts"
+import { isThreadPageAddress, openPageInPlace, pageCommentsOn, threadPageHref } from "./pageRoute.ts"
+import { standaloneThreadSlug } from "./standaloneThreadRoute.ts"
+import { openLightbox, pushMarkdownDrawer, showToast, store, topThreadSlug } from "../store.ts"
 import { copyTextToClipboard } from "./clipboard.ts"
 import { lightboxImageFor } from "./lightbox.ts"
 import { installLocalFileDragOut } from "./localFileDrag.ts"
@@ -23,8 +26,11 @@ export function installLocalFileLinkInterceptor(client?: QueryClient): () => voi
     if (!source || !path) return
     // A link to an HTML page is the browser's to follow (lib/markdown.ts mints it with the served
     // page's href and `target="_blank"`), like any other link: the same tab opening on a click as on
-    // ⌘-click or the context menu's "Open link in new tab".
-    if (source instanceof HTMLAnchorElement && source.dataset.localImage !== "true" && isLocalHtmlFile(path)) return
+    // ⌘-click or the context menu's "Open link in new tab". On a phone a tap opens it in place.
+    if (source instanceof HTMLAnchorElement && source.dataset.localImage !== "true" && isLocalHtmlFile(path)) {
+      if (isPlainLeftClick(event) && isThreadPageAddress(source.pathname) && openPageInPlace(`${source.pathname}${source.search}${source.hash}`)) event.preventDefault()
+      return
+    }
     event.preventDefault()
     event.stopPropagation()
     if (source.dataset.localImage === "true") openPicture(source, path)
@@ -152,7 +158,8 @@ function openPicture(source: HTMLElement, path: string): void {
 //     page as its author meant (maintainer 2026-11-02, of a worker's options page that a wide /full
 //     window drew as source). It went to the desktop opener until 2026-11-30, which hands a page to
 //     whichever browser the OS calls the default — Safari, for someone running Frizz in Chrome — and
-//     never reached a phone at all, where it opened as source.
+//     never reached a phone at all, where it opened as source. Opened with a thread on screen, it opens in
+//     Frizz's frame for that thread, where the reader comments on it (components/PageFeedbackPage.tsx).
 //   · anything else → wherever the board sends code on this surface. On the desktop board that is the
 //     desktop opener, as it always was. Where the surface is the reader's SOURCE view — the /full split
 //     panel, a phone — the server's read decides first: text opens the reader, and a binary file falls
@@ -188,7 +195,9 @@ export function openLocalPath(path: string, image = false): void {
     // Synchronously, inside the click: a browser blocks a window opened after an await. No referrer,
     // like the Markdown link's `rel="noopener noreferrer"`: the page's script would read the thread's
     // URL off `document.referrer`.
-    window.open(localFileUrl(path), "_blank", "noopener,noreferrer")
+    const thread = pageCommentsOn() ? topThreadSlug() ?? standaloneThreadSlug() : null
+    if (thread && openPageInPlace(threadPageHref(thread, path))) return
+    window.open(thread ? threadPageHref(thread, path) : localFileUrl(path), "_blank", "noopener,noreferrer")
     return
   }
   if (!store.splitFileViewer && !isMobileViewport()) {

@@ -1092,7 +1092,7 @@ export function matchComposedText(
 // user record in the transcript by construction, so nothing newer than it exists until it lands — and
 // the record that DOES land is both the thing that bumps this timestamp and the thing the correlator
 // consumes the item on. The window this closes is only the one where those two disagree.
-export function ageDeliveries(items: DeliveryLedgerItem[], nowMs: number, observedUserAt?: string, waitingForReserve = false): DeliveryLedgerItem[] {
+export function ageDeliveries(items: DeliveryLedgerItem[], nowMs: number, observedUserAt?: string): DeliveryLedgerItem[] {
   if (!items.length) return items
   let changed = false
   const userAtMs = Date.parse(observedUserAt ?? "")
@@ -1136,10 +1136,6 @@ export function ageDeliveries(items: DeliveryLedgerItem[], nowMs: number, observ
     // as well: that state's amber "no receipt from the worker" warning is a claim about a send nobody read, and a
     // later user turn falsifies it just as squarely as it does a live one.
     if (supersededByUserTurn(item)) { changed = true; continue }
-    if (waitingForReserve && (item.state === "pending" || item.state === "enqueued")) {
-      next.push(item)
-      continue
-    }
     const born = Date.parse(item.at)
     if (item.state === "pending" && Number.isFinite(born) && nowMs - born > PENDING_TIMEOUT_MS) {
       next.push({ ...item, state: "unconfirmed", updatedAt: new Date(nowMs).toISOString() })

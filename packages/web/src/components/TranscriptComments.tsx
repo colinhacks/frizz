@@ -33,6 +33,7 @@ import {
   messageProseText,
   normalizePassage,
   offsetsToRange,
+  pageSourceId,
   parseStoredComments,
   rangeToDiffRows,
   rangeToOffsets,
@@ -49,6 +50,14 @@ import {
   buildMessageWithComments,
 } from "../lib/transcriptComments.ts"
 import { askAside } from "../lib/aside.ts"
+import type { LocalPathBase } from "../lib/localPathBase.ts"
+import { openPageInPlace, threadPageHref, usePageComments } from "../lib/pageRoute.ts"
+import { isPlainLeftClick } from "../lib/standaloneThreadRoute.ts"
+import { contextDisplayPath } from "../lib/composerContext.ts"
+import { openLocalPath } from "../lib/local-file-links.ts"
+import { isLocalHtmlFile } from "../lib/markdownTargets.ts"
+import { basename, isRooted, joinLike } from "../lib/paths.ts"
+import { useLocalPathBase } from "../lib/useMarkdown.ts"
 import { offersFork } from "../lib/forkDividers.ts"
 import { useThreadSnapshot, type ChatMessage } from "../hooks.ts"
 import { coalesceToolActivityMessages } from "../lib/toolActivity.ts"
@@ -76,6 +85,8 @@ import { fitTextareaHeight } from "../lib/textareaHeight.ts"
 export type Draft = Omit<TranscriptComment, "id" | "text">
 
 export interface TranscriptComments {
+  /** Set in a reader: a new comment there is on the reader's file rather than on a message (FileCommentLayer). */
+  onFile?(comment: Omit<TranscriptComment, "id">): Omit<TranscriptComment, "id">
   /** The thread the comments are on. */
   slug: string
   /** The pending comments, in transcript order. */
@@ -108,7 +119,6 @@ export interface TranscriptComments {
   /** A passage is selected that a comment can be taken on. The phone's bar offers the button for it. */
   selectionReady: boolean
   /** Start a comment on the selected passage. */
-  commentOnSelection(): void
   /** How to start a comment on the passage selected NOW: held by a press, so the comment is still taken on
    *  that passage when a tap clears the selection on its way up. */
   holdSelection(): (() => void) | null
@@ -142,7 +152,7 @@ export function useTranscriptComments(): TranscriptComments | null {
 }
 
 let idSeq = 0
-const newId = () => `c${Date.now().toString(36)}${(idSeq++).toString(36)}${Math.random().toString(36).slice(2, 6)}`
+export const newCommentId = () => `c${Date.now().toString(36)}${(idSeq++).toString(36)}${Math.random().toString(36).slice(2, 6)}`
 
 /** Keep the previous list while it holds the same comments in the same order, so a transcript delta
  *  that moves nothing re-renders nothing that reads the list. */
@@ -188,7 +198,7 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
     },
     cancelDraft: (which) => setDraft((was) => (which && was !== which ? was : null)),
     dirty,
-    add: (comment) => write((list) => [...list, { ...comment, id: newId() }]),
+    add: (comment) => write((list) => [...list, { ...comment, id: newCommentId() }]),
     update: (id, text) => write((list) => list.map((c) => (c.id === id ? { ...c, text } : c))),
     remove: (id) => {
       write((list) => list.filter((c) => c.id !== id))
@@ -207,8 +217,9 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
     restore: (back) => write((list) => [...back.filter((c) => !list.some((kept) => kept.id === c.id)), ...list]),
     focus,
     setFocus,
+    // The transcript's own. A comment on an HTML page is reached at the page (PageCommentLinks).
     nav: (dir) => {
-      const list = commentsRef.current
+      const list = commentsRef.current.filter((c) => !c.page)
       if (!list.length) return
       const at = list.findIndex((c) => c.id === focusRef.current.id)
       const next = list[at < 0 ? (dir > 0 ? 0 : list.length - 1) : (at + dir + list.length) % list.length]
@@ -232,7 +243,6 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
     },
     reveal,
     selectionReady,
-    commentOnSelection: () => startRef.current?.(),
     holdSelection: () => startRef.current,
     bindSelection: (start) => {
       startRef.current = start
@@ -244,6 +254,45 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
       return () => setBars((n) => n - 1)
     },
   }), [slug, comments, draft, dirty, focus, reveal, write, key, selectionReady, bars])
+}
+
+// ── a Markdown file in a reader ──
+// A report the agent wrote takes the same comments its messages do, in the drawer and in the panel beside the
+// thread: the file's body is one more commentable passage, and the comments join the thread's own list, marked
+// with the file (`page`, lib/transcriptComments.ts), so its count, its send and its bubble carry them.
+
+const NO_MESSAGES: readonly ChatMessage[] = []
+const NOTHING_HIDDEN: HidesAwaiting = () => [false, false]
+
+/** Marks a reader's rendered body as what a comment on `path` is anchored in. */
+export const fileCommentAttrs = (path: string) => ({ [COMMENTABLE_ATTR]: "", "data-frizz-msg": pageSourceId(path) })
+
+/** The comments on one Markdown file, drawn over a reader's body. `root` is the reader's scroller. */
+export function FileCommentLayer(props: { slug: string; path: string; root: HTMLElement | null; chord?: boolean }): ReactElement | null {
+  return usePageComments() ? <OpenFileComments {...props} /> : null
+}
+
+function OpenFileComments({ slug, path, root, chord }: { slug: string; path: string; root: HTMLElement | null; chord?: boolean }): ReactElement {
+  const projectDir = useProjectDir()
+  const thread = useTranscriptCommentsController(slug, NO_MESSAGES, NOTHING_HIDDEN)
+  const comments = useStableList(thread.comments.filter((c) => c.page?.path === path))
+  const controller = useMemo<TranscriptComments>(() => {
+    const onFile: TranscriptComments["onFile"] = (comment) => {
+      const body = root && messageIn(root, comment.sourceId)
+      const range = body ? offsetsToRange(body, comment.start, comment.end) : null
+      const heading = body && range ? headingBefore(body, range) : undefined
+      return { ...comment, page: { path, file: contextDisplayPath(path, projectDir), kind: "text", selector: "", ...(heading ? { heading } : {}) } }
+    }
+    return { ...thread, comments, onFile, add: (comment) => thread.add(onFile(comment)) }
+  }, [thread, comments, path, projectDir, root])
+  return <CommentLayer root={root} controller={controller} chord={chord} />
+}
+
+/** The heading a passage reads under, or none for a passage that is one. */
+function headingBefore(body: Element, range: Range): string | undefined {
+  if (elementOf(range.startContainer)?.closest("h1, h2, h3, h4, h5, h6")) return undefined
+  const before = [...body.querySelectorAll("h1, h2, h3, h4, h5, h6")].filter((heading) => range.comparePoint(heading, 0) < 0)
+  return before.at(-1)?.textContent?.trim() || undefined
 }
 
 // ── painting: the CSS Custom Highlight API ──────────────────────────────────────────────────────────────
@@ -443,7 +492,16 @@ function onTheWay(x: number, y: number, rects: DOMRect[]): boolean {
  * surface's controller, paints, and draws the Comment button and the card.
  */
 export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): ReactElement | null {
-  const controller = useTranscriptComments()
+  return <CommentLayer root={root} controller={useTranscriptComments()} />
+}
+
+/** The layer over one root: a thread's transcript, or a reader's file (FileCommentLayer). */
+function CommentLayer({ root, controller, chord = true }: {
+  root: HTMLElement | null
+  controller: TranscriptComments | null
+  /** False where ⌘I over a selection already means something else (the file viewer's reference chips). */
+  chord?: boolean
+}): ReactElement | null {
   const layerThread = useThreadSnapshot(controller?.slug)
   const asideable = layerThread ? offersFork(layerThread) : false
   const coarse = useTouchPrimary()
@@ -596,7 +654,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
   // ⌘I over a selection in the transcript opens the editor: the chord that already means "take this
   // selection into my message" in the file viewer.
   useEffect(() => {
-    if (!root || !controller) return
+    if (!root || !controller || !chord) return
     const onKey = (event: KeyboardEvent) => {
       if (!matchesShortcut(event, "comment")) return
       const passage = readSelection(root, projectDir)
@@ -607,7 +665,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
     }
     document.addEventListener("keydown", onKey, true)
     return () => document.removeEventListener("keydown", onKey, true)
-  }, [root, controller, startDraft, projectDir])
+  }, [root, controller, startDraft, projectDir, chord])
 
   // POINTING AT A HIGHLIGHT shows its comment's card; a click on it, or into the card's box, pins it open.
   const hitTest = useCallback((x: number, y: number): string | null => {
@@ -773,7 +831,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
   // cancel: nothing is put back, so nothing can land on a card opened in the meantime. Never kept as a
   // comment by itself, which the next send would put in front of the thread.
   const askAsideOn = asideable && draft
-    ? (text: string) => askAside(controller.slug, buildMessageWithComments("", [{ quote: draft.quote, text, ...(draft.diff ? { diff: draft.diff } : {}) }]), { whenTaken: true })
+    ? (text: string) => askAside(controller.slug, buildMessageWithComments("", [controller.onFile?.({ ...draft, text }) ?? { ...draft, text }]), { whenTaken: true })
     : undefined
   // A TOUCH SCREEN WRITES IN A SHEET, not a card hung off the passage: a card under the passage went
   // behind the keyboard the moment its box took focus, its 13px box made iOS zoom the page, and its
@@ -781,7 +839,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
   if (coarse) {
     return (
       <>
-        {!controller.selectionBar && <SelectionCommentButton open={Boolean(selected && !selecting && !draft)} anchor={selectedAnchor} onClose={() => setSelected(null)} onStart={() => selected && startDraft(selected)} />}
+        {!controller.selectionBar && <SelectionCommentButton open={Boolean(selected && !selecting && !draft)} anchor={selectedAnchor} chord={chord} onClose={() => setSelected(null)} onStart={() => selected && startDraft(selected)} />}
         <SheetPresence>
           {draft && (
             <CommentSheet
@@ -901,9 +959,10 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
 
 /** The Comment button over a selection: the desktop's, and a touch screen's wherever no bar above the
  *  prompt box offers one (PhoneCommentsLine). */
-function SelectionCommentButton({ open, anchor, onClose, onStart }: {
+export function SelectionCommentButton({ open, anchor, chord = true, onClose, onStart }: {
   open: boolean
-  anchor: ReturnType<typeof useRangeAnchor>
+  chord?: boolean
+  anchor: { readonly current: { getBoundingClientRect(): DOMRect; readonly contextElement: Element | undefined } }
   onClose: () => void
   onStart: () => void
 }): ReactElement | null {
@@ -944,7 +1003,7 @@ function SelectionCommentButton({ open, anchor, onClose, onStart }: {
             <span className="absolute inset-0 flex items-center justify-center"><MessageSquarePlus className="h-[1.1em] w-[1.1em]" strokeWidth={2} /></span>
           </span>
           Comment
-          {!coarse && <kbd className="ml-1 font-sans text-[10.5px] font-normal text-muted-60">⌘I</kbd>}
+          {!coarse && chord && <kbd className="ml-1 font-sans text-[10.5px] font-normal text-muted-60">⌘I</kbd>}
         </button>
       </PopoverContent>
     </Popover>
@@ -961,7 +1020,7 @@ function SelectionCommentButton({ open, anchor, onClose, onStart }: {
  * through that entry (lib/backDismiss). A tap on the scrim closes it only while its words are as they
  * were: Cancel throws changes away, never a stray tap, as the desktop card does.
  */
-function CommentSheet({ quote, lines, subject, saved, onSave, onDelete, onAskAside, onClose }: {
+export function CommentSheet({ quote, lines, subject, saved, onSave, onDelete, onAskAside, onHeight, onClose }: {
   /** The passage, or for a comment on an edit's lines its location, with the rows under it. */
   quote: string
   lines?: readonly Pick<DiffCommentLine, "sign" | "text">[]
@@ -971,12 +1030,25 @@ function CommentSheet({ quote, lines, subject, saved, onSave, onDelete, onAskAsi
   onDelete?: () => void
   /** Ask the new comment aside instead (CommentCard). */
   onAskAside?: (text: string) => Promise<boolean>
+  /** How tall the sheet stands, its keyboard's strip included, as it opens and whenever that changes; 0 once it goes. */
+  onHeight?: (height: number) => void
   /** The sheet has closed. Unmount it. */
   onClose: () => void
 }): ReactElement {
   const dismiss = useBackDismiss(onClose)
   const dirty = useRef(false)
   const isNew = !onDelete
+  // Its laid-out height, which its slide into place does not change.
+  const watchHeight = useCallback((body: HTMLElement | null) => {
+    const sheet = onHeight && body?.closest<HTMLElement>("[data-comment-sheet]")
+    if (!sheet) return
+    const watch = new ResizeObserver(() => onHeight(sheet.offsetHeight))
+    watch.observe(sheet)
+    return () => {
+      watch.disconnect()
+      onHeight(0)
+    }
+  }, [onHeight])
   return (
     <MobileBottomSheet
       title={isNew ? "New comment" : "Comment"}
@@ -987,7 +1059,7 @@ function CommentSheet({ quote, lines, subject, saved, onSave, onDelete, onAskAsi
       dataAttr="data-comment-sheet"
       scrollKey="comment"
     >
-      <div {...{ [COMMENT_UI_ATTR]: "" }}>
+      <div ref={watchHeight} {...{ [COMMENT_UI_ATTR]: "" }}>
         {/* No heading: the quote and the box say what the sheet is, as the desktop card's do. */}
         {lines ? (
           // An edit's lines: the location, then the first three rows in mono, as a sent comment shows them.
@@ -1020,10 +1092,10 @@ function CommentSheet({ quote, lines, subject, saved, onSave, onDelete, onAskAsi
 // 12px chevron paints 6px of its box, so on 20px squares the pair stood 13.00px apart in ink, as far as
 // the label stood from the first (13.53) — four marks at one spacing, nothing grouped (scripts/ink-gaps.mjs,
 // dsf 4, sans). On 14px squares: 8px between the arrows, 10px from the label, 12px to Discard.
-const NAV_ICON = "flex h-5 w-3.5 items-center justify-center rounded text-muted-60 outline-none transition-colors hover:bg-panel-2 hover:text-fg focus-visible:bg-panel-2"
+const NAV_ICON = "flex h-5 w-3.5 items-center justify-center rounded text-muted-60 outline-none transition-colors enabled:hover:bg-panel-2 enabled:hover:text-fg focus-visible:bg-panel-2 disabled:opacity-40"
 
 /** What a new comment on an edit's rows is about, as its card names it: by the numbers the card shows. */
-type Subject = { placeholder: string; label: string }
+export type Subject = { placeholder: string; label: string }
 function linesSubject(root: HTMLElement, draft: Draft, inCopy: boolean): Subject {
   const group = draft.diff ? diffGroupIn(root, draft.sourceId, draft.diff.editKey, inCopy) : null
   const shown = group ? [...group.querySelectorAll(`[${DIFF_ROW_ATTR}]`)].slice(draft.start, draft.end).map((row) => row.getAttribute("data-diff-num")) : []
@@ -1042,7 +1114,7 @@ function linesSubject(root: HTMLElement, draft: Draft, inCopy: boolean): Subject
  * 2026-11-18), so the band holds
  * Delete until the words change, and Cancel and Save once they have.
  */
-function CommentCard({ saved, subject, onSave, onCancel, onDelete, onAskAside, onDirty, onEngage, touch = false }: {
+export function CommentCard({ saved, subject, onSave, onCancel, onDelete, onAskAside, onDirty, onEngage, touch = false }: {
   /** Drawn in a touch screen's sheet (CommentSheet): 16px words in a box, and the sheet's 46px buttons. */
   touch?: boolean
   /** The words as they stand, "" for a new comment. */
@@ -1185,12 +1257,41 @@ function CommentCard({ saved, subject, onSave, onCancel, onDelete, onAskAside, o
   )
 }
 
-const GHOST_BUTTON = "rounded-md px-2 py-1 text-[12px] text-muted outline-none transition-colors hover:bg-panel-2 hover:text-fg focus-visible:bg-panel-2"
+export const GHOST_BUTTON = "rounded-md px-2 py-1 text-[12px] text-muted outline-none transition-colors hover:bg-panel-2 hover:text-fg focus-visible:bg-panel-2"
 
 // ── the count, on the line above the prompt box ────────────────────────────────────────────────────────
 // What the human has outstanding sits on the left of that line, the agent's live work on the right
 // (QueueOpsSummary). Pending comments are easy to forget — they are not in the prompt box, and they wait
 // silently until the next send — so the count stays in sight wherever the box is.
+
+/** Opens the file a comment is on: an HTML page in its own tab, a Markdown one in the reader beside or over
+ *  the thread, which has no address. */
+function CommentedFile({ slug, path, children, ...rest }: { slug: string; path: string; className: string; title?: string; children: ReactNode } & Record<`data-${string}`, string | undefined>): ReactElement {
+  return isLocalHtmlFile(path)
+    ? <a {...rest} href={threadPageHref(slug, path)} target="_blank" rel="noopener" onClick={(event) => {
+        event.stopPropagation()
+        if (isPlainLeftClick(event) && openPageInPlace(threadPageHref(slug, path))) event.preventDefault()
+      }} onKeyDown={(event) => event.stopPropagation()}>{children}</a>
+    : <button {...rest} type="button" onClick={(event) => { event.stopPropagation(); openLocalPath(path) }} onKeyDown={(event) => event.stopPropagation()}>{children}</button>
+}
+
+/** The files some of the pending comments are on, each opening where they stand. */
+function PageCommentLinks({ slug, comments }: { slug: string; comments: readonly TranscriptComment[] }): ReactElement[] {
+  const pages = new Map<string, number>()
+  for (const { page } of comments) if (page) pages.set(page.path, (pages.get(page.path) ?? 0) + 1)
+  return [...pages].map(([path, on]) => (
+    <CommentedFile
+      key={path}
+      slug={slug}
+      path={path}
+      data-page-comments-link={path}
+      title={path}
+      className="min-w-0 truncate rounded-md px-1.5 py-0.5 text-muted-70 outline-none transition-colors hover:bg-panel-2 hover:text-fg/85 focus-visible:ring-1 focus-visible:ring-focus-ink-60"
+    >
+      {on === comments.length ? "on" : `${on} on`} {basename(path)}
+    </CommentedFile>
+  ))
+}
 
 export function PendingCommentsCount(): ReactElement | null {
   const controller = useTranscriptComments()
@@ -1200,13 +1301,15 @@ export function PendingCommentsCount(): ReactElement | null {
     if (n === 0) setConfirming(false)
   }, [n])
   if (!controller || n === 0) return null
+  const here = controller.comments.some((c) => !c.page)
   return (
     <span data-pending-comments={n} className="flex min-w-0 items-baseline text-[11.5px] text-attention">
       <button
         type="button"
+        disabled={!here}
         onClick={() => controller.nav(1)}
         onMouseDown={(event) => event.preventDefault()}
-        className="flex shrink-0 items-baseline gap-1.5 whitespace-nowrap rounded-md px-1.5 py-0.5 outline-none transition-colors hover:bg-panel-2 focus-visible:ring-1 focus-visible:ring-focus-ink-60"
+        className="flex shrink-0 items-baseline gap-1.5 whitespace-nowrap rounded-md px-1.5 py-0.5 outline-none transition-colors enabled:hover:bg-panel-2 focus-visible:ring-1 focus-visible:ring-focus-ink-60"
       >
         {/* On the cap band, as the counts beside it are (QueueOpsSummary's OpsCount). */}
         <span aria-hidden className="relative block h-[1em] w-[1em] shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)]">
@@ -1214,6 +1317,7 @@ export function PendingCommentsCount(): ReactElement | null {
         </span>
         <span><span className="font-medium tabular-nums">{n}</span> comment{n === 1 ? "" : "s"}</span>
       </button>
+      <PageCommentLinks slug={controller.slug} comments={controller.comments} />
       {confirming ? (
         <span className="flex shrink-0 items-baseline gap-1 whitespace-nowrap pl-1 text-muted-70">
           Discard {n === 1 ? "it" : `all ${n}`}?
@@ -1226,10 +1330,10 @@ export function PendingCommentsCount(): ReactElement | null {
         </span>
       ) : (
         <span className="flex shrink-0 items-center self-center text-muted-60">
-          <button type="button" title="Previous comment" aria-label="Previous comment" onMouseDown={(event) => event.preventDefault()} onClick={() => controller.nav(-1)} className={NAV_ICON}>
+          <button type="button" title="Previous comment" aria-label="Previous comment" disabled={!here} onMouseDown={(event) => event.preventDefault()} onClick={() => controller.nav(-1)} className={NAV_ICON}>
             <ChevronUp size={12} strokeWidth={2} />
           </button>
-          <button type="button" title="Next comment" aria-label="Next comment" onMouseDown={(event) => event.preventDefault()} onClick={() => controller.nav(1)} className={NAV_ICON}>
+          <button type="button" title="Next comment" aria-label="Next comment" disabled={!here} onMouseDown={(event) => event.preventDefault()} onClick={() => controller.nav(1)} className={NAV_ICON}>
             <ChevronDown size={12} strokeWidth={2} />
           </button>
           <button type="button" onClick={() => setConfirming(true)} className="ml-0.5 rounded-md px-1.5 py-0.5 text-[11.5px] outline-none transition-colors hover:bg-panel-2 hover:text-fg/85 focus-visible:ring-1 focus-visible:ring-focus-ink-60">
@@ -1271,43 +1375,21 @@ function takeOnTap(down: PointerEvent, act: () => void): void {
   window.addEventListener("pointercancel", cancel, true)
 }
 
-// ── the phone's line above the prompt box ──────────────────────────────────────────────────────────────
-// What the phone bar shows for comments (ThreadComposerBox). A touch screen gets thumb-sized controls: the
-// Comment button for a selected passage, at the thumb and clear of the browser's own menu over the
-// selection and its handles; and the pending comments as one pill that opens them all in a list, in place
-// of the desktop line's 20×14 arrows and 20px Discard. A mouse at phone width keeps the desktop line.
+// ── a touch screen's Comment and Cancel, over a selected passage ───────────────────────────────────────
+// Floated over the transcript (PhoneCommentsLine) and over an agent's HTML page (PageFeedbackPage), at the thumb
+// and clear of the browser's own menu over the selection. The layer it is drawn in pads by `p-4`.
 
-export function PhoneCommentsLine(): ReactElement | null {
-  const coarse = useTouchPrimary()
-  const controller = useTranscriptComments()
-  const overlay = useContext(TranscriptOverlayContext)
-  const [listOpen, setListOpen] = useState(false)
-  const mount = controller?.mountSelectionBar
-  useEffect(() => (coarse && mount && overlay ? mount() : undefined), [coarse, mount, overlay])
-  const n = controller?.comments.length ?? 0
-  const selection = usePresence(coarse && overlay && controller?.selectionReady ? ["selection"] : [], (key) => key)
-  // The pill keeps its last count while it leaves, rather than reading "0 comments" on its way out.
-  const lastCount = useRef(n)
-  if (n > 0) lastCount.current = n
-  const pending = usePresence(coarse && n > 0 ? ["pending"] : [], (key) => key)
-  if (!controller) return null
-  if (!coarse) {
-    if (n === 0) return null
-    return (
-      <div className="-mb-1 flex h-8 items-baseline px-2.5">
-        <span aria-hidden className="h-[calc(16px_+_0.5cap)] w-0 shrink-0" />
-        <PendingCommentsCount />
-      </div>
-    )
-  }
-  const shown = lastCount.current
+export function PhoneSelectionBar({ ready, hold, onCancel }: {
+  /** A passage is selected, and nobody is writing on it yet. */
+  ready: boolean
+  /** Hold the passage as the finger lands; what it returns opens the comment on it. */
+  hold: () => (() => void) | null
+  onCancel: () => void
+}): ReactElement {
+  const selection = usePresence(ready ? ["selection"] : [], (key) => key)
   return (
     <>
-      {/* THE COMMENT BAR FLOATS OVER THE TRANSCRIPT, in its overlay layer, rather than standing above the
-          prompt box. Standing there it took its height from the transcript, which moved a reader at the
-          end off it: "Jump to latest" came up, and a tap on that cleared the selection, so the bar went
-          and the jump did nothing. */}
-      {overlay && selection.entries.map(({ key, phase }) => createPortal(
+      {selection.entries.map(({ key, phase }) => (
         // LAST in the layer's column, whatever mounted first: "Jump to latest" always stands above it, never
         // under it, so neither moves when the other comes or goes.
         // NO DEAD GAP AROUND EITHER BUTTON. A tap that missed a pill landed on the transcript and cleared the
@@ -1329,11 +1411,11 @@ export function PhoneCommentsLine(): ReactElement | null {
             // bar, and on its wider target since, opened the sheet before the finger had moved.
             onPointerDown={(event) => {
               event.preventDefault()
-              const start = controller.holdSelection()
+              const start = hold()
               if (start) takeOnTap(event.nativeEvent, start)
             }}
             onClick={(event) => {
-              if (event.detail === 0) controller.commentOnSelection()
+              if (event.detail === 0) hold()?.()
             }}
             className={`${SHEET_BUTTON} relative flex-1 gap-2 rounded-full bg-fg text-bg shadow-lg shadow-shadow-ink/30 before:absolute before:-bottom-4 before:-left-4 before:-right-1 before:-top-2 before:content-[''] active:opacity-90`}
           >
@@ -1344,15 +1426,56 @@ export function PhoneCommentsLine(): ReactElement | null {
           <button
             type="button"
             onPointerDown={(event) => event.preventDefault()}
-            onClick={() => window.getSelection()?.removeAllRanges()}
+            onClick={onCancel}
             className={`${SHEET_BUTTON} relative rounded-full border border-border-strong bg-elevated px-[18px] font-medium text-fg/80 shadow-lg shadow-shadow-ink/30 before:absolute before:-bottom-[17px] before:-left-[5px] before:-right-[17px] before:-top-[9px] before:content-[''] active:bg-panel-2`}
           >
             Cancel
           </button>
-        </PresenceFrame>,
-        overlay,
-        key,
+        </PresenceFrame>
       ))}
+    </>
+  )
+}
+
+// ── the phone's line above the prompt box ──────────────────────────────────────────────────────────────
+// What the phone bar shows for comments (ThreadComposerBox). A touch screen gets thumb-sized controls: the
+// Comment button for a selected passage, at the thumb and clear of the browser's own menu over the
+// selection and its handles; and the pending comments as one pill that opens them all in a list, in place
+// of the desktop line's 20×14 arrows and 20px Discard. A mouse at phone width keeps the desktop line.
+
+export function PhoneCommentsLine(): ReactElement | null {
+  const coarse = useTouchPrimary()
+  const controller = useTranscriptComments()
+  const overlay = useContext(TranscriptOverlayContext)
+  const [listOpen, setListOpen] = useState(false)
+  const mount = controller?.mountSelectionBar
+  useEffect(() => (coarse && mount && overlay ? mount() : undefined), [coarse, mount, overlay])
+  const n = controller?.comments.length ?? 0
+  // The pill keeps its last count while it leaves, rather than reading "0 comments" on its way out.
+  const lastCount = useRef(n)
+  if (n > 0) lastCount.current = n
+  const pending = usePresence(coarse && n > 0 ? ["pending"] : [], (key) => key)
+  if (!controller) return null
+  if (!coarse) {
+    if (n === 0) return null
+    return (
+      <div className="-mb-1 flex h-8 items-baseline px-2.5">
+        <span aria-hidden className="h-[calc(16px_+_0.5cap)] w-0 shrink-0" />
+        <PendingCommentsCount />
+      </div>
+    )
+  }
+  const shown = lastCount.current
+  return (
+    <>
+      {/* THE COMMENT BAR FLOATS OVER THE TRANSCRIPT, in its overlay layer, rather than standing above the
+          prompt box. Standing there it took its height from the transcript, which moved a reader at the
+          end off it: "Jump to latest" came up, and a tap on that cleared the selection, so the bar went
+          and the jump did nothing. */}
+      {overlay && createPortal(
+        <PhoneSelectionBar ready={coarse && controller.selectionReady} hold={() => controller.holdSelection()} onCancel={() => window.getSelection()?.removeAllRanges()} />,
+        overlay,
+      )}
       {pending.entries.map(({ key, phase }) => (
         <PresenceFrame key={key} phase={phase} onSettled={() => pending.settle(key)} className="mb-2 flex items-center px-2.5">
           <button
@@ -1369,6 +1492,17 @@ export function PhoneCommentsLine(): ReactElement | null {
         </PresenceFrame>
       ))}
       <SheetPresence>{listOpen && <PendingCommentsSheet onClose={() => setListOpen(false)} />}</SheetPresence>
+    </>
+  )
+}
+
+const PENDING_ROW = "min-h-[60px] min-w-0 flex-1 py-3 pl-[18px] pr-1 text-left outline-none active:bg-hover"
+
+function PendingRowWords({ quote, text, on }: { quote: string; text: string; on?: string }): ReactElement {
+  return (
+    <>
+      <span className="line-clamp-1 border-l-2 border-accent/70 pl-2 text-[13px] leading-[18px] text-muted">{on && <span className="font-medium">{on} </span>}{quote}</span>
+      <span className="mt-1 line-clamp-3 block whitespace-pre-wrap text-[15px] leading-[21px] text-fg">{text}</span>
     </>
   )
 }
@@ -1417,15 +1551,15 @@ function PendingCommentsSheet({ onClose }: { onClose: () => void }): ReactElemen
       <ul>
         {controller.comments.map((comment) => (
           <li key={comment.id} className="flex items-start border-border [&+li]:border-t">
-            <button
-              type="button"
-              data-pending-comment={comment.id}
-              onClick={() => dismiss(() => controller.show(comment.id))}
-              className="min-h-[60px] min-w-0 flex-1 py-3 pl-[18px] pr-1 text-left outline-none active:bg-hover"
-            >
-              <span className="line-clamp-1 border-l-2 border-accent/70 pl-2 text-[13px] leading-[18px] text-muted">{comment.quote}</span>
-              <span className="mt-1 line-clamp-3 block whitespace-pre-wrap text-[15px] leading-[21px] text-fg">{comment.text}</span>
-            </button>
+            {comment.page ? (
+              <CommentedFile slug={controller.slug} path={comment.page.path} data-pending-comment={comment.id} className={PENDING_ROW}>
+                <PendingRowWords quote={comment.quote} text={comment.text} on={basename(comment.page.path)} />
+              </CommentedFile>
+            ) : (
+              <button type="button" data-pending-comment={comment.id} onClick={() => dismiss(() => controller.show(comment.id))} className={PENDING_ROW}>
+                <PendingRowWords quote={comment.quote} text={comment.text} />
+              </button>
+            )}
             <button
               type="button"
               aria-label="Delete comment"
@@ -1447,12 +1581,34 @@ function PendingCommentsSheet({ onClose }: { onClose: () => void }): ReactElemen
 // (ChatView SentContextBody). A comment on an edit's lines quotes its location and,
 // under it in mono, the first three of its rows, the whole block one link back to them.
 
+const SENT_QUOTE = "block border-l-2 border-user-bubble-fg/25 pl-2 text-left text-[12px] leading-[17px] text-user-bubble-fg/60 outline-none transition-colors focus-visible:border-user-bubble-fg/60"
+
+/** What a sent comment on an HTML page was on: where it is in a reader's words, over the passage. The path and
+ *  the selector the worker was given are in the tooltip. A link to the page while a thread is there to open it from. */
+function SentPageQuote({ slug, page, quote, base }: { slug?: string; page: NonNullable<SentComment["page"]>; quote: string; base: LocalPathBase }): ReactElement {
+  const path = isRooted(page.file) ? page.file : base.dir ? joinLike(base.dir, page.file) : null
+  const words = (
+    <>
+      <span data-sent-anchor="" className="line-clamp-2 font-medium">{basename(page.file)}{page.field ? `, “${page.field}”` : page.heading ? `, under “${page.heading}”` : ""}</span>
+      {quote && <span className="line-clamp-2">{quote}</span>}
+    </>
+  )
+  if (!slug || !path) return <span className={SENT_QUOTE}>{words}</span>
+  return (
+    <CommentedFile slug={slug} path={path} data-sent-page={path} title={page.selector ? `${path}\n${page.selector}` : path} className={`${SENT_QUOTE} hover:border-user-bubble-fg/50 hover:text-user-bubble-fg/85`}>
+      {words}
+    </CommentedFile>
+  )
+}
+
 export function SentCommentsList({ items, divided }: { items: readonly SentComment[]; divided: boolean }): ReactElement {
   const controller = useTranscriptComments()
+  const base = useLocalPathBase()
   return (
     <div data-sent-comments={items.length} className={`flex flex-col gap-2.5 whitespace-normal ${divided ? "mt-2.5 border-t border-user-bubble-fg/15 pt-2.5" : ""}`}>
       {items.map((item, i) => (
         <div key={i}>
+          {item.page ? <SentPageQuote slug={controller?.slug} page={item.page} quote={item.quote} base={base} /> : (
           <button
             type="button"
             title={controller ? (item.lines ? "Show these lines" : "Show this passage") : undefined}
@@ -1465,7 +1621,7 @@ export function SentCommentsList({ items, divided }: { items: readonly SentComme
               else controller?.revealQuote(item.quote)
             }}
             onKeyDown={(event) => event.stopPropagation()}
-            className={`${item.lines ? "" : "line-clamp-2"} block border-l-2 border-user-bubble-fg/25 pl-2 text-left text-[12px] leading-[17px] text-user-bubble-fg/60 outline-none transition-colors enabled:hover:border-user-bubble-fg/50 enabled:hover:text-user-bubble-fg/85 focus-visible:border-user-bubble-fg/60`}
+            className={`${item.lines ? "" : "line-clamp-2"} ${SENT_QUOTE} enabled:hover:border-user-bubble-fg/50 enabled:hover:text-user-bubble-fg/85`}
           >
             {item.lines ? (
               <>
@@ -1476,6 +1632,7 @@ export function SentCommentsList({ items, divided }: { items: readonly SentComme
               </>
             ) : item.quote}
           </button>
+          )}
           <p className="mt-1 whitespace-pre-wrap">{item.text}</p>
         </div>
       ))}

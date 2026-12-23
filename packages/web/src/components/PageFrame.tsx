@@ -49,6 +49,7 @@ import { switchNotifications } from "../lib/notifications.ts"
 // Both shells render THROUGH this component now: it is their root element, so neither can have the
 // overlay without going inert under it and deaf to Escape, or follow the supervisor without mirroring
 // the setting.
+// An agent's HTML page in a tab of its own (PageFeedbackPage.tsx) has been a third since 2026-12-22.
 // PageFrame.guard.test.ts fails when the overlay is mounted, or the mirror written, anywhere else, and
 // pageFrame.e2e.test.ts drives both shells through a restart on a real stack. Something a tab owes the
 // server on every page belongs here. (The all-projects grid is not one of the two and has never

@@ -258,7 +258,8 @@ export function resolveServedLocalFile(rawPath: string, roots: readonly LocalFil
 // cookies or storage, it cannot reach into the board's window, and every request it makes carries
 // `Origin: null` and `Sec-Fetch-Site: cross-site`, which the origin gate refuses (app.ts), exactly as
 // it refuses any other site. It is the same page the desktop opener used to hand a browser as
-// `file://`, with no more authority than it had there. `frame-ancestors 'none'`: nothing frames it.
+// `file://`, with no more authority than it had there. `frame-ancestors 'none'`: nothing frames it, except
+// Frizz's own page for commenting on it (HTML_FEEDBACK_CSP).
 //
 // And it sends nothing back to Frizz at all, refused or not. A page is self-contained (the worker
 // prompt asks for one file carrying everything it shows), so it needs no network, and what the board
@@ -279,6 +280,13 @@ export const HTML_PAGE_CSP = [
   "frame-ancestors 'none'",
 ].join("; ")
 
+/**
+ * The same sandbox for a page Frizz itself frames, to take comments on it (`&feedback=1`, with page-bridge.ts
+ * appended): this origin may frame it, and nothing else is loosened. The page still reaches no part of the
+ * board. What it can do that it could not is post messages to the frame around it, which keeps them as a draft.
+ */
+export const HTML_FEEDBACK_CSP = HTML_PAGE_CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+
 /** The largest HTML page `/local-file` compresses (app.ts): read whole into memory to do it, 8 MB of text. */
 export const LOCAL_FILE_COMPRESS_MAX_BYTES = 8 * 1024 * 1024
 
@@ -291,7 +299,7 @@ export function localFileEtag(stat: { size: bigint; mtimeNs: bigint; ino: bigint
   return `W/"${stat.size.toString(36)}-${stat.mtimeNs.toString(36)}-${stat.ino.toString(36)}"`
 }
 
-export function localFileHeaders(file: ServedLocalFile): Record<string, string> {
+export function localFileHeaders(file: ServedLocalFile, feedback = false): Record<string, string> {
   // RFC 6266 / 5987: the name percent-encoded, plus the characters encodeURIComponent leaves alone.
   const name = encodeURIComponent(file.name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
   const inline = file.pdf || file.html
@@ -312,7 +320,7 @@ export function localFileHeaders(file: ServedLocalFile): Record<string, string> 
       ? { "x-frame-options": "SAMEORIGIN" }
       : file.html
         // The path is in this URL; a link out of the page must not hand it to the site it links to.
-        ? { "content-security-policy": HTML_PAGE_CSP, "referrer-policy": "no-referrer" }
+        ? { "content-security-policy": feedback ? HTML_FEEDBACK_CSP : HTML_PAGE_CSP, "referrer-policy": "no-referrer" }
         : { "content-security-policy": "default-src 'none'; sandbox" }),
   }
 }

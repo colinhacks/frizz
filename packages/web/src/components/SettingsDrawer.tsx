@@ -595,6 +595,16 @@ export function SettingsBody({
           description={SETTINGS_DESCRIPTION.transcriptSearch}
           control={<SettingsSwitch phone={phone} label="Message search" checked={draft?.transcriptSearch ?? false} disabled={!draft} onChange={(transcriptSearch) => draft && update({ ...draft, transcriptSearch })} />}
         />
+        {/* On the phone too: a phone opens the same pages, in place. Machine-level (Settings.pageComments): it is
+            also what a worker is told. */}
+        <SettingsRow
+          phone={phone}
+          setting="page-comments"
+          onPress={draft ? () => update({ ...draft, pageComments: !draft.pageComments }) : undefined}
+          label="Comments on pages"
+          description={SETTINGS_DESCRIPTION.pageComments}
+          control={<SettingsSwitch phone={phone} label="Comments on pages" checked={draft?.pageComments ?? false} disabled={!draft} onChange={(pageComments) => draft && update({ ...draft, pageComments })} />}
+        />
         {/* This browser's own (lib/prefs.ts): the way into the questions view, a row at the head of the sidebar
             on a desktop (QuestionsRow.tsx) and a Threads | Questions switch atop the Queue on a phone (MobileBoard.tsx). */}
         <SettingsRow

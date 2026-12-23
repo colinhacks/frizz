@@ -28,7 +28,8 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { frizzPaths, projectStateDir } from "../packages/server/src/frizz-paths.ts"
 import { adhocFrizzRoot } from "./lib/adhoc-frizz-root.mjs"
-import { dropLaunchingSession, writeSandboxRules } from "./lib/adhoc-worker-env.mjs"
+import { guardAgents } from "./lib/adhoc-agent-guard.mjs"
+import { dropLaunchingSession, stopProcessesOf, writeSandboxRules } from "./lib/adhoc-worker-env.mjs"
 import { adhocProjectRefusal } from "./lib/adhoc-project.mjs"
 
 const args = process.argv.slice(2)
@@ -198,6 +199,28 @@ if (process.env.PATH) process.env.PATH = process.env.PATH.split(":").filter((dir
 // this machine's instructions, is told not to start the installed Chrome (lib/adhoc-worker-env.mjs).
 dropLaunchingSession(process.env)
 if (home !== realHome) writeSandboxRules({ home, configHome: xdgDirs.XDG_CONFIG_HOME })
+// And told is not stopped: on macOS every agent it can start from PATH runs under a sandbox that blocks installed
+// browsers, Xcode and the operator's own files (lib/adhoc-agent-guard.mjs). It reads this checkout's code, which
+// its `frizzctl` runs from, but not the scratch folders and notes beside it.
+let guardDir
+if (process.platform === "darwin") {
+  const [{ ACP_AGENT_CATALOGUE }, { ANTIGRAVITY_COMMAND }] = await Promise.all([import("../packages/server/src/backend/acp-agents.ts"), import("../packages/shared/src/index.ts")])
+  guardDir = mkdtempSync(join(tmpdir(), "frizz-adhoc-guard-"))
+  const checkout = dirname(import.meta.dirname)
+  guardAgents({
+    dir: guardDir,
+    commands: [...new Set([...ACP_AGENT_CATALOGUE.map((agent) => agent.command), ANTIGRAVITY_COMMAND])],
+    home: realHome,
+    env: process.env,
+    readable: [
+      projectDir, ...alsoProjects,
+      ...["packages", "cc-worker", "node_modules", "package.json"].map((name) => join(checkout, name)),
+      process.env.FRIZZ_RUNTIMES_DIR ?? realRuntimes,
+      ...[".nub", ".local/share/nub", ".cache/puppeteer", ".gitconfig", ".config/git", ".gemini"].map((name) => join(realHome, name)),
+      join(realDataHome, "opencode", "auth.json"),
+    ],
+  })
+}
 process.chdir(projectDir)
 
 // Optional: drop a tiny fixture note so the board isn't stone empty when eyeballing the shell. Off by
@@ -211,6 +234,9 @@ if (flag("seed")) {
 let close = async () => {}
 const cleanup = () => {
   stopSandboxOpencodeService()
+  // After the server, which could start one again. A real HOME is everybody's, so never there.
+  if (home !== realHome && !flag("keep")) { try { stopProcessesOf(home) } catch {} }
+  if (guardDir) { try { rmSync(guardDir, { recursive: true, force: true }) } catch {} }
   if (!keep) { try { rmSync(home, { recursive: true, force: true }) } catch {} }
   // The isolated root is this run's own even though the HOME is not, so `--home` alone (which only
   // implies --keep to protect the HOME it was handed) does not keep it; an explicit --keep does.

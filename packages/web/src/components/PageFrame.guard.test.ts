@@ -5,10 +5,10 @@ import test from "node:test"
 
 // What a tab does about the server it is talking to — the restart overlay, the page going inert under
 // it, the reload onto a new build, the notifications setting mirrored onto the store — is PageFrame's,
-// and both page shells stand in it. It was App.tsx's alone until 2026-10-13, so the full-screen thread
+// and every page shell stands in it. It was App.tsx's alone until 2026-10-13, so the full-screen thread
 // page did none of it: a tab there kept an old bundle running against a new server, and one cold-loaded
 // there never raised a notification. If this fails on your change, the thing you are adding belongs in
-// PageFrame.tsx, where both shells get it. Fixtures are exempt: a fixture page is its own shell.
+// PageFrame.tsx, where every shell gets it. Fixtures are exempt: a fixture page is its own shell.
 
 const src = fileURLToPath(new URL("../", import.meta.url))
 const sources = new Map(
@@ -25,7 +25,7 @@ const filesWith = (needle: string | RegExp) => [...sources]
   .sort()
 
 const FRAME = "components/PageFrame.tsx"
-const SHELLS = ["App.tsx", "components/StandaloneThreadPage.tsx"]
+const SHELLS = ["App.tsx", "components/PageFeedbackPage.tsx", "components/StandaloneThreadPage.tsx"]
 
 test("the restart overlay, the reload onto a new build and the notifications mirror are PageFrame's alone", () => {
   assert.deepEqual(filesWith("<RestartOverlay"), [FRAME], "<RestartOverlay is PageFrame's to mount")
@@ -40,7 +40,7 @@ test("the restart overlay, the reload onto a new build and the notifications mir
   assert.deepEqual(filesWith("sessionStorage.getItem(RELOAD_AFTER_UPDATE_RESTART)"), [FRAME])
 })
 
-test("both page shells stand in the frame, once, and wire none of it themselves", () => {
+test("every page shell stands in the frame, once, and wire none of it themselves", () => {
   assert.deepEqual(filesWith("<PageFrame"), SHELLS, "a new shell is added here on purpose")
   for (const file of SHELLS) {
     const text = sources.get(file)!

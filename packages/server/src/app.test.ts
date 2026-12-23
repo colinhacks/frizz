@@ -2,6 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, writeFileSync, symlinkSync, existsSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
+import { Script } from "node:vm"
 import { brotliDecompressSync } from "node:zlib"
 import { basename, dirname, join } from "node:path"
 import { createApp, EVENTS_MAX_QUEUED_BYTES, resolveLocalImage, type AppOptions } from "./app.ts"
@@ -625,6 +626,22 @@ test("/_frizz/local-file serves a PDF inline, an HTML page as a sandboxed docume
   // What that page's own requests look like to the gate: a POST stamped `Origin: null`.
   const fromPage = await app.request(`http://127.0.0.1:${port}/_frizz/rpc/x`, { method: "POST", headers: { host: `127.0.0.1:${port}`, origin: "null", "sec-fetch-site": "cross-site" } })
   assert.equal(fromPage.status, 403)
+
+  // The page as Frizz frames it to take comments (`feedback=1`): its own bytes with one script after them, in
+  // the same sandbox but for who may frame it, and an entity of its own to a cache. Nothing else has that shape.
+  const feedback = (name: string) => app.request(`http://127.0.0.1:${port}/_frizz/local-file?path=${encodeURIComponent(join(dir, name))}&feedback=1`, { headers })
+  const framed = await feedback("page.html")
+  assert.equal(framed.headers.get("content-security-policy"), csp.replace("frame-ancestors 'none'", "frame-ancestors 'self'"))
+  assert.notEqual(framed.headers.get("etag"), page.headers.get("etag"))
+  const framedBody = await framed.text()
+  const ownBody = await page.text()
+  assert.ok(framedBody.startsWith(ownBody))
+  const [, script] = /^<script>([^]*)<\/script>$/u.exec(framedBody.slice(ownBody.length)) ?? []
+  assert.ok(script && !script.includes("</script"), "one script, that nothing in it closes early")
+  assert.doesNotThrow(() => new Script(script))
+  for (const name of ["data.txt", "decoy.html"]) {
+    assert.equal((await feedback(name)).headers.get("content-security-policy"), "default-src 'none'; sandbox", name)
+  }
 
   for (const name of ["data.txt", "archive.zip", "decoy.pdf", "decoy.html"]) {
     const download = await get(join(dir, name))

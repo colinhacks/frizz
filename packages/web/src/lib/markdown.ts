@@ -7,6 +7,7 @@ import { CODE_CLAMPED_CLASS, CODE_DIFF_CLASS, CODE_EXPAND_CLASS, CODE_FRAME_CLAS
 import { CODE_LINE_CLASS, CODE_LINE_MARKED_CLASS } from "./codeLines.ts"
 import { ANSI_STYLE_PATTERN } from "./ansi.ts"
 import { isLocalHtmlFile, isLocalMarkdownFile, localFileHref, localImageUrlForTarget, localMarkdownTarget, resolveRelativeLocalPath } from "./markdownTargets.ts"
+import { threadPageHref } from "./pageRoute.ts"
 import { viewportPictureWidth } from "./pictureWidth.ts"
 import { prefixedAppRoute } from "./base-path.ts"
 import { githubRefFromUrl, linkifyGithubRefs, withGithubRepo } from "./githubAutolink.ts"
@@ -324,7 +325,7 @@ const documentMarkdown = new Marked({ ...MARKDOWN_OPTIONS, breaks: false })
 // `/thread/<slug>` link names (lib/base-path.ts prefixedAppRoute). `githubRepo` is the repo its `#123`
 // and commit references link to — that project's on the Console (githubAutolink.ts `githubRepoFor`);
 // left out, the page's.
-export function mdToHtml(md: string, opts?: { baseDir?: string; homeDir?: string; document?: boolean; project?: string; githubRepo?: string | null }): string {
+export function mdToHtml(md: string, opts?: { baseDir?: string; homeDir?: string; document?: boolean; project?: string; thread?: string | null; githubRepo?: string | null }): string {
   if (!md.trim()) return ""
   // breaks: single newlines are HARD breaks (chat convention — Slack/GitHub-comment style);
   // CommonMark default silently glued "item ✅\nitem ✅" lists onto one line.
@@ -332,7 +333,7 @@ export function mdToHtml(md: string, opts?: { baseDir?: string; homeDir?: string
   const { result: html, quotes } = withQuoteSources(() => withGithubRepo(opts?.githubRepo, () => opts?.document
     ? withLongBlocksOpen(() => documentMarkdown.parse(md, { async: false }) as string)
     : markdown.parse(md, { async: false }) as string))
-  return sanitize(html, { block: true, baseDir: opts?.baseDir, homeDir: opts?.homeDir, project: opts?.project, quotes })
+  return sanitize(html, { block: true, baseDir: opts?.baseDir, homeDir: opts?.homeDir, project: opts?.project, thread: opts?.thread, quotes })
 }
 
 // INLINE-only render: emphasis/strong/code/del/links but NO block wrapping (`<p>`, headings, lists).
@@ -344,11 +345,11 @@ export function mdToHtml(md: string, opts?: { baseDir?: string; homeDir?: string
 // flattened (`inertInteractive`), because the chip was a `<button>` around its text and an anchor
 // inside one is invalid HTML; the chip now lays its hit area BESIDE the text instead
 // (components/QuestionBlockCard.tsx), so a file named in an option opens like one named in a paragraph.
-export function mdInlineToHtml(md: string, opts?: { baseDir?: string; homeDir?: string; project?: string; githubRepo?: string | null }): string {
+export function mdInlineToHtml(md: string, opts?: { baseDir?: string; homeDir?: string; project?: string; thread?: string | null; githubRepo?: string | null }): string {
   if (!md.trim()) return ""
-  const { baseDir, homeDir, project, githubRepo } = opts ?? {}
+  const { baseDir, homeDir, project, thread, githubRepo } = opts ?? {}
   const html = withGithubRepo(githubRepo, () => markdown.parseInline(md, { async: false }) as string)
-  return sanitize(html, { baseDir, homeDir, project })
+  return sanitize(html, { baseDir, homeDir, project, thread })
 }
 
 export function stripFrontmatter(md: string): string {
@@ -451,12 +452,12 @@ const DROP_WITH_CONTENT = new Set([
 // see lib/localPathBase.ts for where the non-reader surfaces get them. `project` — the Console project
 // the prose belongs to, for an in-app link that names none (prefixedAppRoute). `quotes` — the render's
 // quote table, which only mdToHtml keeps (quoteCopy.ts).
-type WalkContext = { block: boolean; baseDir?: string; homeDir?: string; project?: string; quotes?: QuoteSources }
+type WalkContext = { block: boolean; baseDir?: string; homeDir?: string; project?: string; thread?: string | null; quotes?: QuoteSources }
 
-function sanitize(dirty: string, { block = false, baseDir, homeDir, project, quotes }: Partial<WalkContext> = {}): string {
+function sanitize(dirty: string, { block = false, baseDir, homeDir, project, thread, quotes }: Partial<WalkContext> = {}): string {
   const tpl = document.createElement("template")
   tpl.innerHTML = dirty
-  walk(tpl.content, { block, baseDir, homeDir, project, quotes })
+  walk(tpl.content, { block, baseDir, homeDir, project, thread, quotes })
   breakPathsAfterSlashes(tpl.content)
   return tpl.innerHTML
 }
@@ -518,7 +519,10 @@ function walk(node: ParentNode, ctx: WalkContext) {
           // Frizz opens it — in a tab, with its own context menu and modifier clicks — rather than the
           // desktop opener handing it to whichever browser the OS calls the default. `data-local-path`
           // is for the drag-out alone; the click handler leaves an anchor to the browser.
-          el.setAttribute("href", localFileHref(target.filePath, ctx.project))
+          //
+          // In a thread's prose it opens in Frizz's frame for that thread, where the reader can comment on
+          // it and answer its feedback boxes (components/PageFeedbackPage.tsx).
+          el.setAttribute("href", ctx.thread ? threadPageHref(ctx.thread, target.filePath) : localFileHref(target.filePath, ctx.project))
           el.setAttribute("title", target.display)
           htmlPath = target.filePath
         } else {

@@ -15,7 +15,6 @@ import { describeClaudeBrokerExit, readClaudeBrokerExit, type ClaudeBrokerExitRe
 import type { ClaudeDiagnostic, ClaudeLiveWork, ClaudeMcpReload, ClaudeMcpServerReading, ClaudePermissionDecision, ClaudePermissionRequest, ClaudeQueryEvent, ClaudeSkillInfo } from "./claude-agent-sdk-protocol.ts"
 import { CLAUDE_AGENT_SDK_MAX_INPUT_BYTES, CLAUDE_BROKER_CAPABILITY_CANCEL_INPUT, CLAUDE_BROKER_CAPABILITY_INPUT_ACK, CLAUDE_BROKER_CAPABILITY_LIST_SKILLS, CLAUDE_BROKER_CAPABILITY_MCP, CLAUDE_BROKER_CAPABILITY_MCP_RELOAD, CLAUDE_BROKER_CAPABILITY_RENAME, CLAUDE_BROKER_CAPABILITY_STOP_TASK, CLAUDE_BROKER_CAPABILITY_SUBAGENT_STEER, deliverableInputText, validateInputMessage } from "./claude-agent-sdk-protocol.ts"
 import type { BrokerRecord, ClaudeBrokerConfig } from "./claude-agent-broker.ts"
-import type { AccountHelper } from "../account-helper.ts"
 import type { InteractionSessionScope, InteractionStore } from "../interaction-store.ts"
 import {
   CLAUDE_ASK_DENY_MESSAGE,
@@ -68,7 +67,6 @@ export interface ClaudeBrokerBinding {
 }
 
 export interface ClaudeBrokerBridgeDeps {
-  accountHelper?: Pick<AccountHelper, "configured" | "claudeReserve">
   stateDir: string
   /** Path to the `claude` executable, or a reader of it. A reader is asked at every fork, so a server
    *  that moves to a newer Claude Code (claude-float.ts) starts each new daemon on it while the daemons
@@ -346,7 +344,6 @@ export interface ClaudeAgentBrokerBridge {
    *  signal for a headless broker row (the parallel of codex's turnLiveness), independent of whether
    *  THIS frizz process currently holds a live socket to it. */
   isDaemonAlive(sessionId: string): boolean
-  waitingForReserve(slug: string, sessionId: string): boolean
   /** What ending this session's process would lose, as its daemon last said. `undefined` when it is not
    *  known: no live connection to the daemon, or a daemon from a build that does not say. */
   liveWork(threadSlug: string, sessionId: string): ClaudeLiveWork | undefined
@@ -620,7 +617,6 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
   // (`attach`) and the boot reattach (`warmUp`), which must NEVER fork.
   const bind = (slug: string, sessionId: string, cwd: string, record: BrokerRecord): ActiveSession => {
     const client = connectClaudeBroker(record.socketPath, {
-      checkReserve: deps.accountHelper?.claudeReserve,
       onEvent: (event) => {
         // A `result` ENDS the turn, so nothing the turn was blocked on can be answered after it. A
         // permission escalation holds the turn open by construction — `canUseTool` blocks the tool call,
@@ -705,7 +701,6 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
     const { record, reattached } = await adoptOrForkBroker({
       stateDir: deps.stateDir, cwd, sessionId, executablePath: executablePathNow(), permissionMode, env: deps.env,
       pluginDir: we?.pluginDir, mcpServers, allowedTools: we?.allowedTools, workerEnv,
-      checkReserve: deps.accountHelper?.configured(),
       // The operator's launch prefix (Settings.launchPrefix.claude), read at every fork like the
       // compaction window: the next dispatch or cold resume carries an edit, a running daemon keeps the
       // prefix it was forked with. `~/` resolves against the HOME the worker itself will see.
@@ -1102,11 +1097,6 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
 
     lastInputAt(sessionId) {
       return inputHandedAt.get(sessionId)
-    },
-
-    waitingForReserve(slug, sessionId) {
-      const session = sessions.get(slug)
-      return session?.sessionId === sessionId && session.client.waitingForReserve()
     },
 
     liveWork(threadSlug, sessionId) {

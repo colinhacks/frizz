@@ -2,6 +2,7 @@ import { subscribe } from "valtio"
 import { store, topThreadSlug, closeDrawersById, closeLayersDisplacedBy, paneEnabled } from "../store.ts"
 import { basePath, innerPath, outerPath, projectHref } from "./base-path.ts"
 import { parseStandaloneThreadPath, threadPageIsStandalone } from "./standaloneThreadRoute.ts"
+import { isThreadPageAddress } from "./pageRoute.ts"
 import { ARTIFACTS_PARAM, artifactsParam, paneProto, type PaneArtifacts, type PaneColumns } from "./threadPane.ts"
 import { adoptLabelsParam, labelFilter, labelsParam, labelsQuery, LABELS_PARAM } from "./labelFilter.ts"
 
@@ -399,6 +400,8 @@ export function startRouter(navigate: (path: string, options: { replace: boolean
     // `/console` were never exposed, since the board's destination is worked out from the address bar
     // (queueDestination). `/?thread=<slug>` is the launching project's board, and stays its to write.
     if (isGridAddress(location.pathname, currentSearch())) return
+    // Nor an agent's HTML page opened from a thread, a tab that shows no board (lib/pageRoute.ts).
+    if (isThreadPageAddress(location.pathname)) return
     // Nor an address the store has not caught up with yet (appliedAddress): the store is still the page
     // the address bar has left, and writing it would undo the move.
     if (appliedAddress !== null && `${location.pathname}${currentSearch()}` !== appliedAddress) return
