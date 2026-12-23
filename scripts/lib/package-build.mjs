@@ -3,6 +3,7 @@
 // memory exactly as a release does and then start it (scripts/build-package.test.mjs).
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { RUNTIME_NATIVE_EXTERNALS } from "../../src/runtime-native-externals.ts"
 
 export const WORKSPACE = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -25,8 +26,8 @@ const common = {
   logLevel: "silent",
 }
 
-// The shell installs nothing. It may name the watcher and Vite only in an `import()` it never runs.
-export const SHELL_BUILD_OPTIONS = { ...common, external: ["@parcel/watcher", "vite"] }
+// The shell installs nothing. It may name a native package and Vite only in an `import()` it never runs.
+export const SHELL_BUILD_OPTIONS = { ...common, external: [...RUNTIME_NATIVE_EXTERNALS, "vite"] }
 
 // THE SERVER CARRIES THE WATCHER'S JAVASCRIPT. `@parcel/watcher` is not external here, so its loader
 // and the four packages that loader needs (picomatch, is-glob, is-extglob, detect-libc) are bundled at

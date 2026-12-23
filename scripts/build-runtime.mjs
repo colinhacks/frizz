@@ -21,7 +21,7 @@ const shared = {
   banner: {
     js: 'import { createRequire as __frizzCreateRequire } from "node:module"; const require = __frizzCreateRequire(import.meta.url);',
   },
-  external: ["better-sqlite3", ...RUNTIME_NATIVE_EXTERNALS, "vite"],
+  external: [...RUNTIME_NATIVE_EXTERNALS, "vite"],
   logLevel: "silent",
 };
 

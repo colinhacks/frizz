@@ -16,8 +16,8 @@
 //   2. artifacts.ts then ASSERTS each one landed — a build that would ship a missing daemon fails,
 //   3. resolveDetachedDaemonEntry() checks the file exists and names what it looked for if not.
 //
-// An update builds this source inside the PREVIOUS launcher, so artifacts.ts imports this module out of
-// the source it is building instead of using the list compiled into itself. Keep it to node builtins.
+// An update builds this source inside the PREVIOUS launcher, so artifacts.ts reads this list out of the
+// source it is building and never holds one itself.
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 

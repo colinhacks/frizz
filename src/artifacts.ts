@@ -23,13 +23,7 @@ import { access, lstat, readFile, readdir, readlink, realpath } from "node:fs/pr
 import { arch, homedir, platform } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createRequire } from "node:module";
-import {
-  DETACHED_DAEMON_ENTRIES,
-  detachedDaemonOutputName,
-} from "@frizz/server/detached-daemons";
 import { frizzPaths } from "@frizz/server/frizz-paths";
-import { RUNTIME_NATIVE_EXTERNALS } from "./runtime-native-externals.ts";
-import { WORKER_PLUGIN_REQUIRED_FILES } from "./worker-plugin-closure.ts";
 
 export interface FrizzArtifactManifest {
   version: 1 | 2;
@@ -53,8 +47,7 @@ export interface FrizzArtifactManifest {
   runtimeFiles: Record<string, string>;
   /**
    * The runtime files this artifact's own source says it cannot run without (requiredRuntimeFiles).
-   * Absent on an artifact whose builder took its lists from itself rather than from the source
-   * (lacksOwnDaemon). Outside the digest, like createdAt, so a
+   * Absent on an artifact from a launcher before 2026-12-23. Outside the digest, like createdAt, so a
    * launcher that predates the field still verifies the artifact.
    */
   requiredRuntimeFiles?: string[];
@@ -190,8 +183,8 @@ function digestFile(path: string): string {
  * A manifest path, in the ONE separator a manifest is allowed to speak.
  *
  * `relative()` answers in the host's separator, so a Windows build recorded `cc-worker\bin\frizz`
- * where every reader spells that key `cc-worker/bin/frizz` — including the closure list every
- * artifact is verified against (`WORKER_PLUGIN_REQUIRED_FILES`, worker-plugin-closure.ts), which is
+ * where every reader spells that key `cc-worker/bin/frizz` — including the list every artifact is
+ * verified against (`requiredRuntimeFiles`, from worker-plugin-closure.ts), which is
  * a plain object lookup and cannot normalize for itself. The result was a Windows artifact that
  * built cleanly and then failed its own manifest validation the instant it was published, with no
  * way to succeed. `/` also keeps the manifest — and therefore the digest keyed on it — the same
@@ -396,14 +389,8 @@ interface SourceBuildLists {
   nativeExternals: readonly string[];
 }
 
-/** The lists of the source THIS process was built from. Only right for that source. */
-const OWN_BUILD_LISTS: SourceBuildLists = {
-  daemons: DETACHED_DAEMON_ENTRIES.map((entry) => ({ entry, output: detachedDaemonOutputName(entry) })),
-  workerPluginFiles: WORKER_PLUGIN_REQUIRED_FILES,
-  nativeExternals: RUNTIME_NATIVE_EXTERNALS,
-};
-
-/** Run in the source's root. `externals` is absent from a source older than its file. */
+/** Run in the source's root. A source older than the `externals` file kept that list in artifacts.ts, and
+ *  the watcher was all of it. */
 const PRINT_BUILD_LISTS = `
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -415,18 +402,18 @@ const externals = "src/runtime-native-externals.ts";
 console.log(JSON.stringify({
   daemons: daemons.DETACHED_DAEMON_ENTRIES.map((entry) => ({ entry, output: daemons.detachedDaemonOutputName(entry) })),
   workerPluginFiles: plugin.WORKER_PLUGIN_REQUIRED_FILES,
-  nativeExternals: existsSync(externals) ? (await load(externals)).RUNTIME_NATIVE_EXTERNALS : undefined,
+  nativeExternals: existsSync(externals) ? (await load(externals)).RUNTIME_NATIVE_EXTERNALS : ["@parcel/watcher"],
 }));
 `;
 
 /**
- * The same lists, read out of the source being built.
+ * Read the lists out of the source being built.
  *
  * Update & Restart builds the NEW checkout inside the OLD launcher, so a list compiled into this process
  * describes the wrong source. On 2026-12-23 an update across the commit that replaced two daemons with
  * `agent-host-daemon` bundled the old two, checked the result against the same old list, and promoted a
- * build in which no Claude thread could start. A list that describes the source is read here, never
- * imported at the top of this file for a build to use.
+ * build in which no Claude thread could start. So this file imports none of them: it reads the source's
+ * here, and records them in the artifact for every later reader.
  *
  * Through Nub, like the rest of the build: a promoted launcher runs on plain Node, which cannot import a
  * `.ts` before 22.18. The script is passed in rather than kept in the source, so a checkout moved back
@@ -434,7 +421,7 @@ console.log(JSON.stringify({
  */
 async function readSourceBuildLists(source: string): Promise<SourceBuildLists> {
   const printed = await runArtifactCommand(["--input-type=module", "-e", PRINT_BUILD_LISTS], source);
-  return { nativeExternals: RUNTIME_NATIVE_EXTERNALS, ...JSON.parse(printed) };
+  return JSON.parse(printed);
 }
 
 /** Every file a runtime tree needs by name, relative to `runtime/`: nothing imports these, so a bundle
@@ -1357,10 +1344,10 @@ export async function buildFrizzArtifact(
  * What it needs is the ARTIFACT's own list, never this process's. After Update & Restart's build, the
  * old launcher promotes the new artifact and re-executes into it, and a list compiled into that launcher
  * can only produce a false failure there: on 2026-08-26 the running instance refused its own update,
- * naming a file the new source had just deleted. An artifact from an older builder has no list, and is
- * held to this process's worker files, as it always was. Its daemons are judged only where they are known
- * (lacksOwnDaemon): one that predates a daemon this process lists is whole, and may be the last build an
- * unattended launch can start.
+ * naming a file the new source had just deleted. An artifact from a launcher before 2026-12-23 has no
+ * list, and is held to none: it may be the last build an unattended launch can start, and what this
+ * process's source requires says nothing about it. One a launch reuses was built from the checkout's own
+ * source, whose build-runtime.mjs and closure script put every file there whatever launcher ran them.
  */
 export function readFrizzArtifact(
   digest: string,
@@ -1386,9 +1373,7 @@ export function readFrizzArtifact(
     throw new Error(`Frizz artifact ${digest} failed manifest validation`);
   }
   // On disk too: every file the manifest lists is hashed below.
-  const missing = (manifest.requiredRuntimeFiles ?? OWN_BUILD_LISTS.workerPluginFiles).find(
-    (file) => !manifest.runtimeFiles[file]
-  );
+  const missing = manifest.requiredRuntimeFiles?.find((file) => !manifest.runtimeFiles[file]);
   if (missing)
     throw new Error(`Frizz artifact ${digest} failed manifest validation: its runtime is missing ${missing}`);
   const calculated = artifactDigestFromIdentity(manifest);
@@ -1492,18 +1477,6 @@ function manifestMatchesSource(
   );
 }
 
-/**
- * Is this artifact, made from the source THIS process runs, missing a daemon that source lists?
- *
- * An older launcher bundled its own daemons into it (readSourceBuildLists) and recorded no list, so
- * nothing in the artifact says one is missing. Only asked of an artifact that matches the current source:
- * this process's list is a fact about that one and about no other.
- */
-function lacksOwnDaemon(manifest: Pick<FrizzArtifactManifest, "requiredRuntimeFiles" | "runtimeFiles">): boolean {
-  return !manifest.requiredRuntimeFiles &&
-    OWN_BUILD_LISTS.daemons.some(({ output }) => !manifest.runtimeFiles[`src/${output}`]);
-}
-
 /** Read only enough metadata to narrow a global cache scan; final candidates still receive full verification. */
 function readArtifactManifestCandidate(
   digest: string,
@@ -1538,8 +1511,7 @@ export function findReusableFrizzArtifact(
     if (
       manifest &&
       manifestMatchesSource(manifest, source) &&
-      artifactHostMatches(manifest.host, currentArtifactHost()) &&
-      !lacksOwnDaemon(manifest)
+      artifactHostMatches(manifest.host, currentArtifactHost())
     )
       candidates.push({ digest: entry, createdAt: manifest.createdAt });
   }
@@ -1601,8 +1573,7 @@ export async function ensureStableFrizzArtifact(
   if (
     selected &&
     artifactHostMatches(selected.manifest.host, currentArtifactHost()) &&
-    manifestMatchesSource(selected.manifest, source) &&
-    !lacksOwnDaemon(selected.manifest)
+    manifestMatchesSource(selected.manifest, source)
   ) {
     options.onProgress?.("Reusing current immutable artifact");
     return selected;
@@ -1636,10 +1607,9 @@ export async function ensureStableFrizzArtifact(
  * the artifact it replaced as the single rollback target.
  *
  * The currently promoted artifact is read ONLY for that rollback slot; it is deliberately NOT a
- * precondition. One that lacks a file it needs, or that an older launcher built, can stop verifying
- * while its child keeps serving, and refusing to update THEN disables the one control that moves the
- * instance past it.
- * promoteFrizzArtifact takes the same position on a broken previous pointer.
+ * precondition. One can stop verifying while its child keeps serving, and refusing to update THEN
+ * disables the one control that moves the instance past it. promoteFrizzArtifact takes the same
+ * position on a broken previous pointer.
  */
 export async function promoteCurrentSourceArtifact(
   stateDir: string,

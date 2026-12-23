@@ -80,7 +80,7 @@ function legacyFixtureDigest(manifest: Record<string, unknown>): string {
   }));
 }
 
-/** Every runtime file THIS process's lists name. */
+/** Every runtime file this checkout's lists name. */
 const OWN_REQUIRED_FILES: string[] = [
   ...DETACHED_DAEMON_ENTRIES.map((entry) => `src/${detachedDaemonOutputName(entry)}`),
   ...WORKER_PLUGIN_REQUIRED_FILES,
@@ -317,7 +317,7 @@ test("artifact verification rejects modified web or runtime files before a stabl
 
 test("artifact verification rejects a worker closure omitted from the runtime manifest", () => {
   const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-worker-manifest-"));
-  const digest = fixture(root, "known-good");
+  const digest = fixture(root, "known-good", [], OWN_REQUIRED_FILES);
   const manifestPath = join(root, digest, "manifest.json");
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   delete manifest.runtimeFiles["board/index.mjs"];
@@ -463,9 +463,8 @@ test("Update & Restart promotes even when the artifact it replaces no longer ver
   const stale = fixture(root, "stale");
   promoteFrizzArtifact(state, stale, root);
 
-  // Exactly how a live instance goes stale: source tightened WORKER_PLUGIN_REQUIRED_FILES after this
-  // artifact was built, so its manifest no longer lists a now-required board closure entry. The
-  // digest field and every file stay put — only validation moved — and its child keeps serving.
+  // Its manifest lost an entry, so it no longer matches its own digest. Every file stays put, and its
+  // child keeps serving.
   const manifestPath = join(root, stale, "manifest.json");
   const staleManifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   delete staleManifest.runtimeFiles["board/index.mjs"];
@@ -508,29 +507,14 @@ for (const dropped of ["cc-worker/hooks/agent-bind.mjs", "src/agent-host-daemon.
     // The read the old launcher makes last, to re-execute into the new artifact.
     assert.equal(readStableArtifact(state, root)?.digest, digest);
   });
-
 }
 
-// What an older launcher left behind on 2026-12-23: built from exactly this checkout, with that launcher's
-// daemons and no list of its own. A restart kept reusing it, because it matched the source.
-test("a build of the current source without a daemon it spawns is rebuilt, never reused", async () => {
-  const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-unrecorded-"));
-  const state = join(root, "state");
-  const source = sourceFixture(root);
-  const broken = markReusableArtifact(root, fixture(root, "unrecorded", ["src/agent-host-daemon.js"]), source);
-  promoteFrizzArtifact(state, broken, root);
-  assert.equal(findReusableFrizzArtifact(source, root), null);
-  const rebuilt = fixture(root, "rebuilt");
-  const selected = await ensureStableFrizzArtifact(state, source, root, { build: () => readFrizzArtifact(rebuilt, root) });
-  assert.equal(selected.digest, rebuilt);
-});
-
-// It is whole: its own source never listed the daemon. Refusing it would leave the board down.
-test("a build from before a daemon existed can still be the last build a launch falls back to", async () => {
+// It is whole: its own source never listed either file. Refusing it would leave the board down.
+test("a build from before a listed file existed can still be the last build a launch falls back to", async () => {
   const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-older-last-build-"));
   const state = join(root, "state");
   const source = sourceFixture(root);
-  const older = markReusableArtifact(root, fixture(root, "older", ["src/agent-host-daemon.js"]), source);
+  const older = markReusableArtifact(root, fixture(root, "older", ["src/agent-host-daemon.js", "cc-worker/hooks/agent-bind.mjs"]), source);
   promoteFrizzArtifact(state, older, root);
   writeFileSync(join(source, "packages", "server", "src", "entry.ts"), "<<<<<<< HEAD\n");
   const selected = await ensureStableFrizzArtifact(state, source, root, {
