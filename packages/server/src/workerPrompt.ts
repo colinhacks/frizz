@@ -885,8 +885,10 @@ and report what it left behind.`
 // records RGB frames, which ffmpeg keeps as VP9 in RGB (profile 1, `gbrp`): Chrome plays that, and Safari reads its
 // length and then fails to decode it (iOS 27.2, 2026-12-23). Its `format: "mp4"` is that same VP9 in an .mp4, so the
 // extension alone settles nothing. The crop is there because H.264 in yuv420p refuses an odd width or height; scaling
-// to an even one resampled the whole picture, blurring its text. The matrix is there because players read untagged
-// video as BT.709 while ffmpeg writes BT.601, which drew #e5534b as #f3614c.
+// to an even one resampled the whole picture, blurring its text. The BT.709 is there because ffmpeg writes untagged
+// BT.601, which Chrome and Safari read as BT.709 in all but a small video, drawing #e5534b as #f3614c. All three
+// fields are set because Chrome goes by the size again when any is missing: a 390x300 clip tagged with the matrix
+// alone drew it as #d7444d.
 //
 // The placement paragraph exists because evidence drifts to the end of a message by default: the shots
 // arrive last in the work, and a write-up order of verdict, then prose, leaves them nowhere else. On
@@ -910,7 +912,7 @@ into and page through. One file is a fence of one line.
 Pictures are \`.png\`, \`.jpg\`, \`.gif\` or \`.webp\`; videos are \`.mp4\`, \`.webm\` or \`.mov\`, and play in
 the viewer. **Show every recording as an H.264 \`.mp4\`:** what puppeteer records, \`.webm\` or \`.mp4\`, is VP9
 in RGB, which plays in your browser and is an empty box on an iPhone. Convert it with
-\`ffmpeg -i in.webm -vf "crop=trunc(iw/2)*2:trunc(ih/2)*2,scale=out_color_matrix=bt709" -c:v libx264 -pix_fmt yuv420p -movflags +faststart out.mp4\`.
+\`ffmpeg -i in.webm -vf "crop=trunc(iw/2)*2:trunc(ih/2)*2,scale=out_color_matrix=bt709,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709" -c:v libx264 -pix_fmt yuv420p -movflags +faststart out.mp4\`.
 Show the small, decisive set, from a path that outlives a reboot — your scratch directory,
 never \`/tmp\` — and keep a one-line finding beside it, so the message still reads without it. Keep the
 fence above any closing signal fence, never inside one.

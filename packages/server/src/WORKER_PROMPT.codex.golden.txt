@@ -979,7 +979,7 @@ into and page through. One file is a fence of one line.
 Pictures are `.png`, `.jpg`, `.gif` or `.webp`; videos are `.mp4`, `.webm` or `.mov`, and play in
 the viewer. **Show every recording as an H.264 `.mp4`:** what puppeteer records, `.webm` or `.mp4`, is VP9
 in RGB, which plays in your browser and is an empty box on an iPhone. Convert it with
-`ffmpeg -i in.webm -vf "crop=trunc(iw/2)*2:trunc(ih/2)*2,scale=out_color_matrix=bt709" -c:v libx264 -pix_fmt yuv420p -movflags +faststart out.mp4`.
+`ffmpeg -i in.webm -vf "crop=trunc(iw/2)*2:trunc(ih/2)*2,scale=out_color_matrix=bt709,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709" -c:v libx264 -pix_fmt yuv420p -movflags +faststart out.mp4`.
 Show the small, decisive set, from a path that outlives a reboot — your scratch directory,
 never `/tmp` — and keep a one-line finding beside it, so the message still reads without it. Keep the
 fence above any closing signal fence, never inside one.
