@@ -65,8 +65,7 @@ async function tapEffort(page: Page, effort: string) {
   const level = `[data-mobile-effort-levels] [data-mobile-effort='${effort}']`
   await page.waitForFunction((level) => {
     const button = document.querySelector(level)
-    const shell = button?.closest<HTMLElement>(".grid")
-    return Boolean(button && shell && getComputedStyle(shell).opacity === "1" && button.getBoundingClientRect().height >= 30)
+    return button?.closest("[data-fold]")?.getAttribute("data-fold") === "static"
   }, {}, level)
   await page.$eval(level, (el) => el.scrollIntoView({ block: "nearest" }))
   await page.tap(level)
@@ -176,13 +175,13 @@ test("one list of levels, under the checked model: checking another moves it the
     await tapRow(page, "sonnet")
     // Mid-move: the row it left still draws its levels, inert and shutting; only the checked one answers.
     const during = await page.evaluate(() => ({
-      panels: document.querySelectorAll("[data-mobile-model-item] .grid").length,
+      panels: document.querySelectorAll("[data-mobile-model-item] [data-fold]").length,
       live: [...document.querySelectorAll("[data-mobile-effort-levels]")].map((el) => el.getAttribute("data-mobile-effort-levels")),
       inert: Boolean(document.querySelector("[data-mobile-model-item='opus'] [inert]")),
     }))
     assert.deepEqual(during, { panels: 2, live: ["sonnet"], inert: true })
     await sleep(400)
-    assert.equal(await page.$$eval("[data-mobile-model-item] .grid", (els) => els.length), 1)
+    assert.equal(await page.$$eval("[data-mobile-model-item] [data-fold]", (els) => els.length), 1)
     assert.equal(await levelsModel(page), "sonnet")
     // A model with no effort axis (an ACP agent) draws no levels at all.
     await page.$eval("[data-mobile-model-dropdown='acp:cursor']", (el) => el.scrollIntoView({ block: "center" }))
@@ -265,3 +264,76 @@ test("a running thread's picker keeps its upgrade note in a footer under the lis
     await close()
   }
 })
+
+// The levels move from one row to the next in ui/Fold, and the sheet slides to its new height (useSheetSlide), so
+// the whole move is laid out once. Each frame of it: no row or sheet edge starts away from where it stood, goes
+// the wrong way or past its place, and nothing but the bodies' own reveal is left to the main thread. On a list
+// taller than the sheet, on one the sheet is as tall as, and at a list's end, where losing the levels scrolls it back.
+for (const view of [
+  { name: "a long list", query: LARGE, from: "opus", to: "sonnet" },
+  { name: "a long list, upward", query: LARGE, from: "sonnet", to: "opus" },
+  { name: "the end of a list, to a model with no levels", query: "view=dispatch&codex=full&acp=2", from: "last", to: "acp" },
+  // A screen tall enough to show the whole list, so the sheet is as tall as it and changes with it.
+  { name: "a sheet that shrinks with its list", query: "view=dispatch&codex=full&acp=2", from: "last", to: "acp", height: 1800 },
+  { name: "a sheet that grows with its list", query: "view=dispatch&codex=full&acp=2", from: "acp", to: "sonnet", height: 1800 },
+]) {
+  test(`the levels move without a row jumping: ${view.name}`, { skip: !baseUrl, timeout: 60_000 }, async () => {
+    const { page, errors, close } = await openPage(view.query, { width: 390, height: view.height ?? 844 })
+    try {
+      await openSheet(page)
+      const pickAt = async (model: string) => {
+        await page.$eval(`[data-mobile-model-row='${model}']`, (el) => (el as HTMLElement).click())
+        await sleep(600)
+      }
+      const rows = await rowsOf(page, "")
+      let [from, to] = [view.from, view.to]
+      if (to === "acp" || from === "acp") {
+        await page.$eval("[data-mobile-model-dropdown='acp:cursor']", (el) => (el as HTMLElement).click())
+        await page.waitForFunction(() => document.querySelectorAll("[data-mobile-model-row^='acp:cursor']").length > 0, { timeout: 3_000 })
+        await sleep(600)
+        const acp = (await rowsOf(page, "acp:cursor"))[0]
+        if (from === "acp") from = acp
+        else [from, to] = [rows.filter((row) => !row.startsWith("acp")).at(-1)!, acp]
+      }
+      await pickAt(from)
+      await page.$eval("[data-mobile-model-list]", (el, end) => { if (end) el.scrollTop = el.scrollHeight }, view.to === "acp")
+      const { frames, animated } = await page.evaluate((to) => new Promise<{ frames: Record<string, number>[]; animated: string[] }>((resolve) => {
+        const sheet = document.querySelector("[data-mobile-model-sheet]")!
+        const read = () => Object.fromEntries([["sheet", sheet.getBoundingClientRect().top], ...[...document.querySelectorAll("[data-mobile-model-row]")].map((el) => [el.getAttribute("data-mobile-model-row")!, el.getBoundingClientRect().top] as const)
+          .filter(([, top]) => top > 0 && top < innerHeight)])
+        const frames = [read()]
+        const animated = new Set<string>()
+        document.querySelector<HTMLElement>(`[data-mobile-model-row='${to}']`)!.click()
+        const started = performance.now()
+        const tick = () => {
+          frames.push(read())
+          for (const a of sheet.getAnimations({ subtree: true })) {
+            if (a instanceof CSSTransition) animated.add(a.transitionProperty)
+            else for (const k of (a.effect as KeyframeEffect).getKeyframes()) for (const key of Object.keys(k)) if (!["offset", "computedOffset", "easing", "composite"].includes(key)) animated.add(key)
+          }
+          // Short of the scroll that brings the new levels up, which starts once they are open.
+          if (performance.now() - started < 225) requestAnimationFrame(tick)
+          else resolve({ frames, animated: [...animated].sort() })
+        }
+        requestAnimationFrame(tick)
+      }), to)
+      assert.deepEqual(animated.filter((property) => !["background-color", "clipPath", "opacity", "translate"].includes(property)), [])
+      assert.ok(frames.length > 6, `${frames.length} frames`)
+      let moved = 0
+      for (const key of Object.keys(frames[0])) {
+        const tops = frames.map((frame) => frame[key]).filter((top) => top !== undefined)
+        const way = Math.sign(tops.at(-1)! - tops[0])
+        if (Math.abs(tops.at(-1)! - tops[0]) > 4) moved++
+        const back = Math.max(...tops.slice(1).map((top, i) => (way || 1) * (tops[i] - top)), ...(way ? [] : tops.map((top) => Math.abs(top - tops[0]))))
+        assert.ok(back <= 1.5, `${key} went back ${back.toFixed(1)}px: ${tops.map(Math.round).join(" ")}`)
+        const leap = Math.abs(tops[1] - tops[0])
+        assert.ok(leap < Math.max(12, 0.6 * Math.abs(tops.at(-1)! - tops[0])), `${key} jumped ${leap.toFixed(1)}px on the first frame: ${tops.map(Math.round).join(" ")}`)
+      }
+      assert.ok(moved > 0, "something moved")
+      if (view.height) assert.ok(Math.abs(frames.at(-1)!.sheet - frames[0].sheet) > 20, "the sheet changed height")
+      assert.deepEqual(errors, [])
+    } finally {
+      await close()
+    }
+  })
+}

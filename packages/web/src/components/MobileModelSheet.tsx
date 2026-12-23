@@ -1,5 +1,5 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react"
+import { useContext, useEffect, useId, useRef, useState } from "react"
 import { ArrowUpRight, ChevronDown, Loader2 } from "lucide-react"
 import {
   profileGridAllOptions,
@@ -21,9 +21,10 @@ import type { ProfileGridUpgrade } from "./ProfileGridSelector.tsx"
 import { PhoneBarHoldContext } from "./Composer.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
 import { CheckMark, CheckRow, onCapBand } from "./ui/CheckRow.tsx"
+import { Fold } from "./ui/Fold.tsx"
 import { Z_POPOVER } from "../lib/layers.ts"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
-import { SheetPresence, useSheetDrag, useSheetPhase } from "../lib/sheetMotion.tsx"
+import { SHEET_EASE, SheetPresence, useSheetDrag, useSheetPhase, useSheetSlide } from "../lib/sheetMotion.tsx"
 import { useBackClosesLayer } from "../lib/backDismiss.ts"
 
 // THE PHONE'S MODEL AND EFFORT PICKER — a bottom sheet in place of the desktop's grid popover.
@@ -94,31 +95,10 @@ const CHEVRON_TRIM = "-ml-1"
 
 // HOW THE LEVELS COME AND GO. Checking another model moves the levels from one row to the next, and levels
 // that blink out of one row and into another jump every row between them by their height at once. So they
-// open and shut: their height runs from nothing to its own (a grid row from 0fr to 1fr, which needs no
-// measuring) while they fade, and the row they leave keeps drawing its levels, inert, until those have shut
-// (`leaving`). With both moving at once, the rows between them glide instead of jump.
-const LEVELS_MS = 240
-
-function Collapse({ open, instant, children }: { open: boolean; instant: boolean; children: ReactNode }) {
-  // Shut on its first frame and open on the next, so opening levels run their transition. One the sheet
-  // opens on is drawn open at once: it arrives with the sheet's own slide.
-  const [shown, setShown] = useState(instant && open)
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => setShown(open))
-    return () => cancelAnimationFrame(frame)
-  }, [open])
-  return (
-    <div
-      inert={!open}
-      className={`grid transition-[grid-template-rows,opacity] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${
-        shown ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
-      }`}
-      style={{ transitionDuration: `${LEVELS_MS}ms` }}
-    >
-      <div className="min-h-0 overflow-hidden">{children}</div>
-    </div>
-  )
-}
+// open and shut in a ui/Fold, both on this clock, and the sheet slides to the height they leave it
+// (useSheetSlide): the rows between them glide. Their height itself was animated until 2026-12-23, a layout of the
+// whole list on every frame.
+const LEVELS = { duration: 240, easing: SHEET_EASE }
 
 export function MobileModelSheet({
   groups,
@@ -231,27 +211,19 @@ export function MobileModelSheet({
     if (trigger) scroller.scrollTo({ top: scroller.scrollTop + trigger.getBoundingClientRect().top - scroller.getBoundingClientRect().top, behavior: "smooth" })
   }, [scroller, opening, openingLoading, openingCount])
 
-  // The row a pick just unchecked, with the effort its levels showed, keeps drawing them while they shut
-  // (Collapse). `picked` is false until the first tap, so the levels the sheet opens on are drawn open
-  // rather than opened.
+  // The row a pick just unchecked, with the effort its levels showed, which they keep while they shut.
   const [leaving, setLeaving] = useState<{ key: string; effort: string } | null>(null)
-  const [picked, setPicked] = useState(false)
-  const leavingTimer = useRef<number | undefined>(undefined)
-  useEffect(() => () => window.clearTimeout(leavingTimer.current), [])
   const checkedKey = draftGroup && draft.model ? `${draftGroup.id}\n${shownDraftModel}` : undefined
+  useSheetSlide(content, checkedKey ?? "", LEVELS)
+  const levelsId = useId()
 
   // A row checked by a tap opens its levels, which can land under the list's bottom edge: bring them up once
   // they have opened, since until then the row is not its full height.
   const pickedRef = useRef(false)
   const pick = (group: ProfileGridGroup, option: ProfileGridOption) => {
     const key = `${group.id}\n${option.model}`
-    if (checkedKey && checkedKey !== key) {
-      setLeaving({ key: checkedKey, effort: draft.effort ?? "" })
-      window.clearTimeout(leavingTimer.current)
-      leavingTimer.current = window.setTimeout(() => setLeaving(null), LEVELS_MS + 40)
-    }
+    if (checkedKey && checkedKey !== key) setLeaving({ key: checkedKey, effort: draft.effort ?? "" })
     pickedRef.current = true
-    setPicked(true)
     setDraft({ provider: group.id, model: option.model, effort: effortFor(option, draft.effort) })
   }
   useEffect(() => {
@@ -263,7 +235,7 @@ export function MobileModelSheet({
       const box = scroller.getBoundingClientRect()
       const itemBox = item.getBoundingClientRect()
       if (itemBox.bottom > box.bottom) scroller.scrollBy({ top: Math.min(itemBox.bottom - box.bottom, itemBox.top - box.top), behavior: "smooth" })
-    }, LEVELS_MS)
+    }, LEVELS.duration)
     return () => window.clearTimeout(timer)
   }, [scroller, draft.provider, draft.model])
 
@@ -289,7 +261,7 @@ export function MobileModelSheet({
         key={option.model}
         data-mobile-model-item={option.model}
         className={`transition-colors motion-reduce:transition-none ${open ? "bg-hover/50" : ""}`}
-        style={{ transitionDuration: `${LEVELS_MS}ms` }}
+        style={{ transitionDuration: `${LEVELS.duration}ms` }}
       >
         <CheckRow
           checked={checked}
@@ -299,8 +271,8 @@ export function MobileModelSheet({
         >
           <ModelName option={option} />
         </CheckRow>
-        {choosable && (open || leavingHere) && (
-          <Collapse open={open} instant={!picked}>
+        {choosable && (
+          <Fold open={open} id={`${levelsId}-${group.id}-${option.model}`} timing={LEVELS}>
             {/* An effort that is none of the levels (an Antigravity model agy names no level for) checks none,
                 and any level can be picked from it. */}
             <div
@@ -339,7 +311,7 @@ export function MobileModelSheet({
                 )
               })}
             </div>
-          </Collapse>
+          </Fold>
         )}
       </div>
     )

@@ -382,7 +382,7 @@ function standingHeight(sheet: HTMLElement): number {
  * Allow or Continue finds the button where it was. They pass over the page as it slides, so they carry the
  * sheet's color with them, down to the edge.
  */
-function slideSheet(sheet: HTMLElement, from: number): { animations: Animation[]; settle: () => void } | null {
+function slideSheet(sheet: HTMLElement, from: number, clock: SlideClock = { duration: PAGE_CROSS_MS, easing: SHEET_EASE }): { animations: Animation[]; settle: () => void } | null {
   const change = sheet.getBoundingClientRect().height - from
   if (Math.abs(change) <= 1) return null
   const foot = sheet.querySelector<HTMLElement>(":scope > [data-sheet-foot]")
@@ -401,7 +401,7 @@ function slideSheet(sheet: HTMLElement, from: number): { animations: Animation[]
   }
   // Held at its end until `settle` runs beside the cancel, in one task: the padding and the slide it was for go in
   // the same frame.
-  const timing: KeyframeAnimationOptions = { duration: PAGE_CROSS_MS, easing: SHEET_EASE, fill: "forwards" }
+  const timing: KeyframeAnimationOptions = { ...clock, fill: "forwards" }
   const [start, end] = change > 0 ? [change, 0] : [0, -change]
   const animations = [sheet.animate([{ translate: `0 ${start}px` }, { translate: `0 ${end}px` }], timing)]
   if (foot && footHeight > 0) animations.push(foot.animate([{ translate: `0 ${end - start}px` }, { translate: "0 0" }], timing))
@@ -413,6 +413,36 @@ function slideSheet(sheet: HTMLElement, from: number): { animations: Animation[]
     settle()
   }, () => {})
   return { animations, settle }
+}
+
+export interface SlideClock { duration: number; easing: string }
+
+/**
+ * A bottom sheet whose own content opens and shuts (ui/Fold), sliding to its new height as `key` changes, on the
+ * folds' clock. A sheet that pages gets the same slide from `usePageCrossing`.
+ */
+export function useSheetSlide(sheet: HTMLElement | null, key: string, clock: SlideClock): void {
+  const [shown, setShown] = useState(key)
+  const from = useRef<number | undefined>(undefined)
+  const running = useRef<ReturnType<typeof slideSheet>>(null)
+  const stop = () => {
+    for (const a of running.current?.animations ?? []) a.cancel()
+    running.current?.settle()
+    running.current = null
+  }
+  // Read while the DOM still holds what the sheet showed.
+  if (shown !== key) {
+    from.current = sheet ? standingHeight(sheet) : undefined
+    setShown(key)
+  }
+  useLayoutEffect(() => {
+    const was = from.current
+    from.current = undefined
+    if (!sheet || was === undefined || typeof sheet.animate !== "function") return
+    stop()
+    if (!prefersReducedMotion()) running.current = slideSheet(sheet, was, clock)
+  }, [shown])
+  useEffect(() => stop, [])
 }
 
 /** The page on top slides between its place and the right edge, over the one beneath, which rests a quarter back.

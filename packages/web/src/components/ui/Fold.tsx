@@ -29,6 +29,12 @@ import type { PresencePhase } from "../../lib/presence.ts"
  * inert, so Tab and a screen reader pass straight to what is still shown. A fold that is open
  * on its first render draws in place. One that turns round mid-motion goes back from where it had got to.
  * Reduced motion: no motion at all, the body simply appears and goes.
+ *
+ * TWO FOLDS CAN TURN IN ONE COMMIT, one shutting as another opens (the phone model sheet's levels). Each measures
+ * where the rows are drawn, the other's slides included, so the first to run slides them the whole way and the
+ * second finds nothing left to do. Give such folds one `timing`, both ways: the rows between them travel on one
+ * clock and the bodies on another otherwise. Places are read against the scroller, so one that is itself being slid
+ * (a sheet growing with its list, lib/sheetMotion useSheetSlide) is not counted twice.
  */
 const ENTER = { duration: 240, easing: "cubic-bezier(0.2, 0, 0, 1)" }
 const LEAVE = { duration: 180, easing: "cubic-bezier(0.4, 0, 0.2, 1)" }
@@ -38,7 +44,7 @@ const LEAVE = { duration: 180, easing: "cubic-bezier(0.4, 0, 0.2, 1)" }
 const clip = (hidden: number) => `inset(-1000px -1000px ${(hidden * 100).toFixed(3)}% -1000px)`
 
 type Place = { el: Element; top: number }
-type Snapshot = { places: Place[]; scrollTop: number; atTail: boolean; height: number; hidden: number }
+type Snapshot = { places: Place[]; page: Place | null; frame: number; scrollTop: number; atTail: boolean; height: number; hidden: number }
 
 const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches
 
@@ -60,13 +66,21 @@ function followers(fold: Element, boundary: Element | null): Element[] {
   return out
 }
 
+// Where `el` is drawn down its scroller's box, or down the screen with none.
+const drawnTop = (el: Element, scroller: Element | null) => el.getBoundingClientRect().top - (scroller?.getBoundingClientRect().top ?? 0)
+const drawnSlide = (el: Element) => Number.parseFloat(getComputedStyle(el).translate.split(" ")[1] ?? "") || 0
+// The slide each element is on, whichever fold put it there: a second `translate` animation would replace it.
+const sliding = new WeakMap<Element, Animation>()
+
 const rowOf = (el: Element) => el.closest("[data-transcript-row-key]")
 const heightOf = (style: string | null) => /(?:^|;)\s*height:\s*([^;]+)/.exec(style ?? "")?.[1]
 const translateYOf = (style: string | null) => Number(/translateY\((-?[\d.]+)px\)/.exec(style ?? "")?.[1] ?? NaN)
 
-export function Fold({ open, id, children }: {
+export function Fold({ open, id, timing: clock, children }: {
   open: boolean
   id: string
+  /** One clock for opening and closing, in place of the two above. */
+  timing?: { duration: number; easing: string }
   children: ReactNode
 }): ReactElement {
   const ref = useRef<HTMLDivElement>(null)
@@ -87,8 +101,13 @@ export function Fold({ open, id, children }: {
     // How much of the body is cut away right now: its opacity runs with the clip.
     const inner = innerRef.current
     const hidden = drawn && inner ? 1 - Number(getComputedStyle(inner).opacity) : 1
+    // Outside a transcript, what the scroller's list does as a whole: shortened at its end, it scrolls back.
+    let page: Element | null = null
+    if (scroller && !rowOf(fold)) for (page = fold; page && page.parentElement !== scroller; page = page.parentElement);
     snapshot.current = {
-      places: followers(fold, rowOf(fold) ?? scroller).map((el) => ({ el, top: el.getBoundingClientRect().top })),
+      places: followers(fold, rowOf(fold) ?? scroller).map((el) => ({ el, top: drawnTop(el, scroller) })),
+      page: page && { el: page, top: drawnTop(page, scroller) },
+      frame: scroller?.clientHeight ?? innerHeight,
       scrollTop: scroller?.scrollTop ?? 0,
       atTail: !!scroller && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 30,
       height: fold.getBoundingClientRect().height,
@@ -137,7 +156,7 @@ export function Fold({ open, id, children }: {
       return () => { current = false }
     }
 
-    const timing = phase === "leaving" ? LEAVE : ENTER
+    const timing = clock ?? (phase === "leaving" ? LEAVE : ENTER)
     const to = phase === "leaving" ? 1 : 0
     const animation = inner.animate(
       [{ clipPath: clip(before.hidden), opacity: 1 - before.hidden }, { clipPath: clip(to), opacity: 1 - to }],
@@ -158,11 +177,13 @@ export function Fold({ open, id, children }: {
     const slide = (el: Element, offset: number) => {
       if (Math.abs(offset) < 0.5) return
       const prior = offsets.get(el)
-      prior?.slide.cancel()
-      const from = (prior?.from ?? 0) + offset
+      // On another fold's slide: what is left to cover is measured from where that one has it.
+      const from = (prior ? prior.from : sliding.has(el) ? drawnSlide(el) : 0) + offset
+      ;(prior?.slide ?? sliding.get(el))?.cancel()
       const s = el.animate([{ translate: `0 ${from}px` }, { translate: "0 0" }], { duration: animation.effect?.getTiming().duration as number, easing: timing.easing })
       if (animation.startTime !== null) s.startTime = animation.startTime
       offsets.set(el, { from, slide: s })
+      sliding.set(el, s)
       slides.current.push(s)
     }
 
@@ -171,14 +192,20 @@ export function Fold({ open, id, children }: {
     for (const [el, y] of carried) if (el.isConnected) slide(el, y)
 
     const scroller = scrollerOf(fold)
-    const frame = scroller?.getBoundingClientRect() ?? { top: 0, bottom: innerHeight }
-    for (const { el, top } of before.places) {
-      if (!el.isConnected) continue
-      const box = el.getBoundingClientRect()
-      // Only what is on screen before or after: a slide below the fold of the page is work nobody sees.
-      const visible = (y: number) => y < frame.bottom && y + box.height > frame.top
-      if (visible(top) || visible(box.top)) slide(el, top - box.top)
+    const frame = Math.max(before.frame, scroller?.clientHeight ?? innerHeight)
+    // Only what is on screen before or after: a slide below the fold of the page is work nobody sees.
+    const slideFrom = (el: Element, top: number) => {
+      const now = drawnTop(el, scroller)
+      const height = el.getBoundingClientRect().height
+      const visible = (y: number) => y < frame && y + height > 0
+      if (visible(top) || visible(now)) slide(el, top - now)
     }
+    // The whole list first, where it scrolled back, then what is left for the rows after the fold.
+    if (scroller && before.page?.el.isConnected) {
+      const back = before.page.top - drawnTop(before.page.el, scroller)
+      if (Math.abs(back) >= 0.5) for (const child of scroller.children) slideFrom(child, drawnTop(child, scroller) + back)
+    }
+    for (const { el, top } of before.places) if (el.isConnected) slideFrom(el, top)
 
     // The transcript's rows below this one, moved by the virtualizer once it has measured the new height, and the
     // scroll the transcript makes to follow its tail. Both arrive a frame or two after this; until the reveal
