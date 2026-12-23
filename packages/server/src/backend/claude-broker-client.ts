@@ -4,6 +4,7 @@
 // drops — which is exactly what lets frizz reattach to a LIVE session after frizz itself restarts.
 import net from "node:net"
 import { ThreadSkillSource } from "@frizz/shared"
+import { lineReader } from "./line-reader.ts"
 import type {
   ClaudeDiagnostic,
   ClaudeInputMessage,
@@ -173,7 +174,6 @@ export function connectClaudeBroker(
   // release(): reading what is left of the broker's stream, after close()'s bookkeeping has run.
   let releasing = false
   let liveWork: ClaudeLiveWork | undefined
-  let buf = ""
   // Frames queued while not connected (e.g. the first prompt sent right after spawn), each with the
   // callback that learns when it actually reached a socket — deliverInput's "written" signal.
   const outbound: Array<{ line: string; onWritten?: (error?: Error | null) => void }> = []
@@ -213,103 +213,98 @@ export function connectClaudeBroker(
     pendingInputs.clear()
   }
 
-  const onData = (chunk: Buffer): void => {
-    buf += chunk
-    for (let nl = buf.indexOf("\n"); nl >= 0; nl = buf.indexOf("\n")) {
-      const line = buf.slice(0, nl); buf = buf.slice(nl + 1)
-      if (!line.trim()) continue
-      let frame: Record<string, unknown>
-      try { frame = JSON.parse(line) } catch { continue }
-      if (releasing) {
-        // Nothing waits on a reply any more, and a request cannot be answered on a closing socket.
-        // Hygiene on the way out, so a handler that throws must not escape a socket listener.
-        try {
-          if (frame.t === "event") handlers.onEvent?.(frame.event as ClaudeQueryEvent)
-          else if (frame.t === "diagnostic") handlers.onDiagnostic?.(frame.diagnostic as ClaudeDiagnostic)
-          else if (frame.t === "permission-withdrawn") handlers.onPermissionWithdrawn?.(frame.requestId as string)
-        } catch {}
-        continue
+  const readLine = (line: string): void => {
+    let frame: Record<string, unknown>
+    try { frame = JSON.parse(line) } catch { return }
+    if (releasing) {
+      // Nothing waits on a reply any more, and a request cannot be answered on a closing socket.
+      // Hygiene on the way out, so a handler that throws must not escape a socket listener.
+      try {
+        if (frame.t === "event") handlers.onEvent?.(frame.event as ClaudeQueryEvent)
+        else if (frame.t === "diagnostic") handlers.onDiagnostic?.(frame.diagnostic as ClaudeDiagnostic)
+        else if (frame.t === "permission-withdrawn") handlers.onPermissionWithdrawn?.(frame.requestId as string)
+      } catch {}
+      return
+    }
+    switch (frame.t) {
+      // A daemon forked by a build from 2026-12-18 to 2026-12-22 asks before every prompt and tool batch whether
+      // the account helper is keeping the last of the week back, and waits 30s for an answer. Frizz no longer
+      // holds threads for that (maintainer 2026-12-22), so the answer is always clear, at once.
+      case "reserve-check": send({ t: "reserve-result", requestId: frame.requestId, state: "clear" }); break
+      case "live-work": liveWork = liveWorkOf(frame); break
+      case "hello": handlers.onHello?.(frame.sessionId as string); break
+      case "event": handlers.onEvent?.(frame.event as ClaudeQueryEvent); break
+      case "permission-request": handlers.onPermissionRequest?.(frame.requestId as string, frame.request as ClaudePermissionRequest); break
+      case "permission-withdrawn": handlers.onPermissionWithdrawn?.(frame.requestId as string); break
+      case "diagnostic": handlers.onDiagnostic?.(frame.diagnostic as ClaudeDiagnostic); break
+      case "input-result": {
+        const entry = pendingInputs.get(frame.requestId as string)
+        if (!entry) break
+        pendingInputs.delete(frame.requestId as string)
+        clearTimeout(entry.timer)
+        if (typeof frame.error === "string" && frame.error) entry.fail(new Error(`The Claude session refused this message: ${frame.error}`.slice(0, 160)))
+        else entry.settle()
+        break
       }
-      switch (frame.t) {
-        // A daemon forked by a build from 2026-12-18 to 2026-12-22 asks before every prompt and tool batch whether
-        // the account helper is keeping the last of the week back, and waits 30s for an answer. Frizz no longer
-        // holds threads for that (maintainer 2026-12-22), so the answer is always clear, at once.
-        case "reserve-check": send({ t: "reserve-result", requestId: frame.requestId, state: "clear" }); break
-        case "live-work": liveWork = liveWorkOf(frame); break
-        case "hello": handlers.onHello?.(frame.sessionId as string); break
-        case "event": handlers.onEvent?.(frame.event as ClaudeQueryEvent); break
-        case "permission-request": handlers.onPermissionRequest?.(frame.requestId as string, frame.request as ClaudePermissionRequest); break
-        case "permission-withdrawn": handlers.onPermissionWithdrawn?.(frame.requestId as string); break
-        case "diagnostic": handlers.onDiagnostic?.(frame.diagnostic as ClaudeDiagnostic); break
-        case "input-result": {
-          const entry = pendingInputs.get(frame.requestId as string)
-          if (!entry) break
-          pendingInputs.delete(frame.requestId as string)
-          clearTimeout(entry.timer)
-          if (typeof frame.error === "string" && frame.error) entry.fail(new Error(`The Claude session refused this message: ${frame.error}`.slice(0, 160)))
-          else entry.settle()
-          break
-        }
-        case "cancel-result": {
-          const entry = pendingCancels.get(frame.requestId as string)
-          if (!entry) break
-          pendingCancels.delete(frame.requestId as string)
-          clearTimeout(entry.timer)
-          // The daemon reports its own failure rather than dropping the request; surface it verbatim
-          // so the operator learns WHY their message could not be taken back.
-          if (typeof frame.error === "string" && frame.error) entry.fail(new Error(frame.error))
-          else entry.settle(frame.cancelled === true)
-          break
-        }
-        case "stop-result": {
-          const entry = pendingStops.get(frame.requestId as string)
-          if (!entry) break
-          pendingStops.delete(frame.requestId as string)
-          clearTimeout(entry.timer)
-          if (typeof frame.error === "string" && frame.error) entry.fail(new Error(frame.error))
-          else entry.settle()
-          break
-        }
-        case "rename-result": {
-          const entry = pendingRenames.get(frame.requestId as string)
-          if (!entry) break
-          pendingRenames.delete(frame.requestId as string)
-          clearTimeout(entry.timer)
-          if (typeof frame.error === "string" && frame.error) entry.fail(new Error(frame.error))
-          else entry.settle(typeof frame.title === "string" ? frame.title : undefined)
-          break
-        }
-        case "mcp-status-result":
-        case "mcp-reconnect-result":
-        case "mcp-reload-result": {
-          const entry = pendingMcp.get(frame.requestId as string)
-          if (!entry) break
-          pendingMcp.delete(frame.requestId as string)
-          clearTimeout(entry.timer)
-          if (typeof frame.error === "string" && frame.error) entry.fail(new Error(frame.error))
-          else entry.settle(frame)
-          break
-        }
-        case "skills-result": {
-          const entry = pendingSkills.get(frame.requestId as string)
-          if (!entry) break
-          pendingSkills.delete(frame.requestId as string)
-          clearTimeout(entry.timer)
-          if (typeof frame.error === "string" && frame.error) entry.fail(new Error(frame.error))
-          // Keep only well-shaped rows: the daemon already bounds them, but a frame is still a frame.
-          // `source` is re-checked against the closed set rather than relayed: the router hands these
-          // straight to a strict zod enum, so an out-of-vocabulary value from a mismatched daemon would
-          // fail the WHOLE listing instead of costing one row its label.
-          else entry.settle((Array.isArray(frame.skills) ? frame.skills : [])
-            .filter((s: unknown): s is ClaudeSkillInfo => typeof (s as ClaudeSkillInfo)?.name === "string" && typeof (s as ClaudeSkillInfo)?.description === "string")
-            .map((s) => ({
-              name: s.name,
-              description: s.description,
-              source: SKILL_SOURCES.has(s.source as string) ? s.source : undefined,
-              ...(typeof s.argumentHint === "string" && s.argumentHint ? { argumentHint: s.argumentHint.slice(0, 512) } : {}),
-            })))
-          break
-        }
+      case "cancel-result": {
+        const entry = pendingCancels.get(frame.requestId as string)
+        if (!entry) break
+        pendingCancels.delete(frame.requestId as string)
+        clearTimeout(entry.timer)
+        // The daemon reports its own failure rather than dropping the request; surface it verbatim
+        // so the operator learns WHY their message could not be taken back.
+        if (typeof frame.error === "string" && frame.error) entry.fail(new Error(frame.error))
+        else entry.settle(frame.cancelled === true)
+        break
+      }
+      case "stop-result": {
+        const entry = pendingStops.get(frame.requestId as string)
+        if (!entry) break
+        pendingStops.delete(frame.requestId as string)
+        clearTimeout(entry.timer)
+        if (typeof frame.error === "string" && frame.error) entry.fail(new Error(frame.error))
+        else entry.settle()
+        break
+      }
+      case "rename-result": {
+        const entry = pendingRenames.get(frame.requestId as string)
+        if (!entry) break
+        pendingRenames.delete(frame.requestId as string)
+        clearTimeout(entry.timer)
+        if (typeof frame.error === "string" && frame.error) entry.fail(new Error(frame.error))
+        else entry.settle(typeof frame.title === "string" ? frame.title : undefined)
+        break
+      }
+      case "mcp-status-result":
+      case "mcp-reconnect-result":
+      case "mcp-reload-result": {
+        const entry = pendingMcp.get(frame.requestId as string)
+        if (!entry) break
+        pendingMcp.delete(frame.requestId as string)
+        clearTimeout(entry.timer)
+        if (typeof frame.error === "string" && frame.error) entry.fail(new Error(frame.error))
+        else entry.settle(frame)
+        break
+      }
+      case "skills-result": {
+        const entry = pendingSkills.get(frame.requestId as string)
+        if (!entry) break
+        pendingSkills.delete(frame.requestId as string)
+        clearTimeout(entry.timer)
+        if (typeof frame.error === "string" && frame.error) entry.fail(new Error(frame.error))
+        // Keep only well-shaped rows: the daemon already bounds them, but a frame is still a frame.
+        // `source` is re-checked against the closed set rather than relayed: the router hands these
+        // straight to a strict zod enum, so an out-of-vocabulary value from a mismatched daemon would
+        // fail the WHOLE listing instead of costing one row its label.
+        else entry.settle((Array.isArray(frame.skills) ? frame.skills : [])
+          .filter((s: unknown): s is ClaudeSkillInfo => typeof (s as ClaudeSkillInfo)?.name === "string" && typeof (s as ClaudeSkillInfo)?.description === "string")
+          .map((s) => ({
+            name: s.name,
+            description: s.description,
+            source: SKILL_SOURCES.has(s.source as string) ? s.source : undefined,
+            ...(typeof s.argumentHint === "string" && s.argumentHint ? { argumentHint: s.argumentHint.slice(0, 512) } : {}),
+          })))
+        break
       }
     }
   }
@@ -320,11 +315,11 @@ export function connectClaudeBroker(
     next.on("connect", () => {
       // A reconnect that lands after close() or release() is nobody's: leave the broker to the next server.
       if (closed) { next.destroy(); return }
-      sock = next; buf = ""; firstConnectDeadline = Number.POSITIVE_INFINITY
+      sock = next; firstConnectDeadline = Number.POSITIVE_INFINITY
       while (outbound.length) { const { line, onWritten } = outbound.shift()!; next.write(line, onWritten) }
       handlers.onConnect?.()
     })
-    next.on("data", onData)
+    next.on("data", lineReader(readLine))
     const drop = (): void => {
       if (next === sock) { sock = null; liveWork = undefined; handlers.onDisconnect?.() }
       if (closed) return

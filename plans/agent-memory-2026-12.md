@@ -45,7 +45,7 @@ A wake costs about 0.8s of CPU, so 362 more a day is five minutes of one core.
 
 ### Waking while the message is written
 
-Added the same day (`packages/server/src/thread-typing.ts`): the first key in a sleeping thread's prompt box, or the first pick on its question card, starts its process, so a person's own message no longer waits for a cold one. With the real `claude`, the message then reached the API in 0.35s, where the same machine took 1.3 to 1.9s from a cold start. Eight seconds awake with nothing said sent no model request and wrote nothing to the transcript. A wake nobody typed (a timer, a pull request, another thread) still starts cold.
+Added the same day (`packages/server/src/thread-typing.ts`): the first key in a sleeping thread's prompt box, or the first pick on its question card, starts its process, so a person's own message no longer waits for a cold one. With the real `claude`, the message then reached the API in 0.35s, where the same machine took 1.3 to 1.9s from a cold start. Eight seconds awake with nothing said sent no model request and wrote nothing to the transcript. A wake nobody typed (a timer, a pull request, another thread) still starts cold. A model or a permission changed before Send is in the message and not in the process already started, so that one, which nobody has spoken to, is replaced.
 
 ## What was found on the way
 

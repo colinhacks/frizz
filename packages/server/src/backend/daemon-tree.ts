@@ -36,6 +36,15 @@
 import { spawnSync } from "node:child_process"
 import { daemonMayBeSignalled, sessionAlive } from "./daemon-identity.ts"
 
+/**
+ * For the `detached` of everything the agent host starts for a thread: a process group of its own. Without one it
+ * is in the host's, which every other thread's agent is in too, and `kill 0` ends the caller's whole group. A shell
+ * script that cleans up with `trap 'kill 0' EXIT` is an ordinary thing for an MCP server to be, and stopping the
+ * one thread that had it ended every agent on the machine (2026-12-22). It outlives nothing: the pipes to it close
+ * with the host. Not on Windows, where there are no groups and `detached` means a console window.
+ */
+export const OWN_PROCESS_GROUP = process.platform !== "win32"
+
 export interface EndDaemonTreeDeps {
   platform?: NodeJS.Platform
   /** `process.kill` — the POSIX path, and the win32 fallback when taskkill is absent or refuses. */

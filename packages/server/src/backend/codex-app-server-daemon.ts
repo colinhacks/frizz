@@ -19,13 +19,13 @@ import { spawn } from "node:child_process"
 import { createServer } from "node:net"
 import { existsSync, readFileSync, unlinkSync } from "node:fs"
 import { dirname } from "node:path"
-import { StringDecoder } from "node:string_decoder"
 import { sweepStaleSockets } from "./stale-socket-sweep.ts"
 import { socketPathOwnership } from "./socket-ownership.ts"
 import { selfProcessStart } from "./daemon-identity.ts"
 import { writeDaemonRecord } from "./daemon-record.ts"
 import { leaseRuntime } from "../runtime-lease.ts"
 import { createRelay } from "./daemon-relay.ts"
+import { lineReader } from "./line-reader.ts"
 
 interface DaemonConfig {
   projectId: string
@@ -73,32 +73,6 @@ function readConfig(): DaemonConfig {
     throw new Error("codex app-server daemon config is incomplete")
   }
   return config
-}
-
-/** Split a byte stream into complete JSONL lines. Over-long lines are dropped, never truncated into
- *  a half-message that would desync the peer's parser. */
-function lineReader(onLine: (line: string) => void, onOverflow: () => void): (chunk: Buffer | string) => void {
-  const decoder = new StringDecoder("utf8")
-  let buffer = ""
-  let overflowed = false
-  return (chunk) => {
-    buffer += decoder.write(typeof chunk === "string" ? Buffer.from(chunk) : chunk)
-    for (;;) {
-      const index = buffer.indexOf("\n")
-      if (index < 0) break
-      const line = buffer.slice(0, index)
-      buffer = buffer.slice(index + 1)
-      if (overflowed) { overflowed = false; continue }
-      if (Buffer.byteLength(line) > MAX_LINE_BYTES) { onOverflow(); continue }
-      const trimmed = line.trim()
-      if (trimmed) onLine(trimmed)
-    }
-    if (Buffer.byteLength(buffer) > MAX_LINE_BYTES) {
-      buffer = ""
-      if (!overflowed) onOverflow()
-      overflowed = true
-    }
-  }
 }
 
 function main(): void {
@@ -324,7 +298,7 @@ function main(): void {
     try { superseded?.destroy() } catch {}
     sock.on("data", lineReader(line => {
       if (!sock.destroyed) readClientLine(line)
-    }, () => sock.destroy()))
+    }, () => sock.destroy(), MAX_LINE_BYTES))
   })
 
   // ---- stale socket sweep -------------------------------------------------------------------------
@@ -355,7 +329,7 @@ function main(): void {
     // Losing a lifecycle/approval frame must not look like a lossless stream. Detach without
     // killing the worker; the next hello forces the bridge to reconcile against provider state.
     relay.detach(1)?.destroy()
-  }))
+  }, MAX_LINE_BYTES))
   child.stderr.resume() // drained and discarded; the client sees stderr only via its own attachment
   // The app-server child itself ended — the single most important cause to distinguish. A non-zero
   // code is a codex panic/OOM; a signal is an external kill. Either way every turn inside it (the

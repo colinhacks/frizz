@@ -34,8 +34,9 @@
 import { spawn } from "node:child_process"
 import { createServer, type Socket } from "node:net"
 import { readFileSync, unlinkSync } from "node:fs"
-import { StringDecoder } from "node:string_decoder"
 import { createRelay } from "./daemon-relay.ts"
+import { OWN_PROCESS_GROUP } from "./daemon-tree.ts"
+import { lineReader } from "./line-reader.ts"
 import type { HostedSession, SessionHost } from "./agent-host-daemon.ts"
 import { socketPathOwnership } from "./socket-ownership.ts"
 import { exactProcessStart } from "./daemon-identity.ts"
@@ -70,32 +71,6 @@ const REACHABILITY_STRIKES = 2
 /** How long an agent asked to end is given before it is killed. */
 const AGENT_EXIT_MS = 5_000
 
-/** Split a byte stream into complete JSONL lines. Over-long lines are dropped, never truncated into
- *  a half-message that would desync the peer's parser. */
-function lineReader(onLine: (line: string) => void, onOverflow: () => void): (chunk: Buffer | string) => void {
-  const decoder = new StringDecoder("utf8")
-  let buffer = ""
-  let overflowed = false
-  return (chunk) => {
-    buffer += decoder.write(typeof chunk === "string" ? Buffer.from(chunk) : chunk)
-    for (;;) {
-      const index = buffer.indexOf("\n")
-      if (index < 0) break
-      const line = buffer.slice(0, index)
-      buffer = buffer.slice(index + 1)
-      if (overflowed) { overflowed = false; continue }
-      if (Buffer.byteLength(line) > MAX_LINE_BYTES) { onOverflow(); continue }
-      const trimmed = line.trim()
-      if (trimmed) onLine(trimmed)
-    }
-    if (Buffer.byteLength(buffer) > MAX_LINE_BYTES) {
-      buffer = ""
-      if (!overflowed) onOverflow()
-      overflowed = true
-    }
-  }
-}
-
 export function runAcpAgent(config: AcpAgentConfig, host: SessionHost): HostedSession {
   if (!config.socketPath || !config.recordPath || !config.command || !config.generation || !config.sessionId) {
     throw new Error("acp agent config is incomplete")
@@ -104,6 +79,7 @@ export function runAcpAgent(config: AcpAgentConfig, host: SessionHost): HostedSe
     cwd: config.cwd,
     env: config.env,
     stdio: ["pipe", "pipe", "pipe"],
+    detached: OWN_PROCESS_GROUP,
     // The agent host is forked `detached`, which on Windows is DETACHED_PROCESS: it owns NO console, and a
     // console-subsystem agent started without CREATE_NO_WINDOW would get a fresh visible one.
     windowsHide: true,
@@ -325,7 +301,7 @@ export function runAcpAgent(config: AcpAgentConfig, host: SessionHost): HostedSe
     try { superseded?.destroy() } catch {}
     sock.on("data", host.guard(lineReader((line) => {
       if (!sock.destroyed) readClientLine(line)
-    }, () => sock.destroy())))
+    }, () => sock.destroy(), MAX_LINE_BYTES)))
   }))
 
   const startListening = (): void => {
@@ -346,7 +322,7 @@ export function runAcpAgent(config: AcpAgentConfig, host: SessionHost): HostedSe
     // Losing a frame must not look like a lossless stream: detach without killing the agent, and let
     // the next hello report the drop.
     relay.detach(1)?.destroy()
-  }))
+  }, MAX_LINE_BYTES))
   // stderr is the agent's only debugging channel. Forward it to an attached client as a control frame
   // (the client's adapter presents it as the process's stderr); while detached it is discarded.
   child.stderr.on("data", (chunk: Buffer | string) => {

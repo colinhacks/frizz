@@ -11,7 +11,7 @@ import { resolveDetachedDaemonEntry } from "../detached-daemons.ts"
 import { frizzRoots } from "../frizz-paths.ts"
 import type { AcpAgentConfig } from "./acp-daemon.ts"
 import type { ClaudeBrokerConfig } from "./claude-agent-broker.ts"
-import { frizzIpcPath } from "./ipc-path.ts"
+import { privateIpcPath } from "./ipc-path.ts"
 import { daemonEnvironment } from "./worker-env.ts"
 
 export interface AgentHostConfig {
@@ -49,6 +49,14 @@ const entryKeys = new Map<string, string>()
 // process would refuse every thread on the machine until somebody found it and killed it.
 const silent = new Map<string, number>()
 
+/**
+ * What the host is started with: what it needs to run and to find its files, and nothing else of the server's. It
+ * outlives that server and serves the ones after it, so a key or a proxy it had kept would be one the person has
+ * since changed. Each thread's agent gets the environment its own start brought, whole (claude-agent-broker.ts).
+ */
+const HOST_NEEDS = /^(?:PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|TEMP|TMP|TZ|LANG|LC_\w+|XDG_\w+|NODE_OPTIONS|FRIZZ_\w+|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|PATHEXT|USERNAME|USERPROFILE|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES.*|COMMONPROGRAMFILES.*)$/iu
+const hostEnvironment = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(daemonEnvironment()).filter(([key]) => HOST_NEEDS.test(key)))
+
 function entryKey(entry: string): string {
   if (entry.endsWith(".ts")) return `${entry}\0${serverRun}`
   const { mtimeMs, size } = statSync(entry)
@@ -61,7 +69,7 @@ function entryKey(entry: string): string {
 export function agentHostSocketPath(entry: string): string {
   const roots = frizzRoots()
   const identity = [entryKey(entry), process.execPath, roots.data, roots.cache, ...HOST_ENVIRONMENT.map((name) => process.env[name] ?? ""), String(silent.get(entry) ?? 0)]
-  return frizzIpcPath(`frizz-agents-${createHash("sha256").update(identity.join("\0")).digest("hex").slice(0, 16)}`)
+  return privateIpcPath(`frizz-agents-${createHash("sha256").update(identity.join("\0")).digest("hex").slice(0, 16)}`)
 }
 
 /** The host answered, and the answer was that this session could not start. */
@@ -125,7 +133,7 @@ async function launch(entry: string, socketPath: string, timeoutMs: number): Pro
     // Never a project's folder: it outlives any one project, and a folder something runs in cannot be
     // unmounted, nor on Windows renamed or deleted.
     cwd: dir,
-    env: { ...daemonEnvironment(), FRIZZ_AGENT_HOST: JSON.stringify(config) },
+    env: { ...hostEnvironment(), FRIZZ_AGENT_HOST: JSON.stringify(config) },
     detached: true,
     stdio: "ignore",
     // A detached process owns no console on Windows; keep it from ever being handed a visible one.

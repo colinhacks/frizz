@@ -2,6 +2,7 @@
 // the stand-in `claude` and ACP agent. What is pinned here is what a process a thread used to give for free:
 // ending one ends one, an error in one ends one, a new build runs new code, and a dead host reads as dead.
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -28,6 +29,8 @@ const POSIX = process.platform === "win32" && "a signal runs no handler on Windo
 // A server started from an agent's shell carries that agent's mark, and so would every host it starts. The orphan
 // reaper ends whatever carries the mark of a thread whose agent is gone.
 process.env.FRIZZ_THREAD = "started-the-server"
+// …and so does every key it was started with, which a later server may no longer have.
+process.env.ARBITRARY_SECRET = "the-first-server's"
 
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
 async function until(what: string, holds: () => boolean, withinMs = 15_000): Promise<void> {
@@ -89,7 +92,14 @@ test("every thread's agent runs under one process, ending one ends one, and the 
     const running = (await enumerateProcs()).find((proc) => proc.pid === host)
     assert.ok(running, "the host is running")
     assert.equal(running.slug, null, "and belongs to no thread, whichever shell the server was started from")
+    // `kill 0` in one thread, which any script an agent or an MCP server runs may say, reaches its own group.
+    const group = (pid: number): number => Number(execFileSync("ps", ["-o", "pgid=", "-p", String(pid)], { encoding: "utf8" }))
+    const groups = [host, ...records.map((r) => r.daemonPid)].map(group)
+    assert.equal(new Set(groups).size, groups.length, `the host and every agent in a process group of its own: ${groups}`)
   }
+  const environments = readFileSync(join(p.dir, "capture.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.kind === "startup").map((r) => r.environment)
+  assert.equal(environments.length, 3)
+  assert.ok(environments.every((e) => e.pathPresent && !e.arbitrarySecretPresent), "an agent gets the environment its own start brought, and none of the host's")
 
   assert.equal(killBroker(p.dir, claudes[0].sessionId), true)
   await stopAcpDaemon(p.dir, "s1")
@@ -166,6 +176,16 @@ test("a thread started again while its last run is there replaces it: one agent 
   assert.ok(!alive(first.daemonPid), "the first agent was gone before the second started")
   assert.equal(p.record(first.sessionId)?.generation, second.generation, "and its closing left the second's record alone")
   assert.ok(await answers(second))
+})
+
+test("one thread started twice at once over a running one ends up with one agent", { timeout: 60_000 }, async (t) => {
+  const p = project(t)
+  const id = randomUUID()
+  const first = await p.claude({ id })
+  const both = await Promise.allSettled([p.claude({ id }), p.claude({ id })])
+  const started = [first, ...both.flatMap((r) => r.status === "fulfilled" ? [r.value] : [])]
+  await until("all but one to go", () => started.filter((r) => alive(r.daemonPid)).length === 1)
+  assert.equal(started.find((r) => alive(r.daemonPid))!.daemonPid, p.record(id)?.daemonPid, "and it is the one the record names")
 })
 
 test("a host that stops answering is left alone, and the next thread starts beside it", { timeout: 60_000, skip: POSIX }, async (t) => {

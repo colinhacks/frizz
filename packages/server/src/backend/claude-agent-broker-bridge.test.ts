@@ -771,6 +771,58 @@ test("a wake starts a retired session once, says nothing to it, and the message 
   }
 })
 
+// What the process was started with is what the message would have asked for WHEN THE TYPING BEGAN. A model picked
+// or a permission tightened before Send, and a Stop, all come after that.
+test("a message that asks for something else than its wake did gets a process of its own, and a stop ends one still starting", { timeout: 40_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cbrk-wake-other-"))
+  const exe = join(dir, "fake-claude--basic.mjs")
+  copyFileSync(fakeCli, exe); chmodSync(exe, 0o700)
+  const bridge = createClaudeAgentBrokerBridge({ stateDir: dir, executablePath: exe, env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" } })
+  const sessionId = randomUUID(), slug = "changed-while-typing"
+  const thread = { threadSlug: slug, sessionId, cwd: dir }
+  const captured = () => existsSync(join(dir, "capture.jsonl")) ? readFileSync(join(dir, "capture.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { kind: string; uuid?: string; argv?: string[] }) : []
+  /** The flags of the process that read this message: the last one started before it. */
+  const readBy = async (uuid: string): Promise<string[]> => {
+    for (let i = 0; i < 100 && !captured().some((r) => r.uuid === uuid); i++) await sleep(50)
+    const records = captured(), at = records.findIndex((r) => r.uuid === uuid)
+    assert.ok(at > 0, "the message reached claude")
+    return records.slice(0, at).filter((r) => r.kind === "startup").at(-1)!.argv!
+  }
+  const starts = () => captured().filter((r) => r.kind === "startup").length
+  const until = async (holds: () => boolean) => { for (let i = 0; i < 200 && !holds(); i++) await sleep(25); assert.ok(holds()) }
+  try {
+    await bridge.spawnDispatch({ ...thread, prompt: "start", permissionMode: "bypassPermissions", model: "opus" })
+    await until(() => captured().some((r) => r.kind === "user-input"))
+    const woken = { ...thread, permissionMode: "bypassPermissions", model: "opus", effort: "high" } as const
+    for (const [asked, flag, value] of [[{ ...woken, model: "sonnet" }, "--model", "sonnet[1m]"], [{ ...woken, permissionMode: "plan" }, "--permission-mode", "plan"]] as const) {
+      bridge.retireDaemon({ ...thread, reason: "hibernate" })
+      const asleep = starts(), id = randomUUID()
+      await bridge.wake(woken)
+      await until(() => starts() === asleep + 1)
+      await bridge.followUp({ ...asked, text: "and now this", deliveryId: id })
+      assert.equal(flagValue(await readBy(id), flag), value)
+      assert.equal(starts(), asleep + 2, "the process nobody had spoken to was replaced")
+      const next = randomUUID()
+      await bridge.followUp({ ...woken, text: "one it has spoken to is kept", deliveryId: next })
+      await readBy(next)
+      assert.equal(starts(), asleep + 2)
+    }
+
+    bridge.retireDaemon({ ...thread, reason: "hibernate" })
+    const waking = bridge.wake(woken)
+    bridge.releaseSession(slug, sessionId, "session-deleted")
+    await assert.rejects(waking, /stopped while its agent was starting/u)
+    await until(() => !bridge.isDaemonAlive(sessionId))
+    const after = randomUUID()
+    await bridge.followUp({ ...woken, text: "a message starts it again", deliveryId: after })
+    await readBy(after)
+  } finally {
+    bridge.releaseSession(slug, sessionId, "session-deleted")
+    bridge.close()
+    await rmEventually(dir)
+  }
+})
+
 // A SERVER BOOTS ON A MACHINE WITH NO `claude`. The bridge is built during context creation, and it
 // used to resolve its executable right there: with the bare name and none on PATH, that threw out of
 // context creation and nothing started at all. Both shapes a caller can hand it are built, and each

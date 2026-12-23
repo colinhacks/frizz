@@ -39,6 +39,7 @@ import { join } from "node:path"
 import { randomUUID } from "node:crypto"
 import { createClaudeQueryFactory, sanitizeProviderChildEnvironment } from "./claude-agent-sdk.ts"
 import { inheritWorkerEnvironment } from "./worker-env.ts"
+import { lineReader } from "./line-reader.ts"
 import { leaseRuntime } from "../runtime-lease.ts"
 import { projectMcpServerPlan, workerMcpServers, type RemoteMcpServer, type StdioMcpServer, type WorkerMcpServer, type WorkerMcpServers } from "./project-mcp-servers.ts"
 import { planMcpReload, type McpSurface } from "./mcp-reload-plan.ts"
@@ -305,7 +306,10 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
       ? { kind: "fork", sessionId: config.sessionId, from: config.fork.from, ...(config.fork.at ? { at: config.fork.at } : {}) }
       : config.resume ? { kind: "resume", sessionId: config.sessionId } : { kind: "new", sessionId: config.sessionId },
     permissionMode: config.permissionMode ?? "default",
+    // The server's, whole, as it was when it asked. This process keeps the one it was started with, which may
+    // be an older server's or another shell's, and a variable removed since must not come back from there.
     env,
+    inheritEnvironment: false,
     launchPrefix: config.launchPrefix,
     persistSession: true, // write the tailer-readable transcript JSONL
     appendSystemPrompt: config.appendSystemPrompt,
@@ -584,173 +588,168 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
       JSON.stringify({ t: "hello", sessionId: handle.sessionId, generation }),
       ...[...pendingPermissions].map(([requestId, entry]) => { entry.shown = true; return JSON.stringify({ t: "permission-request", requestId, request: entry.request }) }),
     ], () => [liveWork()])
-    let buf = ""
-    sock.on("data", guard((chunk: Buffer) => {
-      buf += chunk
-      for (let nl = buf.indexOf("\n"); nl >= 0; nl = buf.indexOf("\n")) {
-        const line = buf.slice(0, nl); buf = buf.slice(nl + 1); if (!line.trim()) continue
-        let msg: Record<string, unknown>; try { msg = JSON.parse(line) } catch { continue }
-        if (msg.t === "input") {
-          const message = msg.message as ClaudeInputMessage
-          // Present only when the bridge asked for an acknowledgement (input-ack-v1). Answered on `sock`,
-          // the connection that asked, for the same reason cancel-input is.
-          const requestId = typeof msg.requestId === "string" ? msg.requestId : undefined
-          // Record RECEIPT, not only failure. The drop path below fires ONLY when `handle.send`
-          // REJECTS; a send that simply never completes — the agent wedged before it drains stdin — is
-          // identically silent, so from this log the two were indistinguishable. That cost a whole
-          // investigation on 2026-07-31: a thread whose agent never produced a transcript left a
-          // diagnostics file containing one `started` line and nothing else, with no way to tell whether
-          // the opening prompt had ever crossed this socket. One line per input settles it forever.
-          // PERSISTED ONLY, never relayed to frizz: this is forensics, not an event the operator needs,
-          // and the relay channel surfaces as worker stderr. Ids and sizes only — the message TEXT is
-          // the operator's content and must never land in a diagnostics file.
-          writeDiagnostic?.({
-            kind: "stderr",
-            message: `input received: id=${message?.id ?? "?"} chars=${typeof message?.text === "string" ? message.text.length : 0}${message?.parentToolUseId ? ` addressed=${message.parentToolUseId}` : ""}`,
-            truncated: false,
-          })
-          // NEVER swallow this. The `input` frame carried no reply (and still carries none to a bridge
-          // that asks for no acknowledgement), so this catch was the only place a
-          // refused send existed at all — and it threw the evidence away. frizz had already answered the
-          // operator's RPC with success and opened an `enqueued` ledger item that by design never times
-          // out, so the message rendered as delivered forever while the agent never saw a byte of it.
-          // Measured live in _live_broker_input_drop.mts before the fix: zero diagnostics, zero errors,
-          // message gone. The bridge now validates before the frame so the common refusals fail the
-          // operator's own send; this reports the residue (a duplicate uuid, a full input queue, a handle
-          // closing under the frame) on the same diagnostic channel every other drop site here uses.
-          // The acknowledgement is sent once `handle.send` SETTLES, not on receipt: `send` is where the
-          // session takes the message into its input queue or refuses it (a replayed uuid, a full
-          // queue, a closing handle), so this is the one point that can tell the operator which of
-          // the two happened. It settles at once — it validates and pushes, it never waits on a turn.
-          //
-          // HELD ONLY BEHIND A PLUGIN RELOAD, and then only for as long as that takes (bounded well inside
-          // the bridge's acknowledgement deadline): an input that reaches an idle session is the moment
-          // the session catches up with a plugin that moved, and the turn it opens must start after that
-          // reload rather than beside it. Inputs held together are released in the order they arrived.
-          const forward = (): void => void handle.send(message).then(() => {
-            if (requestId) write(sock, { t: "input-result", requestId })
-          }, (error: unknown) => {
-            const detail = error instanceof Error ? error.message : String(error)
-            if (requestId) write(sock, { t: "input-result", requestId, error: detail })
-            // NAME THE MESSAGE. The prefix alone told frizz that *something* was thrown away, which is
-            // one grep better than silence but still leaves the ledger unable to act: it cannot act on
-            // a row it cannot identify, so a refused send sat at `enqueued` for the full hour
-            // `ageDeliveries` grants a queue entry — pretending to be held by a daemon that had in fact
-            // refused it. The id is the DELIVERY id frizz opened the ledger row under, so carrying it here
-            // is what lets the server mark exactly that row failed, its text on screen for a retry.
-            // Ids only, never the text — same rule as the `input received` line above.
-            const droppedId = typeof message?.id === "string" ? ` id=${message.id}` : ""
-            const diagnostic = { kind: "stderr" as const, message: `${CLAUDE_INPUT_DROP_DIAGNOSTIC_PREFIX}:${droppedId} ${detail}`, truncated: false }
-            // Persist FIRST, then relay — same order and reasoning as the SDK's onDiagnostic above: a
-            // drop is worth attributing even when no frizz is attached to hear it right now.
-            writeDiagnostic?.(diagnostic)
-            relay.sendIfAttached(JSON.stringify({ t: "diagnostic", diagnostic }))
-          })
-          const reloading = pluginSync?.beforeInput(!message?.parentToolUseId)
-          if (reloading) void reloading.then(forward)
-          else forward()
-          seedSessionTitle(message)
-        }
-        else if (msg.t === "permission") { const e = pendingPermissions.get(msg.requestId as string); if (e) { pendingPermissions.delete(msg.requestId as string); e.resolve(msg.decision as ClaudePermissionDecision) } }
-        else if (msg.t === "interrupt") {
-          // `sendNow` (an object, optionally naming the message) asks the runtime to push a waiting
-          // message through, which aborts the turn only when it cannot move what the turn is waiting on
-          // (ClaudeInterruptOptions). A daemon older than the field reads the frame as the plain
-          // interrupt it always was, so the server needs no capability gate: the fallback is the old
-          // behaviour, never a lost message. The outcome is persisted for forensics — which of the two
-          // a send-now turned into is otherwise invisible until someone reads the transcript.
-          const sendNow = msg.sendNow && typeof msg.sendNow === "object" ? msg.sendNow as { messageId?: unknown } : undefined
-          const messageId = typeof sendNow?.messageId === "string" ? sendNow.messageId : undefined
-          void handle.interrupt(sendNow ? { sendNow: messageId ? { messageId } : {} } : undefined).then((receipt) => {
-            if (sendNow) writeDiagnostic?.({ kind: "stderr", message: `send-now: ${receipt?.sendNow ?? "plain interrupt"}${messageId ? ` id=${messageId}` : ""}`, truncated: false })
-          }, () => {})
-        }
-        else if (msg.t === "cancel-input") {
-          // ALWAYS answer, including on failure: the caller is blocked on this reply and a silent drop
-          // would be indistinguishable from a wedged daemon. `sock` rather than `client` is deliberate —
-          // the answer belongs to the connection that asked, even if a reconnect has already replaced it.
-          const requestId = msg.requestId as string
-          const id = typeof msg.id === "string" ? msg.id : ""
-          void handle.cancelInput(id).then(
-            (cancelled) => write(sock, { t: "cancel-result", requestId, cancelled }),
-            (error: unknown) => write(sock, { t: "cancel-result", requestId, cancelled: false, error: error instanceof Error ? error.message : String(error) }),
-          )
-        }
-        else if (msg.t === "stop-task") {
-          const requestId = msg.requestId as string
-          const taskId = typeof msg.taskId === "string" ? msg.taskId : ""
-          void handle.stopTask(taskId).then(
-            () => write(sock, { t: "stop-result", requestId }),
-            (error: unknown) => write(sock, { t: "stop-result", requestId, error: error instanceof Error ? error.message : String(error) }),
-          )
-        }
-        else if (msg.t === "rename") {
-          // On-demand re-title, the SDK equivalent of typing `/rename` at an interactive prompt. Same
-          // request/response discipline as the other control actions: the caller is blocked on the
-          // title, so a silent drop would read as a wedged daemon rather than a failed rename.
-          const requestId = msg.requestId as string
-          const description = typeof msg.description === "string" ? msg.description : ""
-          void handle.generateSessionTitle(description).then(
-            (title) => write(sock, { t: "rename-result", requestId, title }),
-            (error: unknown) => write(sock, { t: "rename-result", requestId, error: error instanceof Error ? error.message : String(error) }),
-          )
-        }
-        else if (msg.t === "reload-plugins") {
-          // NO CURRENT SERVER SENDS THIS. It was the Reload plugins button's frame, and the button
-          // went on 2026-10-11 when this daemon began reloading itself between turns (pluginSync,
-          // above). It is still answered, and the capability still advertised, for an OLDER server:
-          // a downgrade attaches one to this daemon, and its button would otherwise be told the
-          // session "predates in-place plugin reload".
-          //
-          // Answers on `sock` for the same reason cancel-input does: the caller is blocked on this
-          // reply, and a silent drop reads as a wedged daemon rather than a failed reload.
-          const requestId = msg.requestId as string
-          void handle.reloadPlugins().then(
-            (reloaded) => write(sock, { t: "reload-result", requestId, reloaded }),
-            (error: unknown) => write(sock, { t: "reload-result", requestId, error: error instanceof Error ? error.message : String(error) }),
-          )
-        }
-        else if (msg.t === "list-skills") {
-          // Same request/response discipline as reload-plugins: the composer typeahead is blocked on
-          // this answer, and a silent drop reads as a wedged daemon rather than an unlistable session.
-          const requestId = msg.requestId as string
-          // After the plugin sync, so the composer of an idle thread lists the skills its next turn
-          // will actually have, not the ones the session loaded before an update.
-          void (pluginSync?.beforeRead() ?? Promise.resolve()).then(() => handle.listSkills()).then(
-            (skills) => write(sock, { t: "skills-result", requestId, skills }),
-            (error: unknown) => write(sock, { t: "skills-result", requestId, error: error instanceof Error ? error.message : String(error) }),
-          )
-        }
-        else if (msg.t === "mcp-status") {
-          // The plug menu's reading of this thread's MCP servers. Answered on `sock` like the others.
-          const requestId = msg.requestId as string
-          void handle.mcpServerStatus().then(
-            (servers) => write(sock, { t: "mcp-status-result", requestId, servers }),
-            (error: unknown) => write(sock, { t: "mcp-status-result", requestId, error: error instanceof Error ? error.message : String(error) }),
-          )
-        }
-        else if (msg.t === "mcp-reconnect") {
-          // A sign-in finished in another session saved the token this one was missing; reconnecting is
-          // what makes the server's tools appear here without restarting the thread.
-          const requestId = msg.requestId as string
-          const name = typeof msg.name === "string" ? msg.name : ""
-          void handle.reconnectMcpServer(name).then(
-            () => write(sock, { t: "mcp-reconnect-result", requestId }),
-            (error: unknown) => write(sock, { t: "mcp-reconnect-result", requestId, error: error instanceof Error ? error.message : String(error) }),
-          )
-        }
-        else if (msg.t === "mcp-reload") {
-          // The project's MCP configuration re-read into this session (reloadMcp above). Answered on
-          // `sock` like the others: the agent that asked is blocked on what changed.
-          const requestId = msg.requestId as string
-          void reloadMcp().then(
-            (reload) => write(sock, { t: "mcp-reload-result", requestId, reload }),
-            (error: unknown) => write(sock, { t: "mcp-reload-result", requestId, error: error instanceof Error ? error.message : String(error) }),
-          )
-        }
-        else if (msg.t === "set-mode") void handle.setPermissionMode(msg.mode as never).catch(() => {})
+    sock.on("data", guard(lineReader((line) => {
+      let msg: Record<string, unknown>; try { msg = JSON.parse(line) } catch { return }
+      if (msg.t === "input") {
+        const message = msg.message as ClaudeInputMessage
+        // Present only when the bridge asked for an acknowledgement (input-ack-v1). Answered on `sock`,
+        // the connection that asked, for the same reason cancel-input is.
+        const requestId = typeof msg.requestId === "string" ? msg.requestId : undefined
+        // Record RECEIPT, not only failure. The drop path below fires ONLY when `handle.send`
+        // REJECTS; a send that simply never completes — the agent wedged before it drains stdin — is
+        // identically silent, so from this log the two were indistinguishable. That cost a whole
+        // investigation on 2026-07-31: a thread whose agent never produced a transcript left a
+        // diagnostics file containing one `started` line and nothing else, with no way to tell whether
+        // the opening prompt had ever crossed this socket. One line per input settles it forever.
+        // PERSISTED ONLY, never relayed to frizz: this is forensics, not an event the operator needs,
+        // and the relay channel surfaces as worker stderr. Ids and sizes only — the message TEXT is
+        // the operator's content and must never land in a diagnostics file.
+        writeDiagnostic?.({
+          kind: "stderr",
+          message: `input received: id=${message?.id ?? "?"} chars=${typeof message?.text === "string" ? message.text.length : 0}${message?.parentToolUseId ? ` addressed=${message.parentToolUseId}` : ""}`,
+          truncated: false,
+        })
+        // NEVER swallow this. The `input` frame carried no reply (and still carries none to a bridge
+        // that asks for no acknowledgement), so this catch was the only place a
+        // refused send existed at all — and it threw the evidence away. frizz had already answered the
+        // operator's RPC with success and opened an `enqueued` ledger item that by design never times
+        // out, so the message rendered as delivered forever while the agent never saw a byte of it.
+        // Measured live in _live_broker_input_drop.mts before the fix: zero diagnostics, zero errors,
+        // message gone. The bridge now validates before the frame so the common refusals fail the
+        // operator's own send; this reports the residue (a duplicate uuid, a full input queue, a handle
+        // closing under the frame) on the same diagnostic channel every other drop site here uses.
+        // The acknowledgement is sent once `handle.send` SETTLES, not on receipt: `send` is where the
+        // session takes the message into its input queue or refuses it (a replayed uuid, a full
+        // queue, a closing handle), so this is the one point that can tell the operator which of
+        // the two happened. It settles at once — it validates and pushes, it never waits on a turn.
+        //
+        // HELD ONLY BEHIND A PLUGIN RELOAD, and then only for as long as that takes (bounded well inside
+        // the bridge's acknowledgement deadline): an input that reaches an idle session is the moment
+        // the session catches up with a plugin that moved, and the turn it opens must start after that
+        // reload rather than beside it. Inputs held together are released in the order they arrived.
+        const forward = (): void => void handle.send(message).then(() => {
+          if (requestId) write(sock, { t: "input-result", requestId })
+        }, (error: unknown) => {
+          const detail = error instanceof Error ? error.message : String(error)
+          if (requestId) write(sock, { t: "input-result", requestId, error: detail })
+          // NAME THE MESSAGE. The prefix alone told frizz that *something* was thrown away, which is
+          // one grep better than silence but still leaves the ledger unable to act: it cannot act on
+          // a row it cannot identify, so a refused send sat at `enqueued` for the full hour
+          // `ageDeliveries` grants a queue entry — pretending to be held by a daemon that had in fact
+          // refused it. The id is the DELIVERY id frizz opened the ledger row under, so carrying it here
+          // is what lets the server mark exactly that row failed, its text on screen for a retry.
+          // Ids only, never the text — same rule as the `input received` line above.
+          const droppedId = typeof message?.id === "string" ? ` id=${message.id}` : ""
+          const diagnostic = { kind: "stderr" as const, message: `${CLAUDE_INPUT_DROP_DIAGNOSTIC_PREFIX}:${droppedId} ${detail}`, truncated: false }
+          // Persist FIRST, then relay — same order and reasoning as the SDK's onDiagnostic above: a
+          // drop is worth attributing even when no frizz is attached to hear it right now.
+          writeDiagnostic?.(diagnostic)
+          relay.sendIfAttached(JSON.stringify({ t: "diagnostic", diagnostic }))
+        })
+        const reloading = pluginSync?.beforeInput(!message?.parentToolUseId)
+        if (reloading) void reloading.then(forward)
+        else forward()
+        seedSessionTitle(message)
       }
-    }))
+      else if (msg.t === "permission") { const e = pendingPermissions.get(msg.requestId as string); if (e) { pendingPermissions.delete(msg.requestId as string); e.resolve(msg.decision as ClaudePermissionDecision) } }
+      else if (msg.t === "interrupt") {
+        // `sendNow` (an object, optionally naming the message) asks the runtime to push a waiting
+        // message through, which aborts the turn only when it cannot move what the turn is waiting on
+        // (ClaudeInterruptOptions). A daemon older than the field reads the frame as the plain
+        // interrupt it always was, so the server needs no capability gate: the fallback is the old
+        // behaviour, never a lost message. The outcome is persisted for forensics — which of the two
+        // a send-now turned into is otherwise invisible until someone reads the transcript.
+        const sendNow = msg.sendNow && typeof msg.sendNow === "object" ? msg.sendNow as { messageId?: unknown } : undefined
+        const messageId = typeof sendNow?.messageId === "string" ? sendNow.messageId : undefined
+        void handle.interrupt(sendNow ? { sendNow: messageId ? { messageId } : {} } : undefined).then((receipt) => {
+          if (sendNow) writeDiagnostic?.({ kind: "stderr", message: `send-now: ${receipt?.sendNow ?? "plain interrupt"}${messageId ? ` id=${messageId}` : ""}`, truncated: false })
+        }, () => {})
+      }
+      else if (msg.t === "cancel-input") {
+        // ALWAYS answer, including on failure: the caller is blocked on this reply and a silent drop
+        // would be indistinguishable from a wedged daemon. `sock` rather than `client` is deliberate —
+        // the answer belongs to the connection that asked, even if a reconnect has already replaced it.
+        const requestId = msg.requestId as string
+        const id = typeof msg.id === "string" ? msg.id : ""
+        void handle.cancelInput(id).then(
+          (cancelled) => write(sock, { t: "cancel-result", requestId, cancelled }),
+          (error: unknown) => write(sock, { t: "cancel-result", requestId, cancelled: false, error: error instanceof Error ? error.message : String(error) }),
+        )
+      }
+      else if (msg.t === "stop-task") {
+        const requestId = msg.requestId as string
+        const taskId = typeof msg.taskId === "string" ? msg.taskId : ""
+        void handle.stopTask(taskId).then(
+          () => write(sock, { t: "stop-result", requestId }),
+          (error: unknown) => write(sock, { t: "stop-result", requestId, error: error instanceof Error ? error.message : String(error) }),
+        )
+      }
+      else if (msg.t === "rename") {
+        // On-demand re-title, the SDK equivalent of typing `/rename` at an interactive prompt. Same
+        // request/response discipline as the other control actions: the caller is blocked on the
+        // title, so a silent drop would read as a wedged daemon rather than a failed rename.
+        const requestId = msg.requestId as string
+        const description = typeof msg.description === "string" ? msg.description : ""
+        void handle.generateSessionTitle(description).then(
+          (title) => write(sock, { t: "rename-result", requestId, title }),
+          (error: unknown) => write(sock, { t: "rename-result", requestId, error: error instanceof Error ? error.message : String(error) }),
+        )
+      }
+      else if (msg.t === "reload-plugins") {
+        // NO CURRENT SERVER SENDS THIS. It was the Reload plugins button's frame, and the button
+        // went on 2026-10-11 when this daemon began reloading itself between turns (pluginSync,
+        // above). It is still answered, and the capability still advertised, for an OLDER server:
+        // a downgrade attaches one to this daemon, and its button would otherwise be told the
+        // session "predates in-place plugin reload".
+        //
+        // Answers on `sock` for the same reason cancel-input does: the caller is blocked on this
+        // reply, and a silent drop reads as a wedged daemon rather than a failed reload.
+        const requestId = msg.requestId as string
+        void handle.reloadPlugins().then(
+          (reloaded) => write(sock, { t: "reload-result", requestId, reloaded }),
+          (error: unknown) => write(sock, { t: "reload-result", requestId, error: error instanceof Error ? error.message : String(error) }),
+        )
+      }
+      else if (msg.t === "list-skills") {
+        // Same request/response discipline as reload-plugins: the composer typeahead is blocked on
+        // this answer, and a silent drop reads as a wedged daemon rather than an unlistable session.
+        const requestId = msg.requestId as string
+        // After the plugin sync, so the composer of an idle thread lists the skills its next turn
+        // will actually have, not the ones the session loaded before an update.
+        void (pluginSync?.beforeRead() ?? Promise.resolve()).then(() => handle.listSkills()).then(
+          (skills) => write(sock, { t: "skills-result", requestId, skills }),
+          (error: unknown) => write(sock, { t: "skills-result", requestId, error: error instanceof Error ? error.message : String(error) }),
+        )
+      }
+      else if (msg.t === "mcp-status") {
+        // The plug menu's reading of this thread's MCP servers. Answered on `sock` like the others.
+        const requestId = msg.requestId as string
+        void handle.mcpServerStatus().then(
+          (servers) => write(sock, { t: "mcp-status-result", requestId, servers }),
+          (error: unknown) => write(sock, { t: "mcp-status-result", requestId, error: error instanceof Error ? error.message : String(error) }),
+        )
+      }
+      else if (msg.t === "mcp-reconnect") {
+        // A sign-in finished in another session saved the token this one was missing; reconnecting is
+        // what makes the server's tools appear here without restarting the thread.
+        const requestId = msg.requestId as string
+        const name = typeof msg.name === "string" ? msg.name : ""
+        void handle.reconnectMcpServer(name).then(
+          () => write(sock, { t: "mcp-reconnect-result", requestId }),
+          (error: unknown) => write(sock, { t: "mcp-reconnect-result", requestId, error: error instanceof Error ? error.message : String(error) }),
+        )
+      }
+      else if (msg.t === "mcp-reload") {
+        // The project's MCP configuration re-read into this session (reloadMcp above). Answered on
+        // `sock` like the others: the agent that asked is blocked on what changed.
+        const requestId = msg.requestId as string
+        void reloadMcp().then(
+          (reload) => write(sock, { t: "mcp-reload-result", requestId, reload }),
+          (error: unknown) => write(sock, { t: "mcp-reload-result", requestId, error: error instanceof Error ? error.message : String(error) }),
+        )
+      }
+else if (msg.t === "set-mode") void handle.setPermissionMode(msg.mode as never).catch(() => {})
+    })))
   }))
 
   // Whether the socket PATH still leads to the socket this session bound (socket-ownership.ts). Each run of a

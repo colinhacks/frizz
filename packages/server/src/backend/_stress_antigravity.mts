@@ -196,12 +196,13 @@ scenarios["steer-storm"] = async () => {
     await r.bridge.followUp({ ...base, cwd: r.stateDir, text: "STOP_NOW" })
     await idle(r)
     const recs = records(r)
+    const end = recs.filter((x) => x.kind === "turn-end").at(-1) as any // a usage report can follow it
     expectConsistent(recs, "steer storm")
     expect(count(recs, "turn-start") === 1 && count(recs, "turn-end") === 1, "one turn")
     expect(recs.filter((x) => x.kind === "user-message").length === 12, `twelve user messages recorded (${recs.filter((x) => x.kind === "user-message").length})`)
     expect(sent(r, "session/prompt").length === 12, `twelve prompts reached the agent (${sent(r, "session/prompt").length})`)
-    expect(/STOPPED$/.test((recs.at(-1) as any).finalText ?? "") && (recs.at(-1) as any).successful === true, `the turn ended on the last prompt's answer (${JSON.stringify((recs.at(-1) as any).finalText)})`)
-    obs(`final text exactly: ${JSON.stringify((recs.at(-1) as any).finalText)}`)
+    expect(/STOPPED$/.test(end?.finalText ?? "") && end.successful === true, `the turn ended on the last prompt's answer (${JSON.stringify(end?.finalText)})`)
+    obs(`final text exactly: ${JSON.stringify(end?.finalText)}`)
   } finally { await teardown(r) }
 }
 

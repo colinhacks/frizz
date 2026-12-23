@@ -25,7 +25,8 @@
 //     `try {} catch {}` or gated on win32.
 //   - A pipe leaves NO FILE BEHIND, which is why stale-socket-sweep.ts correctly does nothing on
 //     win32 — there is no corpse to collect.
-import { join } from "node:path"
+import { chmodSync, lstatSync, mkdirSync, statSync } from "node:fs"
+import { dirname, join } from "node:path"
 
 /**
  * Address a local IPC endpoint by NAME — `frizz-claude-<key>`, `frizz-codex-<key>`, … — and get back
@@ -37,4 +38,23 @@ import { join } from "node:path"
 export function frizzIpcPath(name: string): string {
   if (process.platform === "win32") return `\\\\.\\pipe\\${name}`
   return join(process.env.TMPDIR ?? "/tmp", `${name}.sock`)
+}
+
+/**
+ * The same, for an endpoint this server SENDS A THREAD'S ENVIRONMENT TO, its keys included: at an address where no
+ * other person on the machine can be listening first. $TMPDIR is a person's own on macOS. On most Linux machines it
+ * is /tmp, where anybody can bind any name, so there the socket goes in a directory only its owner can open. A
+ * running daemon is found by the address its record names, never by this one, so it can move between two builds.
+ */
+export function privateIpcPath(name: string): string {
+  const path = frizzIpcPath(name)
+  if (process.platform === "win32") return path
+  const uid = process.getuid!(), parent = statSync(dirname(path))
+  if (parent.uid === uid && (parent.mode & 0o022) === 0) return path
+  const dir = join(dirname(path), `frizz-${uid}`)
+  try { mkdirSync(dir, { mode: 0o700 }) } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error }
+  const own = lstatSync(dir)
+  if (!own.isDirectory() || own.uid !== uid) throw new Error(`${dir} belongs to someone else, so Frizz cannot start its agents there. Set TMPDIR to a folder of your own and start Frizz again.`)
+  if ((own.mode & 0o077) !== 0) chmodSync(dir, 0o700)
+  return join(dir, `${name}.sock`)
 }

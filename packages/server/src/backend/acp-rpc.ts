@@ -1,10 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process"
-import { StringDecoder } from "node:string_decoder"
 import {
   JsonRpcInbound,
   type JsonRpcError,
   type JsonRpcId,
 } from "./acp-types.ts"
+import { lineReader } from "./line-reader.ts"
 
 // The JSON-RPC 2.0 transport under the ACP backend: newline-delimited JSON on a child's stdio, client
 // speaks first. Hand-rolled rather than `@agentclientprotocol/sdk` (plans/acp-backend.md, decision 1):
@@ -102,9 +102,6 @@ interface Pending {
 export class AcpConnection {
   private nextId = 1
   private readonly pending = new Map<JsonRpcId, Pending>()
-  private readonly decoder = new StringDecoder("utf8")
-  private buffer = ""
-  private overflowing = false
   private closedReason: string | undefined
   private readonly exitPromise: Promise<{ code: number | null; signal: NodeJS.Signals | null }>
   private readonly stderrTail: string[] = []
@@ -131,21 +128,11 @@ export class AcpConnection {
     // (codex-app-server.ts `JsonlRpcConnection`). A broken stdin is a closed connection: fail the
     // waiters now; the exit event follows.
     process.stdin?.on("error", (err: Error) => this.settleClosed(`stdin: ${err.message}`))
-    process.stdout?.on("data", (chunk: Buffer | string) => {
-      this.buffer += typeof chunk === "string" ? chunk : this.decoder.write(chunk)
-      let nl: number
-      while ((nl = this.buffer.indexOf("\n")) >= 0) {
-        const line = this.buffer.slice(0, nl)
-        this.buffer = this.buffer.slice(nl + 1)
-        if (this.overflowing) { this.overflowing = false; continue } // the tail of a dropped line
-        this.handleLine(line)
-      }
-      if (this.buffer.length > maxLine) {
-        options.onDiagnostic?.({ kind: "oversized-line", message: `dropped a stdout line longer than ${maxLine} bytes` })
-        this.buffer = ""
-        this.overflowing = true
-      }
-    })
+    process.stdout?.on("data", lineReader(
+      (line) => this.handleLine(line),
+      () => options.onDiagnostic?.({ kind: "oversized-line", message: `dropped a stdout line longer than ${maxLine} bytes` }),
+      maxLine,
+    ))
     process.stderr?.on("data", (chunk: Buffer | string) => {
       const text = String(chunk)
       for (const line of text.split("\n")) {

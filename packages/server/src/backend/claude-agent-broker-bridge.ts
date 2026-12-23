@@ -164,7 +164,11 @@ function inputIdFor(deliveryId: string | undefined): string {
 
 // Options that shape a FORK (only consulted when attach cold-starts a daemon; ignored when it reattaches
 // to a live one — the running session already carries them). `resume` picks up the on-disk transcript.
-type ForkOpts = Pick<ClaudeSpawnDispatchInput, "appendSystemPrompt" | "model" | "effort" | "fork"> & { resume?: boolean }
+type ForkOpts = Pick<ClaudeSpawnDispatchInput, "appendSystemPrompt" | "model" | "effort" | "fork"> & {
+  resume?: boolean
+  /** Nothing is being said to it yet (`wake`). */
+  unsaid?: boolean
+}
 
 
 interface ActiveSession {
@@ -176,6 +180,10 @@ interface ActiveSession {
   /** The daemon answers an input frame (input-ack-v1, read off its record at bind). An older daemon
    *  forked before the capability existed does not, and is held to "written to a connected socket". */
   acksInput: boolean
+  /** What a `wake` started it with, until something is said to it. A model picked or a permission tightened
+   *  between the first keystroke and Send is in the message's own options and not in this process, which has
+   *  done nothing yet and can be started again. */
+  wokenWith?: string
 }
 
 /** What one live session made of an MCP reload (reloadMcpServersEverywhere). */
@@ -427,6 +435,10 @@ export function validatedInput(message: { id: string; text: string; parentToolUs
     throw new Error(`frizz could not send this message: ${detail}`)
   }
 }
+
+/** What a session's process is started with and keeps for as long as it runs. */
+const optionsKey = (o: Pick<ClaudeSpawnDispatchInput, "permissionMode" | "model" | "effort" | "appendSystemPrompt">): string =>
+  JSON.stringify([o.permissionMode ?? "default", o.model ?? null, o.effort ?? null, o.appendSystemPrompt ?? null])
 
 export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): ClaudeAgentBrokerBridge {
   const sessions = new Map<string, ActiveSession>() // keyed by slug — one active session per thread
@@ -729,7 +741,9 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
       const retirement = takeBrokerRetirement(deps.stateDir, sessionId)
       if (fork.resume) reportDeath(slug, sessionId, retirement, lostGeneration)
     }
-    return bind(slug, sessionId, cwd, record)
+    const session = bind(slug, sessionId, cwd, record)
+    if (fork.unsaid && !reattached) session.wokenWith = optionsKey({ permissionMode, ...fork })
+    return session
   }
 
   // SINGLE-FLIGHT per session: every caller that needs this session's daemon while one attach is
@@ -752,14 +766,25 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
   // caller that joined — each of them needed this daemon, so each send fails and rolls back, and the
   // next one starts a fresh attempt because the entry is removed as the attempt settles.
   const attaching = new Map<string, Promise<ActiveSession>>()
+  // Sessions stopped while a start of theirs was under way. A stop works by the session's record, and there is
+  // none yet: it found nothing to end, and the agent came up a moment later and ran on.
+  const stoppedWhileStarting = new Set<string>()
   // Keyed by session id — see `lastInputAt` on the interface.
   const inputHandedAt = new Map<string, number>()
   const attachOnce = (...args: Parameters<typeof attach>): Promise<ActiveSession> => {
     const sessionId = args[1]
     const inFlight = attaching.get(sessionId)
     if (inFlight) return inFlight
-    const attempt: Promise<ActiveSession> = attach(...args).finally(() => {
-      if (attaching.get(sessionId) === attempt) attaching.delete(sessionId)
+    const attempt: Promise<ActiveSession> = attach(...args).then((session) => {
+      if (!stoppedWhileStarting.has(sessionId)) return session
+      session.client.close()
+      if (sessions.get(session.slug) === session) sessions.delete(session.slug)
+      killBroker(deps.stateDir, sessionId)
+      throw new Error("This thread was stopped while its agent was starting, so the message was not delivered.")
+    }).finally(() => {
+      if (attaching.get(sessionId) !== attempt) return
+      attaching.delete(sessionId)
+      stoppedWhileStarting.delete(sessionId)
     })
     attaching.set(sessionId, attempt)
     return attempt
@@ -769,8 +794,10 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
   // ClaudeBrokerClient.deliverInput: acknowledged by the daemon when it advertises input-ack-v1, else
   // written to a connected socket. A throw here reaches the caller's RPC, which rolls the send back —
   // the whole point, since the alternative is a `delivered` ledger row for a message no agent will see.
-  const deliver = (session: ActiveSession, message: ReturnType<typeof validateInputMessage>): Promise<void> =>
-    session.client.deliverInput(message, { acknowledged: session.acksInput })
+  const deliver = (session: ActiveSession, message: ReturnType<typeof validateInputMessage>): Promise<void> => {
+    delete session.wokenWith
+    return session.client.deliverInput(message, { acknowledged: session.acksInput })
+  }
 
   const current = (slug: string, sessionId: string): ActiveSession | undefined => {
     const s = sessions.get(slug)
@@ -810,7 +837,7 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
   // "Hold it live" means the DAEMON is still there, not merely that this bridge has an entry for the slug —
   // see holdsLiveDaemon. A held session whose daemon died is dropped (and its endlessly retrying client
   // closed) so this cold-resumes instead of queueing the operator's message into a socket that never returns.
-  const liveSession = async (input: Parameters<ClaudeAgentBrokerBridge["wake"]>[0] & { freshProcess?: boolean }): Promise<ActiveSession> => {
+  const liveSession = async (input: Parameters<ClaudeAgentBrokerBridge["wake"]>[0] & { freshProcess?: boolean; unsaid?: boolean }): Promise<ActiveSession> => {
     // A resume another caller already started for this session is the one this caller rides — see
     // attachOnce. Waited out BEFORE reading `current`, so the checks below see the daemon it produced
     // (and a `freshProcess` caller retires THAT one, rather than racing it). A failed attempt is not
@@ -819,12 +846,14 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
     if (inFlight) await inFlight.catch(() => undefined)
     let held = current(input.threadSlug, input.sessionId)
     if (held && !holdsLiveDaemon(held)) { held.client.close(); sessions.delete(input.threadSlug); held = undefined }
+    // One started by a keystroke, for a message that turns out to want something else, is started again.
+    //
     // A caller that asked for a FRESH process is telling us the live one cannot act on this message.
     // Retire the daemon so the attach below cold-resumes instead of reconnecting: the new `claude`
     // re-reads the credential and carries no usage-limit latch. Nothing durable is lost — the
     // transcript is on disk and `resume: true` reads it back — beyond the in-memory sub-agents, and a
     // latched parent's children are already dead by the same 429 that latched it.
-    if (input.freshProcess && held) {
+    if (held && (input.freshProcess || (held.wokenWith !== undefined && held.wokenWith !== optionsKey(input)))) {
       held.client.close()
       killBroker(deps.stateDir, held.sessionId, "fresh-process")
       sessions.delete(input.threadSlug)
@@ -832,7 +861,7 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
     }
     return held ?? await attachOnce(
       input.threadSlug, input.sessionId, input.cwd, input.permissionMode ?? "default",
-      { resume: true, appendSystemPrompt: input.appendSystemPrompt, model: input.model, effort: input.effort },
+      { resume: true, appendSystemPrompt: input.appendSystemPrompt, model: input.model, effort: input.effort, ...(input.unsaid ? { unsaid: true } : {}) },
     )
   }
 
@@ -1142,7 +1171,7 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
     },
 
     async wake(input) {
-      await liveSession(input)
+      await liveSession({ ...input, unsaid: true })
     },
 
     retireDaemon(input) {
@@ -1168,6 +1197,7 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
       // leak it. The return value reports only whether we held a live binding to tear down first.
       const s = current(threadSlug, sessionId)
       if (s) { s.client.close(); sessions.delete(threadSlug) }
+      if (attaching.has(sessionId)) stoppedWhileStarting.add(sessionId)
       killBroker(deps.stateDir, sessionId)
       // Terminalize the JOURNAL, not just this process's memory of it. When the caller is the lifecycle
       // subscriber, storage.ts has already cancelled these and this is a no-op (an already-terminal

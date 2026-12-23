@@ -40,6 +40,8 @@ import { createHash, randomBytes } from "node:crypto"
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import http from "node:http"
 import { join } from "node:path"
+import { OWN_PROCESS_GROUP } from "./daemon-tree.ts"
+import { lineReader } from "./line-reader.ts"
 import type { RemoteMcpServer, StdioMcpServer } from "./project-mcp-servers.ts"
 
 type JsonRpcId = string | number
@@ -70,6 +72,9 @@ const LIST_CHANGED: Record<string, string> = {
 const FALLBACK_PROTOCOL_VERSION = "2025-06-18"
 const STDERR_TAIL_BYTES = 2048
 const MAX_BODY_BYTES = 64 * 1024 * 1024
+/** One message from a server. Every thread's servers are read in one process, and reading one this long holds
+ *  the others up for about a tenth of a second. */
+const MAX_SERVER_LINE_BYTES = 32 * 1024 * 1024
 
 type CachedAnswer = Pick<JsonRpcMessage, "result" | "error">
 interface CacheRecord {
@@ -267,23 +272,21 @@ class LazyServer {
       cwd: this.context.cwd,
       env: { ...this.context.env, ...(this.server.env ?? {}) },
       stdio: ["pipe", "pipe", "pipe"],
+      detached: OWN_PROCESS_GROUP,
     })
     this.child = child
     this.stderrTail = ""
-    let buffered = ""
-    child.stdout!.setEncoding("utf8")
-    child.stdout!.on("data", (chunk: string) => {
-      buffered += chunk
-      let newline: number
-      while ((newline = buffered.indexOf("\n")) >= 0) {
-        const line = buffered.slice(0, newline).trim()
-        buffered = buffered.slice(newline + 1)
-        if (!line) continue
-        let parsed: JsonRpcMessage
-        try { parsed = JSON.parse(line) as JsonRpcMessage } catch { continue }
-        this.fromChild(parsed)
-      }
-    })
+    child.stdout!.on("data", lineReader((line) => {
+      let parsed: JsonRpcMessage
+      try { parsed = JSON.parse(line) as JsonRpcMessage } catch { return }
+      this.fromChild(parsed)
+    }, () => {
+      // Which request it answered is in the line nobody read, so everything waiting on the server is told, and
+      // the next call starts a fresh one.
+      if (this.child !== child) return
+      this.reset(`MCP server "${this.name}" sent a message over ${MAX_SERVER_LINE_BYTES / 1024 / 1024} MB, which is more than Frizz passes on`)
+      child.kill("SIGTERM")
+    }, MAX_SERVER_LINE_BYTES))
     child.stderr!.setEncoding("utf8")
     child.stderr!.on("data", (chunk: string) => { this.stderrTail = (this.stderrTail + chunk).slice(-STDERR_TAIL_BYTES) })
     child.stdin!.on("error", () => {})

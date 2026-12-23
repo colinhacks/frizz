@@ -9,7 +9,7 @@ import { connect, createServer, type Server, type Socket } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
-import { createRelay, type Relay } from "./daemon-relay.ts"
+import { createRelay, createRelayBudget, type Relay } from "./daemon-relay.ts"
 
 const NO_UNIX_SOCKET = process.platform === "win32" && "the backlog these build needs a unix socket's small kernel buffer"
 
@@ -261,6 +261,20 @@ test("daemon relay: a full queue gives up the newest line or the oldest, and cou
   assert.equal(oldest.dropped(), 2)
   // A line bigger than the whole queue is given up rather than pushing everything else out.
   assert.equal(relayFor({ maxBytes: 4, evict: "oldest" }).relay.send("too long"), "dropped")
+})
+
+test("daemon relay: past what a process may hold, the loudest thread gives lines up, not the one that spoke last", () => {
+  for (const evict of ["newest", "oldest"] as const) {
+    const budget = createRelayBudget(1_000)
+    const loud = relayFor({ budget, evict }).relay, quiet = relayFor({ budget, evict }).relay
+    for (let i = 0; i < 50; i++) loud.send("x".repeat(99))
+    assert.equal(loud.dropped(), 40, evict)
+    for (let i = 0; i < 3; i++) assert.equal(quiet.send("y".repeat(99)), "queued")
+    assert.deepEqual([quiet.dropped(), loud.dropped()], [0, 43], evict)
+    assert.equal(budget.held, 1_000)
+    loud.close()
+    assert.equal(budget.held, 300, "a session that ended holds nothing")
+  }
 })
 
 test("daemon relay: what only matters live is discarded while detached, and a lossy detach is counted", () => {

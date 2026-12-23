@@ -27,6 +27,22 @@ test("no detached process inherits the server's environment whole", () => {
   }
 })
 
+// Everything the agent host runs for a thread is in a process group of its own (daemon-tree.ts OWN_PROCESS_GROUP).
+test("a process the agent host starts is never in the host's own group", () => {
+  const seen = new Set<string>()
+  const starters: string[] = []
+  const visit = (url: URL): void => {
+    if (seen.has(url.href)) return
+    seen.add(url.href)
+    const code = readFileSync(url, "utf8").replace(/^\s*(?:\/\/|\*|\/\*).*$/gmu, "")
+    if (/import \{[^}]*\bspawn\b[^}]*\} from "node:child_process"/u.test(code)) for (const call of code.matchAll(/(?<![.\w])spawn\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/gu)) if (!/\bdetached:/u.test(call[0])) starters.push(`${url.pathname.split("/").at(-1)}: ${call[0].slice(0, 80)}`)
+    for (const [, path] of code.matchAll(/^(?:import(?! type)|export) [^;]*? from "(\.[^"]+\.ts)"/gmu)) visit(new URL(path!, url))
+  }
+  visit(new URL("backend/agent-host-daemon.ts", import.meta.url))
+  assert.ok(seen.size > 20, `the host's modules were followed (${seen.size})`)
+  assert.deepEqual(starters, [])
+})
+
 test("every detached spawn in the server says what ends it", () => {
   const root = fileURLToPath(new URL(".", import.meta.url))
   const found = globSync("**/*.ts", { cwd: root })

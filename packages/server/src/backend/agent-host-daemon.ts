@@ -44,6 +44,7 @@ import { runAcpAgent } from "./acp-daemon.ts"
 import type { AgentHostConfig, AgentHostStart } from "./agent-host.ts"
 import { runClaudeBroker, type ClaudeBrokerConfig } from "./claude-agent-broker.ts"
 import { createRelayBudget } from "./daemon-relay.ts"
+import { frizzIpcPath } from "./ipc-path.ts"
 import { lazyMcpEnabled, startLazyMcpHost } from "./lazy-mcp-host.ts"
 import { frizzRoots } from "../frizz-paths.ts"
 import { socketPathOwnership } from "./socket-ownership.ts"
@@ -118,8 +119,9 @@ function main(config: AgentHostConfig): void {
     for (let previous = sessions.get(key); previous; previous = sessions.get(key)) {
       if (previous.generation === request.config.generation) throw new Error("this session is already running")
       const { session } = previous
-      if (!session) await delay(20)
-      else if (await Promise.race([session.ended.then(() => true), delay(CLOSING_MS, false, { ref: false })])) { /* it went by itself */ }
+      // Another start of it is still under way. Look again once that one is there: it is this one's to replace.
+      if (!session) { await delay(20); continue }
+      if (await Promise.race([session.ended.then(() => true), delay(CLOSING_MS, false, { ref: false })])) { /* it went by itself */ }
       else await session.end("replaced")
       if (sessions.get(key) === previous) sessions.delete(key)
     }
@@ -137,7 +139,13 @@ function main(config: AgentHostConfig): void {
           if (sessions.get(key) === entry) sessions.delete(key)
           armLinger()
         })
-        return await session.ready
+        const record = await session.ready
+        // Its asker has given this host up for silent and gone to another, which has started the thread there.
+        if (Date.now() > request.by) {
+          await session.end("replaced", "the server that asked for it had stopped waiting")
+          throw new Error("the session was ready after its asker had given up")
+        }
+        return record
       })
     } catch (error) {
       if (!entry.session && sessions.get(key) === entry) sessions.delete(key)
@@ -243,7 +251,7 @@ function main(config: AgentHostConfig): void {
       // The socket files that daemons killed outright left behind. Each family has its own prefix, and a
       // path anything still holds is never touched (stale-socket-sweep.ts).
       setTimeout(() => {
-        for (const prefix of ["frizz-acp-", "frizz-claude-", "frizz-agents-"]) sweepStaleSockets({ dir: dirname(config.socketPath), prefix, keep: [config.socketPath] })
+        for (const prefix of ["frizz-acp-", "frizz-claude-", "frizz-agents-"]) for (const dir of new Set([dirname(config.socketPath), dirname(frizzIpcPath(prefix))])) sweepStaleSockets({ dir, prefix, keep: [config.socketPath] })
       }, 5_000).unref()
     })
   }

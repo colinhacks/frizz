@@ -1,5 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -40,6 +41,7 @@ function handle(message) {
       if (name === "echo") return reply({ content: [{ type: "text", text: "echo:" + message.params.arguments.text }] })
       if (name === "env") return reply({ content: [{ type: "text", text: process.env.FAKE_MARK + "|" + process.cwd() }] })
       if (name === "die") process.exit(3)
+      if (name === "flood") return reply({ content: [{ type: "text", text: "x".repeat(33 * 1024 * 1024) }] })
       if (name === "pid") return reply({ content: [{ type: "text", text: String(process.pid) }] })
       if (name === "roots") {
         const id = "server-" + (++nextId)
@@ -251,6 +253,34 @@ test("a server that dies fails its call with the reason, and the next call start
     const echo = await rpc(remote, "tools/call", { name: "echo", arguments: { text: "back" } })
     assert.equal(echo.result.content[0].text, "echo:back")
     assert.equal(fx.starts(), 2)
+  } finally {
+    await host.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test("a message too long to pass on fails its call with the reason, and the next call starts a fresh server", async () => {
+  const fx = fixture()
+  const { host, remote } = await mount(fx)
+  try {
+    const flooded = await rpc(remote, "tools/call", { name: "flood", arguments: {} })
+    assert.match(flooded.error?.message ?? "", /over 32 MB/u)
+    const echoed = await rpc(remote, "tools/call", { name: "echo", arguments: { text: "still here" } })
+    assert.equal(echoed.result.content[0].text, "echo:still here")
+    assert.equal(fx.starts(), 2)
+  } finally {
+    await host.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test("the real server runs in a process group of its own, so a `kill 0` in it ends nothing else", { skip: process.platform === "win32" }, async () => {
+  const fx = fixture()
+  const { host, remote } = await mount(fx)
+  try {
+    const pid = (await rpc(remote, "tools/call", { name: "pid", arguments: {} })).result.content[0].text
+    const group = (of: string): string => execFileSync("ps", ["-o", "pgid=", "-p", of], { encoding: "utf8" }).trim()
+    assert.notEqual(group(pid), group(String(process.pid)))
   } finally {
     await host.close()
     rmSync(fx.dir, { recursive: true, force: true })

@@ -44,11 +44,23 @@ export interface RelayOptions {
   onDetach?: () => void
 }
 
-/** The bytes many relays in one process hold together, and their limit. A relay that has nothing attached and
- *  goes past it gives up its own lines, the way its `evict` says; an attached one is not held to it, as it is
- *  not held to its own caps. */
-export interface RelayBudget { held: number; readonly max: number }
-export function createRelayBudget(max: number): RelayBudget { return { held: 0, max } }
+/** The bytes many relays in one process hold together, and their limit. Past it, the relay holding the most gives
+ *  up lines, the way its `evict` says, whichever one the last line came from: a quiet thread does not lose its
+ *  answer to a loud one. A relay with a runtime attached is not held to it, as it is not held to its own caps. */
+export interface RelayBudget {
+  held: number
+  readonly max: number
+  readonly relays: Set<{ held(): number; attached(): boolean; giveUp(): void }>
+}
+export function createRelayBudget(max: number): RelayBudget { return { held: 0, max, relays: new Set() } }
+function keepWithin(budget: RelayBudget): void {
+  while (budget.held > budget.max) {
+    let most: { held(): number; giveUp(): void } | undefined
+    for (const relay of budget.relays) if (!relay.attached() && relay.held() > (most?.held() ?? 0)) most = relay
+    if (!most) return
+    most.giveUp()
+  }
+}
 
 export interface Relay {
   /** The attached runtime's socket, or null while none is attached. */
@@ -121,15 +133,18 @@ export function createRelay(options: RelayOptions): Relay {
     queue.push({ line, live })
     hold(size(line))
   }
-  const overCap = (): boolean => waiting() > options.maxLines || queuedBytes > options.maxBytes || (budget.held > budget.max && waiting() > 0)
-  /** Hold the queue to its caps, giving up lines the way this daemon chose. */
-  const trim = (): void => {
-    while (overCap()) {
-      hold(-size(options.evict === "newest" ? queue.pop()!.line : queue[head++].line))
-      dropped++
-    }
+  const giveUp = (): void => {
+    hold(-size(options.evict === "newest" ? queue.pop()!.line : queue[head++].line))
+    dropped++
     compact()
   }
+  /** Hold the queue to its caps, giving up lines the way this daemon chose, and every queue to the process's. */
+  const trim = (): void => {
+    while (waiting() > options.maxLines || queuedBytes > options.maxBytes) giveUp()
+    keepWithin(budget)
+  }
+  const member = { held: () => queuedBytes, attached: () => client !== null, giveUp }
+  budget.relays.add(member)
   /** What the attached runtime was the only one owed goes with it. */
   const forgetLive = (): void => {
     let any = false
@@ -156,13 +171,14 @@ export function createRelay(options: RelayOptions): Relay {
         return "queued"
       }
       const bytes = size(line)
-      if (options.evict === "newest" ? waiting() >= options.maxLines || queuedBytes + bytes > options.maxBytes || budget.held + bytes > budget.max : bytes > options.maxBytes) {
+      if (options.evict === "newest" ? waiting() >= options.maxLines || queuedBytes + bytes > options.maxBytes : bytes > options.maxBytes) {
         dropped++
         return "dropped"
       }
+      const gone = dropped
       enqueue(line, false)
       trim()
-      return "queued"
+      return options.evict === "newest" && dropped > gone ? "dropped" : "queued"
     },
     sendIfAttached(line) {
       if (!client?.writable) return false
@@ -191,6 +207,7 @@ export function createRelay(options: RelayOptions): Relay {
       queue = []
       head = 0
       hold(-queuedBytes)
+      budget.relays.delete(member)
     },
     detach(lost = 0) {
       dropped += lost

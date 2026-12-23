@@ -60,6 +60,7 @@ import {
   type ClaudeTaskUsage,
 } from "./claude-agent-sdk-protocol.ts"
 import { inheritWorkerEnvironment } from "./worker-env.ts"
+import { OWN_PROCESS_GROUP } from "./daemon-tree.ts"
 import type { ClaudeWorkerHooks } from "./claude-worker-hooks.ts"
 import type { WorkerMcpServers } from "./project-mcp-servers.ts"
 import { redactCredentialSyntax } from "../credential-redaction.ts"
@@ -136,6 +137,8 @@ export interface ClaudeQueryStartOptions {
   session: ClaudeSessionSelection
   permissionMode?: ClaudePermissionMode
   env?: Readonly<Record<string, string | undefined>>
+  /** False: `env` is the whole environment, and nothing of this process's own is added to it. */
+  inheritEnvironment?: boolean
   canUseTool?: ClaudeCanUseTool
   onElicitation?: ClaudeOnElicitation
   onDiagnostic?: (event: ClaudeDiagnostic) => void
@@ -1164,7 +1167,7 @@ class RealClaudeQueryHandle implements ClaudeQueryHandle {
 function startClaudeQuery(executablePath: string, options: ClaudeQueryStartOptions): ClaudeQueryHandle {
   const cwd = validateAbsolutePath(options.cwd, "cwd")
   const sessionId = validateSessionId(options.session.sessionId)
-  const environment = buildEnvironment(options.env)
+  const environment = buildEnvironment(options.env, options.inheritEnvironment ?? true)
   const redact = createClaudeDiagnosticRedactor(environment)
   const diagnostic = guardDiagnosticCallback(options.onDiagnostic)
   const rateLimit = guardObserverCallback(options.onRateLimit)
@@ -2095,7 +2098,7 @@ function mapControlInitialization(raw: SDKControlInitializeResponse): ClaudeCont
   }
 }
 
-function buildEnvironment(overrides: Readonly<Record<string, string | undefined>> | undefined): Record<string, string | undefined> {
+function buildEnvironment(overrides: Readonly<Record<string, string | undefined>> | undefined, inherit: boolean): Record<string, string | undefined> {
   // Inherit frizz's environment minus frizz's own control plane — see worker-env.ts for why this is a
   // denylist rather than the allowlist it replaced. The caps below DEGRADE (skip the offending entry)
   // instead of throwing: this runs inside the broker daemon during startup, and a throw here kills it
@@ -2103,7 +2106,7 @@ function buildEnvironment(overrides: Readonly<Record<string, string | undefined>
   // become ready". A fat shell environment must not be able to do that.
   const env: Record<string, string | undefined> = {}
   let budget = MAX_ENV_TOTAL_BYTES
-  for (const [key, value] of Object.entries(inheritWorkerEnvironment())) {
+  for (const [key, value] of Object.entries(inherit ? inheritWorkerEnvironment() : {})) {
     if (utf8Bytes(value) > MAX_ENV_VALUE_BYTES) continue
     if (Object.keys(env).length >= MAX_ENV_ENTRIES) break
     const cost = utf8Bytes(key) + utf8Bytes(value)
@@ -2111,6 +2114,9 @@ function buildEnvironment(overrides: Readonly<Record<string, string | undefined>
     budget -= cost
     env[key] = value
   }
+  // `inherit` is off in the agent host, whose environment is that of the server that happened to start it: a key
+  // removed from Frizz's environment came back from there and was billed (2026-12-22).
+  //
   // Overrides are NOT "frizz's own bounded handful" any more, and every guard below has to be read that
   // way. The session broker is the sole claude transport, and its daemon hands start() the WHOLE
   // inherited environment as overrides with the per-thread frizz vars merged on top
@@ -2298,6 +2304,7 @@ export function claudeSpawn(prefix: readonly string[], onStderr: (text: string) 
       env: options.env,
       signal: options.signal,
       stdio: ["pipe", "pipe", "pipe"],
+      detached: OWN_PROCESS_GROUP,
       windowsHide: true,
     })
     const decoder = new StringDecoder("utf8")
