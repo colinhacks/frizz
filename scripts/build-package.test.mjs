@@ -17,7 +17,8 @@ import { dirname, join, sep } from "node:path";
 import test from "node:test";
 import { build } from "esbuild";
 
-import { SERVER_BUILD_OPTIONS, SERVER_CHILD_ENTRY, SHELL_BUILD_OPTIONS, SHELL_ENTRIES, WORKSPACE } from "./lib/package-build.mjs";
+import { DETACHED_DAEMON_ENTRIES } from "../packages/server/src/detached-daemons.ts";
+import { DAEMON_BUILD_OPTIONS, SERVER_BUILD_OPTIONS, SERVER_CHILD_ENTRY, SHELL_BUILD_OPTIONS, SHELL_ENTRIES, WORKSPACE } from "./lib/package-build.mjs";
 
 const [[outName, entry]] = Object.entries(SHELL_ENTRIES);
 const bundled = await build({
@@ -107,6 +108,17 @@ test("the build script bundles with the options this file tests", async () => {
   assert.doesNotMatch(script, /src\/production\.ts/);
   assert.doesNotMatch(script, /dev-child\.ts/);
 });
+
+// THE DAEMONS THAT RUN ONCE PER THREAD OR PER PROJECT. Each keeps its source in memory for as long as it
+// lives, at one byte a character while every character fits in Latin-1 and at two from the first that does
+// not. One arrow in a string a minifier leaves alone would add 1.3 MB to every loaded Claude thread.
+for (const entry of DETACHED_DAEMON_ENTRIES.filter((path) => path.includes("/backend/"))) {
+  test(`the ${entry.split("/").pop()} bundle holds no character that would double its size in memory`, async () => {
+    const built = await build({ ...DAEMON_BUILD_OPTIONS, entryPoints: [entry], outfile: join(WORKSPACE, "dist", "daemon.js"), write: false });
+    const wide = [...built.outputFiles[0].text].filter((character) => character.codePointAt(0) > 0xff);
+    assert.deepEqual(wide, []);
+  });
+}
 
 // THE SERVER. What a user's machine installs for it is `frizz-server` and one package holding the file
 // watcher's binary for that platform; everything the watcher's JavaScript needs is in the bundle, at
