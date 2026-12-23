@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { Backend } from "@frizz/shared"
+import { Backend, THREAD_TYPING_EVERY_MS } from "@frizz/shared"
 import type { SessionRow } from "./storage.ts"
 import type { SessionTelemetry } from "./tailer.ts"
 import {
@@ -272,6 +272,9 @@ type SweepOver = Partial<Omit<Parameters<typeof sweepHibernationOnce>[0], "backe
   antigravity?: HibernationBackendDeps | null
 }
 
+/** The half of a port only thread-typing.ts uses. */
+const NEVER_WOKEN = { asleep: () => { throw new Error("a sweep never asks") }, wake: () => { throw new Error("a sweep never wakes") } }
+
 function sweepDeps(over: SweepOver = {}) {
   const retired: { threadSlug: string; sessionId: string; reason: string }[] = []
   const { liveDaemons, retire, runtimeHold, lastInputAt, settled, antigravity, ...rest } = over
@@ -282,6 +285,7 @@ function sweepDeps(over: SweepOver = {}) {
         retire: retire ?? ((input: { threadSlug: string; sessionId: string; reason: "hibernate" }) => { retired.push(input); return true }),
         runtimeHold: runtimeHold ?? (() => undefined),
         settled: settled ?? (() => false),
+        ...NEVER_WOKEN,
         ...(lastInputAt ? { lastInputAt } : {}),
       },
       antigravity: antigravity ?? null,
@@ -311,6 +315,15 @@ test("the sweep puts a settled thread to sleep in minutes, and never one with a 
   const { deps, retired } = sweepDeps({ runtimeHold: () => "background-tasks" })
   assert.deepEqual(sweepHibernationOnce(deps).blocked, [{ slug: "fix-the-queue", blockedBy: "background-tasks" }])
   assert.deepEqual(retired, [])
+})
+
+// A page says so every THREAD_TYPING_EVERY_MS while they write: a longer gap than the rest would put the
+// thread to sleep under them.
+test("a thread someone is writing to stays awake, and sleeps once they have stopped for as long as any other", () => {
+  assert.ok(THREAD_TYPING_EVERY_MS < HIBERNATE_SETTLED_IDLE_MS)
+  const typed = (msAgo: number) => sweepHibernationOnce(sweepDeps({ telemetry: () => tele({ lastActivityAt: TWO_HOURS_AGO }), settled: () => true, typedAt: () => NOW - msAgo }).deps)
+  assert.equal(typed(THREAD_TYPING_EVERY_MS).hibernated.length, 0)
+  assert.equal(typed(HIBERNATE_SETTLED_IDLE_MS).hibernated.length, 1)
 })
 
 test("a daemon whose registry row is gone is left to the orphan reaper", () => {
@@ -356,6 +369,7 @@ test("the sweep retires an Antigravity daemon through its own port, and never a 
       retire: ({ threadSlug }) => { agyRetired.push(threadSlug); return true },
       runtimeHold: () => undefined,
       settled: () => false,
+      ...NEVER_WOKEN,
     },
     rows: () => [
       row({ slug: "agy-thread", session_id: "agy-1", backend: "antigravity", claude_runtime: null }),
@@ -377,6 +391,7 @@ test("an Antigravity port's hold keeps its thread awake", () => {
       retire: () => { throw new Error("must not retire") },
       runtimeHold: () => "sub-agents",
       settled: () => true,
+      ...NEVER_WOKEN,
     },
     rows: () => [row({ slug: "agy-thread", session_id: "agy-1", backend: "antigravity", claude_runtime: null })],
   })

@@ -10,7 +10,8 @@ import { useTouchPrimary } from "../lib/touch.ts"
 import { useBackDismiss } from "../lib/backDismiss.ts"
 import { usePresence } from "../lib/presence.ts"
 import { PresenceFrame } from "./ui/PresenceFrame.tsx"
-import { TranscriptOverlayContext } from "../lib/threadContexts.ts"
+import { ThreadSlugContext, TranscriptOverlayContext } from "../lib/threadContexts.ts"
+import { noteTyping } from "../lib/typing.ts"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_QUIET, SHEET_BUTTON_SOLID, SheetKeyboardFooter } from "./MobileBottomSheet.tsx"
 import { draftKey, draftStore, useDraft, useProjectDir } from "../lib/drafts.ts"
@@ -1133,6 +1134,8 @@ export function CommentCard({ saved, subject, onSave, onCancel, onDelete, onAskA
   onEngage?: () => void
 }): ReactElement {
   const isNew = !onDelete
+  // A comment goes with the next message, so writing one is writing to the thread (lib/typing).
+  const slug = useContext(ThreadSlugContext)
   const [value, setValue] = useState(saved)
   const text = value.trim()
   const changed = text !== saved.trim()
@@ -1177,7 +1180,10 @@ export function CommentCard({ saved, subject, onSave, onCancel, onDelete, onAskA
       // when the server takes it and the card closes.
       readOnly={asking}
       onFocus={onEngage}
-      onChange={(event) => setValue(event.target.value)}
+      onChange={(event) => {
+        setValue(event.target.value)
+        noteTyping(slug)
+      }}
       onKeyDown={(event) => {
         // The surface's own keys (⌘⏎ is Send now there) are not this box's: React carries a portal's
         // events up the component tree, to the surface's root.

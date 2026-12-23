@@ -11,6 +11,7 @@
 //    costs is the wake: 5 to 11s from the message to the first request for Claude on that machine at
 //    its busiest, against about 1s warm, and about 3s for Antigravity. A week of that machine's messages
 //    puts 14 more of a person's own messages a day on a cold thread than the hour did (25 already were).
+//    Most of those no longer wait either: starting to write one starts the process (thread-typing.ts).
 //  - AN HOUR when something is still open in it, or nothing can say: an MCP server that has been started
 //    (a browser's page, a database session), a watcher, a daemon from an older build.
 //
@@ -152,7 +153,7 @@ export interface HibernationCandidate {
   pendingInteractions: number
   /** BrokerRecord.createdAt for the daemon under consideration. */
   daemonStartedAtMs: number
-  /** When Frizz last handed the agent a message, if it knows. The transcript shows a message only once the
+  /** When Frizz last handed the agent a message, or saw one being written. The transcript shows a message only once the
    *  agent has read it, and a cold wake takes seconds to get there: a sweep that lands in between would
    *  read the old rest and end the process the message is on its way to. */
   lastInputAtMs?: number
@@ -301,6 +302,10 @@ export interface HibernationBackendDeps {
   lastInputAt?: (row: SessionRow) => number | undefined
   /** HibernationCandidate.settled, for one row. Required: a backend that cannot tell says so here. */
   settled: (row: SessionRow) => boolean
+  /** Whether this row's process is down, and bringing it back would only bring it back (thread-typing.ts). */
+  asleep: (row: SessionRow) => boolean
+  /** Bring it back with nothing to say to it yet: the process the row's next message would have started. */
+  wake: (row: SessionRow) => Promise<void>
 }
 
 export interface HibernationDeps {
@@ -312,6 +317,9 @@ export interface HibernationDeps {
   telemetry: (slug: string) => SessionTelemetry | undefined
   /** How many interactions still await a human on this exact session. */
   pendingInteractions: (slug: string, sessionId: string) => number
+  /** When someone was last writing to this session (thread-typing.ts). It keeps a thread awake as a message
+   *  does: the process was started for the one being written. */
+  typedAt?: (sessionId: string) => number | undefined
   now?: () => number
   idleMs?: number
   settledIdleMs?: number
@@ -375,7 +383,7 @@ export function sweepHibernationOnce(deps: HibernationDeps): HibernationResult {
           // A store that cannot be read answers "there might be one", never "there is none".
           pendingInteractions: (() => { try { return deps.pendingInteractions(row.slug, daemon.sessionId) } catch { return 1 } })(),
           daemonStartedAtMs: instant(daemon.createdAt),
-          lastInputAtMs: daemon.port.lastInputAt?.(row),
+          lastInputAtMs: Math.max(daemon.port.lastInputAt?.(row) ?? 0, deps.typedAt?.(daemon.sessionId) ?? 0),
           runtimeHold: () => daemon.port.runtimeHold(row),
           settled: () => daemon.port.settled(row),
         },

@@ -9,7 +9,7 @@ import { COMPACT_COMMAND } from "@frizz/shared"
 import { runAt } from "@frizz/shared/run-at"
 import { randomUUID } from "node:crypto"
 import { homedir } from "node:os"
-import { adoptOrForkBroker, brokerLivenessSnapshot, killBroker, lastKnownBrokerDaemon, liveBrokerRecord, liveBrokerRecords, claudeBrokerRecordPath, resolveClaudeExecutableAbsolute, takeBrokerRetirement, type BrokerRetirementMark, type BrokerRetirementReason } from "./claude-broker-host.ts"
+import { adoptOrForkBroker, brokerLivenessSnapshot, killBroker, brokerRetired, lastKnownBrokerDaemon, liveBrokerRecord, liveBrokerRecords, claudeBrokerRecordPath, resolveClaudeExecutableAbsolute, takeBrokerRetirement, type BrokerRetirementMark, type BrokerRetirementReason } from "./claude-broker-host.ts"
 import { connectClaudeBroker, type ClaudeBrokerClient } from "./claude-broker-client.ts"
 import { describeClaudeBrokerExit, readClaudeBrokerExit, type ClaudeBrokerExitRecord } from "./claude-broker-diagnostics.ts"
 import type { ClaudeDiagnostic, ClaudeLiveWork, ClaudeMcpReload, ClaudeMcpServerReading, ClaudePermissionDecision, ClaudePermissionRequest, ClaudeQueryEvent, ClaudeSkillInfo } from "./claude-agent-sdk-protocol.ts"
@@ -368,11 +368,20 @@ export interface ClaudeAgentBrokerBridge {
    * followUp and as the Restart worker verb; the cost is the in-memory sub-agents, which is why the
    * caller must not reach for this while any of them is running.
    *
+   * `wake`, below, undoes it before there is anything to say.
+   *
    * `reason` (default `"retire"`) only names the teardown on the mark it leaves for the cold resume
    * that follows — it changes nothing about what is torn down. HIBERNATION is the same act with a
    * different motive: give back the memory of a thread with nothing running (thread-hibernation.ts).
    */
   retireDaemon(input: { threadSlug: string; sessionId: string; reason?: BrokerRetirementReason }): boolean
+  /** Whether this session's process is down because Frizz put it down (retireDaemon), so starting it again
+   *  explains nothing and loses nothing. False for one that is running, and for one that died by itself:
+   *  that death is reported by whatever resumes it, which should be a message and not a keystroke. */
+  isRetired(sessionId: string): boolean
+  /** Start a retired session's process with nothing to say to it yet (thread-typing.ts). The follow-up that
+   *  comes next finds it running, or waits for this same start. */
+  wake(input: { threadSlug: string; sessionId: string; cwd: string; permissionMode?: ClaudeBrokerConfig["permissionMode"]; appendSystemPrompt?: string; model?: string; effort?: string }): Promise<void>
   releaseSession(threadSlug: string, sessionId: string, reason: "session-replaced" | "session-deleted"): boolean
   close(): void
   /**
@@ -792,6 +801,41 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
     return record !== null && record.generation === session.generation
   }
 
+  // The session's live daemon, started if there is none: the reattach half of a follow-up, and all of a wake.
+  //
+  // Reattach if we don't already hold this session live (frizz restarted, or it was detached). The fork opts
+  // carry resume:true + the rebuilt system prompt so a DEAD daemon cold-resumes with the worker contract
+  // re-applied; when the daemon is still alive they are ignored (socket reconnect).
+  //
+  // "Hold it live" means the DAEMON is still there, not merely that this bridge has an entry for the slug —
+  // see holdsLiveDaemon. A held session whose daemon died is dropped (and its endlessly retrying client
+  // closed) so this cold-resumes instead of queueing the operator's message into a socket that never returns.
+  const liveSession = async (input: Parameters<ClaudeAgentBrokerBridge["wake"]>[0] & { freshProcess?: boolean }): Promise<ActiveSession> => {
+    // A resume another caller already started for this session is the one this caller rides — see
+    // attachOnce. Waited out BEFORE reading `current`, so the checks below see the daemon it produced
+    // (and a `freshProcess` caller retires THAT one, rather than racing it). A failed attempt is not
+    // this caller's failure: it falls through and starts its own.
+    const inFlight = attaching.get(input.sessionId)
+    if (inFlight) await inFlight.catch(() => undefined)
+    let held = current(input.threadSlug, input.sessionId)
+    if (held && !holdsLiveDaemon(held)) { held.client.close(); sessions.delete(input.threadSlug); held = undefined }
+    // A caller that asked for a FRESH process is telling us the live one cannot act on this message.
+    // Retire the daemon so the attach below cold-resumes instead of reconnecting: the new `claude`
+    // re-reads the credential and carries no usage-limit latch. Nothing durable is lost — the
+    // transcript is on disk and `resume: true` reads it back — beyond the in-memory sub-agents, and a
+    // latched parent's children are already dead by the same 429 that latched it.
+    if (input.freshProcess && held) {
+      held.client.close()
+      killBroker(deps.stateDir, held.sessionId, "fresh-process")
+      sessions.delete(input.threadSlug)
+      held = undefined
+    }
+    return held ?? await attachOnce(
+      input.threadSlug, input.sessionId, input.cwd, input.permissionMode ?? "default",
+      { resume: true, appendSystemPrompt: input.appendSystemPrompt, model: input.model, effort: input.effort },
+    )
+  }
+
   // The held client of a LIVE daemon that speaks `mcp-v1`, or a throw saying why not. Unlike listSkills
   // this never closes the held session: an MCP read is a background poll from the plug, and a stale
   // session is dropped by the verbs that act on the thread.
@@ -846,37 +890,7 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
       inputHandedAt.set(input.sessionId, handedAt)
       let tookInput = false
       try {
-        // A resume another caller already started for this session is the one this message rides — see
-        // attachOnce. Waited out BEFORE reading `current`, so the checks below see the daemon it produced
-        // (and a `freshProcess` caller retires THAT one, rather than racing it). A failed attempt is not
-        // this caller's failure: it falls through and starts its own.
-        const inFlight = attaching.get(input.sessionId)
-        if (inFlight) await inFlight.catch(() => undefined)
-        // Reattach if we don't already hold this session live (frizz restarted, or it was detached). The
-        // fork opts carry resume:true + the rebuilt system prompt so a DEAD daemon cold-resumes with the
-        // worker contract re-applied; when the daemon is still alive they are ignored (socket reconnect).
-        //
-        // "Hold it live" means the DAEMON is still there, not merely that this bridge has an entry for the
-        // slug — see holdsLiveDaemon. A held session whose daemon died is dropped (and its endlessly
-        // retrying client closed) so this cold-resumes instead of queueing the operator's message into a
-        // socket that never returns.
-        let held = current(input.threadSlug, input.sessionId)
-        if (held && !holdsLiveDaemon(held)) { held.client.close(); sessions.delete(input.threadSlug); held = undefined }
-        // A caller that asked for a FRESH process is telling us the live one cannot act on this message.
-        // Retire the daemon so the attach below cold-resumes instead of reconnecting: the new `claude`
-        // re-reads the credential and carries no usage-limit latch. Nothing durable is lost — the
-        // transcript is on disk and `resume: true` reads it back — beyond the in-memory sub-agents, and a
-        // latched parent's children are already dead by the same 429 that latched it.
-        if (input.freshProcess && held) {
-          held.client.close()
-          killBroker(deps.stateDir, held.sessionId, "fresh-process")
-          sessions.delete(input.threadSlug)
-          held = undefined
-        }
-        const session = held ?? await attachOnce(
-          input.threadSlug, input.sessionId, input.cwd, input.permissionMode ?? "default",
-          { resume: true, appendSystemPrompt: input.appendSystemPrompt, model: input.model, effort: input.effort },
-        )
+        const session = await liveSession(input)
         // A message the operator sends INSTEAD of answering an open card supersedes it. Retire before the
         // input frame, not after: while the card is pending the turn is parked inside canUseTool and will
         // never consume what we send, so the deny has to be in flight first for the frame to land on a turn
@@ -1121,6 +1135,14 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
         const generation = held ?? lastKnownBrokerDaemon(deps.stateDir, sessionId)?.generation ?? ""
         return readClaudeBrokerExit(deps.stateDir, sessionId, generation)
       } catch { return null }
+    },
+
+    isRetired(sessionId) {
+      return !attaching.has(sessionId) && brokerRetired(deps.stateDir, sessionId) && liveBrokerRecord(claudeBrokerRecordPath(deps.stateDir, sessionId)) === null
+    },
+
+    async wake(input) {
+      await liveSession(input)
     },
 
     retireDaemon(input) {

@@ -185,7 +185,7 @@ test("a hibernated Antigravity thread in Bypass is woken by its monitor's line a
     assert.equal(h.tailer.get("agy")?.turn, "idle")
     const agentPid = liveAcpDaemonRecord(h.stateDir, sessionId)!.childPid
     const swept = sweepHibernationOnce({
-      backends: { claude: null, antigravity: antigravityHibernationPort(h.stateDir, h.bridge) },
+      backends: { claude: null, antigravity: antigravityHibernationPort({ stateDir: h.stateDir, cwd: h.stateDir, bridge: h.bridge, storage: h.storage }) },
       rows: () => h.storage.allSessions(), telemetry: (slug) => h.tailer.get(slug),
       pendingInteractions: () => 0, idleMs: 0, minDaemonAgeMs: 0,
     })
@@ -213,7 +213,7 @@ test("a hibernated Antigravity thread in Bypass is woken by its monitor's line a
     await h.until("the woken turn to end", () => h.bridge.turnLiveness("agy", sessionId)?.turnActive !== true)
     h.tailer.tick()
     const again = sweepHibernationOnce({
-      backends: { claude: null, antigravity: antigravityHibernationPort(h.stateDir, h.bridge) },
+      backends: { claude: null, antigravity: antigravityHibernationPort({ stateDir: h.stateDir, cwd: h.stateDir, bridge: h.bridge, storage: h.storage }) },
       rows: () => h.storage.allSessions(), telemetry: (slug) => h.tailer.get(slug),
       pendingInteractions: () => 0, idleMs: 0, minDaemonAgeMs: 0,
     })

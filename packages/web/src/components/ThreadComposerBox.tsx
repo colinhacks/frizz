@@ -43,6 +43,7 @@ import { offersFork } from "../lib/forkDividers.ts"
 import { openStartedThread, screenNow } from "../lib/openStartedThread.ts"
 import { parseThreadCommand, withThreadCommands } from "../lib/threadCommands.ts"
 import { askAside } from "../lib/aside.ts"
+import { noteTyping } from "../lib/typing.ts"
 import { registerForkBox } from "../lib/forkBox.ts"
 import { focusInTap } from "../lib/focusInTap.ts"
 import { Popover, PopoverAnchor } from "./ui/Popover.tsx"
@@ -227,6 +228,8 @@ const LocalThreadComposerBox = memo(function LocalThreadComposerBox({
   // needs the words reads them where it acts: a send, a fork, the sweep of staged context below.
   const setMessage = useCallback((value: string) => draftStore.set(key, value), [key])
   const clearMessage = useCallback(() => draftStore.clear(key), [key])
+  // A sleeping thread wakes while its message is written (lib/typing).
+  const onWrite = useCallback(() => noteTyping(slug), [slug])
   const controls = useThreadComposerControls(slug)
   const followUp = useEagerFollowUp(slug)
   const [signInFor, setSignInFor] = useState<AccountBackend | null>(null)
@@ -588,6 +591,7 @@ const LocalThreadComposerBox = memo(function LocalThreadComposerBox({
             id={id}
             surface={SURFACE}
             draftKey={key}
+            onWrite={onWrite}
             onSubmit={() => send()}
             onInterruptSubmit={canInterrupt ? () => send(true) : undefined}
             slashSuggest={slashSuggest}
@@ -653,6 +657,7 @@ const LocalThreadComposerBox = memo(function LocalThreadComposerBox({
               id={id}
               surface={SURFACE}
               draftKey={key}
+              onWrite={onWrite}
               onSubmit={() => send()}
               onInterruptSubmit={canInterrupt ? () => send(true) : undefined}
               onEmptyEnter={onEmptyEnter}

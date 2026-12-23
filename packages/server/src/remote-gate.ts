@@ -133,6 +133,7 @@ export const REMOTE_ACCESS = {
   threadAsides: "full",
   adoptThread: "full",
   followUp: "full",
+  threadTyping: "full", // Starts the process a message would, so it takes what sending one takes.
   dismissFailedFollowUp: "full",
   setHumanTodo: "full",
   unqueueFollowUp: "full",

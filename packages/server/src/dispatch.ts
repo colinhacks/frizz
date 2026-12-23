@@ -782,6 +782,24 @@ export function coldResumePermission(row: { permission_mode?: string | null }, s
   return saved.success ? saved.data : workerDispatchPermission("claude", settings)
 }
 
+/** Everything that decides the process a Claude row comes back in, for every path that can start one: a
+ *  message, a scheduled wake, a compaction, a notice, and someone starting to type. One reading, because a
+ *  process started for a reader still typing is the one their message is then delivered to. */
+export function claudeResumeOptions(
+  row: { model?: string | null; effort?: string | null; permission_mode?: string | null },
+  cwd: string,
+  settings: Pick<Settings, "permissionMode"> & ContractSettings,
+): { cwd: string; permissionMode: PermissionMode; appendSystemPrompt: string; model?: string; effort?: string } {
+  const permissionMode = coldResumePermission(row, settings)
+  return {
+    cwd,
+    permissionMode,
+    appendSystemPrompt: claudeWorkerSystemPrompt(cwd, claudeContractOptions(permissionMode, settings)),
+    model: row.model ?? undefined,
+    effort: row.effort ?? undefined,
+  }
+}
+
 // Canonical value that describes the permission policy the backend ACTUALLY receives. Claude's
 // headless-worker plan request is coerced to auto (above); Codex's three sandbox levels share the
 // PermissionMode storage field, so all workspace-write aliases collapse to `default`.

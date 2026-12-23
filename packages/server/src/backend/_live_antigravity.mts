@@ -9,7 +9,7 @@
 // cheapest (`AGY_LIVE_MODEL=gemini-4-neon AGY_LIVE_EFFORT=xhigh`), for a plan that offers more.
 // `AGY_LIVE_EFFORT=none` is for a model with no levels, such as an orchestrator.
 //
-// Scenarios: models, contract, tools, steer, wake, question, permission, profile, resume, cancel, and the
+// Scenarios: models, contract, tools, steer, wake, typing, question, permission, profile, resume, cancel, and the
 // ones a restart or a race decides: restart, restart-answer, restart-card, card-send, card-stop, stop-send, crash,
 // steers, parallel.
 // Exit 0 only when every check of every scenario run passed.
@@ -161,6 +161,29 @@ try {
       const final2 = finalTexts(t.sessionId).at(-1) ?? ""
       ok("history and contract survived", /PLOVER/.test(final2) && final2.includes(`slug=${t.threadSlug}`), JSON.stringify(final2.slice(0, 160)))
     }
+    await r.bridge.endSession(t.threadSlug, t.sessionId)
+  }
+
+  if (runs("typing")) {
+    console.log("typing (a sleeping thread is woken while its next message is written, thread-typing.ts)")
+    const t = thread()
+    const info = await r.bridge.spawnDispatch({ ...t, cwd, ...CHEAP, prompt: "Remember the number 41. Reply with ok.", userText: "remember 41" })
+    ok("turn ended", await untilIdle(r, t.threadSlug, t.sessionId))
+    const open = { ...t, cwd, ...CHEAP, agySessionId: info.agySessionId }
+    r.bridge.hibernate(t.threadSlug, t.sessionId)
+    ok("it went to sleep", await until(() => r.bridge.isAsleep(t.threadSlug, t.sessionId, info.agySessionId)))
+    const before = kinds(t.sessionId).length
+    let at = Date.now()
+    ok("the same session came back", (await r.bridge.wake(open)).agySessionId === info.agySessionId, `${Date.now() - at}ms`)
+    await sleep(4_000)
+    const wrote = records(t.sessionId).slice(before)
+    // Reopened, `agy` repeats its title and its context size. Neither counts as activity (tailer.ts).
+    ok("with nothing said it did nothing", wrote.every((w) => w.kind === "title" || w.kind === "context-usage") && r.bridge.turnLiveness(t.threadSlug, t.sessionId)?.turnActive === false, JSON.stringify([r.bridge.turnLiveness(t.threadSlug, t.sessionId), wrote]).slice(0, 400))
+    at = Date.now()
+    const back = await r.bridge.followUp({ ...open, text: "Which number? Digits only.", human: true })
+    ok("the message found it running", back.resumed === "live", `taken in ${Date.now() - at}ms`)
+    ok("turn ended", await untilIdle(r, t.threadSlug, t.sessionId))
+    ok("it remembers the conversation", /41/.test(finalTexts(t.sessionId).at(-1) ?? ""))
     await r.bridge.endSession(t.threadSlug, t.sessionId)
   }
 

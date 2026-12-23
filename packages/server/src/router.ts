@@ -27,6 +27,7 @@ import {
   AdoptThreadResult,
   DispatchInput,
   FollowUpInput,
+  ThreadTypingInput,
   humanAnswersMessage,
   type QuestionDismissal,
   nameQuestionAnswer,
@@ -373,7 +374,7 @@ import { ghInstalled, ghAuthed, ghRepo, gitGithubRemote, gitRemoteConfig, isSear
 import { githubAppInstallGapFor } from "./github-app-install.ts"
 import { createGithubHovercardService } from "./github-hovercard.ts"
 import { cancelGithubSignIn, clearGithubCredential, githubAppClientId, githubCredentialStatus, githubSignInState, startGithubSignIn } from "./github-credential.ts"
-import { resolveLegacyThreadFile, openScratchFile, type ScratchFileHandle, scratchDirRelPath, claudeContractOptions, claudeWorkerSystemPrompt, coldResumePermission, type DispatchOptions, forkOrientation, forkTitle, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
+import { resolveLegacyThreadFile, openScratchFile, type ScratchFileHandle, scratchDirRelPath, claudeResumeOptions, type DispatchOptions, forkOrientation, forkTitle, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
 import { readCodexModels } from "./backend/codex-models.ts"
 import { sharedChangelogReader } from "./changelog.ts"
 import { peekClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
@@ -2419,7 +2420,6 @@ export function createRouter(ctx: AppContext) {
         // a SECOND time — and it matters more now that the deliveryId IS the SDK input uuid: the SDK
         // rejects an id that is still outstanding, so a replay would surface as an error on the
         // operator's send instead of the no-op it should be.
-        const appendSystemPrompt = claudeWorkerSystemPrompt(ctx.project.dir, claudeContractOptions(coldResumePermission(row, ctx.getSettings()), ctx.getSettings()))
         // Is this thread MID-TURN right now? Sampled BEFORE the bridge call on purpose: a cold resume
         // takes seconds, and by the time it returns the turn this very message started reads as
         // in-flight — which would gray the one send that is provably being read. The tailer's `turn`
@@ -2462,9 +2462,9 @@ export function createRouter(ctx: AppContext) {
         })
         if (compactFirst) frizzLog.info("server", `${input.slug}: cache gone and ${Math.round((telemetry?.contextTokens ?? 0) / 1000)}K tokens of context; this message compacts first`)
         await bridge.followUp({
+          ...claudeResumeOptions(row, ctx.project.dir, ctx.getSettings()),
           threadSlug: input.slug,
           sessionId: row.session_id,
-          cwd: ctx.project.dir,
           text: messageForWorker,
           // A PERSON'S message says so to the runtime, which is what lets "send now" move a running call
           // aside for it instead of aborting the turn (see the interrupt below). Everything this route
@@ -2475,12 +2475,6 @@ export function createRouter(ctx: AppContext) {
           // Rides through to the SDK as this input's uuid, which the SDK echoes back on the record
           // that delivers it — the ledger then correlates by identity rather than by text.
           deliveryId: input.deliveryId,
-          // A persisted per-thread mode, or the dispatch floor for a row that has none — see
-          // coldResumePermission for why a legacy row must not fall through to the bridge's `"default"`.
-          permissionMode: coldResumePermission(row, ctx.getSettings()),
-          appendSystemPrompt,
-          model: row.model ?? undefined,
-          effort: row.effort ?? undefined,
           // The pause card's "Continue now" is the same act as the scheduler's auto-resume, so it
           // needs the same treatment: while the process is still latched on its own 429, delivering
           // into it does nothing at all. Restart it instead — otherwise the button is a no-op and
@@ -3781,19 +3775,14 @@ export function createRouter(ctx: AppContext) {
     if (!bridge.isDaemonAlive(row.session_id)) return "The worker was not told — its session is no longer running."
     try {
       await bridge.followUp({
+        // `isDaemonAlive` above is a check, not a hold: the daemon can exit before this frame lands,
+        // and followUp then COLD-RESUMES rather than failing. It comes back as the worker it was, so a
+        // notice that loses the race cannot be the thing that rebuilds it at Claude's `default`, or with
+        // no worker contract, which the daemon it forks would then keep for every later message.
+        ...claudeResumeOptions(row, ctx.project.dir, ctx.getSettings()),
         threadSlug: slug,
         sessionId: row.session_id,
-        cwd: ctx.project.dir,
         text: `${shellStopNotice(label)} Whatever it wrote before the kill is still readable in its output file.`,
-        // `isDaemonAlive` above is a check, not a hold: the daemon can exit before this frame lands,
-        // and followUp then COLD-RESUMES rather than failing. Take the same floor every other fork
-        // takes, so a notice that loses the race cannot be the thing that rebuilds the worker at
-        // Claude's `default` — see coldResumePermission — or rebuilds it with no worker contract,
-        // which the daemon it forks would then keep for every later message.
-        permissionMode: coldResumePermission(row, ctx.getSettings()),
-        appendSystemPrompt: claudeWorkerSystemPrompt(ctx.project.dir, claudeContractOptions(coldResumePermission(row, ctx.getSettings()), ctx.getSettings())),
-        model: row.model ?? undefined,
-        effort: row.effort ?? undefined,
         // Frizz's own notice, not the operator's reply to anything: an open card stays open.
         keepOpenCards: true,
       })
@@ -5445,16 +5434,11 @@ export function createRouter(ctx: AppContext) {
         if (!bridge) throw new Error("Claude session broker is unavailable; cannot compact this thread")
         // The same cold-resume inputs a follow-up carries: a hibernated daemon is resumed to run the
         // command, and it must come back as the worker it was.
-        const appendSystemPrompt = claudeWorkerSystemPrompt(ctx.project.dir, claudeContractOptions(coldResumePermission(row, ctx.getSettings()), ctx.getSettings()))
         await bridge.followUp({
+          ...claudeResumeOptions(row, ctx.project.dir, ctx.getSettings()),
           threadSlug: input.slug,
           sessionId: row.session_id,
-          cwd: ctx.project.dir,
           text: "/compact",
-          permissionMode: coldResumePermission(row, ctx.getSettings()),
-          appendSystemPrompt,
-          model: row.model ?? undefined,
-          effort: row.effort ?? undefined,
           // A process latched on its own usage-limit 429 cannot summarize any more than it can answer.
           freshProcess: needsFreshProcessForLimit(telemetry?.limitFault, Date.now(), mayHaveLiveBackgroundWork(telemetry)),
         })
@@ -5843,6 +5827,15 @@ export function createRouter(ctx: AppContext) {
         ctx.storage.setSeenAt(input.slug, at)
         ctx.storage.markRead(input.slug, at)
         ctx.board.refresh() // storage-only change — overlay is enough
+      },
+    }),
+
+    // Someone started writing to this thread, on any page (web lib/typing.ts): start its process if it is
+    // asleep, so their message does not wait for that. Answers at once; nothing on the page waits on the wake.
+    threadTyping: mutation({
+      input: ThreadTypingInput,
+      handler: async ({ input }) => {
+        void ctx.typing?.note(input.slug, input.sessionId)
       },
     }),
 

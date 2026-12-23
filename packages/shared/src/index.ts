@@ -6801,6 +6801,12 @@ export const FollowUpInput = z.object({
 })
 export type FollowUpInput = z.infer<typeof FollowUpInput>
 
+/** Someone is writing to this thread. `sessionId` is the session their page shows, as on a follow-up. */
+export const ThreadTypingInput = z.object({ slug: ThreadSlug, sessionId: z.string().min(1) }).strict()
+/** How often a page says so while they write. Shorter than the rest a thread sleeps after (the server's
+ *  HIBERNATE_SETTLED_IDLE_MS), so one being written to stays awake. */
+export const THREAD_TYPING_EVERY_MS = 4 * 60_000
+
 // One worker messaging ANOTHER thread, in its own project or any other this Frizz serves — `frizzctl
 // steer`. `from` is the calling worker's own slug, which the command reads from its env and never from
 // the model; the server stamps the sender's title from its own row. `to` is the target's slug, and

@@ -727,6 +727,50 @@ test("concurrent follow-ups to a daemon-less thread share ONE cold resume, and b
   }
 })
 
+// WAKING ON THE FIRST KEYSTROKE (thread-typing.ts). The process is started with nothing to say to it, and the
+// message has to land in that one, whether it is up by then or still on its way.
+test("a wake starts a retired session once, says nothing to it, and the message that follows joins it", { timeout: 40_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cbrk-wake-"))
+  const exe = join(dir, "fake-claude--basic.mjs")
+  copyFileSync(fakeCli, exe); chmodSync(exe, 0o700)
+  const bridge = createClaudeAgentBrokerBridge({ stateDir: dir, executablePath: exe, env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" } })
+  const sessionId = randomUUID()
+  const slug = "woken-by-typing"
+  const inputs = () => { try { return readFileSync(join(dir, "capture.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { kind: string; uuid?: string }).filter((r) => r.kind === "user-input") } catch { return [] } }
+  const daemonStarts = () => { try { return readFileSync(claudeBrokerDiagnosticLogPath(dir, sessionId), "utf8").split("\n").filter((l) => l.includes('"phase":"started"')).length } catch { return 0 } }
+  const reached = async (uuid: string) => {
+    for (let i = 0; i < 100 && !inputs().some((r) => r.uuid === uuid); i++) await sleep(50)
+    return inputs().some((r) => r.uuid === uuid)
+  }
+  try {
+    await bridge.spawnDispatch({ threadSlug: slug, sessionId, cwd: dir, prompt: "start", permissionMode: "default" })
+    for (let i = 0; i < 100 && inputs().length === 0; i++) await sleep(50)
+    assert.equal(bridge.isRetired(sessionId), false, "a session that is running")
+    for (const messageWaits of [true, false]) {
+      bridge.retireDaemon({ threadSlug: slug, sessionId, reason: "hibernate" })
+      assert.equal(bridge.isRetired(sessionId), true)
+      const [starts, said] = [daemonStarts(), inputs().length]
+      const waking = bridge.wake({ threadSlug: slug, sessionId, cwd: dir, permissionMode: "default" })
+      if (messageWaits) {
+        await waking
+        assert.ok(bridge.isDaemonAlive(sessionId))
+        assert.equal(inputs().length, said, "a wake says nothing to the agent")
+      }
+      const message = randomUUID()
+      await bridge.followUp({ threadSlug: slug, sessionId, cwd: dir, text: "what they were typing", deliveryId: message })
+      await waking
+      assert.ok(await reached(message), "the message reached claude")
+      assert.equal(daemonStarts() - starts, 1, "in the one process the wake started")
+      assert.equal(bridge.isRetired(sessionId), false)
+    }
+  } finally {
+    bridge.releaseSession(slug, sessionId, "session-deleted")
+    bridge.close()
+    try { const r = readBrokerRecord(claudeBrokerRecordPath(dir, sessionId)); if (r) process.kill(r.daemonPid, "SIGKILL") } catch {}
+    await rmEventually(dir)
+  }
+})
+
 // A SERVER BOOTS ON A MACHINE WITH NO `claude`. The bridge is built during context creation, and it
 // used to resolve its executable right there: with the bare name and none on PATH, that threw out of
 // context creation and nothing started at all. Both shapes a caller can hand it are built, and each

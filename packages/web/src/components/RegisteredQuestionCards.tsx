@@ -29,6 +29,7 @@ import type { AskedQuestion, ClosedQuestionSpecView, ClosedQuestionView, NamedQu
 import { rpc } from "../api/rpc.ts"
 import { draftKey, draftStore, useDraftValues, useProjectDir } from "../lib/drafts.ts"
 import { clearSteered, markAnswered, markSteered } from "../lib/steering.ts"
+import { noteTyping } from "../lib/typing.ts"
 import { SendScopeContext, usePromptBoxSends } from "../lib/sendScope.tsx"
 import type { BlockAnswer, ParsedQuestion } from "../lib/questionBlocks.ts"
 import { arrivedQuestions, type ArrivalMessage } from "../lib/questionArrival.ts"
@@ -302,6 +303,7 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
       // focus clears it via onText below).
       const spec = questionSpecAt(q.spec, path)
       if (!slug || !spec || q.spec.secret || !spec.options?.[optIdx]) return
+      if (!readAndAnswerHost) noteTyping(slug)
       const key = draftKey.questionPick(projectDir, slug, q.id, path)
       // Read the store at the event, not the last render: rapid toggles must compose, including
       // when another mounted copy of this question just staged a pick.
@@ -314,6 +316,7 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
     },
     onText: (q, path, isMulti, text) => {
       if (!slug || readAndAnswerHost) return
+      noteTyping(slug)
       if (q.spec.secret) {
         setSecrets((prev) => (prev.get(q.id) === text ? prev : new Map(prev).set(q.id, text)))
         return

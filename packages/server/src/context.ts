@@ -37,7 +37,7 @@ import { createBoard, resolveSessionTitle, type BoardManager } from "./board.ts"
 import { createSessionPeerResolver, type SessionPeerThread } from "./session-peer.ts"
 import { auditLogPathForStateDir, fileAuditLog, type AuditLog } from "./audit.ts"
 import { createTailer, defaultLogDir, hookFailureLine, type Tailer } from "./tailer.ts"
-import { createDispatcher, acpWorkerContract, antigravityContractOptions, antigravityWorkerContract, opencodeWorkerContract, claudeContractOptions, claudeWorkerSystemPrompt, claudeCliConfig, codexWorkerThreadConfig, codexWorkerBaseInstructions, resolveFrizzCli, resolveFrizzMcp, workerPluginDir, coldResumePermission, settingsContract, type ContractSettings, type Dispatcher, type FrizzMcpTarget } from "./dispatch.ts"
+import { createDispatcher, acpWorkerContract, antigravityContractOptions, antigravityWorkerContract, opencodeWorkerContract, claudeResumeOptions, claudeCliConfig, codexWorkerThreadConfig, codexWorkerBaseInstructions, resolveFrizzCli, resolveFrizzMcp, workerPluginDir, settingsContract, type ContractSettings, type Dispatcher, type FrizzMcpTarget } from "./dispatch.ts"
 import { createScheduler, sharedLimitWallBook, sharedRestartPacer, type Scheduler, probeIssueReadable, probePrReadable, type PrRef, type PrProbe } from "./scheduler.ts"
 import { probeRunReadable, type RunProbe, type RunRef } from "./github-run.ts"
 import {
@@ -91,7 +91,8 @@ import {
   reconcileAdoptionClaims,
 } from "./adoption-recovery.ts"
 import { acquireSharedOrphanReaper } from "./orphan-reaper.ts"
-import { claudeLiveWorkHold, claudeSettled, hibernationEnabled, startCodexAppServerRetirement, startThreadHibernator, type HibernationBackendDeps, type HibernationBlock } from "./thread-hibernation.ts"
+import { claudeLiveWorkHold, claudeSettled, hibernationEnabled, startCodexAppServerRetirement, startThreadHibernator, type HibernationBackendDeps, type HibernationBlock, type HibernationDeps } from "./thread-hibernation.ts"
+import { createThreadTyping, type ThreadTyping } from "./thread-typing.ts"
 import { startRelocationSweeper } from "./project-relocation.ts"
 import { liveBrokerRecords, resolveClaudeExecutableAbsolute } from "./backend/claude-broker-host.ts"
 import { liveAcpDaemonRecord, liveAcpDaemonSessionIds } from "./backend/acp-host.ts"
@@ -252,6 +253,9 @@ export interface AppContext {
   /** This machine's transcript search (transcript-search.ts), off unless Settings.transcriptSearch is on.
    *  Optional so a hand-built test context need not carry one. */
   transcriptSearch?: () => TranscriptSearch
+  /** Wakes a sleeping thread as its next message is written (thread-typing.ts). Optional so a hand-built test
+   *  context need not carry one. */
+  typing?: ThreadTyping
   // Durable timer scheduler (plus legacy pr/ci compatibility): resumes a rested `awaiting` session
   // on a witnessed transition. Human gates are descriptive. Started alongside the tailer; boot-safe.
   scheduler: Scheduler
@@ -631,7 +635,14 @@ export function deliverAntigravityWake(deps: {
 const ANTIGRAVITY_HOLD_RECHECK_MS = 5 * 60_000
 
 /** The Antigravity part of the hibernation sweep: its daemons live in the ACP daemon directory. */
-export function antigravityHibernationPort(stateDir: string, bridge: Pick<AntigravityBridge, "hibernate" | "hibernationHold" | "holdsNoProcess">, now: () => number = Date.now): HibernationBackendDeps {
+export function antigravityHibernationPort(deps: {
+  stateDir: string
+  cwd: string
+  bridge: Pick<AntigravityBridge, "hibernate" | "hibernationHold" | "holdsNoProcess" | "isAsleep" | "wake">
+  storage: Pick<Storage, "setAgentSession">
+  now?: () => number
+}): HibernationBackendDeps {
+  const { stateDir, cwd, bridge, storage, now = Date.now } = deps
   const holds = new Map<string, { blockedBy: HibernationBlock; until: number }>()
   return {
     liveDaemons: () => liveAcpDaemonSessionIds(stateDir)
@@ -648,6 +659,11 @@ export function antigravityHibernationPort(stateDir: string, bridge: Pick<Antigr
       return blockedBy
     },
     settled: (row) => bridge.holdsNoProcess(row.slug, row.session_id),
+    asleep: (row) => bridge.isAsleep(row.slug, row.session_id, row.agent_session_id),
+    wake: async (row) => {
+      const { agySessionId } = await bridge.wake({ threadSlug: row.slug, sessionId: row.session_id, cwd, agySessionId: row.agent_session_id ?? null, ...antigravityProfileOf(row) })
+      if (agySessionId !== row.agent_session_id) storage.setAgentSession(row.slug, agySessionId)
+    },
   }
 }
 
@@ -665,7 +681,7 @@ export function deliverClaudeBrokerWake(deps: {
   slug: string
   cwd: string
   row: { session_id: string; model?: string | null; effort?: string | null; permission_mode?: string | null }
-  /** The operator's Settings, for the floor a row with NO persisted mode cold-resumes at (coldResumePermission). */
+  /** The operator's Settings, for the floor a row with NO persisted mode cold-resumes at (dispatch.ts coldResumePermission). */
   settings: Pick<Settings, "permissionMode"> & ContractSettings
   deliveryMessage: string
   /** Retire the live daemon first — see the bridge's followUp contract and needsFreshProcessForLimit. */
@@ -674,16 +690,11 @@ export function deliverClaudeBrokerWake(deps: {
   compactFirst?: boolean
 }): Promise<void> {
   const { bridge, slug, cwd, row, settings, deliveryMessage, freshProcess, compactFirst } = deps
-  const appendSystemPrompt = claudeWorkerSystemPrompt(cwd, claudeContractOptions(coldResumePermission(row, settings), settings))
   return bridge.followUp({
+    ...claudeResumeOptions(row, cwd, settings),
     threadSlug: slug,
     sessionId: row.session_id,
-    cwd,
     text: deliveryMessage,
-    permissionMode: coldResumePermission(row, settings),
-    appendSystemPrompt,
-    model: row.model ?? undefined,
-    effort: row.effort ?? undefined,
     freshProcess,
     ...(compactFirst ? { compactFirst } : {}),
     // A wake is not the operator answering: an approval or question card open on this thread stays open,
@@ -1629,20 +1640,31 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
   // whose bridge is absent has no daemon to retire, so its port is null.
   // FRIZZ_HIBERNATE_OFF=1 disables it (mirrors FRIZZ_ORPHAN_REAPER_OFF); FRIZZ_HIBERNATE_IDLE_MINUTES
   // moves both thresholds.
+  const hibernating: HibernationDeps["backends"] = {
+    claude: claudeBroker
+      ? {
+          liveDaemons: () => liveBrokerRecords(project.stateDir).map((r) => ({ sessionId: r.sessionId, createdAt: r.createdAt })),
+          retire: (input) => claudeBroker.retireDaemon(input),
+          lastInputAt: (row) => claudeBroker.lastInputAt(row.session_id),
+          runtimeHold: (row) => claudeLiveWorkHold(claudeBroker.liveWork(row.slug, row.session_id)),
+          settled: (row) => claudeSettled(claudeBroker.liveWork(row.slug, row.session_id)),
+          asleep: (row) => claudeBroker.isRetired(row.session_id),
+          wake: (row) => claudeBroker.wake({ ...claudeResumeOptions(row, project.dir, getSettings(storage, home)), threadSlug: row.slug, sessionId: row.session_id }),
+        }
+      : null,
+    antigravity: antigravityHibernationPort({ stateDir: project.stateDir, cwd: project.dir, bridge: antigravityBridge, storage }),
+  }
+  // Not behind the switch below: a thread put to sleep before it was turned off still wakes to a keystroke.
+  const typing = createThreadTyping({
+    backends: hibernating,
+    row: (slug) => storage.getSession(slug),
+    telemetry: (slug) => tailer.get(slug),
+    log: (m) => frizzLog.info("wake", m),
+  })
   if (hibernationEnabled()) {
     contextUnsubscribers.push(startThreadHibernator({
-      backends: {
-        claude: claudeBroker
-          ? {
-              liveDaemons: () => liveBrokerRecords(project.stateDir).map((r) => ({ sessionId: r.sessionId, createdAt: r.createdAt })),
-              retire: (input) => claudeBroker.retireDaemon(input),
-              lastInputAt: (row) => claudeBroker.lastInputAt(row.session_id),
-              runtimeHold: (row) => claudeLiveWorkHold(claudeBroker.liveWork(row.slug, row.session_id)),
-              settled: (row) => claudeSettled(claudeBroker.liveWork(row.slug, row.session_id)),
-            }
-          : null,
-        antigravity: antigravityHibernationPort(project.stateDir, antigravityBridge),
-      },
+      backends: hibernating,
+      typedAt: typing.typedAt,
       rows: () => storage.allSessions(),
       telemetry: (slug) => tailer.get(slug),
       pendingInteractions: (threadSlug, sessionId) =>
@@ -1707,6 +1729,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     probeIssue: probeIssueReadable,
     probeRun: probeRunReadable,
     commandWatches,
+    typing,
     stopSubscriptions,
     endWithContext: (end) => {
       if (subscriptionsStopped) end()

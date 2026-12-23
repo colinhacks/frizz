@@ -475,6 +475,33 @@ test("antigravity-bridge: a resting session hibernates, and the next message res
   } finally { await teardown(r) }
 })
 
+// Waking on the first keystroke (thread-typing.ts): the message joins the agent it started, or that start.
+test("antigravity-bridge: a wake reopens a sleeping session once, writes nothing, and the message that follows joins it", async () => {
+  const r = rig({ daemon: true })
+  try {
+    const first = await r.bridge.spawnDispatch({ ...base, cwd: r.stateDir, prompt: "go", userText: "go" })
+    await untilIdle(r)
+    assert.equal(r.bridge.isAsleep("t1", "s1", first.agySessionId), false, "a session that is running")
+    for (const messageWaits of [true, false]) {
+      r.bridge.hibernate("t1", "s1")
+      await until("it to be asleep", () => r.bridge.isAsleep("t1", "s1", first.agySessionId))
+      assert.equal(r.bridge.isAsleep("t1", "s1", null), false, "nothing pinned to bring back")
+      const [resumes, before] = [sent(r, "session/resume").length, records(r).length]
+      const waking = r.bridge.wake({ ...base, cwd: r.stateDir, agySessionId: first.agySessionId })
+      if (messageWaits) {
+        assert.deepEqual(await waking, { agySessionId: first.agySessionId })
+        assert.deepEqual(records(r).slice(before), [], "a wake writes nothing")
+      }
+      const sentTo = await r.bridge.followUp({ ...base, cwd: r.stateDir, agySessionId: first.agySessionId, text: "more" })
+      assert.equal(sentTo.agySessionId, first.agySessionId)
+      await waking
+      await untilIdle(r)
+      assert.equal(sent(r, "session/resume").length - resumes, 1, "one agent for the wake and the message")
+    }
+    assert.equal(sent(r, "session/new").length, 1, "resumed, not replaced")
+  } finally { await teardown(r) }
+})
+
 test("antigravity-bridge: a hibernation waits out a turn, a card, a running background command, an unreported sub-agent and a schedule", async () => {
   const r = rig({ daemon: true })
   try {

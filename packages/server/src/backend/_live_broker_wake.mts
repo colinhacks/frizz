@@ -34,9 +34,11 @@ git("add", "-A"); git("-c", "user.name=t", "-c", "user.email=t@example.com", "-c
 
 type Body = { model: string; system?: unknown; tools?: unknown[]; messages: { role: string; content: unknown }[] }
 const seen: { at: number; body: Body }[] = []
+let asked = 0 // every request that could cost tokens, side ones included
 const server = createServer((req, res) => {
   const chunks: Buffer[] = []
   if (VERBOSE) console.log(`  api ${req.method} ${req.url}`)
+  if (req.url?.startsWith("/v1/messages")) asked++
   req.on("data", (c) => chunks.push(c)).on("end", () => {
     if (!req.url?.startsWith("/v1/messages") || req.url.includes("count_tokens")) { res.writeHead(200, { "content-type": "application/json" }); res.end('{"input_tokens":1}'); return }
     const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Body & { stream?: boolean }
@@ -116,7 +118,7 @@ async function start(sessionId: string, resume: boolean, append = contract) {
     while (results < want) { if (Date.now() - sent > 25_000) throw new Error("no result within 25s"); await new Promise((r) => setTimeout(r, 10)) }
     return { request: seen.slice(from).at(-1)!, toRequest: (seen[from]?.at ?? Number.NaN) - sent, requestAt: seen[from]?.at ?? Number.NaN }
   }
-  return { t0, ready, send, pids: { host: record.hostPid!, claude: record.daemonPid }, stop: async () => { client.close(); killBroker(stateDir, sessionId, "hibernate"); await new Promise((r) => setTimeout(r, 1500)) } }
+  return { t0, ready, send, settled: () => { const w = client.liveWork(); return w !== undefined && w.tasks.length === 0 && w.mcpServers.length === 0 }, pids: { host: record.hostPid!, claude: record.daemonPid }, stop: async () => { client.close(); killBroker(stateDir, sessionId, "hibernate"); await new Promise((r) => setTimeout(r, 1500)) } }
 }
 
 try {
@@ -160,6 +162,16 @@ try {
       await w.stop()
     }
     await scenario("nothing changed", () => {})
+    // Someone starts typing (thread-typing.ts): awake for a while with nothing said, then the message.
+    const transcript = join(projectDir, `${sessionId}.jsonl`)
+    const [bytes, before] = [statSync(transcript).size, asked]
+    const typed = await start(sessionId, true)
+    await new Promise((r) => setTimeout(r, 8_000))
+    console.log(`- woken by typing: after 8s with nothing said, ${asked - before} model requests, transcript grew ${statSync(transcript).size - bytes} bytes, holds nothing but the conversation: ${typed.settled()}`)
+    const said = await typed.send("After: typing.")
+    console.log(`  then the message reaches the API in ${said.toRequest} ms; ${compare(last.request.body, said.request.body)}`)
+    last = said
+    await typed.stop()
     await scenario("a commit and a dirty file in the repo", () => { writeFileSync(join(cwd, "b.txt"), "b"); git("add", "-A"); git("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "two"); writeFileSync(join(cwd, "c.txt"), "c") })
     await scenario("CLAUDE.md edited", () => writeFileSync(join(cwd, "CLAUDE.md"), "Answer in one word, politely.\n"))
     await scenario("the worker contract changed (a Frizz update)", () => {}, `${contract}\nOne more rule.\n`)

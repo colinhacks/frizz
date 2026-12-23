@@ -375,6 +375,7 @@ export interface Api {
   // Opening a thread records read/seen telemetry only. Queue membership is lifecycle-driven and is
   // never cleared by viewing a resting thread. No-op for a foreign thread (no registry row).
   threadSeen(input: { slug: string }): Promise<void>
+  threadTyping(input: { slug: string; sessionId: string }): Promise<void>
   // The ONLY writer of a session thread's open|archived lifecycle (the done fence mutates nothing).
   setThreadState(input: { slug: string; state: "open" | "archived" }): Promise<void>
   // Completes an inactive session immediately. A live provider shell reports that confirmation is
@@ -706,6 +707,7 @@ export const PROCEDURES = {
   upgradeThreadModel: "mutation",
   markRead: "mutation",
   threadSeen: "mutation",
+  threadTyping: "mutation",
   setThreadState: "mutation",
   completeThread: "mutation",
   setThreadSnooze: "mutation",

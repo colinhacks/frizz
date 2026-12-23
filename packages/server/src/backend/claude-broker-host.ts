@@ -2,7 +2,7 @@
 // host (agent-host.ts), and — after a frizz restart — ADOPT an already-running one instead of cold-starting.
 // Mirrors codex-app-server-host.ts (fork/record/adopt), keyed per Claude session id (one broker per thread).
 import { createHash, randomUUID } from "node:crypto"
-import { accessSync, constants as fsConstants, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync } from "node:fs"
+import { existsSync, accessSync, constants as fsConstants, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync } from "node:fs"
 import { delimiter, dirname, isAbsolute, join } from "node:path"
 import { startHostedSession, type AgentHostOptions } from "./agent-host.ts"
 import type { BrokerRecord, ClaudeBrokerConfig } from "./claude-agent-broker.ts"
@@ -252,6 +252,12 @@ export function takeBrokerRetirement(stateDir: string, sessionId: string): Broke
   } catch { /* no mark, or a torn write — either way there is nothing to explain a death with */ }
   try { unlinkSync(path) } catch {}
   return mark
+}
+
+/** Whether Frizz ended this session's last daemon on purpose and nothing has started another since: the
+ *  mark above, still unread. A daemon that died by itself left none. */
+export function brokerRetired(stateDir: string, sessionId: string): boolean {
+  return existsSync(claudeBrokerRetirementPath(stateDir, sessionId))
 }
 
 export function readBrokerRecord(recordPath: string): BrokerRecord | null {

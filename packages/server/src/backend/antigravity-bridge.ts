@@ -1086,6 +1086,23 @@ export class AntigravityBridge {
     return true
   }
 
+  /** Whether no agent runs for a session that `session/resume` can bring back, and none is on its way in or
+   *  out. */
+  isAsleep(threadSlug: string, sessionId: string, resumeHandle: string | null | undefined): boolean {
+    return !!resumeHandle && !this.opening.has(sessionId) && !this.isEnding(sessionId) && !this.isAgentAlive(threadSlug, sessionId)
+  }
+
+  /** Reopen a sleeping session's agent with nothing to say to it yet (thread-typing.ts). The follow-up that
+   *  comes next joins it, or this same opening. Returns the session's id, which is a new one when the agent
+   *  could not resume the old. */
+  async wake(input: AntigravityOpenInput): Promise<{ agySessionId: string }> {
+    if (this.closed) throw new Error("Antigravity bridge is closed")
+    await this.sessionEnded(input.sessionId)
+    const live = this.sessions.get(input.sessionId)
+    if (live && !live.exited && !live.conn.closed) return { agySessionId: live.agySessionId }
+    return { agySessionId: (await this.openOnce(input)).live.agySessionId }
+  }
+
   turnLiveness(threadSlug: string, sessionId: string): AntigravityTurnLiveness | undefined {
     const live = this.sessions.get(sessionId)
     if (!live || live.slug !== threadSlug) return undefined

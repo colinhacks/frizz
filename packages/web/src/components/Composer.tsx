@@ -251,7 +251,11 @@ export function Composer({
   fileDrop,
   fileIntake,
   draftKey,
+  onWrite,
 }: ComposerText & {
+  /** The person put something in the box: typed, dictated, pasted or attached. Not a draft arriving from
+   *  another device, and not a send emptying it. */
+  onWrite?: () => void
   onSubmit: () => void
   // Pure data- tag on the textarea, which the e2e tests target a surface's input by. No focus registry
   // behind it anymore.
@@ -329,7 +333,11 @@ export function Composer({
 }) {
   const [draftValue, setDraftValue] = useDraft(valueProp === undefined ? draftKey ?? NO_DRAFT : NO_DRAFT)
   const value = valueProp ?? draftValue
-  const onChange = onChangeProp ?? setDraftValue
+  const commit = onChangeProp ?? setDraftValue
+  const onChange = (next: string) => {
+    commit(next)
+    if (next) onWrite?.()
+  }
   // ONE LINE OF TEXT, by default. Over a footer row that is 10px above the line, the 21px line and 8px below
   // it, so the line and the row stand apart by about what stands above the line (lib/iconRhythm.ts, the prompt
   // box's bottom row). It was 44px there, with 12px under the line; those 4px and the 5px the footer row gave

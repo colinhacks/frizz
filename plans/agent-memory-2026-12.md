@@ -43,6 +43,10 @@ How long to wait before sleeping, on the same board. The wakes are a week of tha
 
 A wake costs about 0.8s of CPU, so 362 more a day is five minutes of one core.
 
+### Waking while the message is written
+
+Added the same day (`packages/server/src/thread-typing.ts`): the first key in a sleeping thread's prompt box, or the first pick on its question card, starts its process, so a person's own message no longer waits for a cold one. With the real `claude`, the message then reached the API in 0.35s, where the same machine took 1.3 to 1.9s from a cold start. Eight seconds awake with nothing said sent no model request and wrote nothing to the transcript. A wake nobody typed (a timer, a pull request, another thread) still starts cold.
+
 ## What was found on the way
 
 - **A resume costs no prompt cache.** The hour was the cache's lifetime, on the belief that ending the process gave the cache up. `_live_broker_wake.mts` resumes the real CLI against a mock API: the whole earlier request comes back byte for byte, with nothing changed, after a commit, after an edited CLAUDE.md and after a changed worker contract.
