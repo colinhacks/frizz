@@ -406,6 +406,9 @@ function slideSheet(sheet: HTMLElement, from: number): { animations: Animation[]
   const animations = [sheet.animate([{ translate: `0 ${start}px` }, { translate: `0 ${end}px` }], timing)]
   if (foot && footHeight > 0) animations.push(foot.animate([{ translate: `0 ${end - start}px` }, { translate: "0 0" }], timing))
   void animations[0].finished.then(() => {
+    // A sheet already on its way out keeps both until it is gone: it leaves by its own height (`translateY(100%)`),
+    // so losing the padding part-way down pulled it back up the screen.
+    if (sheet.dataset.sheetPhase === "leaving") return
     for (const a of animations) a.cancel()
     settle()
   }, () => {})

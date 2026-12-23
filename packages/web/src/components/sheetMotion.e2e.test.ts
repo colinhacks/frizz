@@ -311,6 +311,41 @@ test("a paging sheet's buttons hold still while the sheet slides between its pag
   }
 })
 
+// Closed while it still slides down to a shorter page, the sheet keeps going down: the slide ends part-way
+// through the exit, and what it cleans up must not move the sheet.
+for (const wait of [60, 160, 235]) {
+  test(`a sheet closed ${wait}ms into the way back never rises again`, { skip: !baseUrl, timeout: 60_000 }, async () => {
+    const { page, errors, close } = await openPage("?pages=foot")
+    try {
+      await page.tap("[data-fixture-step]")
+      await sleep(600)
+      const tops = await page.evaluate((selector, wait) => new Promise<number[]>((resolve) => {
+        const tops: number[] = []
+        const sheet = document.querySelector<HTMLElement>(selector)!
+        document.querySelector<HTMLElement>("[data-sheet-back]")!.click()
+        const started = performance.now()
+        let closed = false
+        const tick = () => {
+          if (!closed && performance.now() - started >= wait) {
+            closed = true
+            document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+          }
+          if (!sheet.isConnected) return resolve(tops)
+          tops.push(sheet.getBoundingClientRect().top)
+          requestAnimationFrame(tick)
+        }
+        requestAnimationFrame(tick)
+      }), SHEET, wait)
+      const rise = Math.max(...tops.slice(1).map((top, i) => tops[i] - top))
+      assert.ok(rise < 1, `the sheet rose ${rise.toFixed(1)}px on its way out: ${tops.map(Math.round).join(" ")}`)
+      assert.ok(tops.at(-1)! > 800, `it left by the bottom (${tops.at(-1)})`)
+      assert.deepEqual(errors, [])
+    } finally {
+      await close()
+    }
+  })
+}
+
 // The desktop's paging dialog crosses its pages the same way, and its own height glide (ui/Dialog
 // useGlideHeight) measures only the live page: the old page's copy lying over it adds nothing, so the
 // dialog lands on the new page's height each way.
