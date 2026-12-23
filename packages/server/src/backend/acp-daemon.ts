@@ -1,10 +1,14 @@
-// The detached ACP agent daemon: ONE per ACP thread. It owns the agent child (`opencode acp`,
+// The relay in front of one ACP thread's agent. It owns the agent child (`opencode acp`,
 // `gemini --acp`, …) and serves its JSON-RPC over a local socket, so the agent OUTLIVES the disposable
 // frizz runtime that spawned it — which is what lets an in-flight ACP turn, and every sub-agent the
 // agent runs inside its own process, survive a Frizz restart or crash. It buys an ACP thread the same
 // immunity a Codex thread gets from the app-server daemon (codex-app-server-daemon.ts) and a Claude
-// thread from its session broker (claude-agent-broker.ts): forked `detached: true` into its own process
-// group, not a child of frizz.
+// thread from its session broker (claude-agent-broker.ts), beside which it runs in the agent host
+// (agent-host-daemon.ts), the one detached process that holds every thread's session.
+//
+// NOTHING HERE MAY SPEAK FOR THE PROCESS IT RUNS IN, because other threads' sessions run in it too: no
+// `process.exit`, no signal handler, and no `process.pid` where "this session" is meant. Until 2026-12-22
+// each thread's relay was a process of its own, and comments below still call it "the daemon".
 //
 // Before this existed the agent was an ordinary stdio child of the runtime: every restart closed its
 // stdin and the agent exited with it (the protocol's own teardown), taking the running turn and its
@@ -25,21 +29,19 @@
 //     `session/update` stream, its final response and any `session/request_permission` the agent
 //     raised meanwhile are replayed, in order, the moment the next runtime attaches.
 //
-// Launched by forkAcpDaemon() in acp-host.ts, which passes its whole config as JSON in
-// FRIZZ_ACP_DAEMON. This process has no stdio (stdio:"ignore"); its only interface is the socket and
-// the on-disk record file.
+// Started by forkDaemon() in acp-host.ts, through the agent host. Its only interface is the socket and the
+// on-disk record file.
 import { spawn } from "node:child_process"
-import { createServer } from "node:net"
-import { existsSync, readFileSync, unlinkSync } from "node:fs"
-import { dirname } from "node:path"
+import { createServer, type Socket } from "node:net"
+import { readFileSync, unlinkSync } from "node:fs"
 import { StringDecoder } from "node:string_decoder"
 import { createRelay } from "./daemon-relay.ts"
-import { sweepStaleSockets } from "./stale-socket-sweep.ts"
+import type { HostedSession, SessionHost } from "./agent-host-daemon.ts"
 import { socketPathOwnership } from "./socket-ownership.ts"
-import { selfProcessStart } from "./daemon-identity.ts"
+import { exactProcessStart } from "./daemon-identity.ts"
 import { writeDaemonRecord } from "./daemon-record.ts"
 
-interface DaemonConfig {
+export interface AcpAgentConfig {
   threadSlug: string
   sessionId: string
   socketPath: string
@@ -65,16 +67,8 @@ const MAX_LINE_BYTES = 8 * 1024 * 1024
 const IDLE_EXIT_MS = 6 * 60 * 60 * 1000
 const REACHABILITY_CHECK_MS = 30_000
 const REACHABILITY_STRIKES = 2
-
-function readConfig(): DaemonConfig {
-  const raw = process.env.FRIZZ_ACP_DAEMON
-  if (!raw) throw new Error("acp daemon started without FRIZZ_ACP_DAEMON")
-  const config = JSON.parse(raw) as DaemonConfig
-  if (!config.socketPath || !config.recordPath || !config.command || !config.generation || !config.sessionId) {
-    throw new Error("acp daemon config is incomplete")
-  }
-  return config
-}
+/** How long an agent asked to end is given before it is killed. */
+const AGENT_EXIT_MS = 5_000
 
 /** Split a byte stream into complete JSONL lines. Over-long lines are dropped, never truncated into
  *  a half-message that would desync the peer's parser. */
@@ -102,46 +96,54 @@ function lineReader(onLine: (line: string) => void, onOverflow: () => void): (ch
   }
 }
 
-function main(): void {
-  const config = readConfig()
+export function runAcpAgent(config: AcpAgentConfig, host: SessionHost): HostedSession {
+  if (!config.socketPath || !config.recordPath || !config.command || !config.generation || !config.sessionId) {
+    throw new Error("acp agent config is incomplete")
+  }
   const child = spawn(config.command, config.args, {
     cwd: config.cwd,
     env: config.env,
     stdio: ["pipe", "pipe", "pipe"],
-    // This daemon is forked `detached`, which on Windows is DETACHED_PROCESS: it owns NO console, and a
+    // The agent host is forked `detached`, which on Windows is DETACHED_PROCESS: it owns NO console, and a
     // console-subsystem agent started without CREATE_NO_WINDOW would get a fresh visible one.
     windowsHide: true,
   }) as ReturnType<typeof spawn> & { stdin: NodeJS.WritableStream; stdout: NodeJS.ReadableStream; stderr: NodeJS.ReadableStream }
 
   // The runtime attached to this daemon, and what the agent says while none is (daemon-relay.ts).
-  const relay = createRelay({ maxLines: MAX_QUEUED_LINES, maxBytes: MAX_QUEUED_BYTES, evict: "newest", onDetach: () => armIdleExit() })
+  const relay = createRelay({ maxLines: MAX_QUEUED_LINES, maxBytes: MAX_QUEUED_BYTES, evict: "newest", budget: host.backlog, onDetach: () => armIdleExit() })
   let idleTimer: NodeJS.Timeout | null = null
-  let published = false
-  // Whether the socket PATH still leads to the socket this daemon bound — by inode, not by name, since
-  // every daemon for this session binds the same path (socket-ownership.ts). "Ours" until listen.
+  let over = false
+  // Whether the socket PATH still leads to the socket this session bound (socket-ownership.ts). Each run of a
+  // session binds a path of its own (acpDaemonSocketPath), so nothing replaces the file, but a $TMPDIR
+  // cleaner may delete it. "Ours" until listen.
   let socketPathIsOurs: () => boolean = () => true
+  let reachability: NodeJS.Timeout | undefined
+  let markReady!: (record: object) => void
+  let failReady!: (error: Error) => void
+  const ready = new Promise<object>((resolve, reject) => { markReady = resolve; failReady = reject })
+  ready.catch(() => { /* the host reports it */ })
+  let markEnded!: () => void
+  const ended = new Promise<void>((resolve) => { markEnded = resolve })
 
-  /** The pid the record file currently names, or null when there is no readable record. */
-  const recordOwner = (): number | null => {
+  /** The generation the record file currently names, or null when there is no readable record. */
+  const recordOwner = (): string | null => {
     try {
-      const value = JSON.parse(readFileSync(config.recordPath, "utf8")) as { daemonPid?: unknown }
-      return typeof value.daemonPid === "number" ? value.daemonPid : null
+      const value = JSON.parse(readFileSync(config.recordPath, "utf8")) as { generation?: unknown }
+      return typeof value.generation === "string" ? value.generation : null
     } catch {
       return null
     }
   }
 
+  // The record's path is DERIVED from (stateDir, sessionId), so a successor owns the very same file. Only ever
+  // remove what is still ours. The socket's path is this run's own, and closing the server unlinks it.
   const cleanup = (): void => {
+    if (idleTimer) clearTimeout(idleTimer)
+    clearInterval(reachability)
+    if (recordOwner() === config.generation) { try { unlinkSync(config.recordPath) } catch {} }
+    try { server.close() } catch {}
     try { relay.attached()?.destroy() } catch {}
-    // Both paths are DERIVED from (stateDir, sessionId), so a successor daemon owns the very same record
-    // and socket names. Only ever remove what is still ours.
-    const owner = recordOwner()
-    if (owner === process.pid) { try { unlinkSync(config.recordPath) } catch {} }
-    if (published && owner !== null && owner !== process.pid) return
-    // The socket is checked by inode too: the record is ABSENT exactly while a host forks a successor
-    // (forkDaemon unlinks it first), and "no owner" is not "mine". Never `server.close()` here either —
-    // libuv unlinks a unix socket's path by name on close. See codex-app-server-daemon.ts's cleanup.
-    if (published && process.platform !== "win32" && socketPathIsOurs()) { try { unlinkSync(config.socketPath) } catch {} }
+    relay.close()
   }
 
   // Why this daemon — and the agent + every turn inside it — is about to end. The bridge only ever SEES
@@ -152,7 +154,7 @@ function main(): void {
         threadSlug: config.threadSlug,
         sessionId: config.sessionId,
         generation: config.generation,
-        daemonPid: process.pid,
+        daemonPid: child.pid ?? null,
         childPid: child.pid ?? null,
         reason,
         // The message and stack of a crash (see `crash`). `reason` stays a short word a reader can match.
@@ -161,11 +163,26 @@ function main(): void {
       }))
     } catch {}
   }
-  const die = (code: number, reason: string, detail?: string): never => { writeExitBreadcrumb(reason, detail); cleanup(); process.exit(code) }
+  /** End the session: say why, let go of everything, and see its agent out. */
+  const die = (reason: string, detail?: string): Promise<void> => {
+    if (over) return ended
+    over = true
+    writeExitBreadcrumb(reason, detail)
+    cleanup()
+    failReady(new Error(`the agent ended before it became ready (${reason}${detail ? `: ${detail}` : ""})`))
+    if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) markEnded()
+    else {
+      child.once("exit", () => markEnded())
+      try { child.kill("SIGTERM") } catch {}
+      setTimeout(() => { try { child.kill("SIGKILL") } catch {} }, AGENT_EXIT_MS).unref()
+    }
+    return ended
+  }
 
   const armIdleExit = (): void => {
     if (idleTimer) clearTimeout(idleTimer)
-    idleTimer = setTimeout(() => { try { child.kill("SIGTERM") } catch {}; die(0, "idle-timeout") }, config.idleExitMs ?? IDLE_EXIT_MS)
+    if (over) return
+    idleTimer = setTimeout(() => { void die("idle-timeout") }, config.idleExitMs ?? IDLE_EXIT_MS)
     idleTimer.unref?.()
   }
 
@@ -177,11 +194,10 @@ function main(): void {
   let unreachableStrikes = 0
   const checkReachable = (): void => {
     if (relay.attached()) { unreachableStrikes = 0; return }
-    const recorded = recordOwner() === process.pid
+    const recorded = recordOwner() === config.generation
     if (recorded && socketPathIsOurs()) { unreachableStrikes = 0; return }
     if (++unreachableStrikes < REACHABILITY_STRIKES) return
-    try { child.kill("SIGTERM") } catch {}
-    die(0, recorded ? "self-collected-socket-lost" : "self-collected-record-reassigned")
+    void die(recorded ? "self-collected-socket-lost" : "self-collected-record-reassigned")
   }
 
   // ---- child -> client ----------------------------------------------------------------------------
@@ -268,13 +284,16 @@ function main(): void {
     toChild(message)
   }
 
-  const processStart = selfProcessStart()
-  const writeRecord = (): void => {
-    writeDaemonRecord(config.recordPath, JSON.stringify({
+  const writeRecord = (): object => {
+    const processStart = exactProcessStart(child.pid!)
+    const record = {
       threadSlug: config.threadSlug,
       sessionId: config.sessionId,
       generation: config.generation,
-      daemonPid: process.pid,
+      // The process that IS this thread: its agent. Ending it ends this session and no other. The process
+      // this runs in is shared, and named only so its death can be seen (BrokerRecord says the same).
+      daemonPid: child.pid!,
+      hostPid: host.hostPid,
       ...(processStart ? { processStart } : {}),
       childPid: child.pid,
       // How the agent was launched. A setting that is a launch flag (Antigravity's bypass) is read from
@@ -282,10 +301,12 @@ function main(): void {
       args: config.args,
       socketPath: config.socketPath,
       createdAt: new Date().toISOString(),
-    }))
+    }
+    writeDaemonRecord(config.recordPath, JSON.stringify(record))
+    return record
   }
 
-  const server = createServer((sock) => {
+  const server = createServer(host.guard((sock: Socket) => {
     // One client at a time: a new frizz generation supersedes the old one's socket outright.
     const superseded = relay.attached()
     if (idleTimer) { clearTimeout(idleTimer); idleTimer = null }
@@ -302,25 +323,22 @@ function main(): void {
       outstanding: [...pendingFromClient].map(([daemonId, owner]) => ({ daemonId, method: owner.method })),
     })], (flushed) => [...pendingFromChild.values()].filter((line) => !flushed.includes(line)))
     try { superseded?.destroy() } catch {}
-    sock.on("data", lineReader((line) => {
+    sock.on("data", host.guard(lineReader((line) => {
       if (!sock.destroyed) readClientLine(line)
-    }, () => sock.destroy()))
-  })
-
-  const sweepOwnFamily = (): void =>
-    sweepStaleSockets({ dir: dirname(config.socketPath), prefix: "frizz-acp-", keep: [config.socketPath] })
+    }, () => sock.destroy())))
+  }))
 
   const startListening = (): void => {
-    if (process.platform !== "win32" && existsSync(config.socketPath)) { try { unlinkSync(config.socketPath) } catch {} }
-    server.on("error", () => die(6, "socket-listen-error"))
+    server.on("error", (error) => { void die("socket-listen-error", error.message) })
     server.listen(config.socketPath, () => {
-      published = true
+      // No process: the spawn failed, and its `error` event is about to say so.
+      if (over || child.pid === undefined) return
       socketPathIsOurs = socketPathOwnership(config.socketPath)
-      writeRecord()
+      const record = writeRecord()
       armIdleExit()
-      const reachability = setInterval(checkReachable, config.reachabilityCheckMs ?? REACHABILITY_CHECK_MS)
+      reachability = setInterval(checkReachable, config.reachabilityCheckMs ?? REACHABILITY_CHECK_MS)
       reachability.unref?.()
-      setTimeout(sweepOwnFamily, 5_000).unref?.()
+      markReady(record)
     })
   }
 
@@ -336,29 +354,27 @@ function main(): void {
       if (line.trim()) relay.sendIfAttached(control({ stderr: line.slice(0, 2_000) }))
     }
   })
-  child.on("exit", (code, signal) => die(0, signal ? `agent-killed-${signal}` : `agent-exited-code-${code ?? "null"}`))
-  child.on("error", () => die(4, "agent-spawn-error"))
+  child.on("exit", (code, signal) => { void die(signal ? `agent-killed-${signal}` : `agent-exited-code-${code ?? "null"}`) })
+  // Also what a failed `kill` reports, on an agent that did start.
+  child.on("error", (error) => { if (child.pid === undefined) void die("agent-spawn-error", error.message) })
+  // A pipe to an agent that is gone: the exit is what reports it, and an unhandled one of these would be an
+  // error of the whole process.
+  for (const pipe of [child.stdin, child.stdout, child.stderr]) pipe.on("error", () => {})
 
   // Unlike the codex daemon there is no handshake of the daemon's own: the ACP `initialize` carries the
   // bridge's client capabilities, so the first client sends it and the daemon caches the answer.
   startListening()
 
-  for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
-    process.on(signal, () => { try { child.kill("SIGTERM") } catch {}; die(0, `signal-${signal}`) })
+  return {
+    ready,
+    ended,
+    end: die,
+    abandon(reason, detail) {
+      if (over) return
+      over = true
+      writeExitBreadcrumb(reason, detail)
+      if (recordOwner() === config.generation) { try { unlinkSync(config.recordPath) } catch {} }
+      try { child.kill("SIGTERM") } catch {}
+    },
   }
-
-  // A THROW NOBODY CAUGHT LEFT NOTHING BEHIND. This daemon is forked with `stdio: "ignore"`, so node's
-  // own answer to one (print a stack, exit 1) printed to nowhere and wrote no breadcrumb: the bridge saw
-  // a socket close with no cause, which is also all a SIGKILL leaves. The Claude broker has recorded
-  // these since 2026-08-02, after 53 of its 276 deaths could not be attributed at all; this daemon was
-  // copied from it without them. Recorded and then exited NON-ZERO, as node would have: installing a
-  // handler is what suppresses the default exit, so the exit here is the load-bearing line.
-  const crash = (reason: "uncaught-exception" | "unhandled-rejection", error: unknown): never => {
-    try { child.kill("SIGTERM") } catch {}
-    return die(1, reason, (error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error)).slice(0, 2000))
-  }
-  process.on("uncaughtException", (error) => crash("uncaught-exception", error))
-  process.on("unhandledRejection", (reason) => crash("unhandled-rejection", reason))
 }
-
-main()

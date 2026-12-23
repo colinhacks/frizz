@@ -1,8 +1,8 @@
-// Orphan process reaper — frizz runs a worker per thread inside a DETACHED DAEMON (a Claude thread in
-// its own session broker, a codex thread in the app-server; both forked with `detached: true` into
+// Orphan process reaper — frizz runs a worker per thread under a DETACHED DAEMON (a Claude thread's
+// `claude` under the agent host, a codex thread in the app-server; both forked with `detached: true` into
 // their own process group), and each worker spawns auxiliary processes for its task: MCP servers,
 // dev/watch servers, and verification browsers (chrome-devtools-mcp, agent-browser, puppeteer).
-// Stopping a thread SIGTERMs the daemon's pid, so anything that daemonized out of that process group
+// Stopping a thread SIGTERMs its agent, so anything that daemonized away from it
 // (agent-browser double-forks its Chrome to launchd; a `node --watch` reparents on crash) SURVIVES the
 // stop and leaks — permanently, since nothing else collects it. Over days this accretes GBs of orphaned
 // Chrome/node whose owning thread is long gone. This module reaps exactly those.
@@ -551,7 +551,7 @@ const CLAUDE_BROKER_SOCKET_PREFIX = "frizz-claude-"
 
 function sweepStaleBrokerSockets(): void {
   try {
-    sweepStaleSockets({ dir: dirname(claudeBrokerSocketPath("", "")), prefix: CLAUDE_BROKER_SOCKET_PREFIX })
+    sweepStaleSockets({ dir: dirname(claudeBrokerSocketPath("", "", "")), prefix: CLAUDE_BROKER_SOCKET_PREFIX })
   } catch {
     // housekeeping is never allowed to perturb the reaper
   }

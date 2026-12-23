@@ -1,16 +1,15 @@
-// The parent side of the Claude session broker: derive its socket/record paths, fork it as a detached
-// daemon, and — after a frizz restart — ADOPT an already-running one instead of cold-starting. Mirrors
-// codex-app-server-host.ts (fork/record/adopt), keyed per Claude session id (one broker per thread).
-import { spawn } from "node:child_process"
+// The server's side of the Claude session broker: derive its socket/record paths, start it in the agent
+// host (agent-host.ts), and — after a frizz restart — ADOPT an already-running one instead of cold-starting.
+// Mirrors codex-app-server-host.ts (fork/record/adopt), keyed per Claude session id (one broker per thread).
 import { createHash, randomUUID } from "node:crypto"
 import { accessSync, constants as fsConstants, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync } from "node:fs"
 import { delimiter, dirname, isAbsolute, join } from "node:path"
-import { detachedDaemonArgv, resolveDetachedDaemonEntry } from "../detached-daemons.ts"
+import { startHostedSession, type AgentHostOptions } from "./agent-host.ts"
 import type { BrokerRecord, ClaudeBrokerConfig } from "./claude-agent-broker.ts"
-import { claudeBrokerDiagnosticLogPath, describeClaudeBrokerExit, readClaudeBrokerExit } from "./claude-broker-diagnostics.ts"
-import { daemonMayBeSignalled, daemonPidVerdict, type DaemonClaim, type DaemonIdentityDeps } from "./daemon-identity.ts"
+import { claudeBrokerDiagnosticLogPath } from "./claude-broker-diagnostics.ts"
+import { daemonMayBeSignalled, daemonPidVerdict, sessionAlive, type DaemonClaim, type DaemonIdentityDeps } from "./daemon-identity.ts"
 import { writeDaemonRecord } from "./daemon-record.ts"
-import { endDaemonTree, type EndDaemonTreeDeps } from "./daemon-tree.ts"
+import { endAgentWithoutHost, endDaemonTree, type EndDaemonTreeDeps } from "./daemon-tree.ts"
 import { frizzIpcPath } from "./ipc-path.ts"
 import type { WorkerMcpServers } from "./project-mcp-servers.ts"
 import { ensureRuntime } from "../runtime-deferral.ts"
@@ -85,9 +84,13 @@ export function resolveClaudeExecutableAbsolute(bin: string | undefined, env: No
 }
 
 /** Short, collision-resistant endpoint name — a unix socket on POSIX, a named pipe on Windows.
- *  See ipc-path.ts for why the two spellings exist and what each one costs. */
-export function claudeBrokerSocketPath(stateDir: string, sessionId: string): string {
-  const key = createHash("sha256").update(stateDir).update("\0").update(sessionId).digest("hex").slice(0, 16)
+ *  See ipc-path.ts for why the two spellings exist and what each one costs.
+ *
+ *  Each RUN of a session has a path of its own, and its record says which. Every run used to share one, so a
+ *  daemon starting up unlinked its predecessor's file and one closing down could unlink its successor's (the
+ *  2026-09-30 loss socket-ownership.ts tells). */
+export function claudeBrokerSocketPath(stateDir: string, sessionId: string, generation: string): string {
+  const key = createHash("sha256").update(stateDir).update("\0").update(sessionId).update("\0").update(generation).digest("hex").slice(0, 16)
   return frizzIpcPath(`frizz-claude-${key}`)
 }
 
@@ -169,7 +172,7 @@ export function brokerLivenessSnapshot(stateDir: string): BrokerLivenessSnapshot
 // and modification instant are unchanged it names the same pid, and only the pid itself needs asking
 // again. A pid found dead goes through liveBrokerRecord, which reads the file afresh and prunes it exactly
 // as before. Answers what `liveBrokerRecord(path) !== null` answers.
-const recordPids = new Map<string, { ino: number; size: number; mtimeMs: number; pid: number }>()
+const recordPids = new Map<string, { ino: number; size: number; mtimeMs: number; daemonPid: number; hostPid?: number }>()
 function recordDaemonAlive(recordPath: string): boolean {
   let file
   try { file = statSync(recordPath, { throwIfNoEntry: false }) } catch { file = undefined }
@@ -178,9 +181,9 @@ function recordDaemonAlive(recordPath: string): boolean {
     return false
   }
   const known = recordPids.get(recordPath)
-  if (known && known.ino === file.ino && known.size === file.size && known.mtimeMs === file.mtimeMs && pidAlive(known.pid)) return true
+  if (known && known.ino === file.ino && known.size === file.size && known.mtimeMs === file.mtimeMs && sessionAlive(known)) return true
   const record = liveBrokerRecord(recordPath)
-  if (record && typeof record.daemonPid === "number") recordPids.set(recordPath, { ino: file.ino, size: file.size, mtimeMs: file.mtimeMs, pid: record.daemonPid })
+  if (record && typeof record.daemonPid === "number") recordPids.set(recordPath, { ino: file.ino, size: file.size, mtimeMs: file.mtimeMs, daemonPid: record.daemonPid, hostPid: record.hostPid })
   else recordPids.delete(recordPath)
   return record !== null
 }
@@ -251,10 +254,6 @@ export function takeBrokerRetirement(stateDir: string, sessionId: string): Broke
   return mark
 }
 
-function pidAlive(pid: number): boolean {
-  try { process.kill(pid, 0); return true } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM" }
-}
-
 export function readBrokerRecord(recordPath: string): BrokerRecord | null {
   try { return JSON.parse(readFileSync(recordPath, "utf8")) as BrokerRecord } catch { return null }
 }
@@ -292,8 +291,8 @@ function brokerClaim(record: BrokerRecord): DaemonClaim {
  *  (adoptOrForkBroker before it reattaches, killBroker before it signals). */
 export function liveBrokerRecord(recordPath: string): BrokerRecord | null {
   const record = readBrokerRecord(recordPath)
-  if (record && pidAlive(record.daemonPid)) return record
-  if (record) { rememberBrokerIdentity(recordPath, record); try { unlinkSync(recordPath) } catch {} }
+  if (record && sessionAlive(record)) return record
+  if (record) { endAgentWithoutHost(record); rememberBrokerIdentity(recordPath, record); try { unlinkSync(recordPath) } catch {} }
   return null
 }
 
@@ -337,26 +336,27 @@ export interface ForkBrokerOptions {
   mcpServers?: WorkerMcpServers
   allowedTools?: string[]
   workerEnv?: Record<string, string>
-  /** The launch prefix's words, resolved only when this call FORKS — adopting a live daemon never asks,
+  /** The launch prefix's words, resolved only when this call STARTS a session — adopting a live daemon never asks,
    *  so a prefix that no longer parses fails a new worker and never a reattach. May throw. */
   launchPrefix?: () => string[]
-  /** Override the daemon entry (tests). Defaults to the bundled/sibling claude-agent-broker. */
-  daemonEntry?: string
-  timeoutMs?: number
+  /** How the agent host is started (tests). */
+  host?: AgentHostOptions
 }
 
-/** Spawn the broker as a detached daemon; resolve once it has published its record (socket listening). */
-export function forkBroker(options: ForkBrokerOptions): Promise<BrokerRecord> {
-  const socketPath = claudeBrokerSocketPath(options.stateDir, options.sessionId)
+/** Start the session in the agent host; resolve once it has published its record (socket listening). A
+ *  session that never gets there rejects with the cause it recorded, as soon as it has one: in 2026-09 a
+ *  pinned binary that had been swept away read as an opaque 30s timeout for every new thread. */
+export async function forkBroker(options: ForkBrokerOptions): Promise<BrokerRecord> {
+  const generation = randomUUID()
+  const socketPath = claudeBrokerSocketPath(options.stateDir, options.sessionId, generation)
   const recordPath = claudeBrokerRecordPath(options.stateDir, options.sessionId)
   mkdirSync(dirname(recordPath), { recursive: true })
-  const generation = randomUUID()
   const launchPrefix = options.launchPrefix?.() ?? []
-  const config: ClaudeBrokerConfig = {
+  const config = {
     socketPath, cwd: options.cwd, sessionId: options.sessionId, executablePath: options.executablePath,
     permissionMode: options.permissionMode, env: options.env, recordPath, generation,
-    // The daemon writes its own death forensics here. Same dir as the record, so a session's socket,
-    // record and diagnostics stay together and a project teardown removes all three.
+    // The session writes its own death forensics here. Same dir as the record, so a session's
+    // record and diagnostics stay together and a project teardown removes both.
     diagnosticLogPath: claudeBrokerDiagnosticLogPath(options.stateDir, options.sessionId),
     appendSystemPrompt: options.appendSystemPrompt, model: options.model, effort: options.effort,
     resume: options.resume,
@@ -364,77 +364,12 @@ export function forkBroker(options: ForkBrokerOptions): Promise<BrokerRecord> {
     pluginDir: options.pluginDir, mcpServers: options.mcpServers, allowedTools: options.allowedTools,
     workerEnv: options.workerEnv,
     ...(launchPrefix.length > 0 ? { launchPrefix } : {}),
+  } satisfies ClaudeBrokerConfig
+  try {
+    return await startHostedSession({ kind: "claude", config }, options.host) as BrokerRecord
+  } catch (error) {
+    throw new Error(`Claude broker for session ${options.sessionId} exited before it became ready: ${error instanceof Error ? error.message : String(error)}`)
   }
-  const entry = options.daemonEntry ?? resolveDetachedDaemonEntry(import.meta.url, "claude-agent-broker")
-  const child = spawn(process.execPath, detachedDaemonArgv(entry), {
-    cwd: options.cwd,
-    env: { ...process.env, FRIZZ_CLAUDE_BROKER: JSON.stringify(config) },
-    detached: true,
-    stdio: "ignore",
-    // A detached process owns no console on Windows; keep the daemon from ever being handed a
-    // visible one (Windows audit 2026-09-11, finding 4 — the Codex daemon's spawn tells the story).
-    windowsHide: true,
-  })
-  child.unref()
-
-  const deadline = Date.now() + (options.timeoutMs ?? 30_000)
-  // NOTHING BELOW MAY CLOSE OVER `options` OR `config`. The `exit` listener lives on the ChildProcess,
-  // and a detached daemon's ChildProcess lives as long as the daemon does, so whatever the closures here
-  // capture is held for the life of the thread: `options` carries the worker's whole system prompt
-  // (~160 KB each), and 32 live daemons held 5 MB of them (heap snapshot, 2026-11-09). Read the two
-  // strings the closures need into locals, and drop the listeners once the fork has settled.
-  const { stateDir, sessionId } = options
-  // The cause a dead daemon recorded for itself (claude-broker-diagnostics.ts), keyed to THIS fork's
-  // generation so a predecessor's death is never quoted as this one's.
-  const recordedCause = () => readClaudeBrokerExit(stateDir, sessionId, generation)
-  return new Promise<BrokerRecord>((resolve, reject) => {
-    let settled = false
-    let timer: NodeJS.Timeout | undefined
-    const settle = (outcome: () => void) => {
-      if (settled) return
-      settled = true
-      if (timer) clearTimeout(timer)
-      child.removeAllListeners("exit")
-      outcome()
-    }
-    const poll = () => {
-      const record = readBrokerRecord(recordPath)
-      if (record && pidAlive(record.daemonPid)) return settle(() => resolve(record))
-      if (Date.now() > deadline) {
-        // A daemon that died AND wrote its exit record is named here too: the deadline path is what
-        // an operator sees when the exit event was missed (a frizz restart between fork and death).
-        const exit = recordedCause()
-        return settle(() => reject(new Error(
-          `Claude broker for session ${sessionId} did not become ready${exit ? `: ${describeClaudeBrokerExit(exit)}` : ""}`,
-        )))
-      }
-      timer = setTimeout(poll, 50)
-    }
-    child.once("error", (error) => settle(() => reject(error)))
-    // A daemon that dies before publishing its record used to be indistinguishable from a slow one:
-    // the poll ran the full 30s and rejected with nothing but "did not become ready", while the cause
-    // sat in the diagnostics log the daemon had written on its way out (2026-09-10: the pinned
-    // binary directory had been swept, the daemon died in under a second with "Claude executable is
-    // not executable", and the operator got the opaque timeout for every new thread). `exit` still
-    // fires for a detached, unref'd child while this process lives, so reject on the spot and quote
-    // the record. The daemon's synchronous exit write can trail the OS exit notification by a few
-    // ms, so the read is retried briefly before "left no exit record" is accepted as the answer.
-    child.once("exit", (code, signal) => {
-      if (settled) return
-      const how = signal ? `signal ${signal}` : `exit code ${code ?? "unknown"}`
-      const until = Date.now() + 500
-      const read = () => {
-        if (settled) return
-        const exit = recordedCause()
-        if (!exit && Date.now() < until) { setTimeout(read, 25); return }
-        settle(() => reject(new Error(
-          `Claude broker for session ${sessionId} exited before it became ready (${how}): ${describeClaudeBrokerExit(exit)}`,
-        )))
-      }
-      read()
-    })
-    poll()
-  })
 }
 
 /** Reattach to a live broker if one exists (frizz restart), else fork a fresh one.

@@ -108,12 +108,10 @@ export type ClaudePermissionMode = "default" | "acceptEdits" | "bypassPermission
 // unaddressed steer is not a no-op, it is a message the PARENT obeys as if the operator had typed it
 // into the thread composer. The bridge refuses rather than misdeliver.
 //
-// It lives HERE, in the pure protocol module, and deliberately not in claude-agent-broker.ts: that
-// file is the detached daemon's process entry point and throws at module scope when loaded as one
-// without FRIZZ_CLAUDE_BROKER. In the promoted artifact everything is a single bundle, so importing a
-// VALUE from it initializes it inside the SERVER process, the entry-point check passes on the bundle's
-// own path, and the guard takes down the control plane at boot — green on dev source, dead on the
-// artifact.
+// It lives HERE, in the pure protocol module, and deliberately not in claude-agent-broker.ts: that file is
+// the agent host's, and a VALUE imported from it would put the session and the Agent SDK in the SERVER's
+// bundle. (Until 2026-12-22 it was a process entry point as well, whose check passed on the bundle's own path
+// and took the control plane down at boot: green on dev source, dead on the artifact.)
 export const CLAUDE_BROKER_CAPABILITY_SUBAGENT_STEER = "subagent-steer-v1"
 
 // This one covers taking a queued follow-up BACK out of the CLI's command queue (the

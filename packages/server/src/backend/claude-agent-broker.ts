@@ -1,9 +1,15 @@
-// The Claude session broker DAEMON: a detached process that owns one Claude Agent SDK session and
-// relays it over a local socket. This is the piece Claude Code doesn't ship (codex's app-server is
+// The Claude session broker: owns one Claude Agent SDK session, which is one `claude` process, and
+// relays it over a local socket. It runs in the agent host (agent-host-daemon.ts), the one detached
+// process that holds every thread's session. This is the piece Claude Code doesn't ship (codex's app-server is
 // the same shape): the session OUTLIVES frizz, so frizz reconnects to the LIVE session after a restart
 // instead of cold resume-from-disk, while keeping structured TYPED control (no TUI scraping, no PTY,
-// no terminal of any kind — stream-json over pipes). The SDK stays as this daemon's implementation detail; frizz speaks a
+// no terminal of any kind — stream-json over pipes). The SDK stays this module's implementation detail; frizz speaks a
 // small typed socket protocol (claude-broker-client.ts), never the SDK directly.
+//
+// NOTHING HERE MAY SPEAK FOR THE PROCESS IT RUNS IN, because other threads' sessions run in it too: no
+// `process.exit`, no signal handler, no reading `process.env` for something the thread's own configuration
+// carries, and no `process.pid` where "this session" is meant (`generation` is what tells two apart).
+// Until 2026-12-22 each session was a process of its own, and comments below still call it "the daemon".
 //
 // Wire protocol — newline-delimited JSON frames:
 //   frizz -> broker:  {t:"input", message, requestId?} | {t:"permission", requestId, decision} | {t:"interrupt", sendNow?: {messageId?}} | {t:"set-mode", mode}
@@ -27,11 +33,10 @@
 // exit, reachability self-collection). The recovered session-broker daemon's NAIVE unconditional
 // cleanup is exactly the corpse-deletes-successor bug this guards against.
 import net from "node:net"
-import { readFileSync, realpathSync, unlinkSync } from "node:fs"
+import { readFileSync, unlinkSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { randomUUID } from "node:crypto"
-import { fileURLToPath } from "node:url"
 import { createClaudeQueryFactory, sanitizeProviderChildEnvironment } from "./claude-agent-sdk.ts"
 import { inheritWorkerEnvironment } from "./worker-env.ts"
 import { leaseRuntime } from "../runtime-lease.ts"
@@ -42,9 +47,10 @@ import { frizzRoots } from "../frizz-paths.ts"
 import { BROKER_DISALLOWED_TOOLS, claudeCompactionWindowOf } from "./types.ts"
 import { socketPathOwnership } from "./socket-ownership.ts"
 import { createRelay } from "./daemon-relay.ts"
-import { selfProcessStart } from "./daemon-identity.ts"
+import type { HostedSession, SessionHost } from "./agent-host-daemon.ts"
+import { exactProcessStart } from "./daemon-identity.ts"
 import { writeDaemonRecord } from "./daemon-record.ts"
-import { createClaudeBrokerDiagnosticWriter, createClaudeBrokerExitWriter, type ClaudeBrokerExitReason } from "./claude-broker-diagnostics.ts"
+import { createClaudeBrokerDiagnosticWriter, createClaudeBrokerExitWriter, describeClaudeBrokerExit, type ClaudeBrokerExitReason } from "./claude-broker-diagnostics.ts"
 import { claudeClosureFingerprint, claudePluginSyncEnabled, createClaudePluginSync } from "./claude-plugin-sync.ts"
 import { recordObservedClaudeQuota } from "./claude-quota-observed.ts"
 import { claudeAccountFile, readClaudeAccountEmail } from "./claude-account.ts"
@@ -89,21 +95,29 @@ export interface ClaudeBrokerConfig {
   /** The operator's launch prefix for Claude, already split into words: the CLI starts as
    *  `<prefix…> <claude> …`. Fixed at fork like everything else here. Absent ⇒ the SDK's own spawn. */
   launchPrefix?: string[]
-  /** When set, the daemon writes a discovery record here after its socket is listening. */
+  /** When set, the session writes a discovery record here after its socket is listening. */
   recordPath?: string
   /** When set, the daemon appends its OWN lifecycle/stderr diagnostics here, synchronously. This is
    *  how a crash survives: relaying to an attached client loses every death that happens while frizz is
    *  detached (a restart), and an in-memory backlog dies with the process it is recording. */
   diagnosticLogPath?: string
-  /** Stable identity of THIS app-server process — unchanged across frizz restarts, new only when the
-   *  session itself is re-forked. Lets frizz tell whether in-flight work survived a reconnect. */
+  /** Stable identity of THIS run of the session — unchanged across frizz restarts, new only when the
+   *  session itself is started again. Lets frizz tell whether in-flight work survived a reconnect, and a
+   *  session closing down whether the record on disk is still its own. */
   generation?: string
 }
 
 export interface BrokerRecord {
+  /** The process that IS this thread: its `claude` (or the launch prefix that started it). Ending it ends
+   *  this session and no other. A record written before 2026-12-22 names the thread's own daemon here,
+   *  which had `claude` under it, and everything that reads the field treats the two alike. */
   daemonPid: number
-  /** The daemon's own exact start marker, where the platform has one (daemon-identity.ts). With
-   *  `createdAt` it is how a teardown tells this daemon from whatever later holds its pid. */
+  /** The agent host the session runs in (agent-host-daemon.ts), which many threads share: never a pid to
+   *  signal, only one whose death means nobody is serving this session any more. Absent on a record
+   *  written before 2026-12-22. */
+  hostPid?: number
+  /** `daemonPid`'s exact start marker, where the platform has one (daemon-identity.ts). With
+   *  `createdAt` it is how a teardown tells this process from whatever later holds its pid. */
   processStart?: string
   socketPath: string
   sessionId: string
@@ -119,13 +133,9 @@ export interface BrokerRecord {
   compactionWindow?: number
 }
 
-// What THIS daemon build understands, stamped into its record so the bridge can tell an old surviving
-// daemon from a current one. The constant itself lives in the PROTOCOL module, not here: this file is
-// also the detached daemon's process entry point and throws at module scope when it is loaded as one
-// without FRIZZ_CLAUDE_BROKER. In the promoted artifact every module is one bundle, so a plain `import`
-// of a VALUE from here — rather than an `import type` — initializes this module inside the server
-// process, where the entry-point check is satisfied by the bundle's own path and the guard fires. That
-// took down the whole control plane on the artifact while dev source (separate files) stayed green.
+// What THIS build understands, stamped into its record so the bridge can tell an old surviving session
+// from a current one. The constants live in the PROTOCOL module, which the bridge imports without
+// pulling the SDK into the server.
 const BROKER_CAPABILITIES = [CLAUDE_BROKER_CAPABILITY_SUBAGENT_STEER, CLAUDE_BROKER_CAPABILITY_CANCEL_INPUT, CLAUDE_BROKER_CAPABILITY_STOP_TASK, CLAUDE_BROKER_CAPABILITY_RELOAD_PLUGINS, CLAUDE_BROKER_CAPABILITY_RENAME, CLAUDE_BROKER_CAPABILITY_LIST_SKILLS, CLAUDE_BROKER_CAPABILITY_INPUT_ACK, CLAUDE_BROKER_CAPABILITY_MCP, CLAUDE_BROKER_CAPABILITY_MCP_RELOAD]
 
 const IDLE_EXIT_MS = 6 * 60 * 60 * 1000
@@ -139,12 +149,23 @@ const REACHABILITY_STRIKES = 2
 // broken. One bad event must not end hours of work; an endlessly throwing stream must not spin.
 const EVENT_ERROR_TOLERANCE = 5
 
-export interface RunningBroker { close: () => Promise<void>; sessionId: string; generation: string }
+export interface RunningBroker extends HostedSession { ready: Promise<BrokerRecord>; close: () => Promise<void>; sessionId: string; generation: string }
 
 export interface RunClaudeBrokerOptions {
   /** Serves the project's stdio MCP servers lazily (lazy-mcp-host.ts). Absent ⇒ the CLI starts them at
    *  boot, as it does for any session — the embedded (test) form, and FRIZZ_LAZY_MCP_OFF=1. */
   lazyMcpHost?: LazyMcpHost
+  /** The agent host this session runs in. Absent ⇒ the embedded (test) form. */
+  host?: SessionHost
+}
+
+/** What a session whose `claude` exited on a signal records. Claude Code catches the three itself and exits
+ *  with 128 plus the signal's number, so the code says it as well as the signal does. */
+function signalOf(code: number | null, signal: NodeJS.Signals | null): "SIGTERM" | "SIGINT" | "SIGHUP" | undefined {
+  if (signal === "SIGTERM" || code === 143) return "SIGTERM"
+  if (signal === "SIGINT" || code === 130) return "SIGINT"
+  if (signal === "SIGHUP" || code === 129) return "SIGHUP"
+  return undefined
 }
 
 /** `servers` without the names the frizz mount takes: workerMcpServers would drop them anyway, and a slot
@@ -177,7 +198,11 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
   // detached session. And it only fills WHILE DETACHED, which is precisely a frizz restart, when several
   // daemons are detached at once. Drops the OLDEST first, the same semantic the count cap already had: a
   // reconnecting client would rather have the recent story complete than the whole story truncated.
-  const relay = createRelay({ maxLines: MAX_BACKLOG_FRAMES, maxBytes: MAX_BACKLOG_BYTES, evict: "oldest", onDetach: () => armIdle() })
+  const relay = createRelay({ maxLines: MAX_BACKLOG_FRAMES, maxBytes: MAX_BACKLOG_BYTES, evict: "oldest", budget: options.host?.backlog, onDetach: () => armIdle() })
+  const guard: SessionHost["guard"] = options.host?.guard ?? ((fn) => fn)
+  // The thread's own process, and how it ended.
+  let claudePid: number | undefined
+  let claudeExit: { code: number | null; signal: NodeJS.Signals | null } | undefined
   // `shown` — frizz has been sent this request, so frizz has to be told if it is taken back.
   const pendingPermissions = new Map<string, { request: ClaudePermissionRequest; resolve: (d: ClaudePermissionDecision) => void; shown: boolean }>()
   let permSeq = 0
@@ -193,21 +218,16 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
   }
   const emitEvent = (event: ClaudeQueryEvent) => { relay.send(JSON.stringify({ t: "event", event })) }
 
-  const writeDiagnostic = config.diagnosticLogPath
-    ? createClaudeBrokerDiagnosticWriter(config.diagnosticLogPath, { daemonPid: process.pid, generation })
-    : undefined
+  // The pid the record names. Until there is a `claude` to name, the process this runs in.
+  const loggedAs = { get daemonPid() { return claudePid ?? process.pid }, generation }
+  const writeDiagnostic = config.diagnosticLogPath ? createClaudeBrokerDiagnosticWriter(config.diagnosticLogPath, loggedAs) : undefined
   // WHY this daemon ended, written by the daemon on its way out. The bridge only ever observes an
   // absent record + a closed socket, which is the same picture for an idle collection, a SIGTERM, a
   // self-collection and a crash — so without this every broker death reported as the generic "the
   // thread went quiet." Same file as the diagnostics above, so the stderr that preceded a death and
   // the death itself read as one story. See ClaudeBrokerExitReason for the vocabulary.
-  const writeExit = config.diagnosticLogPath
-    ? createClaudeBrokerExitWriter(config.diagnosticLogPath, { daemonPid: process.pid, generation })
-    : undefined
+  const writeExit = config.diagnosticLogPath ? createClaudeBrokerExitWriter(config.diagnosticLogPath, loggedAs) : undefined
 
-  // Tell a sweeping Frizz (runtimes.ts) that this daemon still runs out of that version directory.
-  // A daemon outlives the server that forked it, so the server's own lease is not enough.
-  const releaseRuntimeLease = leaseRuntime(config.executablePath, "claude-broker")
   const factory = createClaudeQueryFactory({ enabled: true, executablePath: config.executablePath })
   // The worker inherits frizz's environment minus frizz's own control plane (see worker-env.ts). The
   // frizz worker vars it DOES need (FRIZZ_THREAD, FRIZZ_PERM_DIR) ride workerEnv and are merged on
@@ -342,7 +362,26 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
     onRateLimit: (info: unknown) => {
       void recordObservedClaudeQuota(info, { cacheDir: join(frizzRoots().cache, "quota-cache"), configDir: closure.configDir, account: quotaAccount })
     },
+    onProcess: {
+      spawned: (pid) => {
+        claudePid = pid
+        // Tell a sweeping Frizz (runtimes.ts) that this thread still runs out of that version directory. It
+        // outlives the server that started it, so the server's own lease is not enough.
+        leaseRuntime(config.executablePath, "claude-broker", pid)
+      },
+      exited: (code, signal) => {
+        claudeExit = { code, signal }
+        // Ended from outside: say so at once, before whoever ended it asks why it is gone.
+        if (signalOf(code, signal)) { void shutdown("session-stream-ended"); return }
+        // The event stream ends with the process, and the session with the stream. Should it not, the
+        // session ends anyway: nothing is left for it to serve, and no process is left for Frizz to end.
+        setTimeout(() => { void shutdown("session-stream-ended") }, 10_000).unref()
+      },
+    },
     onDiagnostic: (diagnostic: ClaudeDiagnostic) => {
+      // Ended from outside is not a crash, and the SDK reports every death by a signal as one. How this
+      // session ended is `shutdown`'s to say.
+      if (diagnostic.kind === "lifecycle" && diagnostic.phase === "crashed" && claudeExit && signalOf(claudeExit.code, claudeExit.signal)) return
       // Persist FIRST, then relay. A `crashed` diagnostic is emitted with the process seconds from
       // gone, and relaying only reaches a frizz that happens to be attached right now.
       writeDiagnostic?.(diagnostic)
@@ -456,16 +495,15 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
       else if (next.value.kind === "assistant" || next.value.kind === "user") pluginSync?.turnActive()
     }
   })().then(
-    (end) => shutdown(0, end.reason, end.detail),
-    (error) => shutdown(0, "event-pump-failed", error instanceof Error ? error.message : String(error)),
+    (end) => shutdown(end.reason, end.detail),
+    (error) => shutdown("event-pump-failed", error instanceof Error ? error.message : String(error)),
   )
 
   // Never once shut down. shutdown() clears this timer and then destroys the attached client, and that
   // socket's 'close' lands a tick LATER — the relay lets it go and calls back in here. Without
-  // the `closed` check that re-armed a fresh, REF'D six-hour timer on a daemon already torn down. The
-  // standalone daemon exits straight past it, but the embedded form (every broker in the tests) has no
-  // exit: each such timer held the test process open, so claude-agent-broker.test.ts passed every test
-  // and then never exited (measured 2026-10-01: twelve live `armIdle` timers once the last test ended).
+  // the `closed` check that re-armed a fresh, REF'D six-hour timer on a session already torn down, and each
+  // one held its session and its process: claude-agent-broker.test.ts passed every test and then never
+  // exited (measured 2026-10-01: twelve live `armIdle` timers once the last test ended).
   // RE-READ THE PROJECT'S MCP CONFIGURATION INTO THIS LIVE SESSION — `frizzctl mcp reload` and the plug
   // menu's Reload, by way of the bridge. Nothing watches the files: the agent (or the operator) edits
   // `.mcp.json` and asks. Safe mid-turn — the SDK connects a new server while a tool call runs, and the
@@ -516,9 +554,9 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
     return run
   }
 
-  const armIdle = () => { if (relay.attached() || closed) return; clearTimeout(idleTimer); idleTimer = setTimeout(() => shutdown(0, "idle-timeout"), IDLE_EXIT_MS) }
+  const armIdle = () => { if (relay.attached() || closed) return; clearTimeout(idleTimer); idleTimer = setTimeout(() => shutdown("idle-timeout"), IDLE_EXIT_MS) }
 
-  const server = net.createServer((sock) => {
+  const server = net.createServer(guard((sock: net.Socket) => {
     clearTimeout(idleTimer)
     // The hello, every permission request still open, the events it missed, in order, then what is live now.
     relay.attach(sock, [
@@ -526,7 +564,7 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
       ...[...pendingPermissions].map(([requestId, entry]) => { entry.shown = true; return JSON.stringify({ t: "permission-request", requestId, request: entry.request }) }),
     ], () => [liveWork()])
     let buf = ""
-    sock.on("data", (chunk) => {
+    sock.on("data", guard((chunk: Buffer) => {
       buf += chunk
       for (let nl = buf.indexOf("\n"); nl >= 0; nl = buf.indexOf("\n")) {
         const line = buf.slice(0, nl); buf = buf.slice(nl + 1); if (!line.trim()) continue
@@ -691,191 +729,112 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
         }
         else if (msg.t === "set-mode") void handle.setPermissionMode(msg.mode as never).catch(() => {})
       }
-    })
-  })
+    }))
+  }))
 
-  // WHICH socket file this daemon bound, by identity rather than by name (socket-ownership.ts, shared
-  // with the codex and ACP daemons). The name is shared: every daemon ever forked for this session binds
-  // the same path, and a second one unlinks the first's file before binding its own (see the sweep
-  // before `listen` below). Answers "ours" until listen succeeds — unknown ⇒ the pre-identity
-  // behaviour, which assumed ours — and always on Windows, where nothing unlinks a pipe by name.
+  // Whether the socket PATH still leads to the socket this session bound (socket-ownership.ts). Each run of a
+  // session binds a path of its own (claudeBrokerSocketPath), so nothing replaces the file, but a $TMPDIR
+  // cleaner may delete it. "Ours" until listen succeeds, and always on Windows.
   let socketPathIsOurs: () => boolean = () => true
 
-  const recordOwner = (): number | null => {
+  /** The generation the record on disk names, or null when there is no readable record. */
+  const recordOwner = (): string | null => {
     if (!config.recordPath) return null
-    try { return (JSON.parse(readFileSync(config.recordPath, "utf8")) as BrokerRecord).daemonPid } catch { return null }
+    try { return (JSON.parse(readFileSync(config.recordPath, "utf8")) as BrokerRecord).generation } catch { return null }
   }
+  // Only ever this run's own record: a successor for the same thread writes the same file.
+  const dropRecord = (): void => {
+    if (!config.recordPath || recordOwner() !== generation) return
+    // Its identity is kept in the `.last` file first, as the server does when IT deletes a record, so this
+    // run's end can still be told from an earlier one's (lastKnownBrokerDaemon).
+    try { writeDaemonRecord(`${config.recordPath}.last`, readFileSync(config.recordPath, "utf8")) } catch {}
+    try { unlinkSync(config.recordPath) } catch {}
+  }
+  let markReady!: (record: BrokerRecord) => void
+  let failReady!: (error: Error) => void
+  const ready = new Promise<BrokerRecord>((resolve, reject) => { markReady = resolve; failReady = reject })
+  ready.catch(() => { /* the host reports it; the embedded form reads `ended` */ })
+  let markEnded!: () => void
+  const ended = new Promise<void>((resolve) => { markEnded = resolve })
   let closed = false
   // `reason` is recorded FIRST, before any teardown: `handle.close()` below can hang on a wedged CLI,
   // and a breadcrumb that only lands after a clean teardown is missing from exactly the deaths worth
   // attributing. Best-effort by construction (createClaudeBrokerExitWriter swallows everything), so
   // this can never be what stops a shutdown.
-  async function shutdown(code: number, reason: ClaudeBrokerExitReason, detail?: string): Promise<void> {
-    if (closed) return; closed = true
-    writeExit?.(reason, detail)
-    releaseRuntimeLease()
+  async function shutdown(reason: ClaudeBrokerExitReason, detail?: string): Promise<void> {
+    if (closed) return ended
+    closed = true
+    // `claude` was ended from outside: Frizz stopping the thread or putting it to sleep, a person's `kill`.
+    const signal = claudeExit && signalOf(claudeExit.code, claudeExit.signal)
+    const why = signal ? `signal-${signal}` as const : reason
+    const how = signal ? undefined : detail ?? (claudeExit ? `claude exited (${claudeExit.signal ?? `code ${claudeExit.code}`})` : undefined)
+    writeExit?.(why, how)
+    failReady(new Error(describeClaudeBrokerExit({ at: new Date().toISOString(), ...loggedAs, exit: { reason: why, ...(how ? { detail: how } : {}) } })))
     clearTimeout(idleTimer); clearInterval(reach)
-    // Owner-checked cleanup: never delete a successor's record/socket. A corpse whose record was
-    // already overwritten must leave the live daemon's socket alone.
-    const owner = recordOwner()
-    if (config.recordPath && owner === process.pid) { try { unlinkSync(config.recordPath) } catch {} }
-    // The SOCKET is checked by inode, not by the record, and `server.close()` is gated on the same
-    // answer — because closing a unix-socket server UNLINKS ITS PATH. libuv does it on close
-    // (uv__pipe_close), by name, whoever's file that name leads to now. So the owner check that used to
-    // guard only the explicit unlink below guarded nothing: the corpse skipped the unlink and then
-    // `server.close()` performed it anyway. That is the 2026-09-30 loss on `we-ve-got-to-start-working`:
-    // two daemons were forked for one session, the second took the record and the path, and when the
-    // first self-collected a minute later its close deleted the SURVIVOR's socket file. The survivor ran
-    // on, recorded and unreachable, and every follow-up bound a client to a path that no longer existed.
-    // (Reproduced in scripts/verify-broker-resume-race.mjs.)
-    //
-    // So a daemon that does not own the path never closes its server: the standalone daemon exits a few
-    // lines below and the OS reclaims the listening fd without touching the filesystem. Only the
-    // embedded (test) form, which does not exit, is left holding an unref'd listener in that case.
-    const pathIsSomeoneElses = published && process.platform !== "win32" && !socketPathIsOurs()
-    if (published && !pathIsSomeoneElses && process.platform !== "win32") { try { unlinkSync(config.socketPath) } catch {} }
+    dropRecord()
+    // Closing a unix-socket server unlinks its path, by name.
+    try { server.close() } catch {}
     try { relay.attached()?.destroy() } catch {}
-    try { (server as { closeAllConnections?: () => void }).closeAllConnections?.() } catch {}
-    if (pathIsSomeoneElses) { try { server.unref() } catch {} }
-    else { try { server.close() } catch {} }
     await handle.close().catch(() => {})
     await options.lazyMcpHost?.close().catch(() => {})
-    if (config.recordPath) process.exit(code) // standalone daemon
+    relay.close()
+    markEnded()
   }
 
-  // Reachability self-collection: if UNATTACHED and either the record no longer names this pid (a
-  // successor stole it, or it vanished) or the socket path no longer leads here, strike out and exit —
+  // Reachability self-collection: if UNATTACHED and either the record no longer names this run (a
+  // successor took it, or it vanished) or the socket path no longer leads here, strike out and end —
   // so a claude process can't leak forever.
   //
-  // The socket half is the one that was missing. A daemon whose socket FILE is gone — deleted by a
-  // sibling's teardown (see shutdown), a $TMPDIR cleaner, a sweep — still owns the record, so every
-  // later attach ADOPTS it and binds a client to a path nothing listens on. It was the worst possible
-  // corpse: alive, recorded, and unreachable by anyone, eating every follow-up until something else
-  // happened to kill it (on 2026-09-30, hibernation, eight minutes later). Collecting it hands the
-  // session back to the next attach, which cold-resumes from the transcript. An ATTACHED daemon is
+  // The socket half is the one that was missing. A session whose socket FILE is gone still owns the
+  // record, so every later attach ADOPTS it and binds a client to a path nothing listens on. It was the
+  // worst possible corpse: alive, recorded, and unreachable by anyone, eating every follow-up until
+  // something else happened to kill it (on 2026-09-30, hibernation, eight minutes later). Collecting it
+  // hands the session back to the next attach, which cold-resumes from the transcript. An ATTACHED one is
   // left alone either way: its connection does not need the path, and it is not undiscoverable.
   const reach = setInterval(() => {
     if (relay.attached() || !config.recordPath) { strikes = 0; return }
     const owner = recordOwner()
     const socketLost = published && !socketPathIsOurs()
-    if (owner === process.pid && !socketLost) { strikes = 0; return }
+    if (owner === generation && !socketLost) { strikes = 0; return }
     // Undiscoverable and unattached. If a turn was mid-flight this is where it dies, and the reason is
     // the fingerprint of which half of discoverability went.
-    if (++strikes >= REACHABILITY_STRIKES) void shutdown(0, owner === process.pid ? "self-collected-socket-lost" : "self-collected-record-reassigned")
+    if (++strikes >= REACHABILITY_STRIKES) void shutdown(owner === generation ? "self-collected-socket-lost" : "self-collected-record-reassigned")
   }, REACHABILITY_CHECK_MS)
   if (reach.unref) reach.unref()
 
-  // A bind failure used to be an UNHANDLED 'error' event: node prints a stack and exits, and the host
-  // spawns this daemon with stdio:"ignore" — so the stack goes nowhere, frizz sees only a 30s "did not
-  // become ready", and the operator gets "the thread went quiet". Note the `claude` child is already
-  // running by this point, so this is also the moment it leaks. Record the cause, then shut down.
-  // Reachable via a swept stateDir, EACCES, a >104-byte socket path on macOS, or an EADDRINUSE race.
+  // A bind failure used to be an UNHANDLED 'error' event: frizz saw only a 30s "did not become ready", and
+  // the operator got "the thread went quiet". Note the `claude` child is already running by this point, so
+  // this is also the moment it leaks. Record the cause, then shut down. Reachable via a swept stateDir,
+  // EACCES or a >104-byte socket path on macOS.
   server.on("error", (error) => {
     const message = error instanceof Error ? error.message : String(error)
     writeDiagnostic?.({ kind: "lifecycle", phase: "crashed", message: `socket listen failed: ${message}` })
-    void shutdown(1, "socket-listen-failed", message)
+    void shutdown("socket-listen-failed", message)
   })
-  try { unlinkSync(config.socketPath) } catch {} // sweep a stale unix socket before binding
   server.listen(config.socketPath, () => {
+    if (closed) return
     published = true
     socketPathIsOurs = socketPathOwnership(config.socketPath)
+    // No process: the spawn failed, and the event stream is about to say why.
+    if (claudePid === undefined) return
+    const processStart = exactProcessStart(claudePid)
+    const record: BrokerRecord = { daemonPid: claudePid, ...(options.host ? { hostPid: options.host.hostPid } : {}), ...(processStart ? { processStart } : {}), socketPath: config.socketPath, sessionId: config.sessionId, generation, createdAt: new Date().toISOString(), capabilities: BROKER_CAPABILITIES, compactionWindow: claudeCompactionWindowOf(config.workerEnv) }
     if (config.recordPath) {
-      const processStart = selfProcessStart()
-      const record: BrokerRecord = { daemonPid: process.pid, ...(processStart ? { processStart } : {}), socketPath: config.socketPath, sessionId: config.sessionId, generation, createdAt: new Date().toISOString(), capabilities: BROKER_CAPABILITIES, compactionWindow: claudeCompactionWindowOf(config.workerEnv) }
-      try { writeDaemonRecord(config.recordPath, JSON.stringify(record), { mode: 0o600 }) } catch {}
+      try { writeDaemonRecord(config.recordPath, JSON.stringify(record), { mode: 0o600 }) } catch (error) { void shutdown("record-write-failed", error instanceof Error ? error.message : String(error)); return }
     }
     armIdle()
+    markReady(record)
   })
 
-  return { close: async () => { await shutdown(0, "frizz-requested") }, sessionId: handle.sessionId, generation }
-}
-
-/** Was node pointed AT THIS FILE, rather than this module being imported by something else?
- *
- *  Both sides go through realpath because the two are not otherwise comparable: node resolves ESM
- *  module URLs through the real path, while `process.argv[1]` is whatever string the spawner passed.
- *  On macOS a daemon spawned under a temp dir arrives as `/var/folders/…` and reports itself as
- *  `/private/var/folders/…` — a naive URL comparison silently answers "not the entry point" there,
- *  which is precisely the artifact-vs-dev divergence class that has bitten this daemon before. */
-function startedAsProcessEntry(): boolean {
-  const entry = process.argv[1]
-  if (!entry) return false
-  try {
-    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(entry)
-  } catch {
-    return false
+  return {
+    ready, ended, generation, sessionId: handle.sessionId,
+    end: (reason, detail) => shutdown(reason as ClaudeBrokerExitReason, detail),
+    close: () => shutdown("frizz-requested"),
+    abandon: (reason, detail) => {
+      if (closed) return
+      closed = true
+      writeExit?.(reason as ClaudeBrokerExitReason, detail)
+      dropRecord() // the SDK's own exit hook signals `claude`
+    },
   }
-}
-
-// Standalone daemon entry: `nub claude-agent-broker.ts` with config in FRIZZ_CLAUDE_BROKER.
-if (process.env.FRIZZ_CLAUDE_BROKER) {
-  const config = JSON.parse(process.env.FRIZZ_CLAUDE_BROKER) as ClaudeBrokerConfig
-  // A signal exits IMMEDIATELY and deliberately — it must not wait on a teardown that can hang — so it
-  // never reaches shutdown()'s breadcrumb and used to leave no trace whatsoever. That covers frizz's own
-  // killBroker (SIGTERM), an operator `kill`, and an OS shutdown: the three most common broker deaths
-  // there are. Record the cause synchronously first; the handler is registered BEFORE the broker starts
-  // (so a signal during startup is still attributed) and resolves the generation lazily.
-  let running: RunningBroker | undefined
-  const recordExit = (reason: ClaudeBrokerExitReason, detail?: string): void => {
-    if (!config.diagnosticLogPath) return
-    createClaudeBrokerExitWriter(config.diagnosticLogPath, {
-      daemonPid: process.pid,
-      generation: running?.generation ?? config.generation ?? "",
-    })(reason, detail)
-  }
-  // …and take this daemon's own record with it. The handler exits without the teardown that unlinks the
-  // record, so an OS shutdown, a logout or an operator's `kill` left every broker's record on disk,
-  // naming a pid the next boot hands to something else (daemon-identity.ts). The identity is kept in the
-  // `.last` file first, as the host does when IT deletes a record, so the death can still be attributed
-  // to this daemon. Only a record this process still owns: a successor may have replaced it.
-  const dropOwnRecord = (): void => {
-    if (!config.recordPath) return
-    try {
-      const text = readFileSync(config.recordPath, "utf8")
-      if ((JSON.parse(text) as BrokerRecord).daemonPid !== process.pid) return
-      try { writeDaemonRecord(`${config.recordPath}.last`, text) } catch {}
-      unlinkSync(config.recordPath)
-    } catch { /* no record, or not ours to read: nothing to drop */ }
-  }
-  for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
-    process.on(sig, () => {
-      recordExit(`signal-${sig}`)
-      dropOwnRecord()
-      process.exit(0)
-    })
-  }
-  // The LAST-RESORT breadcrumb, and the reason this daemon's deaths were unattributable. Every other
-  // exit path here records itself; a throw that reached nobody recorded nothing, and node's default —
-  // print a stack, exit 1 — writes that stack to a stdio the host set to "ignore". So the log simply
-  // ended on `started`, which is byte-identical to what a SIGKILL leaves. Measured across this machine's
-  // whole broker corpus 2026-08-02: 276 daemon starts against 223 recorded exits, so 53 deaths (~19%)
-  // had NO attribution at all, and no way to tell an external kill from frizz's own unhandled throw.
-  //
-  // Deliberately preserves node's semantics rather than swallowing: record, then exit NON-ZERO, exactly
-  // as an unhandled throw would have. Installing these handlers is what suppresses the default exit, so
-  // the explicit process.exit(1) is load-bearing — without it a crashed daemon would LINGER, wedged and
-  // unreachable, which is strictly worse than dying.
-  process.on("uncaughtException", (error) => {
-    recordExit("uncaught-exception", error instanceof Error ? `${error.message}\n${error.stack ?? ""}`.slice(0, 2000) : String(error))
-    process.exit(1)
-  })
-  process.on("unhandledRejection", (reason) => {
-    recordExit("unhandled-rejection", reason instanceof Error ? `${reason.message}\n${reason.stack ?? ""}`.slice(0, 2000) : String(reason))
-    process.exit(1)
-  })
-  // The lazy MCP host has to be LISTENING before the CLI starts, because its port is in the CLI's
-  // config — and a listen only reports its port on a later tick. A host that fails to start costs the
-  // laziness, never the session: the broker runs without one and the CLI starts the servers itself.
-  const lazyMcpHost = lazyMcpEnabled() ? startLazyMcpHost({ cacheDir: join(frizzRoots().data, "mcp-cache") }) : Promise.resolve(undefined)
-  void lazyMcpHost.catch(() => undefined).then((host) => { running = runClaudeBroker(config, { lazyMcpHost: host }) })
-} else if (startedAsProcessEntry()) {
-  // Node was pointed AT THIS FILE and there is no configuration to broker. Exiting 0 here reports
-  // success for a session that never started — the silent-death shape the detached-daemon closure
-  // test exists to catch, and the reason that test has been red. Codex's daemon already fails this
-  // way (readConfig throws when FRIZZ_CODEX_APP_SERVER_DAEMON is absent); match it.
-  //
-  // Gated on being the process ENTRY POINT, not merely on the env being absent: claude-broker-host
-  // spawns `node <this file>` so argv[1] is exactly this module, while a test that IMPORTS
-  // runClaudeBroker runs under the test runner's argv[1] and must keep loading cleanly.
-  throw new Error("claude session broker started without FRIZZ_CLAUDE_BROKER")
 }

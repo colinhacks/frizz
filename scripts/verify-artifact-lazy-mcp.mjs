@@ -65,20 +65,22 @@ function descendants(pid) {
   return out
 }
 
-/** The broker daemon for `sessionId`, from the record it publishes. */
-function brokerPid(sessionId) {
+/** The record `sessionId`'s session publishes: its own `claude` (`daemonPid`) and the process that hosts it
+ *  beside every other thread's (`hostPid`). */
+function brokerRecord(sessionId) {
   const dir = join(stateDir, "claude-broker")
   for (const file of existsSync(dir) ? readdirSync(dir) : []) {
     if (!file.endsWith(".json")) continue
     try {
       const record = JSON.parse(readFileSync(join(dir, file), "utf8"))
-      if (record.sessionId === sessionId && record.daemonPid) return record.daemonPid
+      if (record.sessionId === sessionId && record.daemonPid) return record
     } catch {}
   }
   return undefined
 }
 
-const browserServers = (sessionId) => descendants(brokerPid(sessionId) ?? -1).filter((row) => /^chrome-devtools-mcp\b/.test(row.command))
+// The host starts every worker's servers itself, so these are the first worker's and the second's together.
+const browserServers = (sessionId) => descendants(brokerRecord(sessionId)?.hostPid ?? -1).filter((row) => /^chrome-devtools-mcp\b/.test(row.command))
 
 // A marker must never appear in the prompt that asks for it: the transcript carries the prompt too, so
 // a literal marker "arrives" the moment the prompt is recorded. Each one is asked for as two words and
@@ -97,9 +99,9 @@ async function waitForReply(slug, marker, ms) {
 try {
   log("building a real artifact from", SOURCE)
   const artifact = await buildFrizzArtifact(SOURCE, join(root, "artifacts"))
-  check(existsSync(join(artifact.runtimeDir, "src", "claude-agent-broker.js")), "the artifact ships the bundled broker daemon")
-  const bundled = readFileSync(join(artifact.runtimeDir, "src", "claude-agent-broker.js"), "utf8")
-  check(bundled.includes("server/discover") && bundled.includes("frizz-lazy-"), "the bundled broker daemon carries the lazy MCP host")
+  check(existsSync(join(artifact.runtimeDir, "src", "agent-host-daemon.js")), "the artifact ships the bundled agent host")
+  const bundled = readFileSync(join(artifact.runtimeDir, "src", "agent-host-daemon.js"), "utf8")
+  check(bundled.includes("server/discover") && bundled.includes("frizz-lazy-"), "the bundled agent host carries the lazy MCP host")
 
   const projectId = randomUUID()
   const target = { projectId, projectDir: PROJECT_DIR, stateDir }
@@ -140,18 +142,20 @@ try {
   const cacheDir = join(home, ".frizz", "mcp-cache")
   const cached = existsSync(cacheDir) ? readdirSync(cacheDir).filter((f) => f.endsWith(".json")) : []
   check(cached.length === 1, "the first worker left a cache for the configuration", cached.join(","))
-  check(browserServers(first.sessionId).length === 1, "the first worker's server runs under its broker daemon (started for the cache)")
+  check(browserServers(first.sessionId).length === 1, "the first worker's server runs under the agent host (started for the cache)")
 
   // 2. The second worker: everything it needs at boot comes from the cache.
   const second = await api.mutate("dispatch", { prompt: `${ask("SECOND", "DONE")} Do not use any tools.`, backend: "claude", model: "haiku" })
   check(!!(await waitForReply(second.slug, "SECOND-DONE", 120_000)), "the second worker answered")
   await sleep(3000)
   const idle = browserServers(second.sessionId)
-  check(brokerPid(second.sessionId) !== undefined, "the second worker's broker daemon is live")
-  check(idle.length === 0, "the second worker started NO chrome-devtools server at boot", idle.map((r) => r.pid).join(","))
+  const record = brokerRecord(second.sessionId)
+  check(record !== undefined, "the second worker's session is live")
+  check(record?.hostPid !== undefined && record.hostPid === brokerRecord(first.sessionId)?.hostPid, "in the process that hosts the first worker's", `hostPid=${record?.hostPid}`)
+  check(idle.length === 1, "the second worker started NO chrome-devtools server at boot", idle.map((r) => r.pid).join(","))
   // The CLI reads its --mcp-config once; the factory deletes the file after init, so it carries no tokens
   // at rest — and everything below, the tool call included, runs without it.
-  const claudeArgv = descendants(brokerPid(second.sessionId) ?? -1).find((row) => row.command.includes("--mcp-config"))?.command ?? ""
+  const claudeArgv = descendants(record?.hostPid ?? -1).find((row) => row.pid === record.daemonPid)?.command ?? ""
   const configPath = /--mcp-config (\S+)/.exec(claudeArgv)?.[1]
   check(!!configPath && !configPath.startsWith("{"), "the worker's CLI was handed a config FILE", configPath ?? "(none)")
   check(!!configPath && !existsSync(configPath), "that file is gone once the session initialized")
@@ -164,7 +168,7 @@ try {
   const listed = await waitForReply(second.slug, "LISTED-DONE", 180_000)
   // "## Pages" is list_pages' own heading — text the prompt does not contain.
   check(!!listed && listed.includes("## Pages"), "the chrome-devtools tools answered through the lazy host")
-  check(browserServers(second.sessionId).length === 1, "the tool call started exactly one server, under the second worker's broker daemon")
+  check(browserServers(second.sessionId).length === 2, "the tool call started exactly one server beside the first worker's")
   const diagnostics = join(stateDir, "claude-broker", `${second.sessionId}.diagnostics.log`)
   const starts = existsSync(diagnostics) ? readFileSync(diagnostics, "utf8").match(/\[lazy-mcp\][^"]*/g) ?? [] : []
   check(starts.length === 1 && /for tools\/call/.test(starts[0]), "the daemon logged one start, for tools/call", starts.join(" | "))

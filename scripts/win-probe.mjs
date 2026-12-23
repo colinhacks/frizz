@@ -1,5 +1,6 @@
 // Windows readiness probe for the post-tmux-strip stack. Runs the REAL production functions on a real
-// Windows host: the launch preflight and the three socket-path helpers.
+// Windows host: the launch preflight and the socket-path helpers.
+import { agentHostSocketPath } from "../packages/server/src/backend/agent-host.ts"
 import { claudeBrokerSocketPath } from "../packages/server/src/backend/claude-broker-host.ts"
 import { codexAppServerSocketPath } from "../packages/server/src/backend/codex-app-server-host.ts"
 import { nativeListenSocketPath } from "../packages/server/src/backend/codex-app-server-native.ts"
@@ -30,7 +31,8 @@ ok(threwNoGit !== null, "negative control: preflight still REFUSES a host with n
 // --- 2. Every socket path is a Windows named pipe, never a POSIX path -----------------------------
 const sd = "C:\\Users\\nub\\state", sid = "abc123", pid_ = "proj1"
 for (const [label, p] of [
-  ["claude broker", claudeBrokerSocketPath(sd, sid)],
+  ["agent host", agentHostSocketPath("agent-host-daemon.ts")],
+  ["claude broker", claudeBrokerSocketPath(sd, sid, "generation")],
   ["codex daemon", codexAppServerSocketPath(sd, pid_)],
   ["codex native", nativeListenSocketPath(sd, pid_)],
 ]) {

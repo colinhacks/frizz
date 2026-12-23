@@ -1,17 +1,18 @@
 // Real-subsystem harness: the Claude broker's 2026-09-30 socket-takeover loss (0dc073b7,
-// scripts/verify-broker-resume-race.mjs), checked against the OTHER two detached daemons — the codex
-// app-server daemon (one per project) and the ACP agent daemon (one per session).
+// scripts/verify-broker-resume-race.mjs), checked against the codex app-server daemon (one per project) and
+// the ACP bridge. A Claude or ACP session cannot be in this state any more: since 2026-12-22 every run of one
+// binds a socket path of its own inside the agent host (agent-host-daemon.ts), which runs a thread once.
 //
 // What happened on the Claude side: two daemons were forked for one session on one socket PATH; the
 // second unlinked the first's socket file and bound its own; when the first later self-collected, its
 // `server.close()` made libuv unlink the path BY NAME — the survivor's file — and the survivor ran on,
-// recorded and unreachable. Three things were missing there, and each is checked here per backend:
+// recorded and unreachable. Three things were missing there, and each is checked here:
 //
 //   1. a loser's teardown must never remove a socket file it no longer owns;
 //   2. a recorded daemon whose socket file is gone must collect itself instead of squatting;
 //   3. concurrent callers must not fork two daemons for one key (single-flight).
 //
-// Everything is REAL except the provider binary: the real daemon entry forked detached with the same
+// Everything is REAL except the provider binary: the real codex daemon entry forked detached with the same
 // payload its host builds, the real unix socket, the real record and `.exit` breadcrumb, the real ACP
 // bridge. `codex app-server` is a ten-line node stand-in that answers `initialize`; the ACP agent is the
 // repo's fake-acp-agent fixture, which logs every frame it is handed (FAKE_ACP_LOG), so "one agent"
@@ -19,11 +20,11 @@
 //
 //   run: nub scripts/verify-daemon-socket-takeover.mjs   → PASS/FAIL lines; exit 1 on any fail. ~5s.
 //
-// DAEMON_DIR=<dist> forks the BUNDLED daemons there (`nub scripts/build-package.mjs --server` emits them
-// into packages/server-release/dist) instead of the source entries, for scenarios A–C — the artifact is
+// DAEMON_DIR=<dist> forks the BUNDLED daemon there (`nub scripts/build-package.mjs --server` emits it
+// into packages/server-release/dist) instead of the source entry, for scenarios A–C — the artifact is
 // one esbuild bundle per daemon, and a helper that failed to bundle would only show up there.
 //
-// Scenarios, each for codex and for ACP:
+// Scenarios, for codex:
 //   A. the 2026-09-30 sequence itself: two daemons on one path, the record names the second, the first
 //      self-collects (`self-collected-record-reassigned`). The survivor must stay reachable. (These
 //      daemons never call `server.close()` — `process.exit` does not unlink — so this is the CONTROL
@@ -43,7 +44,7 @@ import { join } from "node:path"
 import { randomUUID } from "node:crypto"
 import { fileURLToPath } from "node:url"
 import { codexAppServerDaemonRecordPath, codexAppServerSocketPath } from "../packages/server/src/backend/codex-app-server-host.ts"
-import { acpDaemonRecordPath, acpDaemonSocketPath, daemonAcpHost, liveAcpDaemonSessionIds, stopAcpDaemon } from "../packages/server/src/backend/acp-host.ts"
+import { daemonAcpHost, liveAcpDaemonSessionIds, stopAcpDaemon } from "../packages/server/src/backend/acp-host.ts"
 import { createAcpBridge } from "../packages/server/src/backend/acp-bridge.ts"
 import { detachedDaemonOutputName } from "../packages/server/src/detached-daemons.ts"
 
@@ -89,7 +90,7 @@ function hello(socketPath) {
   })
 }
 
-// ---- the two daemon families, forked exactly as their hosts fork them ---------------------------------
+// ---- the codex daemon, forked exactly as its host forks it --------------------------------------------
 
 const backendDir = fileURLToPath(new URL("../packages/server/src/backend/", import.meta.url))
 const FAKE_APP_SERVER = `let b = ""
@@ -116,18 +117,6 @@ const families = {
         codexBin: process.execPath, cwd: dir, env: { PATH: process.env.PATH ?? "" }, generation,
         clientInfo: { name: "frizz", version: "0" }, capabilities: {}, appServerArgs: [join(dir, "fake-app-server.mjs")],
         reachabilityCheckMs: CHECK_MS,
-      }, dir),
-    }
-  },
-  acp: (dir) => {
-    const sessionId = "s1"
-    return {
-      socketPath: acpDaemonSocketPath(dir, sessionId),
-      recordPath: acpDaemonRecordPath(dir, sessionId),
-      fork: (generation) => forkDaemon("acp-daemon.ts", "FRIZZ_ACP_DAEMON", {
-        threadSlug: "t1", sessionId, socketPath: acpDaemonSocketPath(dir, sessionId), recordPath: acpDaemonRecordPath(dir, sessionId),
-        command: process.execPath, args: [join(backendDir, "acp.fixtures/fake-acp-agent.mjs")], cwd: dir,
-        env: { PATH: process.env.PATH ?? "" }, generation, reachabilityCheckMs: CHECK_MS,
       }, dir),
     }
   },
@@ -218,7 +207,7 @@ async function scenarioD() {
     projectId: "proj", stateDir: dir, env: { ...process.env, FAKE_ACP_LOG: agentLog },
     customAgents: () => [{ id: "fake", label: "Fake agent", command: process.execPath, args: [join(backendDir, "acp.fixtures/fake-acp-agent.mjs")] }],
     initializeTimeoutMs: 5_000, flushMs: 20,
-    host: async (o) => { hostCalls++; sockets.add(acpDaemonSocketPath(o.stateDir, o.sessionId)); const a = await daemonAcpHost({ ...o, reachabilityCheckMs: CHECK_MS }); daemonPids.add(a.daemonPid); owned.add(a.daemonPid); return a },
+    host: async (o) => { hostCalls++; const a = await daemonAcpHost({ ...o, reachabilityCheckMs: CHECK_MS }); daemonPids.add(a.daemonPid); owned.add(a.daemonPid); return a },
   })
   const input = (text) => ({ threadSlug: "t1", sessionId: "s1", cwd: dir, agentId: "fake", text, deliveryId: randomUUID() })
   const escapedBefore = escaped.length

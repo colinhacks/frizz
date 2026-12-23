@@ -25,10 +25,10 @@ By threads loaded, each on its own. They overlap: a sleeping thread has no daemo
 | **Sleep after 5 minutes, not an hour** | 1.5 GB | 2.9 GB | 4.9 GB | a wake: 1.4–3.4s to the first request at a load of 250, 5–11s at 530, against 0.3–1.4s warm; Antigravity about 3s |
 | **No file-system monitors** | 0.3 GB | 0.6 GB | 0.9 GB | none to Frizz; hooks of the operator's own lose Claude Code's list of files a Bash command changed, unless they ask for it |
 | **Smaller daemons** | 0.2 GB | 0.4 GB | 0.6 GB | none measured |
-| One `agy` for a project's Antigravity threads | 0.8 GB | 1.6 GB | 2.6 GB | shared fate; not built, below |
-| One broker for many Claude threads | 0.8 GB | 1.6 GB | 2.7 GB | shared fate; not built, below |
+| One `agy` for a project's Antigravity threads | — | — | — | uses more than one each, once threads sleep; not built, below |
+| **One Node process for every thread's broker and ACP daemon** | 1.1 GB | 2.3 GB | 3.9 GB | shared fate, below |
 
-The first three landed on 2026-12-22. On that board they come to about 5 GB of the 18.6 GB the agent processes held.
+The first three landed on 2026-12-22, and came to about 5 GB of the 18.6 GB the agent processes on that board held. The shared process landed the same day. With it "smaller daemons" is spent: there is one left to make smaller.
 
 How long to wait before sleeping, on the same board. The wakes are a week of that machine's messages replayed against each rest, counting only those the hour did not already make cold. A rested thread with a dev server or any other process of its own under it is left out, because the rule leaves it alone (nine more threads, 2.2 GB, at five minutes):
 
@@ -60,10 +60,35 @@ A wake costs about 0.8s of CPU, so 362 more a day is five minutes of one core.
 
 ## One `agy` for a project's Antigravity threads
 
-`agy acp` takes many sessions on one connection, and each one after the first is nearly free: 87 MB with none open, 154 with one, 171 with four, 196 with eight (fresh sessions; a used one adds about 50 MB). Frizz starts one process a thread. Sharing one per project, as Codex already does with its app-server, would give back about 0.4, 0.8 and 1.3 GB at 30, 60 and 100 threads on top of sleeping. In its way: `frizzctl` knows its caller by an environment variable of the process, so a shared one would have to name the thread some other way; bypass is a launch flag, so it needs a process of its own; and two turns at once in one process has not been tried.
+Not built: it would use more memory than one each. It works. Two real turns ran at once in one `agy acp` (1.6.3), each shell named its own thread through `ANTIGRAVITY_CONVERSATION_ID`, and a closed session resumed. Four used sessions in one process held 271 MB, where a process of its own holds about 206 for each.
 
-## One broker for many Claude threads
+But `agy` never gives a session's memory back. Closing all four left it at 271 MB, and opening, using and closing 28 in turn took it to 399 MB, so a shared process only grows while any thread of the project is awake. A process of its own gives everything back when its thread sleeps, five minutes after it rests, and at that rate a project rarely has two awake: 75% of the time it has any awake, it has one.
 
-One Node process holding eight real Agent SDK sessions is 56 MB, against about 40 MB for each of eight processes. What the separate processes protect: a turn outlives a server restart, which one shared detached process would keep, and a crash takes one thread, which it would not. In 9,215 broker starts since 2026-10-10 no broker recorded a crash while running; 9 failed to start, and about 38 left no exit record (reboots and kills). A shared one would also have to be replaced under live threads at every update, where separate ones are replaced as each thread sleeps.
+A week of 108 threads in 18 projects, replayed with that rest:
 
-Sleeping and the smaller daemon took part of what it would save: with the changes above it gives back about 0.5, 1.1 and 1.8 GB at 30, 60 and 100 threads.
+| | average held |
+|---|---:|
+| **one `agy` a thread** (today) | **0.50 GB** |
+| one `agy` a project | 0.56 GB |
+| one `agy` a project, if closing a session freed it | 0.43 GB |
+
+Worth another look only if `session/close` starts freeing memory.
+
+## One Node process for every agent
+
+Built on 2026-12-22: the agent host, `packages/server/src/backend/agent-host-daemon.ts`, whose header says what a process each used to give for free and where it comes from now.
+
+| threads loaded | one process each | agent host |
+|---:|---:|---:|
+| 1 | 40 MB | 76 MB |
+| 10 | 0.4 GB | 82 MB |
+| 20 | 0.8 GB | 87 MB |
+| 40 | 1.6 GB | 90 MB |
+
+The bundled host with stand-in agents, each past its first turn. On the maintainer's board the 82 separate ones came to 3.3 GB.
+
+- **Nothing accumulates.** After 300 threads had started, answered and stopped, the live heap was 19.6 MB, against 18.0 after thirty, and the footprint 77 MB.
+- **Threads do not wait for one another.** With ten agents sending 29 MB between them in 1.4s, a new connection to another thread was greeted in 2 ms at the median and 64 ms at the worst.
+- **A wake is faster**, because no Node has to start: the session is ready in about 20 ms, against 0.9–2.0s on the same machine the same evening.
+- **A crash.** In 9,234 broker starts since 2026-10-10 none died by itself mid-run: 9 never started, 37 left no exit record just before a reboot, and the rest were stopped by Frizz. An error one session leaves uncaught ends that session. Only the process itself dying (killed outright, out of memory) takes every thread's turn. Then each agent ends within a second and each thread resumes from its transcript.
+- **An update** starts a second host beside the first. The old one empties as its threads sleep, and exits.
