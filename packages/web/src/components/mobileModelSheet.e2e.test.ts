@@ -337,3 +337,62 @@ for (const view of [
     }
   })
 }
+
+// Two lines of levels becoming one, or none: the sheet slides down to a shorter list, and until it is there the
+// list must still reach as far as the rows sliding up into it, or the row just tapped is cut off.
+for (const view of [
+  { name: "under a list alone", query: "view=thread&state=current" },
+  { name: "over the upgrade note", query: "view=thread&state=available" },
+]) {
+  test(`the tapped row is never cut off and the footer never moves: ${view.name}`, { skip: !baseUrl, timeout: 60_000 }, async () => {
+    const { page, errors, close } = await openPage(view.query)
+    try {
+      await openSheet(page)
+      const watch = (model: string) => page.evaluate((model) => new Promise<{ sheet: number; cut: number; foot: number | null }[]>((resolve) => {
+        const row = document.querySelector<HTMLElement>(`[data-mobile-model-row='${model}']`)!
+        const list = document.querySelector("[data-mobile-model-list]")!
+        const read = () => {
+          const [r, l] = [row.getBoundingClientRect(), list.getBoundingClientRect()]
+          return {
+            sheet: document.querySelector("[data-mobile-model-sheet]")!.getBoundingClientRect().top,
+            cut: Math.max(l.top - r.top, r.bottom - l.bottom),
+            foot: document.querySelector("[data-mobile-model-footer]")?.getBoundingClientRect().bottom ?? null,
+          }
+        }
+        const out = [read()]
+        row.click()
+        const started = performance.now()
+        const tick = () => {
+          out.push(read())
+          if (performance.now() - started < 600) requestAnimationFrame(tick)
+          else resolve(out)
+        }
+        requestAnimationFrame(tick)
+      }), model)
+      // Six levels take two lines and five take one, at a width that depends on the machine's fonts.
+      const linesAt = async (width: number) => {
+        await page.setViewport({ width, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+        const heights: number[] = []
+        for (const model of ["haiku", "opus"]) {
+          await watch(model)
+          heights.push(await page.$eval("[data-mobile-effort-levels]", (el) => (el as HTMLElement).offsetHeight))
+        }
+        return heights[1] - heights[0]
+      }
+      let width = 370
+      while (await linesAt(width) < 20) assert.ok((width += 20) <= 470, "no width puts five levels on one line and six on two")
+      for (const model of ["haiku", "opus"]) {
+        const frames = await watch(model)
+        assert.ok(Math.abs(frames.at(-1)!.sheet - frames[0].sheet) > 20, `${model}: the sheet changed height`)
+        const cut = Math.max(...frames.map((frame) => frame.cut))
+        assert.ok(cut <= 1, `${model} was cut off by ${cut.toFixed(1)}px: ${frames.map((frame) => Math.round(frame.cut)).join(" ")}`)
+        const foot = frames.map((frame) => frame.foot).filter((bottom) => bottom !== null)
+        assert.equal(foot.length > 0, view.query.endsWith("available"))
+        if (foot.length) assert.ok(Math.max(...foot) - Math.min(...foot) <= 1.5, `the footer moved at ${model}: ${foot.map(Math.round).join(" ")}`)
+      }
+      assert.deepEqual(errors, [])
+    } finally {
+      await close()
+    }
+  })
+}

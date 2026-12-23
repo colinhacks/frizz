@@ -214,7 +214,7 @@ export function MobileModelSheet({
   // The row a pick just unchecked, with the effort its levels showed, which they keep while they shut.
   const [leaving, setLeaving] = useState<{ key: string; effort: string } | null>(null)
   const checkedKey = draftGroup && draft.model ? `${draftGroup.id}\n${shownDraftModel}` : undefined
-  useSheetSlide(content, checkedKey ?? "", LEVELS)
+  useSheetSlide(content, scroller, checkedKey ?? "", LEVELS)
   const levelsId = useId()
 
   // A row checked by a tap opens its levels, which can land under the list's bottom edge: bring them up once
@@ -497,7 +497,7 @@ export function MobileModelSheet({
           </div>
           {/* A thread whose model has a newer edition says so under the list, where it stays in view. */}
           {upgrade && (
-            <div data-mobile-model-footer className="shrink-0 border-t border-border pt-2.5">
+            <div data-mobile-model-footer data-sheet-foot="" className="shrink-0 border-t border-border pt-2.5">
               <div data-mobile-model-upgrade className="mx-[18px] flex items-center gap-3">
                 <span className="min-w-0 flex-1 text-[13px] leading-[18px] text-muted">
                   {upgrade.staged

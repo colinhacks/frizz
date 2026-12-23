@@ -347,7 +347,7 @@ function cross(out: Outgoing, to: HTMLElement, sheet: HTMLElement | null, push: 
     to.animate([{ transform: `translateX(${shift}px)` }, { transform: "translateX(0)" }], { duration: PAGE_CROSS_MS, easing: SHEET_EASE }),
     to.animate([{ opacity: 0 }, { opacity: 1 }], { duration: PAGE_CROSS_MS - PAGE_CROSS_FADE_DELAY_MS, delay: PAGE_CROSS_FADE_DELAY_MS, easing: "ease-out", fill: "backwards" }),
   ]
-  const slide = sheet && !reduced && height !== undefined ? slideSheet(sheet, height) : null
+  const slide = sheet && !reduced && height !== undefined ? slideSheet(sheet, to, height) : null
   if (slide) animations.push(...slide.animations)
   // The copy fades from as visible as its page was, and goes once it has: a later crossing leaves it to.
   const fade = ghost.animate([{ opacity, transform: "translateX(0)" }, { opacity: 0, transform: `translateX(${-shift}px)` }], { duration: PAGE_CROSS_OUT_MS, easing: "ease-out", fill: "forwards" })
@@ -371,8 +371,9 @@ function standingHeight(sheet: HTMLElement): number {
  * screen, so a slide and a change of height look the same:
  *
  *   - a taller page's sheet starts down by the difference and comes up;
- *   - a shorter page's sheet is padded out to the height it had, slides down by the difference, and the
- *     padding, all of it off the screen by then, goes with the slide.
+ *   - a shorter page's sheet keeps the height it had, slides down by the difference, and the room that kept it,
+ *     all of it off the screen by then, goes with the slide. The room is padding INSIDE the scroller, which clips
+ *     what it holds: under it, the list ended at its new height at once, over rows still sliding up into it.
  *
  * `translate` and not `transform`, which is the sheet's own rise, exit and swipe: any of them can start before
  * this ends, and the two add up.
@@ -382,19 +383,19 @@ function standingHeight(sheet: HTMLElement): number {
  * Allow or Continue finds the button where it was. They pass over the page as it slides, so they carry the
  * sheet's color with them, down to the edge.
  */
-function slideSheet(sheet: HTMLElement, from: number, clock: SlideClock = { duration: PAGE_CROSS_MS, easing: SHEET_EASE }): { animations: Animation[]; settle: () => void } | null {
+function slideSheet(sheet: HTMLElement, scroller: HTMLElement, from: number, clock: SlideClock = { duration: PAGE_CROSS_MS, easing: SHEET_EASE }): { animations: Animation[]; settle: () => void } | null {
   const change = sheet.getBoundingClientRect().height - from
   if (Math.abs(change) <= 1) return null
   const foot = sheet.querySelector<HTMLElement>(":scope > [data-sheet-foot]")
   const footHeight = foot?.offsetHeight ?? 0
-  if (change < 0) sheet.style.paddingBottom = `${Number.parseFloat(getComputedStyle(sheet).paddingBottom) - change}px`
+  if (change < 0) scroller.style.paddingBottom = `${Number.parseFloat(getComputedStyle(scroller).paddingBottom) - change}px`
   if (foot && footHeight > 0) {
     const color = backgroundBehind(foot)
     foot.style.backgroundColor = color
     foot.style.boxShadow = `0 ${footHeight}px 0 ${color}`
   }
   const settle = () => {
-    sheet.style.paddingBottom = ""
+    scroller.style.paddingBottom = ""
     if (!foot) return
     foot.style.backgroundColor = ""
     foot.style.boxShadow = ""
@@ -404,7 +405,7 @@ function slideSheet(sheet: HTMLElement, from: number, clock: SlideClock = { dura
   const timing: KeyframeAnimationOptions = { ...clock, fill: "forwards" }
   const [start, end] = change > 0 ? [change, 0] : [0, -change]
   const animations = [sheet.animate([{ translate: `0 ${start}px` }, { translate: `0 ${end}px` }], timing)]
-  if (foot && footHeight > 0) animations.push(foot.animate([{ translate: `0 ${end - start}px` }, { translate: "0 0" }], timing))
+  if (foot && footHeight > 0) animations.push(foot.animate([{ translate: `0 ${-start}px` }, { translate: `0 ${-end}px` }], timing))
   void animations[0].finished.then(() => {
     // A sheet already on its way out keeps both until it is gone: it leaves by its own height (`translateY(100%)`),
     // so losing the padding part-way down pulled it back up the screen.
@@ -419,9 +420,9 @@ export interface SlideClock { duration: number; easing: string }
 
 /**
  * A bottom sheet whose own content opens and shuts (ui/Fold), sliding to its new height as `key` changes, on the
- * folds' clock. A sheet that pages gets the same slide from `usePageCrossing`.
+ * folds' clock. `scroller` is the list in it. A sheet that pages gets the same slide from `usePageCrossing`.
  */
-export function useSheetSlide(sheet: HTMLElement | null, key: string, clock: SlideClock): void {
+export function useSheetSlide(sheet: HTMLElement | null, scroller: HTMLElement | null, key: string, clock: SlideClock): void {
   const [shown, setShown] = useState(key)
   const from = useRef<number | undefined>(undefined)
   const running = useRef<ReturnType<typeof slideSheet>>(null)
@@ -438,9 +439,9 @@ export function useSheetSlide(sheet: HTMLElement | null, key: string, clock: Sli
   useLayoutEffect(() => {
     const was = from.current
     from.current = undefined
-    if (!sheet || was === undefined || typeof sheet.animate !== "function") return
+    if (!sheet || !scroller || was === undefined || typeof sheet.animate !== "function") return
     stop()
-    if (!prefersReducedMotion()) running.current = slideSheet(sheet, was, clock)
+    if (!prefersReducedMotion()) running.current = slideSheet(sheet, scroller, was, clock)
   }, [shown])
   useEffect(() => stop, [])
 }
