@@ -22,7 +22,8 @@ import type { TranscriptBackend } from "./transcript.ts"
 // bumps SCHEMA_VERSION and the file is rebuilt from the transcripts, and turning the setting off deletes it.
 // Only the indexing process writes it (transcript-search-daemon.ts); the server asks that process.
 
-export const SCHEMA_VERSION = 1
+// 2 (2026-12-22): a message another agent sent in was indexed as the human's.
+export const SCHEMA_VERSION = 2
 
 /** One transcript the index covers: a thread of a project, or an outside session of one. */
 export interface IndexSource {

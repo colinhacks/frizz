@@ -23,6 +23,7 @@ import {
   parseAskUserQuestionInput,
   parseGithubWakeSteer,
   parseMergedWake,
+  sentByOthers,
   splitWakeDeliveries,
   stripHumanGapNote,
   stripWakeDeliveryToken,
@@ -3590,13 +3591,19 @@ function byteBoundedStart(messages: readonly TranscriptMessage[], start: number,
   return start
 }
 
+/** Where the human last came in, for a window that opens at it: something they sent (shared sentByOthers has
+ *  who else writes as the user), the prompt the thread opened on, or a Snooze or Mark as done. */
+function isHumanBoundary(m: TranscriptMessage): boolean {
+  return (m.role === "user" && !m.queued && !sentByOthers(m)) || (m.kind === "event" && m.boundary === "human")
+}
+
 function countBoundedStart(messages: readonly TranscriptMessage[], sizeOf: (message: TranscriptMessage) => number): number {
   const tail = Math.max(0, messages.length - MAX_MESSAGES)
   if (tail === 0) return 0
   let boundary = -1
   for (let i = tail - 1; i >= 0; i--) {
     const m = messages[i]
-    if ((m.role === "user" && !m.wake && !m.queued && !m.agentInstruction && !m.sessionPeer) || (m.kind === "event" && m.boundary === "human")) {
+    if (isHumanBoundary(m)) {
       boundary = i
       break
     }
@@ -5397,7 +5404,7 @@ export function pageProjectedTranscript(
   let boundary = 0
   for (let i = anchor - 1; i >= 0; i--) {
     const m = messages[i]
-    if ((m.role === "user" && !m.wake && !m.queued && !m.agentInstruction && !m.sessionPeer) || (m.kind === "event" && m.boundary === "human")) {
+    if (isHumanBoundary(m)) {
       boundary = i
       break
     }

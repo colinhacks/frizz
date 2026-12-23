@@ -77,7 +77,7 @@
 //     had no sign-off at all and folded nothing: 143 messages on one thread, under four questions asked at
 //     its 81st. Such a message is kept on the same terms as a rest's: a fence alone, or the standing fence
 //     again, keeps nothing.
-import { awaitingStatus, awaitingSteps, BURIED_ANSWERS_HEADER, carriesDoneRegistration, carriesSignOffMarker, mayHoldQuestionFence, questionFenceBlocks, SIGNOFF_NUDGE_MARKER, signalFenceOf, stripSignOffMarker, type TranscriptMessage, type TranscriptPart } from "@frizz/shared"
+import { awaitingStatus, awaitingSteps, BURIED_ANSWERS_HEADER, carriesDoneRegistration, carriesSignOffMarker, mayHoldQuestionFence, questionFenceBlocks, sentByAnotherAgent, SIGNOFF_NUDGE_MARKER, signalFenceOf, stripSignOffMarker, type TranscriptMessage, type TranscriptPart } from "@frizz/shared"
 import { asksQuestion, awaitingStepsSignature, bareStepsSignature, parseSignalFence, questionFencesOnly, restatesSignOff, signalFenceAlone, signalFenceText } from "./tailer.ts"
 
 /** What one rest said about the human: written for them, a quiet park, or no fence at all. */
@@ -108,7 +108,7 @@ function fenceOf(m: TranscriptMessage): string | undefined {
 // The human came in: typed a message, or answered a question, which Frizz delivers as a wake (the same
 // test as web lib/messagePresentation isHumanTurn). A fence repeated after this is a reply to them.
 function humanCameIn(m: TranscriptMessage): boolean {
-  if (m.role !== "user" || m.kind || m.queued || m.peerFrom || m.agentInstruction || m.sessionPeer) return false
+  if (m.role !== "user" || m.kind || m.queued || sentByAnotherAgent(m)) return false
   return !m.wake || m.text.trimStart().startsWith(BURIED_ANSWERS_HEADER)
 }
 

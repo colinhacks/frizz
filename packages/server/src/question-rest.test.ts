@@ -8,7 +8,7 @@ import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { boardAskThread, withAnswersNote, DONE_FENCE_CORRECTION_LEAD, formatThreadMessage, humanGapNote, limitResumeSteer, mergedWakeMessage, needsAction, PARK_CORRECTION_NAMES_LEAD, parkExpiredWakeMessage, prWatchWakeMessage, questionAnswerMessage, restPromptMessage, RETRY_FOLLOW_UP, sectionOf, shellDoneMessage, signoffNudgeMessage, timerPromptMessage, wakeDeliveryToken } from "@frizz/shared"
+import { boardAskThread, childThreadFooter, withAnswersNote, DISPATCH_TASK_BANNER_MARKER, DONE_FENCE_CORRECTION_LEAD, formatThreadMessage, humanGapNote, limitResumeSteer, mergedWakeMessage, needsAction, PARK_CORRECTION_NAMES_LEAD, parkExpiredWakeMessage, prWatchWakeMessage, questionAnswerMessage, restPromptMessage, RETRY_FOLLOW_UP, sectionOf, shellDoneMessage, signoffNudgeMessage, spawnedThreadFooter, timerPromptMessage, wakeDeliveryToken } from "@frizz/shared"
 import { Bus } from "./bus.ts"
 import { createBoard } from "./board.ts"
 import type { Project } from "./project.ts"
@@ -555,6 +555,29 @@ test("restFromAt moves only on a message the human typed, in a record of its own
     applyEvent(c, { kind: "user-message", at: at(5), text, synthetic: false } as never)
     assert.equal(c.restFromAt, moves ? at(5) : at(0), `${name} (normalized)`)
     assert.equal(c.lastUserAt, at(5), `${name}: lastUserAt still moves — it is the row-order key`)
+  }
+})
+
+test("the prompt another thread opened this one with starts its stretch, with no human behind it", () => {
+  const from = { slug: "orchestrator", title: "Orchestrator" }
+  for (const footer of [spawnedThreadFooter(from), childThreadFooter(from)]) {
+    // The prompt quotes a wake: a record is split at each wake's token, and no part of this one is typed.
+    const text = `Your scratch directory is …\n${DISPATCH_TASK_BANNER_MARKER}Find out why this arrived:\n${wake("the suite passed")}\nand fix it.${footer}`
+    const claude = newTailState("t", "sid-t", "/dev/null")
+    const normalized = newTailState("c", "sid-c", "/dev/null")
+    const both = (minute: number, words: string) => {
+      applyRecord(claude, { type: "user", timestamp: at(minute), message: { role: "user", content: words } } as never)
+      applyEvent(normalized, { kind: "user-message", at: at(minute), text: words, synthetic: false } as never)
+    }
+    const reads = (restFromAt: string, restFromSpawner: true | undefined) => {
+      for (const s of [claude, normalized]) assert.deepEqual([s.restFromAt, s.restFromSpawner], [restFromAt, restFromSpawner])
+    }
+    both(0, text)
+    reads(at(0), true)
+    both(5, wake("the suite passed"))
+    reads(at(0), true)
+    both(6, "leave that for now")
+    reads(at(6), undefined)
   }
 })
 
