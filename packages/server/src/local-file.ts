@@ -5,6 +5,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { HTML_FILE_EXT, MARKDOWN_FILE_EXT, PDF_FILE_EXT, type LocalFileOpener } from "@frizz/shared"
 import { normalizeLocalPath } from "./local-path.ts"
 import { listLocalFileApps, type LocalFileApps, type RunAppScript } from "./local-file-apps.ts"
+import { pageEtag, pageLength } from "./page-sandbox.ts"
 
 // `revealed`: the file was shown in the file manager and NOT opened, because the system opener would
 // have run it (`runsWhenOpened`). Still `opened`, so a dashboard loaded before this field existed reads
@@ -229,6 +230,7 @@ export function readLocalTextFile(rawPath: string, roots: readonly LocalFileRoot
   }
 }
 
+/** `size` and `etag` are the file's own. What is SENT for an HTML page is longer and tagged apart: see localFileHeaders. */
 export type ServedLocalFile = { path: string; size: number; name: string; pdf: boolean; html: boolean; etag: string }
 
 /**
@@ -269,6 +271,9 @@ export function resolveServedLocalFile(rawPath: string, roots: readonly LocalFil
 // goes nowhere. Over the relay the board IS `https:`, and there the page's subresource carries no
 // session (the cookie is SameSite=Lax), so the launcher answers 401 before any route sees it.
 // Navigation is the one way out CSP cannot close, and the gate refuses it on every `/_frizz` route.
+//
+// An opaque origin also takes things from the page that `file://` gives it, and storage above all by throwing. Every
+// page is sent with a script that runs first and stands in for those (page-sandbox.ts), wherever this policy is.
 export const HTML_PAGE_CSP = [
   "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads",
   "default-src https: data: blob: 'unsafe-inline' 'unsafe-eval'",
@@ -305,7 +310,8 @@ export function localFileHeaders(file: ServedLocalFile, feedback = false): Recor
   const inline = file.pdf || file.html
   return {
     "content-type": file.pdf ? "application/pdf" : file.html ? "text/html; charset=utf-8" : "application/octet-stream",
-    "content-length": String(file.size),
+    // An HTML page goes out with page-sandbox.ts's script in it, so it is that much longer and an entity of its own.
+    "content-length": String(file.html ? pageLength(file.size) : file.size),
     "content-disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${name}`,
     "x-content-type-options": "nosniff",
     // Kept, and asked about every time it opens: a worker rewrites the same path, so it must never be served
@@ -313,7 +319,7 @@ export function localFileHeaders(file: ServedLocalFile, feedback = false): Recor
     // It was `no-store` until 2026-12-04 with no reason written down; `private` already keeps it out of any
     // shared cache, and /local-image keeps a worker's screenshots in the browser's cache the same way.
     "cache-control": "private, no-cache",
-    etag: file.etag,
+    etag: file.html ? pageEtag(file.etag) : file.etag,
     // A CSP sandbox stops Chrome's PDF viewer from loading at all, so only the page and the download
     // carry one. The board's own reader frames a PDF, and nobody else may.
     ...(file.pdf

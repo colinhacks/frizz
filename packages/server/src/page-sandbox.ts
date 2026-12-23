@@ -1,0 +1,132 @@
+import { createHash } from "node:crypto"
+import { Transform, type TransformCallback } from "node:stream"
+
+// THE SCRIPT EVERY HTML PAGE FRIZZ SERVES RUNS FIRST, so that a page the sandbox would break works instead.
+//
+// The sandbox (local-file.ts HTML_PAGE_CSP) gives a page an opaque origin, and a browser refuses such a page its
+// storage by THROWING at the first read of `localStorage`, `sessionStorage` or `document.cookie`. A page that
+// reads one before it draws stops there and stays white, and the same file over `file://` is fine, so whoever
+// wrote it saw nothing wrong (2026-12-22). Each gets a stand-in here, held in memory: the page starts with it empty
+// and it is gone on a reload. The sandbox is untouched: nothing here reaches past the page itself.
+//
+// What it cannot stand in for is a frame's inside. Every frame in a sandboxed page has an opaque origin of its own,
+// so `contentDocument` is null, and only a real origin would change that. IndexedDB, the cache and locks are left
+// refusing too: of the 396 pages agents had linked on the maintainer's machine by then, none used one.
+//
+// Before the page's first script and after its doctype, or the page would be drawn in quirks mode. On the line that is
+// already there, so an error in the page still names the author's line. Written as page-bridge.ts is: a string, with no
+// backtick or `${` in it.
+const SCRIPT = String.raw`(() => {
+  "use strict"
+  document.currentScript.remove()
+  const refuses = (read) => { try { read(); return false } catch { return true } }
+
+  // A Storage as a page uses one: its methods, and its keys as properties.
+  const memory = () => {
+    const held = new Map()
+    const methods = {
+      getItem: (key) => held.has(String(key)) ? held.get(String(key)) : null,
+      setItem: (key, value) => { held.set(String(key), String(value)) },
+      removeItem: (key) => { held.delete(String(key)) },
+      clear: () => { held.clear() },
+      key: (at) => [...held.keys()][at] ?? null,
+    }
+    return new Proxy(Object.create(Storage.prototype), {
+      get: (target, key) => key === "length" ? held.size : Object.hasOwn(methods, key) ? methods[key] : held.has(key) ? held.get(key) : Reflect.get(target, key),
+      set: (target, key, value) => { held.set(String(key), String(value)); return true },
+      has: (target, key) => held.has(key) || Reflect.has(target, key),
+      deleteProperty: (target, key) => { held.delete(key); return true },
+      ownKeys: () => [...held.keys()],
+      getOwnPropertyDescriptor: (target, key) => held.has(key) ? { value: held.get(key), writable: true, enumerable: true, configurable: true } : undefined,
+    })
+  }
+  for (const name of ["localStorage", "sessionStorage"]) {
+    if (refuses(() => window[name])) Object.defineProperty(window, name, { value: memory(), configurable: true, enumerable: true })
+  }
+
+  if (refuses(() => document.cookie)) {
+    const jar = new Map()
+    Object.defineProperty(document, "cookie", {
+      configurable: true,
+      get: () => [...jar].map(([name, value]) => name + "=" + value).join("; "),
+      set: (line) => {
+        const [pair, ...attributes] = String(line).split(";").map((part) => part.trim())
+        const [name, ...value] = pair.split("=")
+        const said = (what) => attributes.find((part) => part.toLowerCase().startsWith(what))?.slice(what.length)
+        const age = said("max-age=")
+        const until = said("expires=")
+        const over = age !== undefined ? Number(age) <= 0 : until !== undefined && Date.parse(until) <= Date.now()
+        if (over) jar.delete(name)
+        else jar.set(name, value.join("="))
+      },
+    })
+  }
+})()`
+
+// The tags are plain strings, for the reason page-bridge.ts gives.
+const SCRIPT_BYTES = Buffer.from("<script>" + SCRIPT + "</script>")
+const SCRIPT_TAG = createHash("sha256").update(SCRIPT_BYTES).digest("base64url").slice(0, 8)
+
+/** How much of a page's start is read to find where the script goes: past the comments a page may open with. */
+const OPENING_BYTES = 64 * 1024
+
+const BETWEEN = /(?:\s+|<!--(?:-?>|[^]*?--!?>))*/y
+// What may stand before the page's first script, in the order it may stand there.
+const OPENING = [
+  /<!doctype[^>]*>/iy,
+  /<html(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>/iy,
+  /<head(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>/iy,
+]
+
+/** The byte the script goes in at: after the doctype, `<html>` and `<head>`, whichever of them the page opens with. */
+export function pageScriptOffset(page: Buffer): number {
+  // Latin-1, so a character is a byte. The first three are a byte order mark.
+  const text = page.toString("latin1", 0, OPENING_BYTES)
+  let at = text.startsWith("\u00ef\u00bb\u00bf") ? 3 : 0
+  for (const tag of OPENING) {
+    BETWEEN.lastIndex = at
+    BETWEEN.exec(text)
+    tag.lastIndex = BETWEEN.lastIndex
+    if (tag.test(text)) at = tag.lastIndex
+  }
+  return at
+}
+
+/** The page's bytes with the script in place. */
+export function withPageScript(page: Buffer): Buffer<ArrayBuffer> {
+  const at = pageScriptOffset(page)
+  return Buffer.concat([page.subarray(0, at), SCRIPT_BYTES, page.subarray(at)])
+}
+
+/** The same for a page streamed off the disk: its opening is held until there is enough of it to place the script. */
+export function pageScriptInserter(): Transform {
+  let opening: Buffer[] | null = []
+  let held = 0
+  const place = (stream: Transform) => {
+    stream.push(withPageScript(Buffer.concat(opening!)))
+    opening = null
+  }
+  return new Transform({
+    transform(chunk: Buffer, _encoding, done: TransformCallback) {
+      if (!opening) return done(null, chunk)
+      opening.push(chunk)
+      held += chunk.length
+      if (held >= OPENING_BYTES) place(this)
+      done()
+    },
+    flush(done: TransformCallback) {
+      if (opening) place(this)
+      done()
+    },
+  })
+}
+
+/** How long a page of `size` bytes is once it carries the script. An empty file is served empty. */
+export function pageLength(size: number): number {
+  return size === 0 ? 0 : size + SCRIPT_BYTES.length
+}
+
+/** The validator of a page served with the script: the file's own, and the script's, so a new build is a new entity. */
+export function pageEtag(fileEtag: string): string {
+  return fileEtag.replace(/"$/, `-${SCRIPT_TAG}"`)
+}

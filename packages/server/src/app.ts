@@ -3,7 +3,7 @@ import { cors } from "hono/cors"
 import { streamSSE } from "hono/streaming"
 import { createReadStream } from "node:fs"
 import { readFile } from "node:fs/promises"
-import { Readable } from "node:stream"
+import { pipeline, Readable } from "node:stream"
 import { mountRouter } from "@frizz/rpc/server"
 import { DEFAULT_PORT, FRIZZ_ROUTE_PREFIX, RPC_CALL_HEADER, type ServerEvent, frizzRoute } from "@frizz/shared"
 import { createRouter } from "./router.ts"
@@ -17,6 +17,7 @@ import { resolveLocalImageRequest } from "./local-image-renditions.ts"
 import { restoreToolImage } from "./transcript.ts"
 import { LOCAL_FILE_COMPRESS_MAX_BYTES, localFileHeaders, resolveServedLocalFile } from "./local-file.ts"
 import { pageBridgeEtag, withPageBridge } from "./page-bridge.ts"
+import { pageScriptInserter, withPageScript } from "./page-sandbox.ts"
 import { resolveProjectIconChoiceResponse, resolveProjectIconResponse } from "./project-icon.ts"
 import { resolveLocalVisualization } from "./local-visualization.ts"
 import { CALLER_HEADER, requestOriginFrom, withRequestOrigin } from "./audit.ts"
@@ -325,12 +326,12 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
     // page says it varies with Accept-Encoding, the 304 and the uncompressed one too, so a cache keeps the
     // encodings apart (RFC 9110 §12.5.5).
     //
-    // `feedback=1` is the page inside Frizz's own frame (web PageFeedbackPage): the same bytes with the script
+    // Every page is sent with page-sandbox.ts's script at its start. `feedback=1` is the page inside Frizz's own frame (web PageFeedbackPage): the same bytes with the script
     // that reports selections and typed feedback appended, so an entity of its own, always read whole.
     const feedback = file.html && c.req.query("feedback") === "1"
     const compressible = file.html && file.size >= MIN_COMPRESS_BYTES && file.size <= LOCAL_FILE_COMPRESS_MAX_BYTES
     const { "content-length": fileLength, ...common } = localFileHeaders(file, feedback)
-    const headers: Record<string, string> = { ...common, ...(feedback ? { etag: pageBridgeEtag(file.etag) } : { "content-length": fileLength! }), ...(compressible ? { vary: "Accept-Encoding" } : {}) }
+    const headers: Record<string, string> = { ...common, ...(feedback ? { etag: pageBridgeEtag(common.etag!) } : { "content-length": fileLength! }), ...(compressible ? { vary: "Accept-Encoding" } : {}) }
     if (etagMatches(c.req.header("if-none-match"), headers.etag!)) {
       const { "content-length": _length, ...unchanged } = headers
       return c.body(null, 304, unchanged)
@@ -339,17 +340,18 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
     if (c.req.method === "HEAD" || file.size === 0) return c.body(null, 200, headers)
     const encoding = compressible ? negotiateEncoding(c.req.header("accept-encoding")) : null
     if (feedback) {
-      const body = withPageBridge(await readFile(file.path))
+      const body = withPageBridge(withPageScript(await readFile(file.path)))
       return c.body(encoding ? compress(body, encoding) : body, 200, encoding ? { ...headers, "content-encoding": encoding } : headers)
     }
     if (encoding) {
       const { "content-length": _length, ...rest } = headers
-      const body = compress(await readFile(file.path), encoding)
+      const body = compress(withPageScript(await readFile(file.path)), encoding)
       return c.body(body, 200, { ...rest, "content-encoding": encoding })
     }
     // Bounded at the size the headers promised, so a file still being written cannot overrun its length.
     const stream = createReadStream(file.path, { start: 0, end: file.size - 1 })
-    return c.body(Readable.toWeb(stream) as ReadableStream<Uint8Array>, 200, headers)
+    const body = file.html ? pipeline(stream, pageScriptInserter(), () => {}) : stream
+    return c.body(Readable.toWeb(body) as ReadableStream<Uint8Array>, 200, headers)
   })
 
   // MACHINE-SCOPED, not this project's: the rail draws every project on the machine, so it asks for

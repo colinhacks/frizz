@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { Script } from "node:vm"
 import { brotliDecompressSync } from "node:zlib"
 import { basename, dirname, join } from "node:path"
+import { withPageScript } from "./page-sandbox.ts"
 import { createApp, EVENTS_MAX_QUEUED_BYTES, resolveLocalImage, type AppOptions } from "./app.ts"
 import { encodePng } from "./raster.ts"
 import type { AppContext } from "./context.ts"
@@ -627,7 +628,13 @@ test("/_frizz/local-file serves a PDF inline, an HTML page as a sandboxed docume
   const fromPage = await app.request(`http://127.0.0.1:${port}/_frizz/rpc/x`, { method: "POST", headers: { host: `127.0.0.1:${port}`, origin: "null", "sec-fetch-site": "cross-site" } })
   assert.equal(fromPage.status, 403)
 
-  // The page as Frizz frames it to take comments (`feedback=1`): its own bytes with one script after them, in
+  // The page is sent with the script that stands in for what the sandbox refuses it (page-sandbox.ts), and every
+  // header speaks of that, not of the file.
+  const sent = withPageScript(Buffer.from("<script>parent.document.title = 'owned'</script>"))
+  assert.equal(page.headers.get("content-length"), String(sent.length))
+  assert.equal((await get(join(dir, "page.html"), { method: "HEAD" })).headers.get("content-length"), String(sent.length))
+
+  // The page as Frizz frames it to take comments (`feedback=1`): the same bytes with one script after them, in
   // the same sandbox but for who may frame it, and an entity of its own to a cache. Nothing else has that shape.
   const feedback = (name: string) => app.request(`http://127.0.0.1:${port}/_frizz/local-file?path=${encodeURIComponent(join(dir, name))}&feedback=1`, { headers })
   const framed = await feedback("page.html")
@@ -635,6 +642,7 @@ test("/_frizz/local-file serves a PDF inline, an HTML page as a sandboxed docume
   assert.notEqual(framed.headers.get("etag"), page.headers.get("etag"))
   const framedBody = await framed.text()
   const ownBody = await page.text()
+  assert.equal(ownBody, sent.toString())
   assert.ok(framedBody.startsWith(ownBody))
   const [, script] = /^<script>([^]*)<\/script>$/u.exec(framedBody.slice(ownBody.length)) ?? []
   assert.ok(script && !script.includes("</script"), "one script, that nothing in it closes early")
@@ -687,7 +695,7 @@ test("/_frizz/local-file revalidates: an unchanged file is a bodiless 304, a rew
   assert.equal(first.headers.get("content-length"), null, "the file's length is not the compressed body's")
   const compressed = Buffer.from(await first.arrayBuffer())
   assert.ok(compressed.length < markup.length / 10, `${compressed.length} bytes for a ${markup.length}-byte page`)
-  assert.equal(brotliDecompressSync(compressed).toString(), markup)
+  assert.equal(brotliDecompressSync(compressed).toString(), withPageScript(Buffer.from(markup)).toString())
   // The sandbox and the rest of the page's headers ride along unchanged.
   assert.match(first.headers.get("content-security-policy") ?? "", /^sandbox allow-scripts /u)
   const etag = first.headers.get("etag") ?? ""

@@ -10,6 +10,7 @@ import { RpcRefusal } from "@frizz/rpc/server"
 import type { AuditRecord } from "./audit.ts"
 import type { AppContext } from "./context.ts"
 import { HTML_PAGE_CSP } from "./local-file.ts"
+import { withPageScript } from "./page-sandbox.ts"
 import { createRouter } from "./router.ts"
 import { fileShareDirectory, MAX_SHARE_TTL_MS, memoryShareDirectory, openShare, serveShare, SHARE_PAGE_CSP, shareablePath, sharesPathForStateDir, type ShareRecord } from "./share-links.ts"
 import { launcherPublicOrigin, receiveLauncherMessage, setLauncherPublicOrigin } from "./share-origin.ts"
@@ -274,7 +275,9 @@ test("the server answers a link with the file under the share sandbox, one 404 f
   try {
     const opened = await fetchShare(port, `/s/${minted.token}`)
     assert.equal(opened.status, 200)
-    assert.equal(opened.body, "<h1>v1</h1>")
+    // With the board's own script for what the sandbox refuses a page (page-sandbox.ts).
+    assert.equal(opened.body, withPageScript(Buffer.from("<h1>v1</h1>")).toString())
+    assert.equal(opened.headers["content-length"], String(opened.body.length))
     assert.equal(opened.headers["content-security-policy"], SHARE_PAGE_CSP)
     assert.equal(opened.headers["referrer-policy"], "no-referrer")
     assert.equal(opened.headers["x-robots-tag"], "noindex")

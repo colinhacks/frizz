@@ -9,6 +9,7 @@ import { etagMatches } from "./compression.ts"
 import { HTML_PAGE_CSP, localFileEtag, localFileHeaders, type ServedLocalFile } from "./local-file.ts"
 import { DOCUMENT_ISOLATION_HEADERS } from "./local-origin.ts"
 import { normalizeLocalPath } from "./local-path.ts"
+import { pageScriptInserter } from "./page-sandbox.ts"
 import { remoteReadablePath } from "./remote-reads.ts"
 import { LAUNCHER_SHARES_ENV, SHARE_ROUTE } from "./share-route.ts"
 import { shareGonePage } from "./supervisor-pages.ts"
@@ -303,7 +304,7 @@ export function serveShare(
   const { file, fd } = opened
   const share = record.id
   const headers = shareHeaders(file)
-  if (etagMatches(firstHeader(req.headers["if-none-match"]), file.etag)) {
+  if (etagMatches(firstHeader(req.headers["if-none-match"]), headers.etag!)) {
     closeSync(fd)
     const { "content-length": _length, ...unchanged } = headers
     res.writeHead(304, unchanged)
@@ -334,8 +335,10 @@ export function serveShare(
   // drops the connection, so the visitor's browser fails at once rather than waiting on bytes that will
   // never come. The stream closes the descriptor.
   const body = createReadStream("", { fd, start: 0, end: file.size - 1 })
-  body.pipe(res, { end: false })
-  body.once("end", () => body.bytesRead < file.size ? res.destroy() : res.end())
+  // An HTML page passes through the script it is sent with (page-sandbox.ts), which ends after the file does.
+  const sent = file.html ? body.pipe(pageScriptInserter()) : body
+  sent.pipe(res, { end: false })
+  sent.once("end", () => body.bytesRead < file.size ? res.destroy() : res.end())
   body.once("error", () => res.destroy())
   res.once("close", () => body.destroy())
 }
