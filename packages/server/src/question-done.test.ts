@@ -853,10 +853,9 @@ test("an anchor written by the older code hands the allowance back too; one that
   }
 })
 
-// THE SIGN-OFF REMINDER'S OWN CAP IS A DIFFERENT COUNT WITH A RECORDED DECISION BEHIND IT (scheduler
-// SOURCE 9, "ONLY A FENCE GIVES THE ALLOWANCE BACK"), and the change above deliberately leaves it alone.
-// Pinned here beside the corrective cap so the two are not made to match by accident.
-test("the sign-off reminder's cap still comes back only on a sign-off, not when the human types", async () => {
+// THE SIGN-OFF REMINDER'S CAP COMES BACK THE SAME WAY (scheduler evalAllowanceRelease, 2026-12-22). Until then
+// only a sign-off gave it back, so a thread that had spent its two was never reminded again.
+test("the sign-off reminder's cap comes back when the human types, and on a sign-off", async () => {
   const w = world()
   try {
     w.user(0, "publish the packages")
@@ -864,8 +863,8 @@ test("the sign-off reminder's cap still comes back only on a sign-off, not when 
     assert.equal(await restOn(w, 2, "Still reading."), true)
     assert.equal(await restOn(w, 3, "Nearly there."), false, "two reminders, then none")
     w.user(10, "any progress on this?")
-    assert.equal(await restOn(w, 11, "Some."), false, "the human typing does not hand the reminder back")
-    assert.equal(w.storage.getSession("t")?.signoff_nudges, 2)
+    assert.equal(await restOn(w, 11, "Some."), true, "the human typed, so the reminders start over")
+    assert.equal(w.storage.getSession("t")?.signoff_nudges, 1)
     // A sign-off does.
     w.user(12, "go on")
     assert.equal(await restOn(w, 13, `Published.\n\n${done}`), false)

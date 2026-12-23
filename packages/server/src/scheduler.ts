@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { AWAITING_FENCE_KEY_OF, awaitingNeedsInput, needsInputRequired, DONE_FENCE_CORRECTION_LEAD, doneOverOpenQuestionsBody, signOffCorrection, type DoneBlockingQuestion, questionFencesLive, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_NEEDS_INPUT_LEAD, PARK_CORRECTION_RETIRED_LEAD, interruptEndedSubAgentsMessage, type InterruptEndedSubAgent, parkExpiredWakeMessage, parkFinishedWakeMessage, prWatchExpiredWakeMessage, ownWatchExpiredWakeMessage, commandWatchPassedWakeMessage, commandWatchExpiredWakeMessage, commandWatchCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, monitorCancelledWakeMessage, monitorLabel, MONITOR_FLOOD_MAX_EVENTS, MONITOR_FLOOD_REASON, MONITOR_FLOOD_WINDOW_MS, MONITOR_STOPPED_BY_HUMAN_REASON, MONITOR_REGISTRATION_WINDOW_MS, type CommandWatchRun, questionAnswerMessage, questionsCancelledWakeMessage, type QuestionAnswer, type QuestionDismissal, RETIRED_AWAITING_REPLACEMENT, retiredAwaitingKindsIn, compactionPromptMessage, limitResumeSteer, networkResumeSteer, restartResumeSteer, limitModelSwitchSteer, limitAccountSwitchSteer, formatGithubWakeSteer, GithubWakeItem, GithubWatchStatus, shortCommit, type GithubIssueStatus, prWatchWakeMessage, prWatchGoneWakeMessage, issueWatchWakeMessage, runWatchWakeMessage, runConclusionGreen, RUN_WATCH_NO_RUN_MS, type GithubRunStatus, type RunWakeHold, type RunWakeJob, shellDoneMessage, restPromptMessage, schedulePromptMessage, timerPromptMessage, signoffNudgeMessage, type SignoffLiveOps, liveOpsLines, mergedWakeMessage, type OffMergePath, wakeDeliveryToken, wakeTimeHeader, stripWakeTimeHeader, threadAskReminderMessage, threadAskReminderIds, type QuotaSnapshot } from "@frizz/shared"
+import { ANSWERED_FENCE_LINES, AWAITING_FENCE_KEY_OF, awaitingNeedsInput, fenceHandsBack, needsInputRequired, DONE_FENCE_CORRECTION_LEAD, doneOverOpenQuestionsBody, signOffCorrection, type DoneBlockingQuestion, questionFencesLive, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_NEEDS_INPUT_LEAD, PARK_CORRECTION_RETIRED_LEAD, interruptEndedSubAgentsMessage, type InterruptEndedSubAgent, parkExpiredWakeMessage, parkFinishedWakeMessage, prWatchExpiredWakeMessage, ownWatchExpiredWakeMessage, commandWatchPassedWakeMessage, commandWatchExpiredWakeMessage, commandWatchCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, monitorCancelledWakeMessage, monitorLabel, MONITOR_FLOOD_MAX_EVENTS, MONITOR_FLOOD_REASON, MONITOR_FLOOD_WINDOW_MS, MONITOR_STOPPED_BY_HUMAN_REASON, MONITOR_REGISTRATION_WINDOW_MS, type CommandWatchRun, questionAnswerMessage, questionsCancelledWakeMessage, type QuestionAnswer, type QuestionDismissal, RETIRED_AWAITING_REPLACEMENT, retiredAwaitingKindsIn, compactionPromptMessage, limitResumeSteer, networkResumeSteer, restartResumeSteer, limitModelSwitchSteer, limitAccountSwitchSteer, formatGithubWakeSteer, GithubWakeItem, GithubWatchStatus, shortCommit, type GithubIssueStatus, prWatchWakeMessage, prWatchGoneWakeMessage, issueWatchWakeMessage, runWatchWakeMessage, runConclusionGreen, RUN_WATCH_NO_RUN_MS, type GithubRunStatus, type RunWakeHold, type RunWakeJob, shellDoneMessage, restPromptMessage, schedulePromptMessage, timerPromptMessage, signoffNudgeMessage, type SignoffLiveOps, liveOpsLines, mergedWakeMessage, type OffMergePath, wakeDeliveryToken, wakeTimeHeader, stripWakeTimeHeader, threadAskReminderMessage, threadAskReminderIds, type QuotaSnapshot } from "@frizz/shared"
 import { takeLoopTurn } from "./loop-turns.ts"
 import { boardWatchExpiredWakeMessage, boardWatchWakeMessage, boardWatchedViews, diffThreads, parseBoardWatchCursor, type WatchEntry } from "./board-watch.ts"
 import { readSignOffFaults } from "./signoff-completeness.ts"
@@ -1399,12 +1399,25 @@ const SIGNOFF_NUDGE_SETTING = "signoffNudge"
  *  with no sign-off was a legitimate reply, so every thread resting on one would otherwise be woken at
  *  once by the first server that has the reminder again. Rests older than this are left alone. */
 const SIGNOFF_NUDGE_FROM_SETTING = "signoffNudgeFrom"
+/** The same instant for a rest on prose the worker marked but gave no signal, which the reminder left alone
+ *  from 2026-12-11 to 2026-12-22 (evalSignoffNudges). The threads resting on one when the server learned to
+ *  remind them are left alone too. */
+const SIGNOFF_NUDGE_MARKED_FROM_SETTING = "signoffNudgeMarkedFrom"
 
 function signoffFenceId(restedAt: string): string {
   return `${SIGNOFF_FENCE_PREFIX}:${restedAt}`
 }
 function isSignoffFenceId(fenceId: string): boolean {
   return fenceId.startsWith(`${SIGNOFF_FENCE_PREFIX}:`)
+}
+/** Does a Goal send this thread back to work at every rest? */
+function onRestGoal(row: Pick<SessionRow, "recurring_on_rest" | "recurring_prompt">): boolean {
+  return row.recurring_on_rest === 1 && Boolean(row.recurring_prompt?.trim())
+}
+/** The rest a cap's anchor counted (evalAllowanceRelease): the bare instant, or the one a fence id ends in. */
+function countedRestMs(anchor: string | null | undefined): number {
+  if (!anchor) return Number.NaN
+  return Date.parse(isParkFenceId(anchor) ? parkFenceRestOf(anchor) : isSignoffFenceId(anchor) ? anchor.slice(SIGNOFF_FENCE_PREFIX.length + 1) : anchor)
 }
 
 
@@ -1937,8 +1950,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   // When this scheduler came up: a failed delivery older than this was refused by a previous process, and
   // a restart is the usual place a broken runtime gets fixed (answerReofferDue).
   const startedAtMs = now()
-  if (deps.stampSignoffNudgeFrom && deps.storage.getSetting(SIGNOFF_NUDGE_FROM_SETTING) === undefined) {
-    deps.storage.setSetting(SIGNOFF_NUDGE_FROM_SETTING, new Date(startedAtMs).toISOString())
+  if (deps.stampSignoffNudgeFrom) {
+    for (const key of [SIGNOFF_NUDGE_FROM_SETTING, SIGNOFF_NUDGE_MARKED_FROM_SETTING]) {
+      if (deps.storage.getSetting(key) === undefined) deps.storage.setSetting(key, new Date(startedAtMs).toISOString())
+    }
   }
   const outbox = createWakeDeliveryStore(deps.storage.scope, { quietWindowMs: deps.wakeQuietWindowMs ?? WAKE_QUIET_WINDOW_MS })
 
@@ -2973,13 +2988,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   // SIGNOFF_NUDGE_MAX in a row with no fence appearing, it gives up and the item sits in the queue as a
   // plain bare rest, which is exactly today's behaviour.
   //
-  // ONLY A FENCE GIVES THE ALLOWANCE BACK. This used to say a new word from the HUMAN did too, on the
-  // reasoning that their message is a new task and the count was about the old one — but that was written
-  // before the delivery-id fix below, and the code has never done it. It cannot: frizz's own nudge lands
-  // as a USER record, so "the human spoke" is a condition the nudge satisfies by nudging, which is the
-  // 22-deliveries-in-four-minutes loop that fix exists to close. The consequence is worth stating plainly
-  // rather than leaving as a footnote — on a thread with a Goal armed, two bare rests exhaust this
-  // permanently, and everything after is the Goal alone.
+  // SIGNING OFF GIVES THE ALLOWANCE BACK, AND SO DOES A MESSAGE THE HUMAN TYPES (2026-12-22, evalAllowanceRelease).
+  // Until then only a sign-off did, because `lastUserAt` moves on frizz's own nudge too, so "the human spoke"
+  // was a condition the nudge satisfied by nudging: the 22-deliveries-in-four-minutes loop the delivery-id fix
+  // below exists to close. `restFromAt` moves on nothing frizz sends. A thread that had used up its two was
+  // never reminded again, whatever the human said to it afterwards.
   //
   // TOP-LEVEL THREADS ONLY — a sub-agent's final message is a report to its parent, not a queue item.
   // That falls out of this pass reading session rows, which sub-agents do not have.
@@ -2987,8 +3000,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     if (deps.storage.getSetting(SIGNOFF_NUDGE_SETTING) === "off") return
     const nudgeFrom = deps.storage.getSetting(SIGNOFF_NUDGE_FROM_SETTING)
     const nudgeFromMs = typeof nudgeFrom === "string" ? Date.parse(nudgeFrom) : Number.NaN
+    const markedFrom = deps.storage.getSetting(SIGNOFF_NUDGE_MARKED_FROM_SETTING)
+    const markedFromMs = typeof markedFrom === "string" ? Date.parse(markedFrom) : Number.NaN
     for (const row of deps.storage.allSessions()) {
       if (row.state === "archived" || row.archived === 1) continue
+      // A SNOOZED THREAD IS ALREADY OUT OF THE QUEUE, with the instant it comes back on its row, so there is
+      // nothing to triage. A worker told to snooze itself when it has nothing left to do (`frizzctl snooze
+      // self`) was reminded in the same second, and spent a turn on a thread nobody was looking at.
+      if (snoozedNow(row, nowMs)) continue
       const tele = deps.tailer.get(row.slug)
       if (!tele || tele.turn !== "idle") continue
       // THE AGENT MUST HAVE SPOKEN LAST, and this is the load-bearing guard rather than a nicety.
@@ -3007,6 +3026,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (tele.lastUserAt && Date.parse(tele.lastUserAt) >= Date.parse(spokeAt)) continue
       // A rest from before the reminder came back was allowed to end with no sign-off.
       if (Date.parse(spokeAt) < nudgeFromMs) continue
+      if (tele.lastAssistantMarked && Date.parse(spokeAt) < markedFromMs) continue
       // A REPLY TO ANOTHER THREAD NEEDS NO SIGN-OFF (2026-12-17). Only other threads fed the turn, so its
       // reader is the thread that wrote, and the board keeps the rest out of the queue (peerReplyRest).
       if (tele.peerTurn === true) continue
@@ -3094,23 +3114,21 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // SOURCE 21 sent this rest back for an answer it owes another thread; the rest after that one is the
       // one to ask about its sign-off.
       if (askReminderTook(row, spokeAt)) continue
+      //
+      // THE WORKER'S MARK IS NOT ONE OF THEM (2026-12-22). `<!-- frizz:sign-off -->` keeps a message in the
+      // human's view and says nothing about where the thread stands: one worker marked "I'm building it now"
+      // and stopped for half an hour, and another marked a finished answer and left the human asking whether it
+      // was done. From 2026-12-11 the mark did excuse the rest, because a finished answer in an open
+      // conversation had no signal it could write: `done` files the thread away, there was nothing to ask, and
+      // `status: needs_input` naming nothing was refused. That fence is a signal now (evalParkIntegrity,
+      // `onReply`), so every rest has one to write, and the mark only picks the reminder's opening line.
       if (
         tele.lastFence ||
-        // THE WORKER'S OWN MARK IS A SIGN-OFF, FENCE OR NOT (2026-12-11). The contract counts prose with no
-        // fence as a sign-off and tells the worker to open it with `<!-- frizz:sign-off -->`; this pass still
-        // read only fences, so a marked write-up with nothing running and no done to claim (a research
-        // answer on a project that keeps those open as a conversation) was told "you rested without a
-        // fence". The fence that fits, `status: needs_input` naming nothing, is refused as a park that
-        // names nothing, so the worker answered each reminder with a line about staying open, and the
-        // thread ended on the last of them under "Rested without a sign-off" with its real write-up
-        // folded above (maintainer). The board queues the rest
-        // as the handoff it is either way.
-        tele.lastAssistantMarked ||
         tele.pendingQuestion ||
         registeredDoneFence(deps.storage.getThreadDone(row.slug), doneEndsAt(tele)) !== undefined ||
         standing.length > 0 ||
         hasSteps ||
-        answersInFlight(questionRows, answersReceivedAt(tele), row.recurring_on_rest === 1 && Boolean(row.recurring_prompt?.trim())) !== undefined ||
+        answersInFlight(questionRows, answersReceivedAt(tele), onRestGoal(row)) !== undefined ||
         (!needsInput && deps.storage.listThreadWatches(row.slug, { armedOnly: true }).length > 0)
       ) {
         if ((row.signoff_nudges ?? 0) > 0) deps.storage.resetSignoffNudges(row.slug)
@@ -3135,9 +3153,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // supersession check in `deliveryContext` exists for exactly that and could not fire, because it
       // ran at send. So this pass mints first in the tick and SOURCE 5 declines the rest it took.
       // AND NO GOAL-SHAPED EXEMPTION HERE — see the SOURCE 9 header for the day it had one.
-      // THE CONSECUTIVE CAP. It counts fenceless rests and is cleared ONLY by a fence (above) — never by
-      // a user record, because frizz's own delivery is one, and anchoring on that let the nudge reset its
-      // own counter with its own message.
+      // THE CONSECUTIVE CAP. It counts fenceless rests and is cleared by a sign-off (above) or a message the
+      // human typed (evalAllowanceRelease) — never by a user record as such, because frizz's own delivery is
+      // one, and anchoring on that let the nudge reset its own counter with its own message.
       if ((row.signoff_nudges ?? 0) >= SIGNOFF_NUDGE_MAX) continue
       const fenceId = signoffFenceId(spokeAt)
       const deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)
@@ -3171,7 +3189,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         sessionId: row.session_id,
         fenceId,
         hintKey: SIGNOFF_HINT_KEY,
-        message: withClock(signoffNudgeMessage(ops, needsInput, tele.unclosedFence ?? tele.strayFence === true), spokeAt),
+        message: withClock(signoffNudgeMessage(ops, needsInput, tele.unclosedFence ?? (tele.strayFence ? "stray" : tele.lastAssistantMarked ? "marked" : undefined), onRestGoal(row)), spokeAt),
         reason: "rested without signing off",
       }, nowMs).delivery
       log(`waker: queued ${row.slug} — ${item.reason}`)
@@ -3207,7 +3225,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   // corrected (countParkBump), so a `restFromAt` later than the anchor means the human has typed since
   // the last correction was counted, and the allowance is handed back — for every counted correction
   // alike: a dead, nameless or retired park, a missing `status:`, a ```question fence, a ```done fence.
-  // Reset in storage, so the row says what the scheduler acts on, and here, ahead of the three passes
+  // Reset in storage, so the row says what the scheduler acts on, and here, ahead of the passes
   // that read the cap, so none of them reads a stale one. (The per-cause budgets of SOURCES 14 and 15
   // key on the same boundary and come back in the same instant: correctionAllowedSinceHuman.)
   //
@@ -3221,23 +3239,26 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   // read out of it, so a thread already stuck at the cap comes back when its human has typed since.
   // Anything else an anchor might hold parses to no instant and simply never matches.
   //
-  // THE SIGN-OFF REMINDER'S CAP DOES NOT DO THIS, AND THE DIFFERENCE IS DELIBERATE — do not make either
-  // match the other. SIGNOFF_NUDGE_MAX comes back only when the thread signs off (see "ONLY A FENCE
-  // GIVES THE ALLOWANCE BACK" in the SOURCE 9 header, and the test that pins it). That comment names its
-  // reason: the human's word was the original intent and could not be honoured, because Frizz's own
-  // nudge lands as a user record and "the human spoke" was a condition the nudge satisfied by nudging.
-  // It was written before `restFromAt` could tell the two apart. Whether the reminder's cap should now
-  // follow is a decision about that cap, recorded there and not reopened here.
-  function evalParkBumpRelease(): void {
+  // THE SIGN-OFF REMINDER'S CAP COMES BACK THE SAME WAY SINCE 2026-12-22. Until then only signing off gave it
+  // back, a rule from before `restFromAt` could tell the human's word from Frizz's own nudge, so a thread
+  // that had used up its two reminders was never reminded again. Its anchor is the reminder's fence id,
+  // `signoff:<rest>` (settleSignoffNudge).
+  function evalAllowanceRelease(): void {
     for (const row of deps.storage.allSessions()) {
-      if ((row.park_bumps ?? 0) <= 0 || !row.park_bump_anchor) continue
+      const corrected = (row.park_bumps ?? 0) > 0
+      const nudged = (row.signoff_nudges ?? 0) > 0
+      if (!corrected && !nudged) continue
       if (row.state === "archived" || row.archived === 1) continue
       const typedAt = Date.parse(deps.tailer.get(row.slug)?.restFromAt ?? "")
-      const anchor = row.park_bump_anchor
-      const countedAt = Date.parse(isParkFenceId(anchor) ? parkFenceRestOf(anchor) : anchor)
-      if (!Number.isFinite(typedAt) || !Number.isFinite(countedAt) || typedAt <= countedAt) continue
-      deps.storage.resetParkBumps(row.slug)
-      log(`waker: ${row.slug} — corrective allowance handed back: the human has typed since the last correction`)
+      // NaN on either side compares false: no message typed, or an anchor that names no rest, hands nothing back.
+      if (corrected && typedAt > countedRestMs(row.park_bump_anchor)) {
+        deps.storage.resetParkBumps(row.slug)
+        log(`waker: ${row.slug} — corrective allowance handed back: the human has typed since the last correction`)
+      }
+      if (nudged && typedAt > countedRestMs(row.signoff_nudge_anchor)) {
+        deps.storage.resetSignoffNudges(row.slug)
+        log(`waker: ${row.slug} — sign-off reminders handed back: the human has typed since the last one`)
+      }
     }
   }
 
@@ -3938,7 +3959,17 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // while the thread still owes human steps, resting on `status: needs_input` without re-pasting the
       // `steps:` fence is valid — refusing it forced the worker to paste the entire to-do card a second time.
       const onSteps = park.items.length === 0 && hasOwedSteps(row, tele)
-      const nameless = park.items.length === 0 && !parkOnHuman(park) && !onParent && !onQuestion && !onSteps
+      // A FINISHED ANSWER NAMES THE HUMAN TOO (2026-12-22): `status: needs_input` naming nothing, with a
+      // `title:` or a body saying what was answered. Refused, a worker whose answer was complete in a
+      // conversation the human keeps open had no signal at all, and three fixes in five weeks loosened the
+      // sign-off reminder around that hole instead (2026-11-19, 2026-12-11). A fence with neither says
+      // nothing, and the web draws no card for it (awaitingStatesNothing), so it is still corrected.
+      // NOT UNDER A REST GOAL: any awaiting fence holds the Goal (restMessageIsSignedOff), so there this one
+      // would stop a thread the human told to keep going.
+      // Its `for:` is not read: nothing is running to re-check, and the human's reply is the wake.
+      const retired = retiredAwaitingKindsIn(tele.lastFence.body ?? "")
+      const onReply = fenceHandsBack(tele.lastFence) && retired.length === 0 && !onRestGoal(row)
+      const nameless = park.items.length === 0 && !parkOnHuman(park) && !onParent && !onQuestion && !onSteps && !onReply
       // HONOURED ⇒ the corrective allowance comes back. A park frizz can actually honour is the one
       // event that proves a correction landed, and — unlike any activity signal — not one frizz can
       // cause by correcting. Guarded on a non-zero count so this is a transition, not a write on every
@@ -3972,7 +4003,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // A naming SOURCE 18 refused beside an honoured quiet park is the same case.
       const questionFaulted = questionFaultRests.get(row.slug) === spokeAt || signOffFaultRests.get(row.slug) === spokeAt
       if (parkIsHonoured(park, live) && !unanswered && !questionFaulted && (row.park_bumps ?? 0) > 0) deps.storage.resetParkBumps(row.slug)
-      if (dead.length === 0 && !expired && !nameless) {
+      if (dead.length === 0 && (!expired || onReply) && !nameless) {
         // EVERY PR IT NAMES WAITS ON THIS SIDE (parkWaitsOnThisSide). Each is registered and its watcher
         // armed, so nothing above caught it, but the watcher reports CHANGE and none is coming: the next
         // act is a fix this thread pushes or a merge it hands over. Before 2026-10-28 the board queued this
@@ -4181,7 +4212,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // When EVERY dead name simply finished, the news is not "your fence is wrong" — it is "the thing
       // you were waiting for is done". Different fact, different next action.
       const allFinished = dead.length > 0 && dead.every(finishedItem)
-      const retired = retiredAwaitingKindsIn(tele.lastFence.body ?? "")
       const head = retired.length > 0
         ? [
           // The LEAD comes from shared so the transcript can recognise this delivery as a correction and
@@ -4233,9 +4263,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           "Use `frizzctl activity` to read it all back as a ready-to-paste fence.",
           "",
           "If you can still advance the task, keep working.",
-          "AND IF YOU ARE NOT WAITING ON ANYTHING, you are not awaiting. End with ```done, ask the human in a",
-          "```question fence about a decision, or, only for a complete answer with nothing left to do or decide,",
-          "rest on that write-up with no fence, opened with `<!-- frizz:sign-off -->`.",
+          "AND IF YOU ARE NOT WAITING ON ANYTHING, you are not awaiting. End with ```done, or ask the human in a",
+          "```question fence about a decision.",
+          ...(onRestGoal(row) ? [] : ["", ...ANSWERED_FENCE_LINES]),
         ].join("\n")
         // THESE TWO LIVE IN @frizz/shared, beside the parsers that read them back. Same rule as
         // `limitResumeSteer`: a formatter the chat cannot parse falls through FrizzWake's legacy
@@ -6058,7 +6088,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // and its questions get cancelled wholesale the moment the Goal is armed — so on that thread the
       // "it rides the next steer" half of the rule is a promise nothing keeps, and the worker would
       // simply never learn that questions it is still waiting on have been taken away from it.
-      if (answers.length === 0 && !(row.recurring_on_rest === 1 && row.recurring_prompt?.trim())) continue
+      if (answers.length === 0 && !onRestGoal(row)) continue
       // A dismissed row whose spec no longer parses is still real news: it leaves the delivery queue and
       // counts toward the cancellation wake, it just cannot be quoted. Counting from `dismissedIds`
       // rather than `dismissed` is what keeps that row from silently disappearing.
@@ -7109,9 +7139,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     // reminder took, and it reads that off the outbox — so the reminder has to be there first. Before
     // this the two went out in one tick, 5 ms apart, and the second arrived stale (see evalRestPrompts).
     try {
-      // Before any pass that reads the corrective cap: a message the human typed since the last counted
-      // correction hands the allowance back.
-      evalParkBumpRelease()
+      // Before any pass that reads a cap: a message the human typed since the last counted correction or
+      // reminder hands that allowance back.
+      evalAllowanceRelease()
       // SOURCE 14 first: a rest whose question fence failed is answered by that correction, and the
       // sign-off nudge reads the outbox to stand down for it.
       evalQuestionFences(now())

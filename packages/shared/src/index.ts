@@ -1368,6 +1368,19 @@ export function awaitingNeedsInput(hints: readonly AwaitingHint[] | undefined): 
   return needsInput
 }
 
+/** Does this ```awaiting fence HAND THE THREAD BACK: `status: needs_input` naming nothing to wait on, with a
+ *  `title:` or a body saying what for? It is the signal for a finished answer in a conversation that stays
+ *  open (2026-12-22), and the one awaiting fence with no wait behind it, so nothing but its own message ever
+ *  draws it: no resting card takes it over (board deriveAwaitingBackground). Every reader asks this one
+ *  question: the scheduler honors it (evalParkIntegrity `onReply`), the tailer reads it as saying something
+ *  new, and sign-offs.ts keeps its message in view. */
+export function fenceHandsBack(fence: { body: string; hints: readonly AwaitingHint[] }): boolean {
+  return awaitingNeedsInput(fence.hints) === true
+    && fence.hints.every((h) => HAND_BACK_HINT_KINDS.has(h.kind))
+    && (awaitingFenceTitle(fence.hints) !== null || fence.body.trim() !== "")
+}
+const HAND_BACK_HINT_KINDS: ReadonlySet<AwaitingHint["kind"]> = new Set(["status", "needs_input", "for", "title"])
+
 export const AWAITING_ITEM_KINDS = ["shell", "agent", "timer", "pr", "issue", "run", "command", "thread", "board"] as const
 export type AwaitingItemKind = (typeof AWAITING_ITEM_KINDS)[number]
 export function isAwaitingItemKind(kind: string): kind is AwaitingItemKind {
@@ -2294,10 +2307,14 @@ export function liveOpsLines(ops?: SignoffLiveOps, needsInput = false): string[]
  *  worker dispatched under the answer-required cut is taught `status:` — the 2026-10-05 spelling, which
  *  a worker that learned `needs_input:` can write just as well, since the fence reads both — and one
  *  dispatched before the cut is taught the grammar it can actually satisfy. */
-export function signoffNudgeMessage(ops?: SignoffLiveOps, needsInput = false, fenceMiss: boolean | UnclosedSignalFence = false): string {
-  const plain = needsInput ? SIGNOFF_NUDGE_MESSAGE_NEEDS_INPUT : SIGNOFF_NUDGE_MESSAGE
-  const base = typeof fenceMiss === "object" ? plain.replace(SIGNOFF_NUDGE_BARE_LINE, signoffNudgeUnclosedLine(fenceMiss))
-    : fenceMiss ? plain.replace(SIGNOFF_NUDGE_BARE_LINE, SIGNOFF_NUDGE_STRAY_LINE) : plain
+/** `onGoal`: a rest Goal drives the thread, where the finished-answer fence is refused, so it is not taught. */
+export function signoffNudgeMessage(ops?: SignoffLiveOps, needsInput = false, miss?: "stray" | "marked" | UnclosedSignalFence, onGoal = false): string {
+  const plain = onGoal ? signoffNudgeText(needsInput, true) : needsInput ? SIGNOFF_NUDGE_MESSAGE_NEEDS_INPUT : SIGNOFF_NUDGE_MESSAGE
+  const opening = miss === undefined ? undefined
+    : miss === "stray" ? SIGNOFF_NUDGE_STRAY_LINE
+    : miss === "marked" ? SIGNOFF_NUDGE_MARKED_LINE
+    : signoffNudgeUnclosedLine(miss)
+  const base = opening === undefined ? plain : plain.replace(SIGNOFF_NUDGE_BARE_LINE, () => opening)
   const lines = liveOpsLines(ops, needsInput)
   if (lines.length) {
     lines.push("", "An ```awaiting fence names only what you are ACTUALLY waiting on, one such list per kind, plus")
@@ -2359,6 +2376,21 @@ function signoffNudgeAwaitingLines(needsInput: boolean): string[] {
   ]
 }
 
+/** THE SIGNAL FOR A FINISHED ANSWER, as the sign-off reminder and the nameless-park correction both teach it
+ *  (scheduler evalParkIntegrity `onReply`): the one ```awaiting fence that names nothing. It needs its
+ *  `title:`, since a fence that states nothing draws no card. */
+export const ANSWERED_FENCE_LINES: readonly string[] = [
+  "ONE FENCE NAMES NOTHING, AND IT IS FOR A FINISHED ANSWER: you answered what the human asked, nothing is",
+  "left to do, wait for or decide, and the conversation stays open. Its `title:` is what their card says:",
+  "",
+  "```awaiting",
+  "status: needs_input",
+  "title: <what you answered, in a few words>",
+  "```",
+  "",
+  "Never write it over work you said you would do next. Do that work now instead.",
+]
+
 const SIGNOFF_NUDGE_BARE_LINE = "You rested without a fence, so this thread cannot be triaged."
 /** …for a rest whose message DID write a fence, just not as its end (@frizz/shared signalFenceOf). "You
  *  rested without a fence" was false there, and the worker's fix is different: move the fence, or lengthen
@@ -2369,6 +2401,13 @@ const SIGNOFF_NUDGE_STRAY_LINE = [
   "thread cannot be triaged. Only whitespace and ```question fences may follow the signal fence. Prose after it",
   "turns it into a plain code block, and so does a code block inside it whose own closing ``` line closes a",
   "three-backtick fence early: open a fence that holds code blocks with four backticks.",
+].join("\n")
+/** …for a rest whose message carries the worker's sign-off marker and no signal (2026-12-22). The worker
+ *  believes it signed off, so this says what the marker does not do. */
+const SIGNOFF_NUDGE_MARKED_LINE = [
+  "Your last message carries the sign-off marker but no signal, so this thread cannot be triaged. The marker",
+  "only keeps a message in the human's view. It does not say whether you are finished, waiting on work, or",
+  "need something from them, and the human is left to ask.",
 ].join("\n")
 /** …for a rest whose message opened a ```done or ```awaiting fence and never closed it (@frizz/shared
  *  unclosedSignalFence), quoting the line that stood where the closer belongs. Gemini 4 Neon glues a stray
@@ -2393,7 +2432,7 @@ function signoffNudgeUnclosedLine(fence: UnclosedSignalFence): string {
   ].join("\n")
 }
 
-function signoffNudgeText(needsInput: boolean): string {
+function signoffNudgeText(needsInput: boolean, onGoal = false): string {
   return [
   `${SIGNOFF_NUDGE_MARKER} Nothing about your task has changed, and no new work is being asked of you.`,
   "",
@@ -2436,9 +2475,11 @@ function signoffNudgeText(needsInput: boolean): string {
   ...signoffNudgeAwaitingLines(needsInput),
   "",
   "  Frizz CHECKS every line: name something that is not running and you are bumped rather than parked.",
-  "  A fence that names NOTHING is not a park at all — if you are not waiting on anything, you are not",
-  "  awaiting, you are done. Register a PR with `frizzctl watch-pr add` and a timer with",
-  "  `frizzctl timer set`; `frizzctl activity` reads back everything you have running, with its id.",
+  "  A fence that names NOTHING is not a park at all, unless it hands the thread to the human as below.",
+  "  Register a PR with `frizzctl watch-pr add` and a timer with `frizzctl timer set`; `frizzctl activity`",
+  "  reads back everything you have running, with its id.",
+  // Not taught to a worker from before `status:` existed, whose contract never had the key.
+  ...(onGoal || !needsInput ? [] : ANSWERED_FENCE_LINES).map((line, i) => i === 0 ? `- ${line}` : line && `  ${line}`),
   "- `` ```awaiting `` with `steps:` — the human must PERFORM something you cannot: sign in, approve,",
   "  merge, press a button you may not. List each step as a `- ` line under `steps:`, written to be",
   "  followed cold: a real Markdown link to every page and file it names, every command in a code span,",
@@ -4965,10 +5006,6 @@ export const ThreadView = z.object({
   // human, whose sign-off before still stands. A thread a standing card keeps in the queue rests this way
   // at every wake it handles quietly, so a board watch (board-watch.ts) does not report the rest itself.
   restFenceAlone: z.literal(true).optional(),
-  // True when that newest message opens with the worker's sign-off marker and says something besides it
-  // (tailer lastAssistantMarked): the worker handed this rest to the human, so it is a sign-off with or
-  // without a fence, and the web draws no "Rested without a sign-off" card under it (RestedCard).
-  restMarked: z.literal(true).optional(),
   // The newest tool call the agent has issued and not yet had a result for (Claude session threads),
   // in the shape `toolActivityLabel` reads, so a list row can say "Running the focused tests" with the
   // gerund the chat's working indicator shows. Absent between calls, at rest, and for other backends.

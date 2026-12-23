@@ -78,7 +78,7 @@
 //     its 81st. Such a message is kept on the same terms as a rest's: a fence alone, or the standing fence
 //     again, keeps nothing.
 import { awaitingStatus, awaitingSteps, BURIED_ANSWERS_HEADER, carriesDoneRegistration, carriesSignOffMarker, mayHoldQuestionFence, questionFenceBlocks, sentByAnotherAgent, SIGNOFF_NUDGE_MARKER, signalFenceOf, stripSignOffMarker, type TranscriptMessage, type TranscriptPart } from "@frizz/shared"
-import { asksQuestion, awaitingStepsSignature, bareStepsSignature, parseSignalFence, questionFencesOnly, restatesSignOff, signalFenceAlone, signalFenceText } from "./tailer.ts"
+import { asksQuestion, awaitingStepsSignature, bareStepsSignature, handsBack, parseSignalFence, questionFencesOnly, restatesSignOff, signalFenceAlone, signalFenceText } from "./tailer.ts"
 
 /** What one rest said about the human: written for them, a quiet park, or no fence at all. */
 export type RestReading = "signOff" | "quiet" | "bare"
@@ -340,16 +340,32 @@ export function signOffIndices(messages: readonly TranscriptMessage[]): number[]
 // still hold where a worker forgets the mark: no fold hides a question's home card, a picture or the done
 // card Mark as done rides on (ChatView).
 //
+// …EXCEPT A REST THAT HANDS THE THREAD BACK, marked or not (2026-12-22, shared fenceHandsBack). Its card names
+// no wait, so no resting card at the transcript's end repeats it, and folded with its message it is nowhere:
+// a worker reminded to sign off a finished answer wrote that fence, and the human still saw an answer with
+// nothing under it. Repeating the sign-off it stands on, it folds as before (tailer restatesSignOff).
+//
 // Messages before the first marker keep the reading above: a thread whose worker started on the contract
 // before the marker never writes one, and a resumed session keeps the prompt it started with.
 
 /** The marker read off every agent message, stripped from its text and from the block-ordered parts the
- *  page draws it from (copy-on-write, as below): the indices of the messages carrying it, oldest first. */
+ *  page draws it from (copy-on-write, as below): the indices of the messages carrying it, oldest first,
+ *  and, from the first of them on, of each rest that hands the thread back without it. */
 function declaredSignOffs(messages: TranscriptMessage[]): number[] {
   const out: number[] = []
+  // The fence of the newest sign-off since the human last came in, as readRests keeps it.
+  let standing: string | undefined
   for (let i = 0; i < messages.length; i++) {
     const m = messages[i]
-    if (m.role !== "assistant" || m.kind || !carriesSignOffMarker(m.text)) continue
+    if (humanCameIn(m) || (m.kind === "event" && m.boundary === "human")) standing = undefined
+    if (m.role !== "assistant" || m.kind) continue
+    if (!carriesSignOffMarker(m.text)) {
+      if (out.length > 0 && readingOf(m) === "signOff" && handsBack(m.text) && !restatesSignOff(m.text, standing)) {
+        out.push(i)
+        standing = fenceOf(m)
+      }
+      continue
+    }
     const text = stripSignOffMarker(m.text)
     const parts = m.parts.flatMap((p): TranscriptPart[] => {
       if (p.kind !== "text") return [p]
@@ -358,7 +374,9 @@ function declaredSignOffs(messages: TranscriptMessage[]): number[] {
     })
     messages[i] = { ...m, text, parts }
     // The marker alone says nothing to keep in view.
-    if (text.trim()) out.push(i)
+    if (!text.trim()) continue
+    out.push(i)
+    if (!signalFenceAlone(text)) standing = signalFenceText(text)
   }
   return out
 }

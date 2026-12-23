@@ -12,7 +12,7 @@ import { basename, join, win32 } from "node:path"
 import { homedir, tmpdir } from "node:os"
 import type { AskQuestion, AwaitingHint, CodexModel, LiveTool, UnconfirmedLimitResume } from "@frizz/shared"
 import { carriesNetworkResumeWake, isSubagentHandback } from "@frizz/shared"
-import { awaitingStatus, awaitingStepItems, BURIED_ANSWERS_HEADER, COMPACT_COMMAND, DONE_FENCE_CORRECTION_LEAD, fenceWaitsOnHuman, isParkCorrection, SIGNOFF_CORRECTION_LEAD, repliesStepsDone, humanTypedMessagesIn, insideFence, isAllInjectedNoise, isHumanTypedMessage, isInterruptMarker, LOCAL_COMMAND_RECEIPT, mayHoldQuestionFence, parseAskUserQuestionInput, parseCrossSessionMessage, parseMergedWake, PermissionMode, promptSpawner, QUESTION_FENCE_CORRECTION_LEAD, questionFenceBlocks, questionFencesLive, saysAllDone, signalFenceBlocks, signalFenceOf, unclosedSignalFence, splitAwaitingFrontmatter, splitDoneFrontmatter, splitWakeDeliveries, stepsReportOf, stripHumanGapNote, stripSignOffMarker, carriesSignOffMarker, fromOtherThreadsOnly } from "@frizz/shared"
+import { awaitingFenceTitle, awaitingNeedsInput, awaitingStatus, awaitingStepItems, BURIED_ANSWERS_HEADER, COMPACT_COMMAND, DONE_FENCE_CORRECTION_LEAD, fenceHandsBack, fenceWaitsOnHuman, isParkCorrection, SIGNOFF_CORRECTION_LEAD, repliesStepsDone, humanTypedMessagesIn, insideFence, isAllInjectedNoise, isHumanTypedMessage, isInterruptMarker, LOCAL_COMMAND_RECEIPT, mayHoldQuestionFence, parseAskUserQuestionInput, parseCrossSessionMessage, parseMergedWake, PermissionMode, promptSpawner, QUESTION_FENCE_CORRECTION_LEAD, questionFenceBlocks, questionFencesLive, saysAllDone, signalFenceBlocks, signalFenceOf, unclosedSignalFence, splitAwaitingFrontmatter, splitDoneFrontmatter, splitWakeDeliveries, stepsReportOf, stripHumanGapNote, stripSignOffMarker, carriesSignOffMarker, fromOtherThreadsOnly } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
 import { permMarkerPath, type Project } from "./project.ts"
 import { isBrokerClaudeRow, isHeadlessRow, rowOwnedIds } from "./storage.ts"
@@ -1746,24 +1746,31 @@ export function parseSignalFence(text: string | undefined): FenceView | undefine
 
 /** Does this message say NOTHING but its signal fence — no prose around it, no body or ledger inside it,
  *  no `steps:`, no question fence? That is a worker resting with nothing new for the human (2026-11-11):
- *  its sign-off before stays the handoff, and the board keeps drawing that one (sign-offs.ts). */
+ *  its sign-off before stays the handoff, and the board keeps drawing that one (sign-offs.ts). A fence that
+ *  hands the thread back (shared fenceHandsBack) says something in its `title:` alone. */
 export function signalFenceAlone(text: string | undefined): boolean {
   const fence = parseSignalFence(text)
   if (!fence || typeof text !== "string") return false
-  if (fence.body.trim() !== "" || (fence.kind === "awaiting" && fenceWaitsOnHuman(fence.hints))) return false
+  if (fence.body.trim() !== "" || (fence.kind === "awaiting" && (fenceWaitsOnHuman(fence.hints) || fenceHandsBack(fence)))) return false
   if (asksQuestion(text)) return false
   const norm = text.replace(/\r\n/g, "\n")
   const signal = signalFenceOf(norm)
   return signal !== undefined && norm.slice(0, signal.start).trim() === ""
 }
 
-/** The signal fence a message ends on, whitespace folded: what a later rest repeating it word for word
- *  is held against (restatesSignOff). Undefined when the message signals with no fence. */
+/** Does this message end on a fence that hands the thread back (shared fenceHandsBack)? */
+export function handsBack(text: string | undefined): boolean {
+  const fence = parseSignalFence(text)
+  return fence?.kind === "awaiting" && fenceHandsBack(fence)
+}
+
+/** The signal fence a message ends on: what a later rest repeating it is held against (restatesSignOff).
+ *  Undefined when the message signals with no fence. */
 export function signalFenceText(text: string | undefined): string | undefined {
   if (typeof text !== "string") return undefined
   const norm = text.replace(/\r\n/g, "\n")
   const signal = signalFenceOf(norm)
-  return signal ? norm.slice(signal.start, signal.end).replace(/\s+/g, " ").trim() : undefined
+  return signal ? norm.slice(signal.start, signal.end).trim() : undefined
 }
 
 /** Normalized step-text signature of an ```awaiting fence's `steps:`, or undefined when the message carries
@@ -1794,14 +1801,22 @@ export function bareStepsSignature(text: string | undefined): string | undefined
  *  `standing` is that sign-off's fence (signalFenceText). A worker woken by a wake that changes nothing
  *  often rests by pasting its last fence back, steps and all (2026-11-12: the same
  *  to-do fence after a message from another thread). That is the fence alone in all but form: it says
- *  nothing the sign-off before did not, so that sign-off stands (sign-offs.ts). Only a VERBATIM copy:
- *  a fence that rewords its title or prose is something new. */
+ *  nothing the sign-off before did not, so that sign-off stands (sign-offs.ts). Only a VERBATIM copy
+ *  (whitespace aside): a fence that rewords its title or prose is something new.
+ *
+ *  …or the title alone of a sign-off that also had words or named a wait (2026-12-22): the contract's rest
+ *  for a finished answer woken with nothing new, 19 of the 21 title-only rests of the two weeks before. */
 export function restatesSignOff(text: string | undefined, standing: string | undefined): boolean {
   if (standing === undefined || typeof text !== "string" || asksQuestion(text)) return false
   const norm = text.replace(/\r\n/g, "\n")
   const signal = signalFenceOf(norm)
   if (!signal || norm.slice(0, signal.start).trim() !== "") return false
-  return signalFenceText(norm) === standing
+  const words = (s: string) => s.replace(/\s+/g, " ").trim()
+  if (words(norm.slice(signal.start, signal.end)) === words(standing)) return true
+  const fence = parseSignalFence(norm)
+  if (fence?.kind !== "awaiting" || !fenceHandsBack(fence) || fence.body.trim() !== "") return false
+  const before = parseSignalFence(standing)
+  return before?.kind === "awaiting" && awaitingNeedsInput(before.hints) === true && awaitingFenceTitle(before.hints) === awaitingFenceTitle(fence.hints)
 }
 
 /** Does this message sign off for the human — a question, a done, or an awaiting fence that is not a

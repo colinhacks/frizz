@@ -299,6 +299,31 @@ test("from a thread's first marked message on, the marker alone says what is a s
   assert.deepEqual(kept(project(human("Go."), rest(`${SIGN_OFF_MARKER}\n${QUIET}`), rest(SIGN_OFF_MARKER))), ["```awaiting"])
 })
 
+// The finished answer's own signal (shared fenceHandsBack) names no wait, so no resting card draws it: the
+// message carrying it is the only place it is ever on screen.
+test("a rest that hands the thread back is kept in view, marked or not, until it only repeats itself", () => {
+  const answer = `${SIGN_OFF_MARKER}\nThe launch post caused the spike.`
+  const back = (title: string, rest = "") => fence("awaiting", `status: needs_input\ntitle: ${title}${rest}`)
+  const count = (...lines: string[]) => kept(project(human("Where did the signups come from?"), ...lines)).length
+  // A worker reminded about a marked answer replies with the fence alone, and forgets the marker.
+  assert.equal(count(rest(answer), wake(SIGNOFF_NUDGE_MESSAGE), rest(back("Where the spike came from"))), 2)
+  assert.equal(count(rest(answer), wake(SIGNOFF_NUDGE_MESSAGE), rest(fence("awaiting", "status: needs_input\n---\nThe post, not the newsletter."))), 2)
+  // Before any marker, the same.
+  assert.equal(count(rest("The launch post caused the spike."), wake(SIGNOFF_NUDGE_MESSAGE), rest(back("Where the spike came from"))), 2)
+  // Woken with nothing new, it repeats the title it stands on, with or without the words that were under it.
+  for (const words of ["", "\n---\nThe post, not the newsletter."]) for (const mark of [`${SIGN_OFF_MARKER}\n`, ""]) {
+    const signed = rest(`${mark}The launch post caused the spike.\n\n${back("Where the spike came from", words)}`)
+    assert.equal(count(signed, wake("CI passed"), rest(back("Where the spike came from"))), 1)
+    assert.equal(count(signed, wake("CI passed"), rest(back("The spike is over"))), 2, "another title is something new")
+  }
+  // The human came in between, so the same title answers them.
+  assert.equal(count(rest(`${answer}\n\n${back("Where the spike came from")}`), human("Are you sure?"), rest(back("Where the spike came from"))), 2)
+  // The same title over a quiet park was never on screen, so it is not what this repeats.
+  assert.equal(count(rest(`${answer}\n\n${fence("awaiting", "shells: [b1]\nstatus: working\nfor: 1h\ntitle: The spike")}`), wake("done"), rest(back("The spike"))), 2)
+  // A fence that names a wait is the resting card's to draw: unmarked, it folds as it did.
+  assert.equal(count(rest(answer), wake("CI passed"), rest(fence("awaiting", "prs: [acme/app#391]\nstatus: needs_input\nfor: 1d\ntitle: Ready"))), 1)
+})
+
 test("before a thread's first marked message, the reading above still decides", () => {
   // A stretch the worker signed off before it marked anything keeps that sign-off; the next is the marker's.
   const msgs = project(human("Fix it."), rest(NEEDS_INPUT), human("Also the other one."), rest(`${SIGN_OFF_MARKER}\nThe other one is fixed too.`), wake("CI passed"), rest("Still green."))
