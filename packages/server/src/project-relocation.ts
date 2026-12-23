@@ -141,6 +141,8 @@ export interface RelocationDeps {
   rows: () => readonly SessionRow[]
   telemetry: (slug: string) => SessionTelemetry | undefined
   pendingInteractions: (slug: string, sessionId: string) => number
+  /** HibernationCandidate.runtimeHold, for one Claude row. */
+  runtimeHold: (row: SessionRow) => HibernationBlock | undefined
   /** Tear one daemon down so its next input cold-resumes. Absent ⇒ nothing is retired, links only wait. */
   retire?: (input: { threadSlug: string; sessionId: string; reason: "relocate" }) => boolean
   now?: () => number
@@ -199,6 +201,7 @@ export function sweepRelocationOnce(deps: RelocationDeps): RelocationSweep {
           telemetry: deps.telemetry(row.slug),
           pendingInteractions: (() => { try { return deps.pendingInteractions(row.slug, daemon.sessionId) } catch { return 1 } })(),
           daemonStartedAtMs: Date.parse(daemon.createdAt),
+          runtimeHold: () => deps.runtimeHold(row),
         },
         { nowMs, idleMs: 0, minDaemonAgeMs: 0 },
       )

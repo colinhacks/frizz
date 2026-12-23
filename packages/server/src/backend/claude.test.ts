@@ -1,5 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createClaudeBackend, parseClaudeLine } from "./claude.ts"
 import { newTailState, computeTurn } from "../tailer.ts"
@@ -82,6 +84,7 @@ test("createClaudeBackend: buildSpawn pins the session id + prompt and clears in
     BASH_MAX_TIMEOUT_MS: String(24 * 60 * 60 * 1000),
     CLAUDE_CODE_FORK_SUBAGENT: "0",
     CLAUDE_CODE_WEB_FETCH_AGENT: "0",
+    CLAUDE_CODE_BASH_EDIT_DIFF: "0",
     CLAUDE_CODE_SUBAGENT_MODEL: "",
     CLAUDE_CODE_EFFORT_LEVEL: "",
     CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION: String(WORKER_MAX_WEB_SEARCHES),
@@ -101,6 +104,7 @@ test("createClaudeBackend sanitizes both spawn and resume without replacing Clau
       BASH_MAX_TIMEOUT_MS: String(24 * 60 * 60 * 1000),
       CLAUDE_CODE_FORK_SUBAGENT: "0",
       CLAUDE_CODE_WEB_FETCH_AGENT: "0",
+      CLAUDE_CODE_BASH_EDIT_DIFF: "0",
       CLAUDE_CODE_SUBAGENT_MODEL: "",
       CLAUDE_CODE_EFFORT_LEVEL: "",
       CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION: String(WORKER_MAX_WEB_SEARCHES),
@@ -160,6 +164,23 @@ test("claudeWorkerEnvironment: every cap clears Claude Code's default and honors
       )
     }
   }
+})
+
+// Three processes per repository per worker come back the day this is dropped (types.ts has the count), and
+// a person who asked Claude Code for the diffs must still get them.
+test("claudeWorkerEnvironment: Claude Code's Bash edit diffs are off unless the operator asked for them", () => {
+  const configDir = mkdtempSync(join(tmpdir(), "bash-edit-diff-"))
+  const read = (env: NodeJS.ProcessEnv = {}) => claudeWorkerEnvironment({ CLAUDE_CONFIG_DIR: configDir, ...env }).CLAUDE_CODE_BASH_EDIT_DIFF
+  const settings = (text: string) => writeFileSync(join(configDir, "settings.json"), text)
+  try {
+    assert.equal(read(), "0", "no settings file")
+    for (const text of ["{}", '{ "bashEditDiffEnabled": false }', "{ not json", "null"]) { settings(text); assert.equal(read(), "0", text) }
+    settings('{ "bashEditDiffEnabled": true }')
+    assert.equal(read(), undefined, "their setting decides, which the variable would override")
+    assert.equal(read({ CLAUDE_CODE_BASH_EDIT_DIFF: "0" }), "0", "an exported value wins over the file")
+    settings("{}")
+    assert.equal(read({ CLAUDE_CODE_BASH_EDIT_DIFF: "1" }), "1")
+  } finally { rmSync(configDir, { recursive: true, force: true }) }
 })
 
 // The caps are read off the REAL process environment by default — the injectable arg above is a test

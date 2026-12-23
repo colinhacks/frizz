@@ -136,6 +136,16 @@ export function useSetProjectRailShown(): (shown: boolean) => void {
   }
 }
 
+/**
+ * This page's address with the rail shown, or hidden: the knob's own link, so ⌘-click opens the page that way
+ * in a new tab. It is what useProjectRailAddress below writes once the setter above has made the choice.
+ */
+export function useProjectRailHref(shown: boolean): string {
+  const { pathname, search, hash } = useLocation()
+  const settingOn = useProjectRailSetting().on
+  return `${pathname}${withProjectsParam(search, projectRailChoice(shown, settingOn))}${hash}`
+}
+
 /** Back to the setting on this page: Settings' "Project sidebar" was just changed, and should show. */
 export function resetProjectRailChoice(): void {
   page.choice = "default"

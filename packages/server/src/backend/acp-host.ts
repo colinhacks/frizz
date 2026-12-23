@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync } from "no
 import { join } from "node:path"
 import { PassThrough, Writable, type Readable } from "node:stream"
 import { StringDecoder } from "node:string_decoder"
-import { resolveDetachedDaemonEntry } from "../detached-daemons.ts"
+import { detachedDaemonArgv, resolveDetachedDaemonEntry } from "../detached-daemons.ts"
 import { daemonMayBeSignalled, type DaemonIdentityDeps } from "./daemon-identity.ts"
 import { endDaemonTree } from "./daemon-tree.ts"
 import { frizzIpcPath } from "./ipc-path.ts"
@@ -195,7 +195,7 @@ function forkDaemon(options: AcpHostOptions): Promise<AcpDaemonRecord> {
     ...(options.reachabilityCheckMs === undefined ? {} : { reachabilityCheckMs: options.reachabilityCheckMs }),
     ...(options.idleExitMs === undefined ? {} : { idleExitMs: options.idleExitMs }),
   })
-  const child = spawn(process.execPath, [options.daemonEntry ?? daemonEntry()], {
+  const child = spawn(process.execPath, detachedDaemonArgv(options.daemonEntry ?? daemonEntry()), {
     cwd: options.cwd,
     // The daemon's OWN environment only needs the handoff; the agent's environment travels in the
     // payload and is applied by the daemon, keeping the audited env allowlist authoritative.

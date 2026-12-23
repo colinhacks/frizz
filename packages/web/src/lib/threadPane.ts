@@ -36,7 +36,14 @@ export function useInPaneSidebar(): boolean {
 /** The artifact rail: what the window does by itself, or what the reader chose. */
 export type PaneArtifacts = "default" | "shown" | "hidden"
 
-export const paneProto = proxy({ folded: false, artifacts: "default" as PaneArtifacts })
+/** How the pane lays its thread out: everything its address records beside the thread itself. */
+export interface PaneColumns {
+  /** The sidebar put away, which is full screen. */
+  folded: boolean
+  artifacts: PaneArtifacts
+}
+
+export const paneProto = proxy<PaneColumns>({ folded: false, artifacts: "default" })
 
 /** Full screen, the sidebar slid in by the keyboard (lib/arrowNav.ts), until the focus leaves it. */
 export const paneKeyboardPeek = proxy({ open: false })
@@ -259,13 +266,21 @@ export function usePaneWide(): boolean {
 // (lib/fullLayout.ts layoutVars).
 export function setPaneFolded(next: boolean): void {
   if (paneProto.folded === next) return
-  morph(() => {
-    paneProto.folded = next
-    // Full screen opens with the rail, whatever was chosen about it before (paneRailWanted). And the sidebar
-    // back on a window with no room for it and the rail together takes the rail's place: the reverse of
-    // showing the rail there, which put the sidebar away (setPaneRailShown).
-    if (next || !isPaneWide()) paneProto.artifacts = "default"
-  })
+  morph(() => { Object.assign(paneProto, columnsWhenFolded(next)) })
+}
+
+/**
+ * The columns the pane takes with the sidebar put away, or back. The setter above applies them, and the
+ * address of a control that does it (lib/paneHref.ts) is spelled from them, so the tab a ⌘-click opens and
+ * the page a click leaves are the same one.
+ */
+export function columnsWhenFolded(next: boolean): PaneColumns {
+  const { folded, artifacts } = paneProto
+  if (folded === next) return { folded, artifacts }
+  // Full screen opens with the rail, whatever was chosen about it before (paneRailWanted). And the sidebar
+  // back on a window with no room for it and the rail together takes the rail's place: the reverse of
+  // showing the rail there, which put the sidebar away (columnsWithRail).
+  return { folded: next, artifacts: next || !isPaneWide() ? "default" : artifacts }
 }
 
 // THE ARTIFACT RAIL, SHOWN OR PUT AWAY (maintainer 2026-11-09, of the collapse controls on the lines between
@@ -275,14 +290,16 @@ export function setPaneFolded(next: boolean): void {
 // clean (paneRailWanted). Asked for on a window too narrow for the sidebar and the rail together, the rail
 // takes the sidebar's room (maintainer 2026-11-11).
 export function setPaneRailShown(next: boolean): void {
+  const columns = columnsWithRail(next)
+  if (paneProto.artifacts === columns.artifacts && paneProto.folded === columns.folded) return
+  morph(() => { Object.assign(paneProto, columns) })
+}
+
+/** The columns the pane takes with the artifact rail shown, or put away: columnsWhenFolded's counterpart. */
+export function columnsWithRail(next: boolean): PaneColumns {
   const wide = isPaneWide()
   const folded = next && !wide ? true : paneProto.folded
-  const artifacts: PaneArtifacts = next === railByDefault(wide, folded) ? "default" : next ? "shown" : "hidden"
-  if (paneProto.artifacts === artifacts && paneProto.folded === folded) return
-  morph(() => {
-    paneProto.artifacts = artifacts
-    paneProto.folded = folded
-  })
+  return { folded, artifacts: next === railByDefault(wide, folded) ? "default" : next ? "shown" : "hidden" }
 }
 
 // THE RAIL HAS ROOM BESIDE A THREAD FROM THE SPLIT WIDTH UP (lib/breakpoints.ts SPLIT_QUERY), as on /full: with the
@@ -315,7 +332,18 @@ function morph(update: () => void): void {
   else start.call(document, apply)
 }
 
+/**
+ * Show `slug` full screen: the thread already in the pane, or another one, which a sidebar row's card opens
+ * straight to full screen. Both changes are one move, so the board goes from what it was to the new thread
+ * alone rather than drawing that thread beside the sidebar on the way. A thread opened this way takes the
+ * caret, as one opened by its row does (openThreadFocused).
+ */
 export function foldPane(slug: string): void {
-  if (store.paneSlug !== slug) showInPane(slug)
-  setPaneFolded(true)
+  if (store.paneSlug === slug) return setPaneFolded(true)
+  focusNextComposer = true
+  if (paneProto.folded) return showInPane(slug)
+  morph(() => {
+    showInPane(slug)
+    Object.assign(paneProto, columnsWhenFolded(true))
+  })
 }

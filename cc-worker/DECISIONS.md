@@ -1214,7 +1214,7 @@ Codex needed the same behavior, but its hooks did not survive a restart. A Codex
 
 - **The bridge sends them now, with the start and every resume** (`codexWorkerThreadConfig`, handed to the bridge as `workerConfig`). `ARCHITECTURE.md` § Stable server updates has the rule for when a resume rebuilds a thread and how Frizz makes it happen between turns.
 - **So `SessionStart` now fires with `source: "resume"` on Codex, which it never could.** `scratchpad.mjs` treats a resume as lost context and says so: *"Context was just lost…"*. On Codex that is false every time. A resumed thread is rebuilt from its rollout with the whole conversation in it (measured 2026-10-11 on codex 0.161.0: the request after two rebuilds still carried every earlier turn), and Frizz resumes a thread routinely, at its first message after each restart and again when a newer Frizz hands it new hooks.
-- **The Codex registration says so with a flag, `--resume-keeps-context`, and the hook exits silently for it.** A compaction still re-orients on Codex as anywhere, and a fresh start is still told the directory exists. Claude's registration does not carry the flag: a Claude resume is a cold start of the process, and it keeps the wording.
+- **The Codex registration says so with a flag, `--resume-keeps-context`, and the hook exits silently for it.** A compaction still re-orients on Codex as anywhere, and a fresh start is still told the directory exists. Claude's registration does not carry the flag. (It kept the wording until 2026-12-22, below.)
 - **Rejected: leaving `SessionStart` out of the bag a resume carries.** The bag replaces the thread's config whole, so a resume without the registration is a thread with no `SessionStart(compact)` either, which is the one channel that re-orients a Codex worker after a compaction.
 - **Rejected: teaching the hook that the caller is Codex by some other sign** (the `--session` flag, a transcript path under `~/.codex`). Those say who is calling, not what a resume means there. A flag that names the property survives the day a second backend has the same one.
 
@@ -1301,3 +1301,12 @@ Every answered question card was already a stored row with its question, options
 - **A query matches when every word starts a word of the decision**, as `threads --find` matches a name, with the words around a call dropped. The question, the answer, the thread's title and the fence's id rank above words found only in the options or the context.
 - **The search reads the rows as plain JSON and validates only what it returns.** Over this machine's 4,622 answered cards on 27 projects, validating every row took 415ms of a 450ms call on the server every project shares; reading them plainly brought `--all-projects` to 16-140ms.
 - **No UI.** An agent is the reader; the human already sees each answer where it was asked.
+
+## 2026-12-22: a Claude resume says nothing either, unless the conversation is another thread's
+
+Threads now give their process back after five minutes at rest (`packages/server/src/thread-hibernation.ts`), so a Claude thread is resumed several hundred times a day on a busy machine where it was resumed a few dozen. Both `SessionStart` hooks spoke each time: `session-seed.mjs` repeated the whole orientation and `scratchpad.mjs` said the context was lost and, for a worker with no notes, that it had left itself nothing to recover from.
+
+- **All of that was false.** `claude --resume` sends the earlier conversation back byte for byte, the first orientation included. What the hooks added stayed in the conversation for the rest of its life: a median of 1,600 characters a record, and 142,000 in one long thread.
+- **So both hooks ask `lib/whole-resume.mjs` first and exit silently** when the transcript already names this session's own scratch directory. The orientation is written at the very start of a session, so the check reads the first 64 KB.
+- **Rejected: the Codex flag, `--resume-keeps-context`, on Claude's registration.** A Claude FORK is a resume too, of another thread's conversation, and it does need to be told its own scratch directory. The transcript tells the two apart, and a flag cannot.
+- **A compaction and a `/clear` still re-orient.** Those are the starts where the conversation has gone.

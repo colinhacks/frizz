@@ -6,7 +6,8 @@ import test from "node:test"
 // FEEDBACK ON AN AGENT'S HTML PAGE, END TO END (components/PageFeedbackPage.tsx, server page-bridge.ts): a
 // linked page opens in a tab of its own, takes a comment on a passage and one on an element, and its feedback
 // boxes are filled in; the worker rewrites the file and all of it is still there; the thread's prompt box
-// counts it; and Send on the page carries the lot, read back from the WORKER's own transcript.
+// counts it; and Send on the page carries the lot, read back from the WORKER's own transcript. All of it is
+// opt-in (Settings.pageComments): off, the same link is the plain file, and a report takes no comments.
 //
 // Real server, real broker, real delivery; the worker is the scripted one, so nothing signs in:
 //   nub scripts/adhoc-stack.mjs --port=<port> --project=<a throwaway git repo> --claude-bin=$PWD/scripts/scripted-claude.mjs
@@ -60,6 +61,9 @@ test("comments and feedback boxes on a linked page survive its rewrite and reach
   const projectSlug = await idle()
   const threadUrl = `${baseUrl}/project/${projectSlug}?thread=${slug}`
 
+  const setPageComments = async (pageComments: boolean) => api.mutate("settingsSet", { ...await api.query("settingsGet") as object, pageComments })
+  assert.notEqual((await api.query("settingsGet") as { pageComments?: boolean }).pageComments, true, "off until someone turns it on")
+
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
   try {
@@ -71,6 +75,12 @@ test("comments and feedback boxes on a linked page survive its rewrite and reach
     const thread: Page = await browser.newPage()
     await thread.setViewport({ width: 1600, height: 900, deviceScaleFactor: 2 })
     await watch(thread)
+
+    // 0. OFF: the link is the file itself, and the report's reader draws nothing over a selection.
+    await thread.goto(threadUrl, { waitUntil: "networkidle2" })
+    const bare = await thread.waitForSelector(`[data-thread-surface="${slug}"] a[href*="options.html"]`, { visible: true, timeout: 30_000 })
+    assert.match((await bare!.evaluate((a) => a.getAttribute("href")))!, /\/local-file\?/)
+    await setPageComments(true)
 
     // 1. THE LINK in the agent's message opens the page in a tab of its own, under the thread's address.
     await thread.goto(threadUrl, { waitUntil: "networkidle2" })

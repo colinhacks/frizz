@@ -2,20 +2,18 @@ import type { QueryClient } from "@tanstack/react-query"
 import { sharedDraftSync } from "./sharedDraftSync.ts"
 import type { BoardSnapshot, BoardState, ServerEvent, SocketClientMsg, SocketServerMsg, ThreadView } from "@frizz/shared"
 import { deltaAction } from "@frizz/shared"
-import { store, openThread, plainArray, plainThreads, setBoardPendingCheck, threadBySlug, threadsWithDelta } from "../store.ts"
-import { CONSOLE_LABEL, isConsolePath, projectApiBase, projectHref } from "../lib/base-path.ts"
-import { boardThreadHref } from "../lib/router.ts"
+import { store, plainArray, plainThreads, setBoardPendingCheck, threadBySlug, threadsWithDelta } from "../store.ts"
+import { CONSOLE_LABEL, isConsolePath, projectApiBase } from "../lib/base-path.ts"
 import { setProjectGithubRepo } from "../lib/githubAutolink.ts"
 import { localFileQueryKey } from "../lib/localFileQuery.ts"
 import { splitThreadKey, threadKey } from "../lib/threadKey.ts"
 import { noteServerBootId } from "./boot.ts"
-import { raiseNotification, refreshProjectList } from "./board-stream.ts"
+import { notifyFor, refreshProjectList } from "./board-stream.ts"
 import { BoardResume } from "./board-resume.ts"
 import { invalidateInteractionQueries } from "./interaction-cache.ts"
 import { rpcFor } from "./rpc.ts"
 import { writeTranscriptPush } from "./transcript-push.ts"
 import { cachedMessages, expandBoardDelta, TranscriptTails, WS_PATCH_QUERY } from "./wirePatch.ts"
-import { navigate } from "../lib/navigation.ts"
 import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, readParentsOf, setDoneSource } from "../lib/doneHistory.ts"
 import { setSessionSource } from "../lib/sessionHistory.ts"
 import { setMessageSource } from "../lib/messageSearch.ts"
@@ -635,7 +633,7 @@ class ProjectFeed {
         }
         return true
       case "notify":
-        notifyConsole(this.project, event)
+        notifyFor(this.project, event)
         return true
       case "interactions-invalidated":
         if (qc) void invalidateInteractionQueries(qc, { ...event, slug: threadKey(this.project, event.slug) })
@@ -939,22 +937,7 @@ export function consoleUnsubscribeFile(path: string): void {
   for (const feed of feeds.values()) feed.unsubscribeFile(path)
 }
 
-/**
- * A desktop notification from one of the Console's projects. The same rules as a project page's
- * (board-stream.ts `notify`): only when opted in and the tab is not the one being looked at. Its tag
- * names the project, and its click opens the thread on the Console when the tab is still there, or the
- * thread's own project otherwise.
- */
-function notifyConsole(project: string, event: Extract<ServerEvent, { type: "notify" }>): void {
-  if (!store.notificationsEnabled) return
-  if (!document.hidden) return
-  if (typeof Notification === "undefined" || Notification.permission !== "granted") return
-  const n = raiseNotification(event.title, { body: event.body, tag: `${projectHref(project)}/${event.slug}` })
-  if (!n) return
-  n.onclick = () => {
-    window.focus()
-    if (isConsolePath()) openThread(threadKey(project, event.slug))
-    else navigate(boardThreadHref(event.slug, project), { reason: "a notification was clicked" })
-    n.close()
-  }
+/** The projects the Console is connected to, whose notifications it raises (lib/parking.ts). */
+export function consoleFeedProjects(): string[] {
+  return [...feeds.keys()]
 }

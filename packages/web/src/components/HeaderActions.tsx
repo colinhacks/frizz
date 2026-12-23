@@ -10,6 +10,7 @@ import { HEADER_ICON_CLASS } from "../lib/headerIcon.ts"
 import { RestartWorkerButton } from "./RestartWorkerButton.tsx"
 import { ExpandThreadLink } from "./ExpandThreadLink.tsx"
 import { CollapseThreadLink } from "./CollapseThreadLink.tsx"
+import { PaneFullScreenLink } from "./PaneFullScreenLink.tsx"
 import { offersFork } from "../lib/forkDividers.ts"
 import { forkFromBox } from "../lib/forkBox.ts"
 import { LabelPickerButton } from "./ThreadLabels.tsx"
@@ -54,8 +55,10 @@ const HEADER_ACTIONS_FIELDS = ["id", "kind", "foreign", "backend", "runtime", "l
 const sameDrawnThread = sameFields<ThreadView>(HEADER_ACTIONS_FIELDS)
 type HeaderActionsProps = {
   thread: ThreadView
-  expand?: boolean // queue cards and the drawer → the fullscreen door (ExpandThreadLink)
-  collapse?: boolean // the /full page → the same door, closing (CollapseThreadLink). Never both.
+  // THE FULLSCREEN SLOT, one of three, by the surface the header is on: the drawer opens (ExpandThreadLink),
+  // the phone's full-screen page closes (CollapseThreadLink), and the pane, which is one page either way,
+  // toggles (PaneFullScreenLink).
+  fullScreen?: "open" | "close" | "toggle"
   onDoc?: () => void // present only on the thread header → shows the frizz-document icon
   onDone: () => void // legacy Mark-as "done" path (parent-owned mutation)
   onCollapse?: () => void // queue cards → collapse/expand the card body to just its header
@@ -74,8 +77,7 @@ type HeaderActionStripProps = HeaderActionsProps & { retry: boolean }
 const HeaderActionStrip = memo(function HeaderActionStrip({
   thread,
   retry,
-  expand,
-  collapse,
+  fullScreen,
   onDoc,
   onDone,
   onCollapse,
@@ -107,12 +109,11 @@ const HeaderActionStrip = memo(function HeaderActionStrip({
       {isSession && thread.foreign !== true && <LabelPickerButton thread={thread} />}
       {/* THE FULLSCREEN DOOR, one slot, both directions — a real anchor that navigates IN PLACE on a
           plain click and leaves ⌘/middle/right-click to the browser. It replaced the ↗ "Open in new
-          tab" arrow on 2026-08-28; the queue card and the drawer both mount the expand half here.
-          A surface can only ever offer ONE of these: the queue card can be expanded, the /full page can
-          be collapsed, and putting the closing half here is what makes the two share a position instead
-          of the reader hunting an ArrowLeft at the far end of the header (maintainer 2026-09-02). */}
-      {expand && <ExpandThreadLink slug={thread.id} />}
-      {collapse && <CollapseThreadLink slug={thread.id} />}
+          tab" arrow on 2026-08-28. Putting the closing half here is what makes the two share a position
+          instead of the reader hunting an ArrowLeft at the far end of the header (maintainer 2026-09-02). */}
+      {fullScreen === "open" && <ExpandThreadLink slug={thread.id} />}
+      {fullScreen === "close" && <CollapseThreadLink slug={thread.id} />}
+      {fullScreen === "toggle" && <PaneFullScreenLink slug={thread.id} />}
       {/* FORK (2026-12-04, colinhacks/frizz#216), beside the lifecycle verbs that follow this strip, as the
           maintainer placed it: a new thread from this conversation (`/fork`, lib/threadCommands). What is in
           the prompt box goes as its first message, and an empty box starts `/fork ` for it (lib/forkBox). A
@@ -142,8 +143,7 @@ const HeaderActionStrip = memo(function HeaderActionStrip({
 }, sameProps<HeaderActionStripProps>({
   thread: sameDrawnThread,
   retry: Object.is,
-  expand: Object.is,
-  collapse: Object.is,
+  fullScreen: Object.is,
   onDoc: Object.is,
   onDone: Object.is,
   onCollapse: Object.is,

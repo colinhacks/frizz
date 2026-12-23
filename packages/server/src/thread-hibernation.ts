@@ -1,20 +1,26 @@
 // Idle-thread hibernation — reclaim the memory a RESTING worker holds, without ending it.
 //
-// A frizz worker is expensive at rest and free to restart. Measured on the maintainer's machine
-// 2026-08-19 (64 GB, 38 live worker threads, ALL 38 idle, 19 GB held): 504 MB per thread all-in —
-// a `claude` CLI at 289 MB, a chrome-devtools MCP pair at 159 MB, the broker daemon at 39 MB and the
-// frizz MCP server at 17 MB. That browser was frizz's own always-on mount, removed 2026-08-26: a
-// thread now carries only the MCP servers the PROJECT configured, so the same measurement in a repo
-// with no `.mcp.json` would read ~345 MB, and since 2026-10-05 so does one whose `.mcp.json` brings a browser
-// until a tool call starts it (lazy-mcp-host.ts) — still the largest reclaimable block on the machine. Seventeen of those threads had been idle for an hour or
-// more; the oldest for 19.5 hours, still holding its full 504 MB. Nothing in frizz ever collected them:
-// the broker daemon's own IDLE_EXIT_MS is six hours AND only fires when no client is attached, which
-// for a frizz-managed thread is never.
+// A worker is expensive at rest and cheap to bring back. Measured on the maintainer's machine
+// 2026-12-22 (64 GB, 82 threads loaded): a resting Claude thread holds ~130 MB (`claude` 90, its broker
+// daemon 40) and an Antigravity one ~230 MB, more for whatever each has started. 50 of the 82 were at
+// rest and 39 of those had nothing running, holding 7.6 GB between them.
 //
-// SIXTY MINUTES is the threshold because it is the Anthropic prompt-cache TTL. A thread idle longer
-// than that has ALREADY lost its cache, so tearing its process down and cold-resuming it later costs no
-// extra tokens — the memory saving and the token cost genuinely do not overlap. Below the TTL they do,
-// which is why the default is not lower.
+// HOW LONG A THREAD RESTS FIRST DEPENDS ON WHAT ITS PROCESS IS KNOWN TO HOLD.
+//
+//  - FIVE MINUTES when the process says it holds nothing but the conversation (`settled`). What that
+//    costs is the wake: 5 to 11s from the message to the first request for Claude on that machine at
+//    its busiest, against about 1s warm, and about 3s for Antigravity. A week of that machine's messages
+//    puts 14 more of a person's own messages a day on a cold thread than the hour did (25 already were).
+//  - AN HOUR when something is still open in it, or nothing can say: an MCP server that has been started
+//    (a browser's page, a database session), a watcher, a daemon from an older build.
+//
+// THE PROMPT CACHE IS NO REASON TO WAIT, though this comment gave it as one until 2026-12-22 and the hour
+// was its lifetime. The cache is a prefix match on Anthropic's side, not something the process holds, and
+// a resumed `claude` sends the same bytes: against a mock API the whole earlier request came back
+// identical after a resume, with nothing changed, after a commit, after an edited CLAUDE.md and after a
+// new worker contract. Resumes inside the hour in that machine's own transcripts read their context from
+// the cache. The hour still decides whether a WAKE is cold (cold-wake-compaction.ts), whatever process
+// serves it.
 //
 // The MECHANISM is not new. `killBroker` + the next input's `resume: true` is exactly what a usage-limit
 // resume and a permission-mode change already do in production ("Nothing durable is lost — the
@@ -22,13 +28,14 @@
 // module is the DECISION: which threads may be torn down unattended, and when.
 //
 // SAFETY — it fails CLOSED, everywhere, because the two outcomes are not comparable. A thread wrongly
-// left running costs 504 MB of a 64 GB machine. A thread wrongly hibernated destroys whatever the
+// left running costs a couple of hundred megabytes. A thread wrongly hibernated destroys whatever the
 // maintainer had in flight: the in-memory sub-agents die with the process, a turn mid-tool-call is lost
 // with no record of what it was doing, and an approval the daemon is parked on can never be answered.
 // So every unknown — no telemetry, no transcript, an unparseable timestamp, an enumeration that threw —
 // is a REFUSAL to hibernate, and the predicate below is the union of every "this thread is busy"
 // reading frizz already has rather than the minimum that would look sufficient.
 import { isDirectSubAgent, type Backend } from "@frizz/shared"
+import type { ClaudeLiveWork } from "./backend/claude-agent-sdk-protocol.ts"
 import { parseDeliveryLedger } from "./delivery-ledger.ts"
 import { isBrokerClaudeRow, type SessionRow } from "./storage.ts"
 import type { SessionTelemetry } from "./tailer.ts"
@@ -82,10 +89,13 @@ export function hibernatingBackendOf(row: Pick<SessionRow, "backend" | "claude_r
   return backend as HibernatingBackend
 }
 
-/** The prompt-cache TTL. Above it a cold resume is free; below it, it is not. */
+/** How long a thread rests before its process goes when something may still be open in it (the header). */
 export const HIBERNATE_IDLE_MS = 60 * 60_000
+/** How long when its process is known to hold nothing but the conversation. Below this the extra wakes
+ *  climb faster than the memory falls: at two minutes the same machine saves 0.6 GB more. */
+export const HIBERNATE_SETTLED_IDLE_MS = 5 * 60_000
 /** How often the sweep looks. Cheap — an in-memory pass over rows frizz already holds. */
-export const HIBERNATE_SWEEP_INTERVAL_MS = 5 * 60_000
+export const HIBERNATE_SWEEP_INTERVAL_MS = 60_000
 /** A daemon younger than this is never hibernated regardless of its transcript's age: a thread woken
  *  seconds ago still reads as idle for the moment before its first record lands. The delivery-ledger
  *  and turn checks below both catch that too — this is the belt to their braces. */
@@ -98,8 +108,14 @@ export function hibernateIdleMs(env: NodeJS.ProcessEnv = process.env): number {
   return Number.isFinite(minutes) && minutes > 0 ? minutes * 60_000 : HIBERNATE_IDLE_MS
 }
 
+/** The same setting for a settled thread: an operator who names a rest means it for every thread. */
+export function hibernateSettledIdleMs(env: NodeJS.ProcessEnv = process.env): number {
+  const minutes = Number(env.FRIZZ_HIBERNATE_IDLE_MINUTES)
+  return Number.isFinite(minutes) && minutes > 0 ? minutes * 60_000 : HIBERNATE_SETTLED_IDLE_MS
+}
+
 /** Seconds, from FRIZZ_HIBERNATE_SWEEP_SECONDS. Paired with the threshold above rather than a knob of
- *  its own: a two-minute threshold swept every five minutes is incoherent, and moving one without the
+ *  its own: a ten-second threshold swept every minute is incoherent, and moving one without the
  *  other is the mistake this exists to make impossible. */
 export function hibernateSweepIntervalMs(env: NodeJS.ProcessEnv = process.env): number {
   const seconds = Number(env.FRIZZ_HIBERNATE_SWEEP_SECONDS)
@@ -108,6 +124,20 @@ export function hibernateSweepIntervalMs(env: NodeJS.ProcessEnv = process.env): 
 
 export function hibernationEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.FRIZZ_HIBERNATE_OFF !== "1"
+}
+
+/** What a Claude session reports it is running, as a reason to leave its process alone: a Workflow run, a
+ *  Monitor, any background task Claude Code counts as work. The tailer reads a thread's shells and
+ *  sub-agents off its transcript and none of the others, so without this a thread resting beside a
+ *  Workflow was ended with it. A daemon from a build that does not say adds nothing here. */
+export function claudeLiveWorkHold(work: ClaudeLiveWork | undefined): HibernationBlock | undefined {
+  return work?.tasks.some((task) => !task.ambient) ? "background-tasks" : undefined
+}
+
+/** Whether a Claude session said it holds nothing but its conversation (HibernationCandidate.settled). A
+ *  remote MCP server does not count against it: what it holds is on its own side of the network. */
+export function claudeSettled(work: ClaudeLiveWork | undefined): boolean {
+  return work !== undefined && work.tasks.length === 0 && work.mcpServers.length === 0
 }
 
 /** Everything one decision reads, gathered by the caller so the decision itself stays pure. */
@@ -122,10 +152,19 @@ export interface HibernationCandidate {
   pendingInteractions: number
   /** BrokerRecord.createdAt for the daemon under consideration. */
   daemonStartedAtMs: number
-  /** The backend's own reading of work the telemetry above cannot see (an Antigravity sub-agent, a
-   *  schedule inside the agent), or why it cannot read it. Asked LAST, once nothing cheaper has refused:
-   *  it may read the transcript. Absent means the backend has nothing to add. */
-  runtimeHold?: () => HibernationBlock | undefined
+  /** When Frizz last handed the agent a message, if it knows. The transcript shows a message only once the
+   *  agent has read it, and a cold wake takes seconds to get there: a sweep that lands in between would
+   *  read the old rest and end the process the message is on its way to. */
+  lastInputAtMs?: number
+  /** The backend's own reading of work the telemetry above cannot see (a Claude Workflow run, an
+   *  Antigravity sub-agent, a schedule inside the agent), or why it cannot read it. Asked LAST, once
+   *  nothing cheaper has refused: it may read the transcript. Required, because every caller of the
+   *  verdict ends a process, and one that forgot to ask would end that work without a word. */
+  runtimeHold: () => HibernationBlock | undefined
+  /** Whether the thread's process is KNOWN to hold nothing but its conversation, which is what lets it go
+   *  after HIBERNATE_SETTLED_IDLE_MS. Asked after `runtimeHold`. Absent, false and "cannot tell" are one
+   *  answer: wait the hour. */
+  settled?: () => boolean
 }
 
 /** Why a thread was left alone. A string rather than an enum because its only consumer is the log line
@@ -145,6 +184,7 @@ export type HibernationBlock =
   | "pending-approval"
   | "sub-agents"
   | "background-shells"
+  | "background-tasks"
   | "undelivered-input"
   | "daemon-too-young"
   | "no-activity-timestamp"
@@ -193,7 +233,13 @@ export function lastActivityMs(tele: Pick<SessionTelemetry, "lastActivityAt" | "
  */
 export function hibernationVerdict(
   candidate: HibernationCandidate,
-  opts: { nowMs: number; idleMs: number; minDaemonAgeMs?: number },
+  opts: {
+    nowMs: number
+    idleMs: number
+    /** The shorter rest a `settled` thread needs. Left out, every thread waits `idleMs`. */
+    settledIdleMs?: number
+    minDaemonAgeMs?: number
+  },
 ): HibernationVerdict {
   const { row, telemetry: tele } = candidate
   // Only a backend that runs a process per thread, and can bring the conversation back after it is
@@ -235,10 +281,11 @@ export function hibernationVerdict(
 
   const last = lastActivityMs(tele)
   if (Number.isNaN(last)) return { hibernate: false, blockedBy: "no-activity-timestamp" }
-  const idle = opts.nowMs - last
-  if (idle < opts.idleMs) return { hibernate: false, blockedBy: "not-idle-long-enough" }
-  const held = candidate.runtimeHold?.()
+  const idle = opts.nowMs - Math.max(last, candidate.lastInputAtMs ?? 0)
+  if (idle < Math.min(opts.settledIdleMs ?? opts.idleMs, opts.idleMs)) return { hibernate: false, blockedBy: "not-idle-long-enough" }
+  const held = candidate.runtimeHold()
   if (held) return { hibernate: false, blockedBy: held }
+  if (idle < opts.idleMs && candidate.settled?.() !== true) return { hibernate: false, blockedBy: "not-idle-long-enough" }
   return { hibernate: true, idleMs: idle }
 }
 
@@ -249,7 +296,11 @@ export interface HibernationBackendDeps {
   /** Tear the daemon down. Returns whether a live one was actually retired. */
   retire: (input: { threadSlug: string; sessionId: string; reason: "hibernate" }) => boolean
   /** HibernationCandidate.runtimeHold, for one row. */
-  runtimeHold?: (row: SessionRow) => HibernationBlock | undefined
+  runtimeHold: (row: SessionRow) => HibernationBlock | undefined
+  /** HibernationCandidate.lastInputAtMs, for one row. */
+  lastInputAt?: (row: SessionRow) => number | undefined
+  /** HibernationCandidate.settled, for one row. Required: a backend that cannot tell says so here. */
+  settled: (row: SessionRow) => boolean
 }
 
 export interface HibernationDeps {
@@ -263,6 +314,7 @@ export interface HibernationDeps {
   pendingInteractions: (slug: string, sessionId: string) => number
   now?: () => number
   idleMs?: number
+  settledIdleMs?: number
   minDaemonAgeMs?: number
   log?: (msg: string) => void
 }
@@ -280,6 +332,7 @@ export interface HibernationResult {
 export function sweepHibernationOnce(deps: HibernationDeps): HibernationResult {
   const nowMs = deps.now?.() ?? Date.now()
   const idleMs = deps.idleMs ?? hibernateIdleMs()
+  const settledIdleMs = deps.settledIdleMs ?? hibernateSettledIdleMs()
   const empty: HibernationResult = { hibernated: [], blocked: [] }
 
   const daemons: { backend: HibernatingBackend; port: HibernationBackendDeps; sessionId: string; createdAt: string }[] = []
@@ -313,7 +366,6 @@ export function sweepHibernationOnce(deps: HibernationDeps): HibernationResult {
     }
     let verdict: HibernationVerdict
     try {
-      const runtimeHold = daemon.port.runtimeHold
       verdict = hibernationVerdict(
         {
           slug: row.slug,
@@ -323,9 +375,11 @@ export function sweepHibernationOnce(deps: HibernationDeps): HibernationResult {
           // A store that cannot be read answers "there might be one", never "there is none".
           pendingInteractions: (() => { try { return deps.pendingInteractions(row.slug, daemon.sessionId) } catch { return 1 } })(),
           daemonStartedAtMs: instant(daemon.createdAt),
-          ...(runtimeHold ? { runtimeHold: () => runtimeHold(row) } : {}),
+          lastInputAtMs: daemon.port.lastInputAt?.(row),
+          runtimeHold: () => daemon.port.runtimeHold(row),
+          settled: () => daemon.port.settled(row),
         },
-        { nowMs, idleMs, minDaemonAgeMs: deps.minDaemonAgeMs },
+        { nowMs, idleMs, settledIdleMs, minDaemonAgeMs: deps.minDaemonAgeMs },
       )
     } catch {
       continue // a decision that threw decided nothing
@@ -344,7 +398,7 @@ export function sweepHibernationOnce(deps: HibernationDeps): HibernationResult {
   }
   if (result.hibernated.length) {
     const detail = result.hibernated
-      .map(({ slug, idleMs: ms }) => `${slug} (idle ${(ms / 3_600_000).toFixed(1)}h)`)
+      .map(({ slug, idleMs: ms }) => `${slug} (idle ${Math.round(ms / 60_000)}m)`)
       .join(", ")
     deps.log?.(
       `hibernate: retired ${result.hibernated.length} idle worker daemon(s); each wakes on its next input by resuming its session: ${detail}`,
@@ -383,9 +437,11 @@ export function startThreadHibernator(deps: HibernationDeps & { intervalMs?: num
 // waiting on a person, an MCP sign-in waiting on the browser, an operation mid-flight
 // (CodexAppServerBridge.appServerHold). The next turn starts a new one and resumes its thread from the
 // rollout, as every Codex thread already does after the Mac restarts. The hour is the hibernator's,
-// so one setting governs both (FRIZZ_HIBERNATE_OFF, FRIZZ_HIBERNATE_IDLE_MINUTES): the prompt cache
-// a Codex turn reuses is kept by OpenAI's service rather than by this process, so the hour stands in
-// for "nobody is in the middle of this", not for a cache lifetime.
+// so one setting governs both (FRIZZ_HIBERNATE_OFF, FRIZZ_HIBERNATE_IDLE_MINUTES). It stays at the hour
+// where a Claude thread goes at five minutes, because this process does hold more than conversations:
+// code mode keeps the variables a thread's earlier code left behind in a helper that dies with it, and
+// nothing in the app-server's protocol says whether any thread has some. Stopping it at five minutes
+// would have given back about 0.5 GB on the same machine.
 
 /** The part of the Codex bridge the sweep drives (CodexAppServerBridge.retireIfIdle). */
 export interface CodexAppServerRetiree {

@@ -12,7 +12,7 @@ import { homedir } from "node:os"
 import { adoptOrForkBroker, brokerLivenessSnapshot, killBroker, lastKnownBrokerDaemon, liveBrokerRecord, liveBrokerRecords, claudeBrokerRecordPath, resolveClaudeExecutableAbsolute, takeBrokerRetirement, type BrokerRetirementMark, type BrokerRetirementReason } from "./claude-broker-host.ts"
 import { connectClaudeBroker, type ClaudeBrokerClient } from "./claude-broker-client.ts"
 import { describeClaudeBrokerExit, readClaudeBrokerExit, type ClaudeBrokerExitRecord } from "./claude-broker-diagnostics.ts"
-import type { ClaudeDiagnostic, ClaudeMcpReload, ClaudeMcpServerReading, ClaudePermissionDecision, ClaudePermissionRequest, ClaudeQueryEvent, ClaudeSkillInfo } from "./claude-agent-sdk-protocol.ts"
+import type { ClaudeDiagnostic, ClaudeLiveWork, ClaudeMcpReload, ClaudeMcpServerReading, ClaudePermissionDecision, ClaudePermissionRequest, ClaudeQueryEvent, ClaudeSkillInfo } from "./claude-agent-sdk-protocol.ts"
 import { CLAUDE_AGENT_SDK_MAX_INPUT_BYTES, CLAUDE_BROKER_CAPABILITY_CANCEL_INPUT, CLAUDE_BROKER_CAPABILITY_INPUT_ACK, CLAUDE_BROKER_CAPABILITY_LIST_SKILLS, CLAUDE_BROKER_CAPABILITY_MCP, CLAUDE_BROKER_CAPABILITY_MCP_RELOAD, CLAUDE_BROKER_CAPABILITY_RENAME, CLAUDE_BROKER_CAPABILITY_STOP_TASK, CLAUDE_BROKER_CAPABILITY_SUBAGENT_STEER, deliverableInputText, validateInputMessage } from "./claude-agent-sdk-protocol.ts"
 import type { BrokerRecord, ClaudeBrokerConfig } from "./claude-agent-broker.ts"
 import type { AccountHelper } from "../account-helper.ts"
@@ -347,6 +347,9 @@ export interface ClaudeAgentBrokerBridge {
    *  THIS frizz process currently holds a live socket to it. */
   isDaemonAlive(sessionId: string): boolean
   waitingForReserve(slug: string, sessionId: string): boolean
+  /** What ending this session's process would lose, as its daemon last said. `undefined` when it is not
+   *  known: no live connection to the daemon, or a daemon from a build that does not say. */
+  liveWork(threadSlug: string, sessionId: string): ClaudeLiveWork | undefined
   /** `isDaemonAlive` for many sessions at once — one directory listing, then a record read only for a
    *  session that has one (claude-broker-host.ts brokerLivenessSnapshot). The board's per-build reader. */
   daemonLiveness?(): (sessionId: string) => boolean
@@ -370,8 +373,7 @@ export interface ClaudeAgentBrokerBridge {
    *
    * `reason` (default `"retire"`) only names the teardown on the mark it leaves for the cold resume
    * that follows — it changes nothing about what is torn down. HIBERNATION is the same act with a
-   * different motive: reclaim ~504 MB from a thread that has rested past the prompt-cache TTL, where
-   * the resume costs no extra tokens because the cache is already gone (thread-hibernation.ts).
+   * different motive: give back the memory of a thread with nothing running (thread-hibernation.ts).
    */
   retireDaemon(input: { threadSlug: string; sessionId: string; reason?: BrokerRetirementReason }): boolean
   releaseSession(threadSlug: string, sessionId: string, reason: "session-replaced" | "session-deleted"): boolean
@@ -679,7 +681,7 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
       // broker is the only transport that meant no worker ever received a lift (fixed 2026-08-19; see
       // claudeWorkerEnv). Spread here rather than inherited, which is what gives these per-thread
       // values priority over anything in the environment frizz itself was launched with.
-      ...claudeWorkerEnv(),
+      ...claudeWorkerEnv(deps.env),
       // The auto-compact ceiling, from Settings (500K by default). Without it a `[1m]` worker compacts
       // only near 1M, re-sending up to 5x a TUI session's conversation on every turn past 200K.
       ...claudeCompactionEnv(deps.getSettings?.()),
@@ -1110,6 +1112,10 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
     waitingForReserve(slug, sessionId) {
       const session = sessions.get(slug)
       return session?.sessionId === sessionId && session.client.waitingForReserve()
+    },
+
+    liveWork(threadSlug, sessionId) {
+      return current(threadSlug, sessionId)?.client.liveWork()
     },
 
     isDaemonAlive(sessionId) {

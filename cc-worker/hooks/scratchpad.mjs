@@ -19,7 +19,7 @@
 // editable by the human. This hook's job is therefore reduced to two honest things:
 //
 //   1. TELL the worker the directory exists, and that the arming is what makes anything in it come back.
-//   2. On compact/resume, say what is IN the directory — a listing, not the content. That is the
+//   2. On compact/clear, say what is IN the directory — a listing, not the content. That is the
 //      degradation the maintainer accepted when choosing this over a canonical doc, and it is stated
 //      here rather than quietly re-implemented as an injection: a worker that never armed the trigger
 //      gets a pointer it may skip. Naming the files it already wrote is the most a pointer can do.
@@ -58,6 +58,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync, readdirSy
 import { join } from 'node:path';
 import { currentSessionId } from '../scripts/frizz/config.mjs';
 import { projectFrizzDir, scratchDirLabel } from '../lib/project-frizz-dir.mjs';
+import { resumedWhole } from '../lib/whole-resume.mjs';
 
 /** How many filenames a listing names before it summarizes the rest. A worker with 200 scratch files
  *  needs to know that, not to be handed 200 lines of them. */
@@ -227,14 +228,15 @@ if (mode === 'session-start') {
   // A CODEX resume loses nothing: the thread is rebuilt from its rollout with the whole conversation in
   // it, and Frizz resumes a thread routinely — its first message after every Frizz restart, and again
   // when a newer Frizz hands it new hooks. Telling that worker "Context was just lost" would be false
-  // every time, so the Codex registration says so with a flag and this stays silent. (On Claude a
-  // resume is a cold start of the process and keeps the wording below.)
+  // every time, so the Codex registration says so with a flag and this stays silent. A CLAUDE resume is
+  // silent for the same reason, once its transcript shows the orientation is in it (whole-resume.mjs).
   if (input.source === 'resume' && argv.includes('--resume-keeps-context')) process.exit(0);
+  if (resumedWhole(input, relPath)) process.exit(0);
   const files = listScratch();
   const written = files.length > 0;
 
   // The sources where the deep model of the work is actually GONE.
-  const lostContext = input.source === 'compact' || input.source === 'resume' || input.source === 'clear'
+  const lostContext = input.source === 'compact' || input.source === 'clear'
 
   // Claude Code opens every compaction summary with the fixed preamble "This session is being
   // continued from a previous conversation that ran out of context." That sentence is about the
@@ -260,7 +262,7 @@ if (mode === 'session-start') {
     // a pointer can do, and it is worth doing: a worker that wrote three docs and lost its context
     // otherwise has no idea they are there.
     parts.push(
-      '⟦scratch directory⟧ Context was just ' + (input.source === 'compact' ? 'compacted' : 'lost') +
+      '⟦scratch directory⟧ Context was just ' + (input.source === 'compact' ? 'compacted' : 'cleared') +
         '. You have files in your scratch directory `' + relPath + '`:\n' + describe(files) +
         '\n\nRead whichever of them bears on what you were doing BEFORE acting, and treat what you ' +
         'wrote there as authoritative over anything the summary implies. (A goal armed with ' +
@@ -273,7 +275,7 @@ if (mode === 'session-start') {
     // searching neighbouring threads' directories is both expensive and unsafe — they belong to
     // unrelated workers.
     parts.push(
-      '⟦scratch directory⟧ Context was just compacted or resumed, and your scratch directory `' +
+      '⟦scratch directory⟧ Context was just ' + (input.source === 'compact' ? 'compacted' : 'cleared') + ', and your scratch directory `' +
         relPath + '` is EMPTY — you left yourself nothing to recover from. Do not search other ' +
         '`.frizz/threads/*/` directories for a substitute, and do not broadly reload repo docs or ' +
         'skills merely to reconstruct context. Recover from the retained compaction summary and any ' +

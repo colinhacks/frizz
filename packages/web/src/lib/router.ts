@@ -3,7 +3,7 @@ import { store, topThreadSlug, closeDrawersById, closeLayersDisplacedBy, paneEna
 import { basePath, innerPath, outerPath, projectHref } from "./base-path.ts"
 import { parseStandaloneThreadPath, threadPageIsStandalone } from "./standaloneThreadRoute.ts"
 import { isThreadPageAddress } from "./pageRoute.ts"
-import { ARTIFACTS_PARAM, artifactsParam, paneProto, type PaneArtifacts } from "./threadPane.ts"
+import { ARTIFACTS_PARAM, artifactsParam, paneProto, type PaneArtifacts, type PaneColumns } from "./threadPane.ts"
 import { adoptLabelsParam, labelFilter, labelsParam, labelsQuery, LABELS_PARAM } from "./labelFilter.ts"
 
 // URL ⇄ state sync, SPA-style. A board's URL is its VIEW in the path — `/` (the board) or
@@ -182,6 +182,16 @@ function paneThreadPath(slug: string): string {
   const boardSlug = store.board?.projectSlug
   if (basePath() === "" && boardSlug) return `${projectHref(boardSlug)}${inner}`
   return outerPath(inner)
+}
+
+/**
+ * The address of `slug` in THIS page's pane with its columns as `columns` has them. The sync below writes
+ * the pane's address with it, and a control that changes the columns is a link to it (lib/paneHref.ts), so
+ * what ⌘-click opens in a new tab is what the click would have put in the address bar.
+ */
+export function paneThreadHref(slug: string, columns: PaneColumns): string {
+  const pathname = columns.folded ? paneThreadPath(slug) : boardViewHref(currentViewPath())
+  return `${pathname}${withPaneParams(currentSearch(), columns.folded ? null : slug, columns.artifacts, labelFilter.labels)}`
 }
 
 /** URL → store: `path` is the INNER path (the board's view), `search` the query (the open thread). */
@@ -398,10 +408,10 @@ export function startRouter(navigate: (path: string, options: { replace: boolean
     const thread = currentThread()
     // The pane's layout is written only where there is a pane: a drawer's address is its query alone.
     const pane = thread !== null && paneEnabled()
-    const fullScreen = pane && paneProto.folded
-    const pathname = fullScreen ? paneThreadPath(thread) : boardViewHref(currentViewPath())
-    const search = withPaneParams(currentSearch(), fullScreen ? null : thread, pane ? paneProto.artifacts : "default", labelFilter.labels)
-    if (pathname === location.pathname && search === currentSearch()) return
+    const address = pane
+      ? paneThreadHref(thread, paneProto)
+      : `${boardViewHref(currentViewPath())}${withPaneParams(currentSearch(), thread, "default", labelFilter.labels)}`
+    if (address === `${location.pathname}${currentSearch()}`) return
     // OPENING a thread pushes history — a URL naming a thread the address bar does not already name.
     // Unwinding, non-thread transitions and a rewrite that keeps the thread (the unprefixed `/?thread=x`
     // taking its `/project/<slug>` prefix once the board names it, the sidebar or the rail put away or
@@ -413,8 +423,8 @@ export function startRouter(navigate: (path: string, options: { replace: boolean
     const replacing = opening && thread === inPlace
     if (opening) inPlace = null
     // The address this writes is the store's own, so the store has seen it.
-    appliedAddress = `${pathname}${search}`
-    navigate(appliedAddress, { replace: !opening || replacing })
+    appliedAddress = address
+    navigate(address, { replace: !opening || replacing })
   }
   const stopStore = subscribe(store, sync)
   const stopPane = subscribe(paneProto, sync)

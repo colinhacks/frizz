@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { createRoot } from "react-dom/client"
+import { MemoryRouter } from "react-router"
 import type { BoardDelta, BoardSnapshot, SocketServerMsg, ThreadView as ThreadViewModel, TranscriptMessage } from "@frizz/shared"
 import { ThreadView } from "./components/ChatView.tsx"
 import { DrawerStack } from "./components/DrawerStack.tsx"
@@ -284,9 +285,12 @@ createRoot(document.getElementById("root")!).render(
           {surface === "drawer" ? (
             <DrawerStack />
           ) : surface === "pane" ? (
-            <div className="flex h-screen">
-              <PaneLayout sidebar={<aside className="w-full" />} />
-            </div>
+            // The pane's column controls are links, which read the page's address.
+            <MemoryRouter>
+              <div className="flex h-screen">
+                <PaneLayout sidebar={<aside className="w-full" />} />
+              </div>
+            </MemoryRouter>
           ) : (
             <div className="mx-auto flex h-screen w-[760px] max-w-full flex-col border-x border-border">
               <ThreadView slug={SLUG} />

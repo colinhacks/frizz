@@ -458,6 +458,8 @@ test("antigravity-bridge: a resting session hibernates, and the next message res
     assert.equal(r.bridge.hibernationHold("t1", "s1", null), "no-resume-handle", "nothing pinned to resume")
     assert.equal(r.bridge.hibernationHold("t1", "s1", "someone-else"), "no-resume-handle")
     assert.equal(r.bridge.hibernationHold("t1", "s1", first.agySessionId), undefined)
+    assert.equal(r.bridge.holdsNoProcess("t1", "s1"), process.platform !== "win32", "an agent that started nothing")
+    assert.equal(r.bridge.holdsNoProcess("t1", "s2"), false, "a session nobody holds is not known to run nothing")
     const before = records(r).length
     assert.equal(r.bridge.hibernate("t1", "s1"), true)
     assert.equal(r.bridge.hibernationHold("t1", "s1", first.agySessionId) !== undefined, true, "a session being stopped is not one to decide on")

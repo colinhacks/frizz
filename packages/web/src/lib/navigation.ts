@@ -16,11 +16,28 @@ export interface NavigateOptions {
   reason: string
 }
 
+const MOVED_KEY = "frizz-moved-itself"
+
+/** When this tab last sent itself somewhere, or 0. The next document reads it to tell a tab that moved
+ *  itself from one the browser restored (lib/notifications.ts). */
+export function movedItselfAt(): number {
+  try {
+    return Number(sessionStorage.getItem(MOVED_KEY)) || 0
+  } catch {
+    return 0
+  }
+}
+
 /**
  * Load `to`, or this page again when `to` is null. False when the gate refused: the page stays where it
  * is, under a panel that says so.
  */
 export function navigate(to: string | null, options: NavigateOptions): boolean {
+  try {
+    sessionStorage.setItem(MOVED_KEY, String(Date.now()))
+  } catch {
+    // No storage (or a test with none): nothing is handed to the next document.
+  }
   const gate = typeof window === "undefined" ? undefined : (window as { frizzNavigate?: Gate }).frizzNavigate
   if (gate) return gate(to, options)
   // No index.html behind this module: a test's stand-in `location`, where nothing actually loads.

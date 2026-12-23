@@ -5,7 +5,7 @@ import { spawn } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { accessSync, constants as fsConstants, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync } from "node:fs"
 import { delimiter, dirname, isAbsolute, join } from "node:path"
-import { resolveDetachedDaemonEntry } from "../detached-daemons.ts"
+import { detachedDaemonArgv, resolveDetachedDaemonEntry } from "../detached-daemons.ts"
 import type { BrokerRecord, ClaudeBrokerConfig } from "./claude-agent-broker.ts"
 import { claudeBrokerDiagnosticLogPath, describeClaudeBrokerExit, readClaudeBrokerExit } from "./claude-broker-diagnostics.ts"
 import { daemonMayBeSignalled, daemonPidVerdict, type DaemonClaim, type DaemonIdentityDeps } from "./daemon-identity.ts"
@@ -368,7 +368,7 @@ export function forkBroker(options: ForkBrokerOptions): Promise<BrokerRecord> {
     ...(launchPrefix.length > 0 ? { launchPrefix } : {}),
   }
   const entry = options.daemonEntry ?? resolveDetachedDaemonEntry(import.meta.url, "claude-agent-broker")
-  const child = spawn(process.execPath, [entry], {
+  const child = spawn(process.execPath, detachedDaemonArgv(entry), {
     cwd: options.cwd,
     env: { ...process.env, FRIZZ_CLAUDE_BROKER: JSON.stringify(config) },
     detached: true,

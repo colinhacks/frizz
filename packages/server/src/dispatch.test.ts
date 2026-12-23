@@ -349,6 +349,16 @@ test("every harness's contract teaches `frizzctl search` only while transcript s
   }
 })
 
+// COMMENTS ON PAGES (Settings.pageComments) the same: off, a page has nowhere to answer.
+test("every harness's contract teaches the boxes on a page only while comments on pages are on", () => {
+  assert.equal(loadWorkerPrompt("claude", claudeContractOptions("auto", { pageComments: false })), CLAUDE_GOLDEN)
+  assert.ok(loadWorkerPrompt("claude", claudeContractOptions("auto", { pageComments: true })).includes("data-feedback"))
+  for (const kind of ["codex", "acp", "opencode", "antigravity"] as const) {
+    assert.ok(loadWorkerPrompt(kind, settingsContract({ pageComments: true })).includes("data-feedback"), `${kind} is taught them when on`)
+    assert.ok(!loadWorkerPrompt(kind, settingsContract({})).includes("data-feedback"), `${kind} is not taught them when off`)
+  }
+})
+
 // The codex contract prints the ABSOLUTE path of the bundled CI/review monitors, which differs per
 // checkout — so the golden keeps the unfilled token and the comparison substitutes it back. The fill
 // itself is pinned separately below.

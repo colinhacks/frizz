@@ -51,7 +51,7 @@ import {
 } from "../lib/transcriptComments.ts"
 import { askAside } from "../lib/aside.ts"
 import type { LocalPathBase } from "../lib/localPathBase.ts"
-import { openPageInPlace, threadPageHref } from "../lib/pageRoute.ts"
+import { openPageInPlace, threadPageHref, usePageComments } from "../lib/pageRoute.ts"
 import { isPlainLeftClick } from "../lib/standaloneThreadRoute.ts"
 import { contextDisplayPath } from "../lib/composerContext.ts"
 import { openLocalPath } from "../lib/local-file-links.ts"
@@ -268,7 +268,11 @@ const NOTHING_HIDDEN: HidesAwaiting = () => [false, false]
 export const fileCommentAttrs = (path: string) => ({ [COMMENTABLE_ATTR]: "", "data-frizz-msg": pageSourceId(path) })
 
 /** The comments on one Markdown file, drawn over a reader's body. `root` is the reader's scroller. */
-export function FileCommentLayer({ slug, path, root, chord }: { slug: string; path: string; root: HTMLElement | null; chord?: boolean }): ReactElement {
+export function FileCommentLayer(props: { slug: string; path: string; root: HTMLElement | null; chord?: boolean }): ReactElement | null {
+  return usePageComments() ? <OpenFileComments {...props} /> : null
+}
+
+function OpenFileComments({ slug, path, root, chord }: { slug: string; path: string; root: HTMLElement | null; chord?: boolean }): ReactElement {
   const projectDir = useProjectDir()
   const thread = useTranscriptCommentsController(slug, NO_MESSAGES, NOTHING_HIDDEN)
   const comments = useStableList(thread.comments.filter((c) => c.page?.path === path))

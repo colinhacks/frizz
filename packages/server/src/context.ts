@@ -91,7 +91,7 @@ import {
   reconcileAdoptionClaims,
 } from "./adoption-recovery.ts"
 import { acquireSharedOrphanReaper } from "./orphan-reaper.ts"
-import { hibernationEnabled, startCodexAppServerRetirement, startThreadHibernator, type HibernationBackendDeps } from "./thread-hibernation.ts"
+import { claudeLiveWorkHold, claudeSettled, hibernationEnabled, startCodexAppServerRetirement, startThreadHibernator, type HibernationBackendDeps, type HibernationBlock } from "./thread-hibernation.ts"
 import { startRelocationSweeper } from "./project-relocation.ts"
 import { liveBrokerRecords, resolveClaudeExecutableAbsolute } from "./backend/claude-broker-host.ts"
 import { liveAcpDaemonRecord, liveAcpDaemonSessionIds } from "./backend/acp-host.ts"
@@ -625,15 +625,29 @@ export function deliverAntigravityWake(deps: {
   })
 }
 
+/** How long an Antigravity hold is taken as read. The hold reads the thread's whole transcript, 1.5s for
+ *  the largest on the maintainer's machine (38 MB), and an idle thread beside a dev server is asked on
+ *  every sweep for as long as the server runs. */
+const ANTIGRAVITY_HOLD_RECHECK_MS = 5 * 60_000
+
 /** The Antigravity part of the hibernation sweep: its daemons live in the ACP daemon directory. */
-export function antigravityHibernationPort(stateDir: string, bridge: Pick<AntigravityBridge, "hibernate" | "hibernationHold">): HibernationBackendDeps {
+export function antigravityHibernationPort(stateDir: string, bridge: Pick<AntigravityBridge, "hibernate" | "hibernationHold" | "holdsNoProcess">, now: () => number = Date.now): HibernationBackendDeps {
+  const holds = new Map<string, { blockedBy: HibernationBlock; until: number }>()
   return {
     liveDaemons: () => liveAcpDaemonSessionIds(stateDir)
       .map((sessionId) => liveAcpDaemonRecord(stateDir, sessionId))
       .filter((r): r is NonNullable<typeof r> => r !== null)
       .map((r) => ({ sessionId: r.sessionId, createdAt: r.createdAt })),
     retire: ({ threadSlug, sessionId }) => bridge.hibernate(threadSlug, sessionId),
-    runtimeHold: (row) => bridge.hibernationHold(row.slug, row.session_id, row.agent_session_id),
+    runtimeHold: (row) => {
+      const known = holds.get(row.session_id)
+      if (known && now() < known.until) return known.blockedBy
+      const blockedBy = bridge.hibernationHold(row.slug, row.session_id, row.agent_session_id)
+      if (blockedBy) holds.set(row.session_id, { blockedBy, until: now() + ANTIGRAVITY_HOLD_RECHECK_MS })
+      else holds.delete(row.session_id)
+      return blockedBy
+    },
+    settled: (row) => bridge.holdsNoProcess(row.slug, row.session_id),
   }
 }
 
@@ -1544,7 +1558,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
         }
         // The upgrade at compaction, exactly as the followUp RPC takes it (claude-model-upgrade.ts): a
         // wake is the first input after a compaction as often as an operator's message is.
-        const upgradeCandidate = claudeUpgradeCandidate({ stateDir: project.stateDir, projectId: project.id, storage, telemetry: tailer.get(slug) }, row)
+        const upgradeCandidate = claudeUpgradeCandidate({ stateDir: project.stateDir, projectId: project.id, storage, telemetry: tailer.get(slug), bridge: claudeBroker }, row)
         const upgrade = upgradeCandidate
           ? claudeModelUpgradeDue(upgradeCandidate, { catalogue: peekClaudeModels(), nowMs: Date.now(), serverStartedAtMs: SERVER_STARTED_AT_MS })
           : undefined
@@ -1602,16 +1616,12 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
   contextUnsubscribers.push(onAccountSwitch(home, () => scheduler.kick()))
   opts.startup?.afterPhase?.("wake scheduler")
 
-  // Reclaim the memory an IDLE broker thread holds — the `claude` CLI, the broker daemon, the frizz MCP
-  // server, and whatever MCP servers the PROJECT itself configured — by retiring the daemon of a thread
-  // that has rested past the prompt-cache TTL and has nothing outstanding. The 504 MB figure that
-  // motivated this was measured 2026-08-19, when frizz auto-mounted chrome-devtools into every worker
-  // (159 MB of that total); frizz mounts no browser since 2026-08-26, so a thread in a project that
-  // brings none rests nearer ~345 MB, and one that brings a browser is back at the old number only once it has
-  // used it — a project's stdio MCP servers start on first use since 2026-10-05 (lazy-mcp-host.ts). It is not an end: the transcript
-  // is on disk and the next input (an operator message, a fired timer, a recurring prompt, a PR event —
-  // all of which route through the bridge's followUp) cold-resumes it with `resume: true`. Above the TTL
-  // that resume costs no extra tokens, because the cache is already gone.
+  // Give back the memory a RESTING thread holds — the `claude` CLI, its broker daemon and whatever MCP
+  // servers it started — by retiring its daemon: after five minutes when the daemon says it holds nothing
+  // but the conversation, after an hour otherwise (thread-hibernation.ts has the measurements). It is not
+  // an end: the transcript is on disk and the next input (an operator message, a fired timer, a recurring
+  // prompt, a PR event — all of which route through the bridge's followUp) cold-resumes it with
+  // `resume: true`, reading the same prompt cache.
   //
   // An Antigravity thread hibernates the same way (BACKEND_HIBERNATION in thread-hibernation.ts gives
   // every backend's answer): its `agy acp` and daemon stop, and the next input `session/resume`s the
@@ -1620,7 +1630,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
   // Wired here, after the tailer, because the sweep's whole safety predicate is read off it. A backend
   // whose bridge is absent has no daemon to retire, so its port is null.
   // FRIZZ_HIBERNATE_OFF=1 disables it (mirrors FRIZZ_ORPHAN_REAPER_OFF); FRIZZ_HIBERNATE_IDLE_MINUTES
-  // moves the threshold.
+  // moves both thresholds.
   if (hibernationEnabled()) {
     contextUnsubscribers.push(startThreadHibernator({
       backends: {
@@ -1628,6 +1638,9 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
           ? {
               liveDaemons: () => liveBrokerRecords(project.stateDir).map((r) => ({ sessionId: r.sessionId, createdAt: r.createdAt })),
               retire: (input) => claudeBroker.retireDaemon(input),
+              lastInputAt: (row) => claudeBroker.lastInputAt(row.session_id),
+              runtimeHold: (row) => claudeLiveWorkHold(claudeBroker.liveWork(row.slug, row.session_id)),
+              settled: (row) => claudeSettled(claudeBroker.liveWork(row.slug, row.session_id)),
             }
           : null,
         antigravity: antigravityHibernationPort(project.stateDir, antigravityBridge),
@@ -1638,7 +1651,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
         storage.interactions.listPending({ projectId: project.id, threadSlug, sessionId }).length,
       log: (m) => frizzLog.info("hibernate", m),
     }))
-    // The project's one Codex app-server, stopped once nothing has run in it for the same hour (see the
+    // The project's one Codex app-server, stopped once nothing has run in it for the hour (see the
     // note at the bottom of thread-hibernation.ts).
     if (codexAppServer) {
       contextUnsubscribers.push(startCodexAppServerRetirement({ bridge: codexAppServer, log: (m) => frizzLog.info("hibernate", m) }))
@@ -1661,6 +1674,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     telemetry: (slug) => tailer.get(slug),
     pendingInteractions: (threadSlug, sessionId) =>
       storage.interactions.listPending({ projectId: project.id, threadSlug, sessionId }).length,
+    runtimeHold: (row) => claudeLiveWorkHold(claudeBroker?.liveWork(row.slug, row.session_id)),
     ...(claudeBroker ? { retire: (input: { threadSlug: string; sessionId: string; reason: "relocate" }) => claudeBroker.retireDaemon(input) } : {}),
     log: (m) => frizzLog.info("relocate", m),
   }))

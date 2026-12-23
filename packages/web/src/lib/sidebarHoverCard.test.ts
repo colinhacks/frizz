@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { ThreadView } from "@frizz/shared"
-import { buildSidebarHoverCardData, formatHoverModelLabel, placeSidebarHoverCard } from "./sidebarHoverCard.ts"
+import { buildSidebarHoverCardData, formatHoverModelLabel, headedForCard, placeSidebarHoverCard } from "./sidebarHoverCard.ts"
 import { threadKey } from "./threadKey.ts"
 
 const NOW = Date.parse("2026-12-20T12:00:00.000Z")
@@ -27,16 +27,39 @@ const base = {
   context: { tokens: 310_000, window: 500_000 },
 } as unknown as ThreadView
 
-test("placeSidebarHoverCard anchors right of the rail and clamps inside viewport bottom", () => {
+test("placeSidebarHoverCard stands against its row, the arrow level with the row's first line", () => {
   const rail = { left: 60, right: 420, top: 0, bottom: 900, width: 360, height: 900 }
   const card = { width: 316, height: 150 }
   const vp = { width: 1440, height: 900 }
 
   const normal = placeSidebarHoverCard({ left: 66, right: 410, top: 320, bottom: 347, width: 344, height: 27 }, rail, card, vp)
-  assert.deepEqual(normal, { left: 444, top: 314, side: "right" })
+  // Clear of the rail's scrollbar, which is what stands between the row's edge and the rail's.
+  assert.deepEqual(normal, { left: 422, top: 314, side: "right", arrow: 19.5 })
+  // With no gutter the arrow's tip is what keeps the distance.
+  assert.equal(placeSidebarHoverCard({ left: 66, right: 420, top: 320, bottom: 347, width: 354, height: 27 }, rail, card, vp).left, 429)
+  // A title on three lines: still its first.
+  assert.equal(placeSidebarHoverCard({ left: 66, right: 410, top: 320, bottom: 385, width: 344, height: 65 }, rail, card, vp).arrow, 19.5)
 
+  // Lifted off the window's foot, the card moves and the arrow stays with the row.
   const low = placeSidebarHoverCard({ left: 66, right: 410, top: 830, bottom: 857, width: 344, height: 27 }, rail, card, vp)
-  assert.deepEqual(low, { left: 444, top: 738, side: "right" })
+  assert.deepEqual(low, { left: 422, top: 742, side: "right", arrow: 101.5 })
+  // The sidebar's last row, scrolled to its foot (12px short of the window's), still has the arrow on its line.
+  const foot = placeSidebarHoverCard({ left: 66, right: 410, top: 861, bottom: 888, width: 344, height: 27 }, rail, card, vp)
+  assert.equal(foot.top + foot.arrow, 861 + 13.5)
+  // …as far as the card's rounded corner lets it.
+  const last = placeSidebarHoverCard({ left: 66, right: 410, top: 873, bottom: 900, width: 344, height: 27 }, rail, card, vp)
+  assert.deepEqual(last, { left: 422, top: 742, side: "right", arrow: 134 })
+})
+
+test("a pointer crossing other rows toward the card keeps it, and one going down the list does not", () => {
+  // A card lifted off the window's foot, its top 92px above the row it belongs to.
+  const card = { left: 422, top: 738, bottom: 888 }
+  const from = { x: 200, y: 843 }
+  assert.equal(headedForCard(from, { x: 300, y: 800 }, card), true, "up and across, to the card's top")
+  assert.equal(headedForCard(from, { x: 210, y: 816 }, card), false, "straight up is the row above")
+  assert.equal(headedForCard(from, { x: 210, y: 870 }, card), false, "straight down is the row below")
+  assert.equal(headedForCard(from, { x: 150, y: 830 }, card), false, "away from the card")
+  assert.equal(headedForCard({ x: 430, y: 843 }, { x: 440, y: 840 }, card), false, "already past the card's edge")
 })
 
 test("placeSidebarHoverCard flips below or above on narrow stacked viewports", () => {
@@ -45,10 +68,10 @@ test("placeSidebarHoverCard flips below or above on narrow stacked viewports", (
   const vp = { width: 760, height: 900 }
 
   const below = placeSidebarHoverCard({ left: 20, right: 740, top: 300, bottom: 327, width: 720, height: 27 }, rail, card, vp)
-  assert.deepEqual(below, { left: 20, top: 333, side: "bottom" })
+  assert.deepEqual(below, { left: 20, top: 336, side: "bottom", arrow: 28 })
 
   const above = placeSidebarHoverCard({ left: 20, right: 740, top: 820, bottom: 847, width: 720, height: 27 }, rail, card, vp)
-  assert.deepEqual(above, { left: 20, top: 674, side: "top" })
+  assert.deepEqual(above, { left: 20, top: 671, side: "top", arrow: 28 })
 })
 
 test("formatHoverModelLabel formats provider, model, and effort with no middots", () => {

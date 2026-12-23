@@ -29,7 +29,7 @@ const SETTINGS_KEY = "settings"
  * hypothetical: the first run of this change wrote `notifications: false` into the maintainer's own
  * settings, which would have quietly turned their desktop notifications off.
  */
-const MACHINE_KEYS = ["notifications", "localFileOpener", "projectRail", "projectRailStyle", "childThreads", "threadLabels", "transcriptSearch", "queuePinnedThreads"] as const
+const MACHINE_KEYS = ["notifications", "localFileOpener", "projectRail", "projectRailStyle", "childThreads", "threadLabels", "transcriptSearch", "pageComments", "queuePinnedThreads"] as const
 type MachineSettings = Pick<Settings, (typeof MACHINE_KEYS)[number]>
 const MachineSettingsRecord = Settings.partial()
 
@@ -125,6 +125,8 @@ export const defaultSettings = (): Settings => ({
   // Opt-in to start with: indexing every transcript costs a few minutes of a core and a few hundred MB on
   // disk the first time — see the schema.
   transcriptSearch: false,
+  // Opt-in to start with too — see the schema.
+  pageComments: false,
   queuePinnedThreads: false,
 })
 
@@ -160,14 +162,15 @@ export function setSettings(storage: Storage, next: Settings, home: string): Set
   // read miss resets every setting to its default.
   const previous = getSettings(storage, home)
   validated.queuePinnedThreads ??= previous.queuePinnedThreads
-  // A page from before the key existed sends none, and must not turn search off by saving something else.
+  // A page from before the key existed sends none, and must not turn either off by saving something else.
   validated.transcriptSearch ??= previous.transcriptSearch
+  validated.pageComments ??= previous.pageComments
   const prefixError = launchPrefixSettingsError(validated, previous)
   if (prefixError) throw new Error(prefixError)
   writeMachineSettings(pickMachine(validated), home)
   // No legacy project value for these keys: a machine reset must not revive another project's last save
   // (the search index reads only the machine record, so a project copy would show search on with no index).
-  const { queuePinnedThreads: _, transcriptSearch: _search, ...project } = validated
+  const { queuePinnedThreads: _, transcriptSearch: _search, pageComments: _comments, ...project } = validated
   storage.setSetting(SETTINGS_KEY, project)
   return validated
 }

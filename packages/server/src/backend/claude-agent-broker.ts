@@ -12,6 +12,7 @@
 //                  | {t:"mcp-status", requestId} | {t:"mcp-reconnect", requestId, name}
 //   broker -> frizz:  {t:"hello", sessionId, generation} | {t:"event", event} | {t:"permission-request", requestId, request} | {t:"diagnostic", diagnostic}
 //                  | {t:"permission-withdrawn", requestId}   (a request frizz was shown that nothing can answer any more)
+//                  | {t:"live-work", tasks?, mcpServers}   (what ending this process would lose; ClaudeLiveWork)
 //                  | {t:"reserve-check", requestId} (server replies with reserve-result) | {t:"reserve-wait", waiting}
 //                  | {t:"input-result", requestId, error?}   (only for an input that carried a requestId)
 //                  | {t:"cancel-result", requestId, cancelled, error?} | {t:"stop-result", requestId, error?}
@@ -53,6 +54,7 @@ import { CLAUDE_BROKER_CAPABILITY_CANCEL_INPUT, CLAUDE_BROKER_CAPABILITY_INPUT_A
 import type {
   ClaudeDiagnostic,
   ClaudeInputMessage,
+  ClaudeLiveWork,
   ClaudePermissionDecision,
   ClaudePermissionMode,
   ClaudePermissionRequest,
@@ -361,6 +363,23 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
     },
   })
 
+  // WHAT ENDING THIS PROCESS WOULD LOSE (ClaudeLiveWork), said to whichever runtime is attached. Nothing
+  // reports the task set at startup, and a session that has just started has none, so it begins empty;
+  // a set that could not be read is left out, which the server takes as "unknown" and waits longer on.
+  let liveTasks: ClaudeLiveWork["tasks"] | undefined = []
+  const liveWork = (): string => JSON.stringify({
+    t: "live-work",
+    ...(liveTasks ? { tasks: liveTasks } : {}),
+    // Without the lazy host the CLI started every stdio server itself, at boot.
+    mcpServers: options.lazyMcpHost?.running() ?? Object.entries(mcpSurface.mounts).filter(([, server]) => isStdio(server)).map(([name]) => name),
+  })
+  const noteLiveWork = (event: ClaudeQueryEvent): void => {
+    if (event.kind === "task" && event.phase === "level") {
+      liveTasks = event.tasks?.map(({ taskId, taskType, ambient }) => ({ taskId, ...(taskType ? { taskType } : {}), ...(ambient ? { ambient } : {}) }))
+    } else if (event.kind !== "result") return // a `result` reports the MCP servers its turn started
+    relay.sendIfAttached(liveWork())
+  }
+
   // ASK Claude to name the session, once, from the dispatch prompt.
   //
   // Claude Code normally titles a session by itself on the first user message and appends an
@@ -437,6 +456,7 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
       consecutiveErrors = 0
       if (next.done) return { reason: "session-stream-ended" }
       emitEvent(next.value)
+      noteLiveWork(next.value)
       // A `result` is the turn boundary the plugin sync waits for; anything the model or a tool
       // produced before it means a turn is running, whether an input opened it or the session did.
       if (next.value.kind === "result") pluginSync?.turnEnded()
@@ -507,11 +527,11 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
 
   const server = net.createServer((sock) => {
     clearTimeout(idleTimer)
-    // The hello, every permission request still open, then the events it missed, in order.
+    // The hello, every permission request still open, the events it missed, in order, then what is live now.
     relay.attach(sock, [
       JSON.stringify({ t: "hello", sessionId: handle.sessionId, generation, reserveWait: reserve?.waiting() }),
       ...[...pendingPermissions].map(([requestId, entry]) => { entry.shown = true; return JSON.stringify({ t: "permission-request", requestId, request: entry.request }) }),
-    ])
+    ], () => [liveWork()])
     let buf = ""
     sock.on("data", (chunk) => {
       buf += chunk

@@ -15,6 +15,9 @@ import { initConsoleFeed } from "./api/consoleFeed.ts"
 import { initTranscriptLive } from "./api/transcript-live.ts"
 import { initSupervisorStatus } from "./api/supervisorStatus.ts"
 import { installSignOutListener } from "./api/signOut.ts"
+import { openNotified } from "./api/board-stream.ts"
+import { startParking } from "./lib/parking.ts"
+import { adoptNotifications } from "./lib/notifications.ts"
 import { initFont } from "./lib/font.ts"
 import { initCodeWrap } from "./lib/codeWrap.ts"
 import { initTheme } from "./lib/theme.ts"
@@ -118,6 +121,10 @@ if (!settingsFixture) {
   // rather than one per surface reading the supervisor — see api/supervisorStatus.ts.
   initSupervisorStatus(queryClient)
   installSignOutListener()
+  // Long hidden, the tab gives its memory back and waits on a tiny page (lib/parking.ts). And the
+  // notifications the last document of this tab left on screen answer their clicks here.
+  startParking()
+  adoptNotifications(openNotified)
   // The transcripts no surface shows are held to the few most recently seen (lib/transcriptCacheBound.ts).
   boundTranscriptCache(queryClient)
   initFont()

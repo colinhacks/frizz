@@ -16,7 +16,8 @@ const appCss = readFileSync(join(src, "app.css"), "utf8")
 const refused = [...appCss.matchAll(/^@source not "([^"]+)";$/gm)].map(([, pattern]) => {
   const deep = /^\.\/\*\*\/\*([^*/]+)$/.exec(pattern)
   if (deep) return { where: "src" as const, ending: deep[1] }
-  const root = /^\.\.\/\*([^*/]+)$/.exec(pattern)
+  // `../*-fixture.html` by its ending, `../parked.html` by its whole name.
+  const root = /^\.\.\/\*?([^*/]+)$/.exec(pattern)
   if (root) return { where: "root" as const, ending: root[1] }
   throw new Error(`app.css refuses "${pattern}", a shape this test cannot read; teach it the shape`)
 })
@@ -40,7 +41,8 @@ test("every fixture, mockup, kit and test under src is out of the app's styleshe
   assert.ok(files.length > 100, `found only ${files.length} fixture and test files; the glob is wrong`)
   assert.deepEqual(files.filter((file) => !refuses("src", basename(file))), [], "scanned for classes, though the app never draws it")
 
-  // Each fixture's page sits beside index.html, the one page the app is built from.
+  // Each fixture's page sits beside index.html, the one page the app is built from. (parked.html, the page a
+  // long-hidden tab waits on, is refused with them: it carries its own few rules and loads no stylesheet.)
   const pages = readdirSync(web).filter((name) => name.endsWith(".html") && name !== "index.html")
   assert.ok(pages.length > 100, `found only ${pages.length} fixture pages`)
   assert.deepEqual(pages.filter((name) => !refuses("root", name)), [])

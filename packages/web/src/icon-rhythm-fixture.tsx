@@ -122,7 +122,7 @@ function Fixture() {
                       collapsed={false}
                       onCollapse={() => {}}
                       onDoc={() => {}}
-                      expand
+                      fullScreen="toggle"
                       onDone={() => {}}
                     />
                     <ThreadLifecycleActions thread={thread} />

@@ -963,6 +963,14 @@ export class AntigravityBridge {
     return undefined
   }
 
+  /** Whether the agent is known to run no process of its own: no command left behind, no MCP server. Then
+   *  it holds nothing `session/resume` would not bring back, and its thread need not wait out the hour. */
+  holdsNoProcess(threadSlug: string, sessionId: string): boolean {
+    const live = this.sessions.get(sessionId)
+    if (!live || live.slug !== threadSlug || !live.childPid) return false
+    return this.probeLiveChildren(live.childPid, (this.options.now?.() ?? new Date()).getTime()) === false
+  }
+
   /** What would keep the current agent from switching to another Antigravity profile. Reading a
    *  thread must not open a session or run the account helper. A cold thread has no attached agent
    *  to retire.

@@ -5,6 +5,7 @@ import { Toaster } from "./Toaster.tsx"
 import { useKeyboardPanGuard } from "../lib/touchPanGuard.ts"
 import { useEdgeSwipePassThrough } from "../lib/edgeSwipe.ts"
 import { useTapsSurviveDrift } from "../lib/tapDrift.ts"
+import { usePageCommentsSetting } from "../lib/pageRoute.ts"
 import { useSharedDraftWrites } from "../api/sharedDraftSync.ts"
 
 // THE HOSTS EVERY PAGE MOUNTS, in one place. The router has two shells — the layout around the grid and
@@ -26,6 +27,8 @@ export function PageHosts() {
   useTapsSurviveDrift()
   // Drafts are shared between devices, written only where the session may write them (api/sharedDraftSync).
   useSharedDraftWrites()
+  // Whether a page an agent links opens to be commented on, which a link anywhere is minted by (lib/pageRoute.ts).
+  usePageCommentsSetting()
   return (
     <>
       {/* `showToast` from anywhere needs somewhere to render: the grid is where a bad project URL lands,

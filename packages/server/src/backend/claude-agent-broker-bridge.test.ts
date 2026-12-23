@@ -635,7 +635,7 @@ test("the lifted worker caps reach the process the broker actually forks", { tim
   const reportedCeilings: Array<number | undefined> = []
   const bridge = createClaudeAgentBrokerBridge({
     stateDir: dir, executablePath: exe,
-    env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" },
+    env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", CLAUDE_CONFIG_DIR: join(dir, "claude-config") },
     // The compaction window rides the same composed environment as the caps, read from Settings at
     // fork time — so the same startup capture proves it reaches the process (added 2026-08-26).
     getSettings: () => ({ autoCompactWindow: 123_456 }),
@@ -661,6 +661,7 @@ test("the lifted worker caps reach the process the broker actually forks", { tim
     assert.equal(env.maxSubagents, String(WORKER_MAX_SUBAGENTS), "the sub-agent spawn lift reaches the worker")
     assert.equal(env.forkSubagent, "0", "the fork switch reaches the worker, so its Agent tool offers no fork")
     assert.equal(env.webFetchAgent, "0", "the web-fetch-agent switch reaches the worker, so it keeps a direct WebFetch")
+    assert.equal(env.bashEditDiff, "0", "Claude Code's Bash edit diffs are off, so no file-system monitor starts per repository")
     assert.equal(env.maxConcurrentSubagents, String(WORKER_MAX_CONCURRENT_SUBAGENTS), "the concurrency lift reaches the worker")
     assert.equal(env.autoCompactWindow, "123456", "Settings.autoCompactWindow reaches the worker as CLAUDE_CODE_AUTO_COMPACT_WINDOW")
     // …and comes back OUT again, which is how the board's context dial learns the room this session

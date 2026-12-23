@@ -148,6 +148,23 @@ test("a conditional request is answered 304 with no body", async () => {
   assert.ok((await third.arrayBuffer()).byteLength > 4096)
 })
 
+// A long-hidden tab gives its board's memory back by going to a page no browser may run in the board's
+// process (web lib/parking.ts). These two headers are what says so; without either, the page loads, looks right
+// and keeps the board's process alive, which is the whole cost back with nothing on screen to show for it.
+test("the parked page is cross-origin isolated, and the board is not", async () => {
+  writeFileSync(join(dist, "parked.html"), "<!doctype html><html data-frizz-parked><script>1</script>")
+  const parked = await fetch(`${origin}/parked.html`)
+  assert.equal(parked.headers.get("cross-origin-opener-policy"), "same-origin")
+  assert.equal(parked.headers.get("cross-origin-embedder-policy"), "require-corp")
+  assert.match(parked.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'; script-src 'self' 'sha256-/)
+  const revalidated = await fetch(`${origin}/parked.html`, { headers: { "if-none-match": parked.headers.get("etag")! } })
+  assert.equal(revalidated.status, 304)
+  assert.equal(revalidated.headers.get("cross-origin-embedder-policy"), "require-corp")
+  for (const path of ["/", "/project/acme", "/assets/index-AAAA.js"]) {
+    assert.equal((await fetch(`${origin}${path}`)).headers.get("cross-origin-embedder-policy"), null, path)
+  }
+})
+
 // HALF THE PROOF, AND ONLY HALF. This says the server answers a stale validator with the new shell;
 // it CANNOT say the browser asks. Whether a reload revalidates at all is decided by the
 // `cache-control` the test above pins, inside the browser's cache — flip index.html to `immutable`

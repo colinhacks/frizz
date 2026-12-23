@@ -89,6 +89,7 @@ record({
     // The fork switch (CLAUDE_WORKER_ENV): unset, Claude Code 2.1.302+ offers a worker the fork
     // sub-agent its contract says does not exist. Silent when dropped, like the caps.
     forkSubagent: process.env.CLAUDE_CODE_FORK_SUBAGENT,
+    bashEditDiff: process.env.CLAUDE_CODE_BASH_EDIT_DIFF,
     // The web-fetch-agent switch (CLAUDE_WORKER_ENV): unset, Claude Code 2.1.330+ can take WebFetch
     // away from the worker and leave only a `web-fetch` sub-agent. Silent when dropped, like the caps.
     webFetchAgent: process.env.CLAUDE_CODE_WEB_FETCH_AGENT,
@@ -386,6 +387,15 @@ function handleUserMessage(message) {
   }
   if (scenario === "permission" || scenario === "redelivery") {
     send(permissionRequest)
+    return
+  }
+  // The first turn leaves a Workflow run and a watcher behind, and the next one finds both gone.
+  if (scenario === "background-work") {
+    const tasks = userInputCount === 1
+      ? [{ task_id: "wf-1", task_type: "local_workflow", description: "audit the docs" }, { task_id: "watch-1", task_type: "watcher", description: "live updates", ambient: true }]
+      : []
+    send({ type: "system", subtype: "background_tasks_changed", tasks, session_id: sessionId, uuid: `40000000-0000-4000-8000-0000000001${String(userInputCount).padStart(2, "0")}` })
+    emitResult("background")
     return
   }
   // What the real CLI does when a PermissionRequest hook settles a request it has also asked the host

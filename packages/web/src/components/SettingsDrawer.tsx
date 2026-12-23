@@ -36,7 +36,7 @@ import { releaseTitle, useChangelogNav } from "../lib/changelogNav.ts"
 
 export type NotifPerm = "default" | "granted" | "denied" | "unsupported"
 // A PHONE'S BROWSER CANNOT SHOW THESE, whatever `Notification.permission` says. Frizz raises a notification
-// from the page itself (`new Notification`, api/board-stream.ts) once the page is hidden. Chrome for Android
+// from the page itself (`new Notification`, lib/notifications.ts) once the page is hidden. Chrome for Android
 // refuses that constructor (it throws: a notification there comes from a service worker, and Frizz has
 // none), and iOS suspends a hidden page before the event that would raise one reaches it. Until 2026-11-19
 // a phone's Settings offered the switch and "Allow notifications", took the permission, and nothing ever
@@ -594,6 +594,16 @@ export function SettingsBody({
           label="Message search"
           description={SETTINGS_DESCRIPTION.transcriptSearch}
           control={<SettingsSwitch phone={phone} label="Message search" checked={draft?.transcriptSearch ?? false} disabled={!draft} onChange={(transcriptSearch) => draft && update({ ...draft, transcriptSearch })} />}
+        />
+        {/* On the phone too: a phone opens the same pages, in place. Machine-level (Settings.pageComments): it is
+            also what a worker is told. */}
+        <SettingsRow
+          phone={phone}
+          setting="page-comments"
+          onPress={draft ? () => update({ ...draft, pageComments: !draft.pageComments }) : undefined}
+          label="Comments on pages"
+          description={SETTINGS_DESCRIPTION.pageComments}
+          control={<SettingsSwitch phone={phone} label="Comments on pages" checked={draft?.pageComments ?? false} disabled={!draft} onChange={(pageComments) => draft && update({ ...draft, pageComments })} />}
         />
         {/* This browser's own (lib/prefs.ts): the way into the questions view, a row at the head of the sidebar
             on a desktop (QuestionsRow.tsx) and a Threads | Questions switch atop the Queue on a phone (MobileBoard.tsx). */}

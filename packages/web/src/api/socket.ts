@@ -18,6 +18,7 @@ import { apiBase, isConsolePath, projectSlug } from "../lib/base-path.ts"
 import { splitThreadKey } from "../lib/threadKey.ts"
 import {
   consoleFeedActive,
+  consoleFeedProjects,
   consoleRetryTranscript,
   consoleSubscribeFile,
   consoleTranscriptPushed,
@@ -758,6 +759,13 @@ export function bindConsole(): void {
 export function leaveConsole(): void {
   if (feedProject !== CONSOLE_FEED && !consoleFeedActive()) return
   rebindProject()
+}
+
+/** Whose events this page hears: every project the Console is connected to, or the one the feed is on. */
+export function listeningTo(): { console: boolean; projects: string[] } {
+  if (feedIsConsole()) return { console: true, projects: consoleFeedProjects() }
+  const project = feedProject ?? store.board?.projectSlug
+  return { console: false, projects: project ? [project] : [] }
 }
 
 /** Is the live feed the Console's? What `feedIsBoundTo` is for a project page. */
