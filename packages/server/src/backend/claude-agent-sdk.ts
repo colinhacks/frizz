@@ -60,6 +60,7 @@ import {
   type ClaudeTaskUsage,
 } from "./claude-agent-sdk-protocol.ts"
 import { inheritWorkerEnvironment } from "./worker-env.ts"
+import type { ClaudeWorkerHooks } from "./claude-worker-hooks.ts"
 import type { WorkerMcpServers } from "./project-mcp-servers.ts"
 import { redactCredentialSyntax } from "../credential-redaction.ts"
 import type { ThreadSkillSource } from "@frizz/shared"
@@ -158,6 +159,9 @@ export interface ClaudeQueryStartOptions {
   // (agents + hooks); `mcpServers` mounts the stdio MCP servers; `allowedTools` pre-approves them so a
   // headless worker never blocks on a tool it has nobody to approve.
   pluginDir?: string
+  // The checks that fire around every tool call, answered by this process instead of a script the CLI
+  // starts (claude-worker-hooks.ts).
+  hooks?: ClaudeWorkerHooks
   mcpServers?: WorkerMcpServers
   allowedTools?: string[]
   // Hand the CLI ONLY `mcpServers` (plus whatever the loaded plugin declares): it discovers no `.mcp.json`
@@ -1272,6 +1276,7 @@ function startClaudeQuery(executablePath: string, options: ClaudeQueryStartOptio
       // SDK renders that one as inline `--mcp-config <json>` on the CLI's argv, and the config carries the
       // operator's credentials — so every worker published its bearer tokens to `ps` (writeMcpConfigFile).
       ...(options.pluginDir ? { plugins: [{ type: "local" as const, path: options.pluginDir }] } : {}),
+      ...(options.hooks ? { hooks: options.hooks } : {}),
       ...(mcpConfigFile ? { extraArgs: { "mcp-config": mcpConfigFile } } : {}),
       ...(options.strictMcpConfig ? { strictMcpConfig: true } : {}),
       ...(options.allowedTools?.length ? { allowedTools: options.allowedTools } : {}),

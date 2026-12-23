@@ -289,7 +289,7 @@ test("an artifact's plugin is launched through the stable path, and a newer arti
 
   const v1 = artifactPlugin(join(root, "generation-1"), "v1")
   const launched = launchableWorkerPluginDir(v1, { FRIZZ_WORKER_PLUGIN_DIR: v1 }, roots)
-  assert.equal(launched, join(roots.stableRoot, "cc-worker"), "a worker is handed the stable path, not the generation's own")
+  assert.equal(launched, join(roots.stableRoot, "worker"), "a worker is handed the stable path, not the generation's own")
   assert.equal(marker(launched), "v1")
 
   // The next version boots: a different process in production, the same call here.
@@ -311,7 +311,7 @@ test("staging that fails costs no dispatch: the worker is launched against the i
   const root = mkdtempSync(join(tmpdir(), "frizz-launchable-plugin-"))
   const roots = { stageRoot: join(root, "cache", "plugins"), stableRoot: join(root, "cache", "current") }
   // Something real already sits where the link belongs, which ensureSymlink refuses to replace.
-  mkdirSync(join(roots.stableRoot, "cc-worker"), { recursive: true })
+  mkdirSync(join(roots.stableRoot, "worker"), { recursive: true })
   const artifact = artifactPlugin(join(root, "generation"), "v1")
   assert.equal(launchableWorkerPluginDir(artifact, { FRIZZ_WORKER_PLUGIN_DIR: artifact }, roots), artifact)
 })

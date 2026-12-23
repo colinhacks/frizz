@@ -5,6 +5,11 @@
 // the child can survive after the Bash tool returns, but Claude and frizz have no lifecycle identity
 // for it. A worker can then rest forever waiting for a notification that cannot exist.
 //
+// WHO ASKS. A Claude worker's own daemon imports these rules and answers in-process, with nothing started
+// per command (packages/server/src/backend/claude-worker-hooks.ts). Codex can only run a command, so it runs
+// bash-background.sh, which starts this file for the few commands that could be refused. A Claude session
+// from before 2026-12-23 still runs this file for each one (stable-plugin-path.ts COMMAND_HOOKS).
+//
 // Block only an ESCAPING local background job. Self-contained shell concurrency remains valid when
 // the command explicitly waits for its children or owns them with an EXIT trap before Bash returns.
 //
@@ -157,13 +162,25 @@ function quotedArgumentAt(raw, from) {
 }
 
 /**
+ * Whether this text holds an `&` that is not half of `&&`, `>&`, `<&` or `&>`. Without one there is nothing
+ * for the rules below to refuse, at any depth: blanking a quoted region puts a quote character, never one of
+ * those, beside an `&` it leaves, and reading a nested script out of its quotes only brings characters
+ * together. bash-background.sh asks the same of the raw payload to decide whether to start Node at all, so
+ * a refusal that needs no such `&` has to widen both.
+ * @param {string} text
+ */
+export function mayStartBackgroundJob(text) {
+  return /(?<![&<>])&(?![&>])/.test(text);
+}
+
+/**
  * Return true when this Bash call starts a local background job and can return without joining or
  * terminating it. This is deliberately a small shell-lifecycle recognizer, not a general parser.
  * @param {unknown} raw
  * @param {number} depth
  */
 export function hasEscapingBackgroundJob(raw, depth = 0) {
-  if (typeof raw !== 'string' || !raw.trim()) return false;
+  if (typeof raw !== 'string' || !mayStartBackgroundJob(raw)) return false;
   const command = withoutQuotedRegions(withoutHeredocBodies(raw));
   /** @type {number[]} */
   const operators = [];
@@ -202,13 +219,21 @@ export function hasEscapingBackgroundJob(raw, depth = 0) {
  */
 export const BACKGROUND_JOB_REFUSAL = 'Frizz blocked an untracked shell background job';
 
-export function evaluateBashBackgroundHook(input, env = process.env) {
+/**
+ * The hook's answer to one shell call. `codex` picks the words of a refusal, since each runtime has its own
+ * way to run something in the background, and it is the CALLER's to say: until 2026-12-23 it was read off
+ * the payload's `model`, which only Codex sent, and from about Claude Code 2.1.346 Claude sends one too, so
+ * Claude workers were told to use a Codex tool they do not have.
+ * @param {any} input
+ * @param {Record<string, string | undefined>} env
+ * @param {{ codex?: boolean }} [runtime]
+ */
+export function evaluateBashBackgroundHook(input, env = process.env, { codex = false } = {}) {
   if (!String(env.FRIZZ_THREAD ?? '').trim()) return {};
   const command = input && typeof input === 'object'
     ? String(input.tool_input?.command ?? '')
     : '';
   if (!hasEscapingBackgroundJob(command)) return {};
-  const codex = typeof input?.model === 'string';
   return {
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',
@@ -243,10 +268,11 @@ export function isDirectHookExecution(argv1, moduleUrl, realpath = realpathSync)
 // mistake the whole server for this executable and block startup reading hook JSON from stdin.
 if (isDirectHookExecution(process.argv[1], import.meta.url)) {
   try {
-    const env = process.argv.includes('--frizz-thread')
-      ? { ...process.env, FRIZZ_THREAD: process.env.FRIZZ_THREAD || 'codex-worker' }
-      : process.env;
-    emit(evaluateBashBackgroundHook(JSON.parse(readFileSync(0, 'utf8')), env));
+    // The Codex registration's flag (dispatch.ts codexScratchpadHookConfig): its shared daemon cannot carry
+    // a per-thread variable.
+    const codex = process.argv.includes('--frizz-thread');
+    const env = codex ? { ...process.env, FRIZZ_THREAD: process.env.FRIZZ_THREAD || 'codex-worker' } : process.env;
+    emit(evaluateBashBackgroundHook(JSON.parse(readFileSync(0, 'utf8')), env, { codex }));
   } catch {
     emit({});
   }

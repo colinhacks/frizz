@@ -543,6 +543,10 @@ export type ClaudeDiagnostic =
  */
 export const CLAUDE_INPUT_DROP_DIAGNOSTIC_PREFIX = "input dropped, the agent never received it"
 
+/** The opening of the daemon's report that one of the checks it answers around a tool call threw, for the
+ *  same reason: the call went ahead unchecked, and Claude Code writes nothing about it. */
+export const CLAUDE_HOOK_FAILURE_DIAGNOSTIC_PREFIX = "a check failed and the call went ahead without it"
+
 export type ClaudeCanUseTool = (
   request: ClaudePermissionRequest,
   context: { signal: AbortSignal },

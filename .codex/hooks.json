@@ -1,15 +1,5 @@
 {
   "hooks": {
-    "PostToolUse": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR/cc-worker/hooks/scratchpad.mjs\" --mode=nudge --event=PostToolUse --via=project"
-          }
-        ]
-      }
-    ],
     "PreCompact": [
       {
         "matcher": "auto",
@@ -64,16 +54,6 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/cc-worker/hooks/scratchpad.mjs\" --mode=session-start --via=project"
-          }
-        ]
-      }
-    ],
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR/cc-worker/hooks/scratchpad.mjs\" --mode=nudge --via=project"
           }
         ]
       }

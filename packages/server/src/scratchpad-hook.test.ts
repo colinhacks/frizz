@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, utimes
 import { tmpdir } from "node:os"
 import { join, dirname } from "node:path"
 import { fileURLToPath } from "node:url"
+import { claudeWorkerHooks } from "./backend/claude-worker-hooks.ts"
 import { codexScratchpadHookConfig } from "./dispatch.ts"
 
 // ---- scratch-directory hook (cc-worker/hooks/scratchpad.mjs) ----
@@ -417,14 +418,13 @@ test("hooks.json wires every channel, and no stale carryover registration surviv
     assert.ok(entry, `PreCompact must register a ${trigger} matcher`)
     assert.ok(entry.hooks.some((h) => h.command.includes("scratchpad.mjs") && h.command.includes("--mode=precompact")))
   }
-  assert.ok(commandsFor("UserPromptSubmit").some((c) => c.includes("scratchpad.mjs") && c.includes("--mode=nudge")))
-  // The mid-turn channel must be UNMATCHED (every tool), not scoped to one tool name.
-  const midTurn = (cfg.hooks.PostToolUse ?? []).find((e) =>
-    e.hooks.some((h) => h.command.includes("scratchpad.mjs"))
-  )
-  assert.ok(midTurn, "PostToolUse must carry the mid-turn nudge")
-  assert.equal(midTurn.matcher, undefined, "the mid-turn nudge must fire after every tool call")
-  assert.ok(midTurn.hooks.some((h) => h.command.includes("--event=PostToolUse")))
+  // The mid-turn nudge is not here: it would start a process after every tool call. A Claude worker's daemon
+  // asks it, unmatched (every tool) and at each prompt (backend/claude-worker-hooks.ts).
+  for (const event of ["UserPromptSubmit", "PostToolUse"]) assert.ok(!commandsFor(event).some((c) => c.includes("scratchpad.mjs")), event)
+  const inDaemon = claudeWorkerHooks({ env: {}, projectDir: here, onFailure: () => {} })
+  assert.equal(inDaemon.PostToolUse[0]!.matcher, undefined, "the mid-turn nudge must fire after every tool call")
+  assert.equal(inDaemon.UserPromptSubmit.length, 1)
+  assert.deepEqual(Object.values(inDaemon).flat().map((entry) => entry.timeout), [30, 30, 30], "bounded like the rest")
 })
 
 // ---- backend parity: the CODEX delivery path ----
@@ -526,11 +526,12 @@ test("the codex hook config is built unconditionally, and carries what codex req
   assert.equal(cfg.bypass_hook_trust, true)
   // Codex exposes no PreCompact/PostCompact wire type, so summarizer steering stays Claude-only.
   // SubagentStart carries the own-file epilogue; the rest orient or nudge.
-  assert.deepEqual(Object.keys(cfg.hooks ?? {}).sort(), ["PostToolUse", "PreToolUse", "SessionStart", "SubagentStart", "UserPromptSubmit"])
+  // No nudge: it reads Claude's transcript, so on Codex it could only ever be silent.
+  assert.deepEqual(Object.keys(cfg.hooks ?? {}).sort(), ["PreToolUse", "SessionStart", "SubagentStart"])
   for (const [event, entries] of Object.entries(cfg.hooks ?? {})) {
     const cmd = entries[0].hooks[0].command
     if (event === "PreToolUse") {
-      assert.match(cmd, /bash-background\.mjs/)
+      assert.match(cmd, process.platform === "win32" ? /^node .*bash-background\.mjs/ : /^sh .*bash-background\.sh/)
       assert.match(cmd, /--frizz-thread/)
     } else {
       assert.match(cmd, /--session="sid-1"/, "frizz's thread id must override codex's own reported session id")

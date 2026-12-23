@@ -1,11 +1,11 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { spawnSync } from "node:child_process"
+import { execFile, spawnSync } from "node:child_process"
 import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { isDirectHookExecution } from "../../../cc-worker/hooks/bash-background.mjs"
+import { evaluateBashBackgroundHook, isDirectHookExecution, mayStartBackgroundJob } from "../../../cc-worker/hooks/bash-background.mjs"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const hook = join(here, "../../../cc-worker/hooks/bash-background.mjs")
@@ -96,7 +96,9 @@ test("Bash background hook is inert outside a Frizz worker", () => {
 })
 
 test("Bash denial tells the worker the tracked replacement", () => {
-  const reason = decision("cargo test & disown").hookSpecificOutput?.permissionDecisionReason ?? ""
+  // Claude Code sends the session's `model` with every hook, which must not read as Codex.
+  const reason = evaluateBashBackgroundHook({ tool_input: { command: "cargo test & disown" }, model: "claude-opus" }, { FRIZZ_THREAD: "t" })
+    .hookSpecificOutput?.permissionDecisionReason ?? ""
   assert.match(reason, /^Frizz blocked an untracked shell background job/)
   assert.match(reason, /run_in_background:true/)
   assert.match(reason, /Claude task ID/)
@@ -119,6 +121,41 @@ test("Codex Bash denial points at the managed yield_control lifecycle", () => {
   assert.match(reason, /yield_control\(\)/)
   assert.match(reason, /session_id.*foreground continuation/)
   assert.doesNotMatch(reason, /run_in_background/)
+})
+
+// bash-background.sh is what Codex runs before every command, so that Node starts only for one the rules could
+// refuse. It must never answer for them: whatever it lets by without asking, the rules allow.
+test("the shell front skips the rules only for a command they allow, and otherwise gives their answer", { skip: process.platform === "win32" && "Codex runs the rules directly there" }, async () => {
+  const front = join(here, "../../../cc-worker/hooks/bash-background.sh")
+  const payload = (command: string) => JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command }, model: "gpt-5.6-sol" })
+  const run = (file: string, input: string) => new Promise<string>((resolve, reject) => {
+    const child = execFile(...(file === front ? ["/bin/sh", [front, "--frizz-thread"]] : [process.execPath, [hook, "--frizz-thread"]]) as [string, string[]], { env: { ...process.env, FRIZZ_THREAD: "" } }, (error, stdout) => error ? reject(error) : resolve(stdout))
+    child.stdin!.end(input)
+  })
+  const cases: [command: string, asksTheRules: boolean][] = [
+    ["git status", false],
+    ["a && b 2>&1 | c &> d <&3 >&4", false],
+    ["server &", true],
+    ["server&", true],
+    ["& server", true],
+    ["a && server & disown", true],
+    ["nohup server > /tmp/log 2>&1 &\necho up", true],
+    ["bash -c \"sh -c 'server &'\"", true],
+    // Escapes that a nested script loses: an \`&\` read out of its quotes is a real one.
+    ['bash -c "server \\& echo up"', true],
+    ["cat > probe.sh <<'EOF'\nserver &\nEOF", true],
+    ["curl 'https://example.com/?a=1&b=2'", true],
+    ["a & b & wait", true],
+  ]
+  await Promise.all(cases.map(async ([command, asks]) => {
+    assert.equal(mayStartBackgroundJob(command), asks, command)
+    const rules = JSON.stringify(evaluateBashBackgroundHook(JSON.parse(payload(command)), { FRIZZ_THREAD: "t" }, { codex: true }))
+    if (!asks) assert.equal(rules, "{}", `the rules refuse ${command}, so the front has to ask them`)
+    assert.equal(await run(front, payload(command)), rules, command)
+  }))
+  // A writer that escapes the character, and a payload that never arrived, are the rules' to read.
+  assert.match(await run(front, payload("server &").replace("&", "\\u0026")), /"deny"/)
+  assert.equal(await run(front, ""), "{}")
 })
 
 test("bundling the detector into Frizz cannot turn the server entry into the hook executable", () => {

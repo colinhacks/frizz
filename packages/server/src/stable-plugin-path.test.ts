@@ -1,11 +1,11 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { spawnSync } from "node:child_process"
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { WORKER_PLUGIN_SIBLINGS, defaultPluginStageRoot, defaultStablePluginRoot, ensureSymlink, pluginContentDigest, pluginFingerprint, stageStablePluginDir } from "./stable-plugin-path.ts"
+import { WORKER_PLUGIN_SIBLINGS, defaultPluginStageRoot, defaultStablePluginRoot, ensureSymlink, pluginContentDigest, pluginFingerprint, publishWorkerPlugin, stageStablePluginDir } from "./stable-plugin-path.ts"
 
 const tmp = (prefix: string) => mkdtempSync(join(tmpdir(), prefix))
 
@@ -292,5 +292,34 @@ test("the real worker plugin, staged, loads everything it imports", () => {
   const bare = stageStablePluginDir({ source, version: `${version}-bare`, home: join(dir, "bare-home") })
   assert.notDeepEqual(unresolvedImports(bare.stagedPath), [])
   assert.match(runHook(bare.stagedPath, "agent-bind.mjs", [], home).stderr, /ERR_MODULE_NOT_FOUND/)
+  rmSync(dir, { recursive: true, force: true })
+})
+
+// A daemon outlives the Frizz that forked it and follows `current/cc-worker` into every newer version. One
+// from before 2026-12-23 does not answer the per-call hooks itself, so a plugin without them registered
+// would leave its `&` guard off for the rest of its life.
+test("a session from before the daemon answered hooks keeps them as commands, on the newest plugin", () => {
+  const dir = tmp("frizz-publish-")
+  const home = join(dir, "home")
+  mkdirSync(home)
+  const source = join(repoRoot, "cc-worker")
+  const current = defaultStablePluginRoot(home)
+  const guard = (path: string) => {
+    const { hooks } = JSON.parse(readFileSync(join(path, "hooks", "hooks.json"), "utf8")) as { hooks: Record<string, { matcher?: string; hooks: { command: string }[] }[]> }
+    return hooks.PreToolUse?.find((entry) => entry.matcher === "Bash")?.hooks[0]?.command
+  }
+
+  const launched = publishWorkerPlugin({ source, version: "v1", home })
+  assert.equal(guard(launched), undefined, "a new worker's daemon answers it")
+  assert.deepEqual(readdirSync(current), ["worker"], "a machine that never ran an older Frizz gets no second link")
+
+  // The link an older Frizz left, which its sessions hold.
+  const older = join(current, "cc-worker")
+  ensureSymlink(older, plugin(join(dir, "older"), "older"))
+  assert.equal(publishWorkerPlugin({ source, version: "v2", home }), launched)
+  assert.equal(guard(older), 'node "${CLAUDE_PLUGIN_ROOT}/hooks/bash-background.mjs"')
+  assert.equal(guard(launched), undefined)
+  assert.equal(readFileSync(join(older, "bin", "frizzctl.mjs"), "utf8"), readFileSync(join(source, "bin", "frizzctl.mjs"), "utf8"), "and everything else is as new")
+  assert.deepEqual(unresolvedImports(realpathSync(older)), [])
   rmSync(dir, { recursive: true, force: true })
 })

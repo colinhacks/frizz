@@ -27,7 +27,7 @@ import { FRIZZ_CLI, FRIZZ_MCP, WORKER_DISALLOWED_TOOLS, claudeWorkerEnv, frizzMc
 // Re-exported here because this is where callers have always reached for them.
 export { WORKER_MAX_WEB_SEARCHES, WORKER_MAX_SUBAGENTS, WORKER_MAX_CONCURRENT_SUBAGENTS } from "./backend/types.ts"
 import { resolveWorkerPluginDir } from "./worker-plugin-dir.ts"
-import { WORKER_PLUGIN_SIBLINGS, pluginContentDigest, stageStablePluginDir } from "./stable-plugin-path.ts"
+import { WORKER_PLUGIN_SIBLINGS, pluginContentDigest, publishWorkerPlugin } from "./stable-plugin-path.ts"
 import { buildWorkerPrompt } from "./workerPrompt.ts"
 import { codexSandbox, CODEX_FIRST_OUTPUT_TITLE_DEVELOPER_INSTRUCTIONS } from "./backend/codex.ts"
 import type { CodexAppServerBridge } from "./backend/codex-app-server.ts"
@@ -441,7 +441,11 @@ export function codexScratchpadHookConfig(
       },
     ],
   })
-  const bashBackgroundHook = join(dirname(hookScript), "bash-background.mjs")
+  // The shell front, which starts the Node rules only for a command they could refuse. Codex runs this on
+  // Windows through cmd or PowerShell, with no `sh` to count on, so there it is the rules every time.
+  const bashBackgroundHook = process.platform === "win32"
+    ? `node ${JSON.stringify(join(dirname(hookScript), "bash-background.mjs"))}`
+    : `sh ${JSON.stringify(join(dirname(hookScript), "bash-background.sh"))}`
   // Hook commands don't inherit the thread's shell_environment_policy. Pass only the
   // worker address, as one shell-safe argument. SubagentStart is too late to veto a spawn.
   const agentHook = join(dirname(hookScript), "agent-dispatch.mjs")
@@ -462,7 +466,7 @@ export function codexScratchpadHookConfig(
         matcher: "^Bash$",
         hooks: [{
           type: "command",
-          command: `node ${JSON.stringify(bashBackgroundHook)} --frizz-thread`,
+          command: `${bashBackgroundHook} --frizz-thread`,
         }],
       }, ...quotaHook],
       // Native Codex children inherit the root scratch-directory instruction even with
@@ -474,8 +478,9 @@ export function codexScratchpadHookConfig(
       // could not fire at all until the hooks rode every resume (codexWorkerThreadConfig); now it fires
       // on each one — the first message after a Frizz restart included.
       SessionStart: [cmd("--mode=session-start --resume-keeps-context")],
-      UserPromptSubmit: [cmd("--mode=nudge")],
-      PostToolUse: [cmd("--mode=nudge --event=PostToolUse")],
+      // NO NUDGE. The scratch directory's mid-turn note reads Claude's transcript for how far the context
+      // has grown, and a rollout does not say it that way, so on Codex it could never speak: until
+      // 2026-12-23 it started Node after every tool call and at every prompt to say nothing.
     },
   }
 }
@@ -1102,7 +1107,7 @@ export function launchableWorkerPluginDir(
   if (env.FRIZZ_WORKER_PLUGIN_DIR !== source) return source
   try {
     if (pluginIdentity?.source !== source) pluginIdentity = { source, version: pluginContentDigest(source, WORKER_PLUGIN_SIBLINGS) }
-    return stageStablePluginDir({ source, version: pluginIdentity.version, siblings: WORKER_PLUGIN_SIBLINGS, ...roots }).stablePath
+    return publishWorkerPlugin({ source, version: pluginIdentity.version, ...roots })
   } catch (error) {
     // Once: the condition belongs to the install, and this runs on every dispatch.
     if (!stagingFailureReported) {

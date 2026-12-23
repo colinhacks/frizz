@@ -31,51 +31,15 @@
 // not `spawn_agent` a layer of its own unless its task said to. SubagentStart is the only structural
 // seam that reaches a native child, the way agent-dispatch.mjs's epilogue is for Claude.
 //
-// THE WRITE-SIDE NUDGE — two channels:
-//   UserPromptSubmit — the turn boundary.
-//   PostToolUse      — MID-TURN, and this is the one that matters. A frizz worker runs enormous
-//                      autonomous turns (dozens of tool calls between human prompts), so a
-//                      turn-boundary-only nudge can miss an entire session's worth of work. PostToolUse
-//                      additionalContext was verified live against cli 2.1.220: a real session quoted a
-//                      sentinel injected after a Bash call. Both channels share one state file, so the
-//                      interval is global — firing per tool call does NOT multiply the nudges.
-//
-// NO HOOK FIRES ON CONTEXT PRESSURE — measured, not assumed. Claude Code 2.1.220 exposes 31 hook
-// events and not one of them signals an approaching context limit; no hook input carries a token
-// count at all (the docs say plainly: poll the transcript yourself). So this computes the fill
-// itself from the transcript's newest usage record — `input + cache_creation + cache_read` is the
-// live context size — reading only the file's TAIL, since transcripts reach tens of megabytes.
-//
-// STALENESS IS GROWTH SINCE THE LAST WRITE, never an absolute threshold: the window size is not
-// knowable from a hook (a real compaction in this project fired at preTokens 935,291 on a 1M-window
-// session, while a 200k session compacts near 160k). Growth is window-independent and self-resetting.
-//
-// NOT A BLOCKING GATE. A Stop hook could refuse to let the worker rest until it writes, and that was
-// tried and REMOVED on 2026-07-02 (maintainer's call): the block-until-file-edited nag forced even
-// trivial workers into Read/Edit dances that render as noise in the chat UI. This nudges; it never
-// blocks.
-import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync, readdirSync, openSync, readSync, closeSync } from 'node:fs';
-import { join } from 'node:path';
+// THE WRITE-SIDE NUDGE is lib/scratch-nudge.mjs, with the reasons for its channels and its clock.
+import { readFileSync } from 'node:fs';
 import { currentSessionId } from '../scripts/frizz/config.mjs';
-import { projectFrizzDir, scratchDirLabel } from '../lib/project-frizz-dir.mjs';
+import { intFromEnv, listScratch, locateScratch, openScratch, scratchHooksOff, scratchNudge } from '../lib/scratch-nudge.mjs';
 import { resumedWhole } from '../lib/whole-resume.mjs';
 
 /** How many filenames a listing names before it summarizes the rest. A worker with 200 scratch files
  *  needs to know that, not to be handed 200 lines of them. */
-const MAX_LISTED_FILES = intFromEnv('FRIZZ_SCRATCH_MAX_LISTED', 40);
-
-/** Context-token growth since the last scratch write that marks the directory stale. 60k is ~a third of
- *  a 200k window and ~6% of a 1M one: frequent enough that a long effort is reminded while there is
- *  still something to record, rare enough not to be chatter. Also the first-write trigger — an EMPTY
- *  directory has no write to count from, so its baseline is the first reading this hook took, and the
- *  first nudge lands once the session has added 60k tokens of its own to what it opened on. */
-const STALE_TOKENS = intFromEnv('FRIZZ_SCRATCHPAD_STALE_TOKENS', 60000);
-
-/** @param {string} name @param {number} fallback */
-function intFromEnv(name, fallback) {
-  const n = parseInt(String(process.env[name] ?? ''), 10);
-  return Number.isFinite(n) && n > 0 ? n : fallback;
-}
+const MAX_LISTED_FILES = intFromEnv(process.env, 'FRIZZ_SCRATCH_MAX_LISTED', 40);
 
 const argv = process.argv.slice(2);
 /** @param {string} flag */
@@ -86,17 +50,7 @@ const flagValue = (flag) => {
 const mode = flagValue('--mode') ?? 'session-start';
 const via = flagValue('--via') ?? 'plugin';
 
-// ALWAYS ON — deliberately not settings-gated. The scratchpad is the CANONICAL document for a thread,
-// so re-grounding on it after a compaction is not an opinion a project opts into; it is what makes the
-// pad worth writing at all. An earlier revision put this behind an opt-in setting that defaulted OFF,
-// which meant the default worker got nothing back after a compaction — the exact failure the pad
-// exists to prevent (maintainer's correction: the thing that should be opt-in is the FORK-based
-// auto-updating, not the re-grounding).
-//
-// The escape hatch is an env var, not a setting, because it is for a one-off ("this session is doing
-// something where the injection is in the way"), not a project posture. Anything affirmative-looking
-// is ignored: only an explicit off value disables.
-if (/^(off|0|false|no|disabled)$/i.test((process.env.FRIZZ_SCRATCHPAD_HOOK ?? '').trim())) process.exit(0);
+if (scratchHooksOff(process.env)) process.exit(0);
 
 // The repo-local registration defers to the plugin one for frizz workers (see --via, and the
 // registration note in DECISIONS.md) so a frizz worker never injects twice.
@@ -130,15 +84,17 @@ try {
 } catch {
   /* best-effort */
 }
-// Without a session id there is no key, and an unkeyed pad would bleed between sessions.
-if (!sid) process.exit(0);
+// ── mode: nudge (UserPromptSubmit + PostToolUse) ─────────────────────────────────────────────────
+// Asked in-process by a Claude worker's daemon; this is the same question from a process of its own.
+if (mode === 'nudge') {
+  const note = scratchNudge({ input, projectDir, sessionId: sid, env: process.env });
+  if (note) emitJson(note, flagValue('--event') === 'PostToolUse' ? 'PostToolUse' : 'UserPromptSubmit');
+  process.exit(0);
+}
 
-// The home project keeps its Frizz folder in Frizz's data root, never `~/.frizz` (lib/project-frizz-dir.mjs).
-// Where that cannot be told there is no scratch directory to name, and the hook says nothing.
-const frizzDir = projectFrizzDir(projectDir);
-if (!frizzDir) process.exit(0);
-const threadDir = join(frizzDir, 'threads', sid);
-const relPath = scratchDirLabel(projectDir, sid) ?? '';
+const scratch = locateScratch(projectDir, sid, process.env);
+if (!scratch) process.exit(0);
+const { dir: threadDir, label: relPath } = scratch;
 
 // ── mode: subagent-start (Codex child-only merge epilogue) ───────────────────────────────────────
 if (mode === 'subagent-start') {
@@ -166,45 +122,7 @@ if (mode === 'subagent-start') {
   process.exit(0);
 }
 
-// Claude Code fixes CLAUDE_PROJECT_DIR when the session starts, so it still names the old path after
-// the project's folder is renamed. Writing there would `mkdir -p` an empty stub of the old folder, and
-// Claude Code then moves the session's working directory into that stub. A folder that has gone gets
-// nothing: Frizz leaves a link at the old path while a worker from before the rename runs, and retires
-// the worker into the new folder at its next rest (packages/server/src/project-relocation.ts).
-if (!existsSync(projectDir)) process.exit(0);
-
-// Ensure the directory exists so a first Write lands. frizz's dispatcher already provisions this for
-// a real thread; this only covers a session that started outside a dispatch.
-try {
-  mkdirSync(threadDir, { recursive: true });
-} catch {
-  /* a read-only or racing FS just means the agent's Write creates it instead */
-}
-
-/** The worker's own files in the scratch directory, newest first — name, size, and how long ago it was
- *  touched. Dotfiles are excluded: frizz keeps its own per-thread bookkeeping in here
- *  (`.scratchpad-state.json`), and reporting that back to the worker as its own notes would be a lie.
- *  @returns {{ name: string, size: number, mtimeMs: number }[]} */
-function listScratch() {
-  let names;
-  try {
-    names = readdirSync(threadDir);
-  } catch {
-    return [];
-  }
-  const out = [];
-  for (const name of names) {
-    if (name.startsWith('.')) continue;
-    try {
-      const st = statSync(join(threadDir, name));
-      if (!st.isFile()) continue;
-      out.push({ name, size: st.size, mtimeMs: st.mtimeMs });
-    } catch {
-      // vanished between the listing and the stat — simply not listed
-    }
-  }
-  return out.sort((a, b) => b.mtimeMs - a.mtimeMs);
-}
+if (!openScratch(projectDir, threadDir)) process.exit(0);
 
 /** The listing as text: what the worker actually has to go back to. NAMES ONLY, never content — see
  *  the header for why this hook points rather than injects.
@@ -232,7 +150,7 @@ if (mode === 'session-start') {
   // silent for the same reason, once its transcript shows the orientation is in it (whole-resume.mjs).
   if (input.source === 'resume' && argv.includes('--resume-keeps-context')) process.exit(0);
   if (resumedWhole(input, relPath)) process.exit(0);
-  const files = listScratch();
+  const files = listScratch(threadDir);
   const written = files.length > 0;
 
   // The sources where the deep model of the work is actually GONE.
@@ -304,7 +222,7 @@ if (mode === 'session-start') {
 // This is the ONLY PreCompact hook the plugin registers — `precompact-instructions.mjs`, which also
 // steered the summarizer, was deleted on 2026-08-26 as too opinionated.
 if (mode === 'precompact') {
-  const files = listScratch();
+  const files = listScratch(threadDir);
   if (files.length === 0) process.exit(0);
   process.stdout.write(
     'The worker kept working notes for this effort in `' + relPath + '`:\n' + describe(files) +
@@ -313,129 +231,6 @@ if (mode === 'precompact') {
       'and name their paths in it so the continuing session can open them.\n',
   );
   process.exit(0);
-}
-
-// ── nudge modes (UserPromptSubmit + PostToolUse) ─────────────────────────────────────────────────
-// Everything below answers one question: has the context moved on since the pad was last written?
-
-/** Live context fill in tokens from the transcript's newest usage record, or null.
- *  Reads only the TAIL — transcripts reach tens of megabytes, and on PostToolUse this runs after
- *  every single tool call. Scanning backwards means the one line the tail read may have cut in half
- *  is reached last, and its parse failure is simply skipped.
- *  @param {string} path */
-function contextTokens(path) {
-  let fd = null;
-  try {
-    const size = statSync(path).size;
-    const want = Math.min(size, 128 * 1024);
-    const buf = Buffer.alloc(want);
-    fd = openSync(path, 'r');
-    readSync(fd, buf, 0, want, size - want);
-    const lines = buf.toString('utf8').split('\n');
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const line = lines[i].trim();
-      if (!line) continue;
-      let rec;
-      try {
-        rec = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      const u = rec?.message?.usage;
-      if (!u) continue;
-      const n =
-        (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
-      if (Number.isFinite(n) && n > 0) return n;
-    }
-    return null;
-  } catch {
-    return null;
-  } finally {
-    if (fd !== null) {
-      try {
-        closeSync(fd);
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-}
-
-const statePath = join(threadDir, '.scratchpad-state.json');
-/** @returns {{ mtimeMs?: number, tokensAtWrite?: number, tokensAtNudge?: number }} */
-function readState() {
-  try {
-    const s = JSON.parse(readFileSync(statePath, 'utf8'));
-    return s && typeof s === 'object' ? s : {};
-  } catch {
-    return {};
-  }
-}
-/** @param {{ mtimeMs?: number, tokensAtWrite?: number, tokensAtNudge?: number }} s */
-function writeState(s) {
-  try {
-    writeFileSync(statePath, JSON.stringify(s) + '\n');
-  } catch {
-    /* best-effort — a lost state file costs at most one extra nudge */
-  }
-}
-
-if (mode === 'nudge') {
-  const transcript = input.transcript_path;
-  const tokens = transcript ? contextTokens(transcript) : null;
-  // No readable usage yet, or an unparseable transcript → say nothing. The nudge is an optimization;
-  // silence is always safe.
-  if (!tokens) process.exit(0);
-
-  const files = listScratch();
-
-  // The NEWEST write across the whole directory is the clock. A worker with several docs has "written
-  // recently" if it touched ANY of them — the nudge asks whether the effort is being recorded at all,
-  // not whether one particular file moved. Zero when the directory is empty.
-  const mtimeMs = files.length ? Math.max(...files.map((f) => f.mtimeMs)) : 0;
-
-  let state = readState();
-  // A changed mtime means something was just written — rebase the baseline to NOW and go quiet. This is
-  // also the first-ever observation, and it is why a fresh write buys a full interval of silence. It
-  // fires for a human's hand-edit exactly as for the agent's Write: both are just an mtime change.
-  if (state.mtimeMs !== mtimeMs) {
-    state = { mtimeMs, tokensAtWrite: tokens, tokensAtNudge: 0 };
-    writeState(state);
-  }
-
-  // An EMPTY directory counts from the first reading too (`tokensAtWrite`, set above the first time this
-  // looked), never from zero. A session opens on a fixed context of its own, the system prompt, the tool
-  // schemas and the project's instructions, which is already more than the interval: counted from zero,
-  // the "empty" note went out after the first tool call of nearly every session, about nothing the
-  // worker had done.
-  const baseline = state.tokensAtWrite ?? tokens;
-  const grown = tokens - baseline;
-  if (grown < STALE_TOKENS) process.exit(0);
-  // Space repeat nudges by the same interval. Both channels share this state, so firing on every tool
-  // call does not multiply reminders — it only makes the existing budget land sooner and mid-turn.
-  if (state.tokensAtNudge && tokens - state.tokensAtNudge < STALE_TOKENS) process.exit(0);
-
-  writeState({ ...state, tokensAtNudge: tokens });
-
-  // The stale note reports the growth since the last write; the empty one, how deep the session is.
-  const k = Math.round((mtimeMs ? grown : tokens) / 1000);
-  const event = /** @type {'UserPromptSubmit'|'PostToolUse'} */ (
-    input.transcript_path && flagValue('--event') === 'PostToolUse' ? 'PostToolUse' : 'UserPromptSubmit'
-  );
-  emitJson(
-    mtimeMs
-      ? '⟦scratch notes stale⟧ Your context has grown ~' + k + 'k tokens since you last wrote anything ' +
-          'in `' + relPath + '`. Top the notes up in passing if you still want them current (a goal ' +
-          'armed with `frizzctl goal start --post-compaction` can link them). This is a background note, NOT a task and ' +
-          'NOT a reason to pause: do not stop working to service it, and never end a turn on it while ' +
-          'the human\'s instruction still has parts left.'
-      : '⟦scratch directory empty⟧ This session is ~' + k + 'k tokens deep and `' + relPath + '` is ' +
-          'empty. That is fine — notes are optional and writing them is not doing the work. The ' +
-          'directory is available if you want notes, and `frizzctl goal start ' +
-          '--post-compaction` can re-send a prompt linking them after a compaction. This is a ' +
-          'background note, NOT a task and NOT a reason to pause: keep going with what you were asked to do.',
-    event,
-  );
 }
 
 process.exit(0);

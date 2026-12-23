@@ -13,6 +13,7 @@ import assert from "node:assert/strict"
 import { runClaudeBroker } from "./claude-agent-broker.ts"
 import { frizzIpcPath } from "./ipc-path.ts"
 import { connectClaudeBroker, type ClaudeBrokerClient } from "./claude-broker-client.ts"
+import { describeClaudeBrokerDiagnostic } from "./claude-broker-diagnostics.ts"
 import { CLAUDE_INPUT_DROP_DIAGNOSTIC_PREFIX, type ClaudeDiagnostic, type ClaudePermissionRequest, type ClaudeQueryEvent } from "./claude-agent-sdk-protocol.ts"
 import { BROKER_DISALLOWED_TOOLS } from "./types.ts"
 import { observedQuotaPath } from "./claude-quota-observed.ts"
@@ -580,6 +581,53 @@ test("a daemon whose socket path was taken over leaves the successor's socket al
     await survivor.close()
     await first.close()
   }
+})
+
+// ---- the checks around every tool call (claude-worker-hooks.ts), asked over the pipe as claude asks them ----
+
+test("a worker's daemon answers the per-call checks itself, and reports one that throws", { timeout: 20_000 }, async () => {
+  const plugin = tempPlugin()
+  const b = startBroker("hooks", { pluginDir: plugin.dir, workerEnv: { FRIZZ_THREAD: "t", FRIZZ_SCRATCHPAD_STALE_TOKENS: "1000" } })
+  const transcript = join(b.dir, "transcript.jsonl")
+  const usage = (tokens: number) => writeFileSync(transcript, `${JSON.stringify({ message: { usage: { cache_read_input_tokens: tokens } } })}\n`)
+  try {
+    const c = clientWith(b.socketPath)
+    await c.waitEvent((e) => e.kind === "init")
+    let asked = 0
+    const ask = async (input: Record<string, unknown>): Promise<Record<string, any>> => {
+      await c.client.deliverInput({ id: randomUUID(), text: JSON.stringify({ session_id: "sid", transcript_path: transcript, model: "claude-opus", ...input }) }, { acknowledged: true, timeoutMs: 5_000 })
+      await waitResults(c, ++asked)
+      const row = (captureRows(b.dir) as unknown as { kind: string; requestId?: string; response?: any }[]).find((r) => r.kind === "host-response" && r.requestId === `hook-${asked}`)
+      assert.equal(row?.response.subtype, "success", `${input.hook_event_name} was not answered`)
+      return row!.response.response?.hookSpecificOutput ?? {}
+    }
+    const bash = (command: string) => ask({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command } })
+
+    assert.deepEqual(await bash("nub run test 2>&1 | tail -3 && echo ok"), {})
+    const refused = await bash("cargo test > /tmp/t.log 2>&1 &")
+    assert.equal(refused.permissionDecision, "deny")
+    // Claude Code sends `model` too, which used to pick Codex's words.
+    assert.match(refused.permissionDecisionReason, /run_in_background:true/)
+
+    usage(5_000)
+    assert.deepEqual(await ask({ hook_event_name: "PostToolUse", tool_name: "Read" }), {}, "the first reading is the baseline")
+    usage(6_500)
+    assert.deepEqual(await ask({ hook_event_name: "PostToolUse", tool_name: "Read", agent_id: "a1" }), {}, "a sub-agent's call is not the thread's")
+    const nudge = await ask({ hook_event_name: "PostToolUse", tool_name: "Read" })
+    assert.equal(nudge.hookEventName, "PostToolUse")
+    assert.match(nudge.additionalContext, /`\.frizz\/threads\/sid\/` is empty/)
+    usage(8_000)
+    assert.equal((await ask({ hook_event_name: "UserPromptSubmit", prompt: "go on" })).hookEventName, "UserPromptSubmit")
+
+    // A rule that throws lets the call go ahead, as a hook script that crashes does. Claude Code writes
+    // nothing down about it, so the daemon says so, once.
+    const broken = { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: { toString: null, valueOf: null } } }
+    assert.deepEqual(await ask(broken), {})
+    assert.deepEqual(await ask(broken), {})
+    assert.deepEqual(c.cap.diagnostics.map(describeClaudeBrokerDiagnostic).filter(Boolean).map((line) => line!.replace(/TypeError.*/, "TypeError")),
+      ["a check failed and the call went ahead without it: bash-background (PreToolUse): TypeError"])
+    c.client.close()
+  } finally { await b.close(); plugin.remove() }
 })
 
 // ---- plugin sync (claude-plugin-sync.ts): the daemon re-reads a plugin that moved, between turns ----

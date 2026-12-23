@@ -47,8 +47,9 @@ import { writeDaemonRecord } from "./daemon-record.ts"
 import { createClaudeBrokerDiagnosticWriter, createClaudeBrokerExitWriter, type ClaudeBrokerExitReason } from "./claude-broker-diagnostics.ts"
 import { claudeClosureFingerprint, claudePluginSyncEnabled, createClaudePluginSync } from "./claude-plugin-sync.ts"
 import { recordObservedClaudeQuota } from "./claude-quota-observed.ts"
+import { claudeWorkerHooks } from "./claude-worker-hooks.ts"
 import { claudeAccountFile, readClaudeAccountEmail } from "./claude-account.ts"
-import { CLAUDE_BROKER_CAPABILITY_CANCEL_INPUT, CLAUDE_BROKER_CAPABILITY_INPUT_ACK, CLAUDE_BROKER_CAPABILITY_LIST_SKILLS, CLAUDE_BROKER_CAPABILITY_MCP, CLAUDE_BROKER_CAPABILITY_MCP_RELOAD, CLAUDE_BROKER_CAPABILITY_RELOAD_PLUGINS, CLAUDE_BROKER_CAPABILITY_RENAME, CLAUDE_BROKER_CAPABILITY_STOP_TASK, CLAUDE_BROKER_CAPABILITY_SUBAGENT_STEER, CLAUDE_INPUT_DROP_DIAGNOSTIC_PREFIX, type ClaudeMcpReload } from "./claude-agent-sdk-protocol.ts"
+import { CLAUDE_BROKER_CAPABILITY_CANCEL_INPUT, CLAUDE_BROKER_CAPABILITY_INPUT_ACK, CLAUDE_BROKER_CAPABILITY_LIST_SKILLS, CLAUDE_BROKER_CAPABILITY_MCP, CLAUDE_BROKER_CAPABILITY_MCP_RELOAD, CLAUDE_BROKER_CAPABILITY_RELOAD_PLUGINS, CLAUDE_BROKER_CAPABILITY_RENAME, CLAUDE_BROKER_CAPABILITY_STOP_TASK, CLAUDE_BROKER_CAPABILITY_SUBAGENT_STEER, CLAUDE_HOOK_FAILURE_DIAGNOSTIC_PREFIX, CLAUDE_INPUT_DROP_DIAGNOSTIC_PREFIX, type ClaudeMcpReload } from "./claude-agent-sdk-protocol.ts"
 import type {
   ClaudeDiagnostic,
   ClaudeInputMessage,
@@ -259,6 +260,25 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
     mounts: mountLazily(launchDefinitions, options.lazyMcpHost, lazyMcpContext),
     adopted: false,
   }
+  // The checks around every tool call, which the plugin's own hooks.json leaves to this process. One report
+  // of a failing one in ten minutes, since it fails again on every call (tailer.ts
+  // HOOK_FAILURE_REPORT_EVERY_MS does the same for the hooks Claude Code starts).
+  const hookReportedAt = new Map<string, number>()
+  const workerHooks = config.pluginDir
+    ? claudeWorkerHooks({
+        env,
+        projectDir: config.cwd,
+        onFailure: (hook, event, error) => {
+          const key = `${hook} ${event}`, now = Date.now()
+          if (now - (hookReportedAt.get(key) ?? -Infinity) < 10 * 60_000) return
+          hookReportedAt.set(key, now)
+          const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error)
+          const diagnostic = { kind: "stderr" as const, message: `${CLAUDE_HOOK_FAILURE_DIAGNOSTIC_PREFIX}: ${hook} (${event}): ${detail.slice(0, 240)}`, truncated: false }
+          writeDiagnostic?.(diagnostic)
+          relay.sendIfAttached(JSON.stringify({ t: "diagnostic", diagnostic }))
+        },
+      })
+    : undefined
   const handle = factory.start({
     cwd: config.cwd,
     session: config.fork
@@ -272,6 +292,7 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
     model: config.model,
     effort: config.effort,
     pluginDir: config.pluginDir,
+    hooks: workerHooks,
     // The WHOLE MCP surface of this thread, and STRICT so the CLI discovers nothing else: the project's
     // approved `.mcp.json` (and the operator's remote user-scope servers) under the frizz mount, which
     // wins a name collision. Read at every fork, not once per project, so a `.mcp.json` edit reaches the

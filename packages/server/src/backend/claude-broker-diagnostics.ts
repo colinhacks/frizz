@@ -18,7 +18,7 @@
 // Deliberately synchronous and best-effort — a logging failure must never perturb the session.
 import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs"
 import { join } from "node:path"
-import { CLAUDE_INPUT_DROP_DIAGNOSTIC_PREFIX, type ClaudeDiagnostic } from "./claude-agent-sdk-protocol.ts"
+import { CLAUDE_HOOK_FAILURE_DIAGNOSTIC_PREFIX, CLAUDE_INPUT_DROP_DIAGNOSTIC_PREFIX, type ClaudeDiagnostic } from "./claude-agent-sdk-protocol.ts"
 
 // Rotate at 4 MB and keep exactly one previous file — forensics want recent history, not an archive.
 const MAX_BYTES = 4 * 1024 * 1024
@@ -222,9 +222,11 @@ export function droppedDeliveryReason(diagnostic: ClaudeDiagnostic): string {
   return diagnostic.message.slice(CLAUDE_INPUT_DROP_DIAGNOSTIC_PREFIX.length).replace(/^:\s*/, "").replace(/^id=\S+\s*/, "").trim()
 }
 
+const LOGGED_STDERR = [CLAUDE_INPUT_DROP_DIAGNOSTIC_PREFIX, CLAUDE_HOOK_FAILURE_DIAGNOSTIC_PREFIX]
+
 export function describeClaudeBrokerDiagnostic(diagnostic: ClaudeDiagnostic): string | undefined {
   if (diagnostic.kind === "stderr") {
-    return diagnostic.message.startsWith(CLAUDE_INPUT_DROP_DIAGNOSTIC_PREFIX) ? diagnostic.message : undefined
+    return LOGGED_STDERR.some((prefix) => diagnostic.message.startsWith(prefix)) ? diagnostic.message : undefined
   }
   if (diagnostic.phase !== "crashed") return undefined
   return diagnostic.message ?? "died without a recorded cause"

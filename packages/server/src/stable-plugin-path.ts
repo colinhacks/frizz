@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { cpSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs"
+import { cpSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, isAbsolute, join, resolve } from "node:path"
 import { frizzPaths } from "./frizz-paths.ts"
@@ -129,6 +129,8 @@ export function stageStablePluginDir(opts: {
   version: string
   name?: string
   siblings?: readonly string[]
+  /** Edits the copy before it is published. What it writes must be a function of `version`. */
+  prepare?: (copy: string) => void
   stageRoot?: string
   stableRoot?: string
   home?: string
@@ -164,6 +166,7 @@ export function stageStablePluginDir(opts: {
         cpSync(join(dirname(opts.source), sibling), join(pending, sibling), { recursive: true, dereference: true })
       }
       cpSync(opts.source, join(pending, name), { recursive: true, dereference: true })
+      opts.prepare?.(join(pending, name))
       mkdirSync(join(stageRoot, opts.version), { recursive: true })
       // RENAME, not a second copy: rename is atomic within a filesystem, so each staged directory
       // either does not exist or is complete. A copy here would reintroduce exactly the half-staged
@@ -189,6 +192,50 @@ export function stageStablePluginDir(opts: {
   const stablePath = join(stableRoot, name)
   const outcome = ensureSymlink(stablePath, realpathSync(stagedPath))
   return { stablePath, stagedPath, outcome }
+}
+
+/** The link a worker is launched against since 2026-12-23, and the one every session before that was. */
+const WORKER_PLUGIN_LINK = "worker"
+const COMMAND_HOOKS_LINK = "cc-worker"
+
+/** The per-call hooks as the plugin registered them until 2026-12-23, when each worker's own daemon began
+ *  answering them (backend/claude-worker-hooks.ts). */
+const COMMAND_HOOKS: Record<string, { matcher?: string; hooks: { type: "command"; command: string; timeout: number }[] }> = {
+  PreToolUse: { matcher: "Bash", hooks: [{ type: "command", command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/bash-background.mjs"', timeout: 30 }] },
+  PostToolUse: { hooks: [{ type: "command", command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/scratchpad.mjs" --mode=nudge --event=PostToolUse', timeout: 30 }] },
+  UserPromptSubmit: { hooks: [{ type: "command", command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/scratchpad.mjs" --mode=nudge', timeout: 30 }] },
+}
+
+function registerCommandHooks(plugin: string): void {
+  const path = join(plugin, "hooks", "hooks.json")
+  const manifest = JSON.parse(readFileSync(path, "utf8")) as { hooks?: Record<string, unknown[]> }
+  const hooks = (manifest.hooks ??= {})
+  for (const [event, entry] of Object.entries(COMMAND_HOOKS)) (hooks[event] ??= []).unshift(entry)
+  writeFileSync(path, JSON.stringify(manifest, null, 2) + "\n")
+}
+
+/**
+ * Publish this version of the worker plugin, and return the path to launch a worker against.
+ *
+ * TWO LINKS, because a session outlives the Frizz that started it. A daemon from before 2026-12-23 does not
+ * answer the per-call hooks itself, and it follows `current/cc-worker` into every newer version, re-reading
+ * its hooks at the next turn boundary: handed today's hooks.json it would drop the background-job guard and
+ * let through what it refused a minute earlier. So that link leads to a copy with those hooks still
+ * registered as commands, everything else in it as new as ever, and today's workers are launched against a
+ * link of their own. Codex threads loaded by an older Frizz run their hooks, and any older session its
+ * `frizzctl`, through the old link too.
+ *
+ * The old link is kept only where one exists, so a machine that never ran an older Frizz has none. Once no
+ * session from before 2026-12-23 can be alive, delete it with COMMAND_HOOKS.
+ */
+export function publishWorkerPlugin(opts: { source: string; version: string; stageRoot?: string; stableRoot?: string; home?: string }): string {
+  const siblings = WORKER_PLUGIN_SIBLINGS
+  const { stablePath } = stageStablePluginDir({ ...opts, siblings, name: WORKER_PLUGIN_LINK })
+  const stableRoot = opts.stableRoot ?? defaultStablePluginRoot(opts.home ?? homedir())
+  if (lstatSync(join(stableRoot, COMMAND_HOOKS_LINK), { throwIfNoEntry: false })?.isSymbolicLink()) {
+    stageStablePluginDir({ ...opts, siblings, name: COMMAND_HOOKS_LINK, version: `${opts.version}-command-hooks`, prepare: registerCommandHooks })
+  }
+  return stablePath
 }
 
 /** Every file under `root`, as sorted `/`-separated relative paths. Follows links, as staging does. */

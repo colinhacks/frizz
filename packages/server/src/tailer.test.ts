@@ -6,6 +6,7 @@ import { execFile, spawn } from "node:child_process"
 import { promisify } from "node:util"
 import { randomUUID } from "node:crypto"
 import { basename, dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { createStorage, type Storage, type SessionRow } from "./storage.ts"
 import { Bus } from "./bus.ts"
 import type { CodexModel, ServerEvent } from "@frizz/shared"
@@ -14,6 +15,7 @@ import { permMarkerPath, type Project } from "./project.ts"
 import { degradeIfAwaitingAnswer, deriveNeedsYou } from "./board.ts"
 import { frizzHookFailure, hookFailureLine, FRIZZ_HOOK_FILES, HOOK_FAILURE_REPORT_EVERY_MS, type HookFailure, parseLine, applyRecord, applyEvent, computeTurn, newTailState, createTailer, shellProbeTtlMs, defaultBrokerDaemonAlive, hasQuestionBlock, isClaudeAuthErrorText, isRealUserMessage, parseSignalFence, FENCE_BODY_MAX, markerDecision, pendingCallDeadline, unwrapShellCommand, FOREIGN_FRESH_MS, parseWindowsShellHolderReport, probeShellsAlive, probeShellVerdicts, findShellProcesses, shellForkWindow, shellForkWindowClosesAt, windowsShellHolderCommand, type ShellLaunch, type ShellVerdict } from "./tailer.ts"
 import { createShellProbeScheduler } from "./shell-probe-scheduler.ts"
+import { ensureSymlink, publishWorkerPlugin } from "./stable-plugin-path.ts"
 import { claudeBrokerRecordPath } from "./backend/claude-broker-host.ts"
 import { buildClaudePermissionInteraction } from "./backend/claude-permission-interactions.ts"
 import type { AgentBackend, NormalizedEvent } from "./backend/types.ts"
@@ -2626,7 +2628,14 @@ test("a failed hook of Frizz's own is read off the transcript; a project's hook 
 })
 
 test("every hook the plugin registers is one a failure would be attributed to", () => {
-  const cfg = JSON.parse(readFileSync(new URL("../../../cc-worker/hooks/hooks.json", import.meta.url), "utf8")) as { hooks: Record<string, { hooks: { command: string }[] }[]> }
+  // As a session from before 2026-12-23 is handed it: today's registrations and the per-call ones, which a
+  // newer worker's daemon answers itself (stable-plugin-path.ts publishWorkerPlugin).
+  const root = mkdtempSync(join(tmpdir(), "frizz-registered-hooks-"))
+  const roots = { stageRoot: join(root, "plugins"), stableRoot: join(root, "current") }
+  ensureSymlink(join(roots.stableRoot, "cc-worker"), root)
+  publishWorkerPlugin({ source: fileURLToPath(new URL("../../../cc-worker", import.meta.url)), version: "v", ...roots })
+  const cfg = JSON.parse(readFileSync(join(roots.stableRoot, "cc-worker", "hooks", "hooks.json"), "utf8")) as { hooks: Record<string, { hooks: { command: string }[] }[]> }
+  rmSync(root, { recursive: true, force: true })
   const commands = Object.values(cfg.hooks).flat().flatMap((entry) => entry.hooks.map((hook) => hook.command))
   assert.ok(commands.length >= 10)
   const named = new Set<string>()
