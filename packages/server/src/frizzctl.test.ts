@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { createServer, type Server } from "node:http"
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -185,6 +185,13 @@ test("every registry command has a command-line spelling, and the spelling names
     assert.ok(spec.examples?.length, `${tool.name} has no example`)
   }
   assert.deepEqual(Object.keys(CLI).sort(), (TOOLS as Array<{ name: string }>).map((t) => t.name).sort())
+})
+
+// `nub run typecheck` holds every readout to the server's contract, and `any` is the one way out of it.
+test("no readout takes the server's answer as `any`", () => {
+  const lines = readFileSync(join(BIN, "../lib/frizz-tools.mjs"), "utf8").split("\n")
+  const untyped = lines.flatMap((line, i) => (/@(?:param|type|returns|typedef) \{[^}]*\bany\b/.test(line) ? [`frizz-tools.mjs:${i + 1}: ${line.trim()}`] : []))
+  assert.deepEqual(untyped, [], "type it with `Result<\"<procedure>\">`")
 })
 
 test("`frizzctl --help` is the short index; a command's own `--help` is the full reference", async () => {

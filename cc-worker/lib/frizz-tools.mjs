@@ -3741,9 +3741,6 @@ function spawnedReceipt(slug, label, project) {
   )
 }
 
-/** POST a frizz RPC procedure and return its parsed payload. Shares spawn_thread's transport rules:
- * the port comes from server.lock and `sec-fetch-site: same-origin` satisfies the loopback gate.
- * @param {string} procedure @param {Record<string, unknown>} body @returns {Promise<any>} */
 // HOW LONG A RESTART WINDOW IS ALLOWED TO BE INVISIBLE. frizz replaces its own server routinely
 // ("Update & Restart", a dev rebuild), and this process is deliberately still here across every one of
 // them — so a call landing in that gap is ORDINARY, and failing it is the shim reporting frizz's
