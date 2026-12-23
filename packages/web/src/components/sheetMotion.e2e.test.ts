@@ -281,29 +281,33 @@ test("a sheet that pages slides to the new page's height and crosses the old pag
 
 // `?pages=foot`: a button under both pages, as an approval's Allow is when the next request takes the sheet over.
 // The sheet slides and the button does not, so a finger on its way to it is never led off it, turned back
-// mid-way included.
-test("a paging sheet's buttons hold still while the sheet slides between its pages", { skip: !baseUrl, timeout: 60_000 }, async () => {
-  const { page, errors, close } = await openPage("?pages=foot")
+// mid-way included. With no button under them, the empty strip there holds still too: the keyboard's height is
+// measured from it (lib/keyboardInset).
+for (const { what, query, held } of [
+  { what: "buttons hold", query: "?pages=foot", held: "[data-fixture-act]" },
+  { what: "keyboard strip, with no buttons over it, holds", query: "?pages", held: "[data-sheet-foot]" },
+]) test(`a paging sheet's ${what} still while the sheet slides between its pages`, { skip: !baseUrl, timeout: 60_000 }, async () => {
+  const { page, errors, close } = await openPage(query)
   try {
-    // Each frame's button and sheet tops until `ms` have passed, from the tap on `selector`.
-    const watch = (selector: string, ms: number) => page.evaluate((sheet, selector, ms) => new Promise<{ act: number; sheet: number }[]>((resolve) => {
-      const out: { act: number; sheet: number }[] = []
+    // Each frame's held and sheet tops until `ms` have passed, from the tap on `selector`.
+    const watch = (selector: string, ms: number) => page.evaluate((sheet, held, selector, ms) => new Promise<{ held: number; sheet: number }[]>((resolve) => {
+      const out: { held: number; sheet: number }[] = []
       const top = (s: string) => document.querySelector(s)!.getBoundingClientRect().top
       const started = performance.now()
       const tick = () => {
-        out.push({ act: top("[data-fixture-act]"), sheet: top(sheet) })
+        out.push({ held: top(held), sheet: top(sheet) })
         if (performance.now() - started < ms) requestAnimationFrame(tick)
         else resolve(out)
       }
       document.querySelector<HTMLElement>(selector)!.click()
       requestAnimationFrame(tick)
-    }), SHEET, selector, ms)
-    const rest = await page.$eval("[data-fixture-act]", (el) => el.getBoundingClientRect().top)
+    }), SHEET, held, selector, ms)
+    const rest = await page.$eval(held, (el) => el.getBoundingClientRect().top)
     for (const [selector, ms] of [["[data-fixture-step]", 500], ["[data-sheet-back]", 500], ["[data-fixture-step]", 120], ["[data-sheet-back]", 500]] as const) {
       const frames = await watch(selector, ms)
       assert.ok(new Set(frames.map((f) => Math.round(f.sheet))).size > 3, `the sheet slides after ${selector}`)
-      const strayed = Math.max(...frames.map((f) => Math.abs(f.act - rest)))
-      assert.ok(strayed < 1, `the button stays where it was after ${selector} (${strayed.toFixed(1)}px off)`)
+      const strayed = Math.max(...frames.map((f) => Math.abs(f.held - rest)))
+      assert.ok(strayed < 1, `${held} stays where it was after ${selector} (${strayed.toFixed(1)}px off)`)
     }
     assert.deepEqual(errors, [])
   } finally {

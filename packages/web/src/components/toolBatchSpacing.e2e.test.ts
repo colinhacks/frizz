@@ -269,3 +269,38 @@ for (const [surface, query, column] of [
     }
   })
 }
+
+// TWO FOLDS OPENED IN ONE COMMIT slide the rows under them once (ui/Fold). Every fold moving in a transcript hears of
+// each row the virtualizer moves, and when both slid it the rows started twice as far off and overshot (155px of
+// room, 289px of travel, review of colinhacks/frizz#344).
+test("two folds opened at once slide the rows below them to their place, never past it", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  try {
+    const page = await browser.newPage()
+    await page.setViewport({ width: 1100, height: 800 })
+    await page.goto(`${baseUrl}/tool-batch-spacing-fixture.html`, { waitUntil: "networkidle0" })
+    await page.waitForSelector("[data-transcript-row-key]")
+    const rows = await page.evaluate(() => new Promise<number[][]>((resolve) => {
+      const folds = [...document.querySelectorAll<HTMLElement>("[data-virtualized-transcript] [aria-expanded='false'][aria-controls]")]
+        .filter((el) => document.getElementById(el.getAttribute("aria-controls")!)?.hidden).slice(0, 2)
+      const below = [...document.querySelectorAll("[data-transcript-row-key]")]
+        .filter((row) => folds[1].compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING)
+      const tops: number[][] = below.map((row) => [row.getBoundingClientRect().top])
+      for (const el of folds) el.click()
+      const started = performance.now()
+      const tick = () => {
+        below.forEach((row, i) => tops[i].push(row.getBoundingClientRect().top))
+        if (performance.now() - started < 500) requestAnimationFrame(tick)
+        else resolve(tops)
+      }
+      requestAnimationFrame(tick)
+    }))
+    assert.ok(rows.length > 0 && rows.every((tops) => tops.at(-1)! - tops[0] > 50), "both bodies opened over rows below them")
+    for (const tops of rows) {
+      assert.ok(Math.min(...tops) >= tops[0] - 1.5 && Math.max(...tops) <= tops.at(-1)! + 1.5, `a row left its way: ${tops.map(Math.round).join(" ")}`)
+    }
+  } finally {
+    await browser.close()
+  }
+})

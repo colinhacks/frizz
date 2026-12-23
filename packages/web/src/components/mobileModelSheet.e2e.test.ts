@@ -396,3 +396,48 @@ for (const view of [
     }
   })
 }
+
+// The levels of the list's last row close with nothing under them, at the list's end, for a model that has none: the
+// list is that much shorter, so it scrolls back. What the closing body still draws is no part of the list's length
+// (styles.css `.fold[data-fold="leaving"]`), or it all came back at once when the body went, and the provider heading
+// stuck over the rows does not travel with them (ui/Fold `data-fold-sticky`).
+test("closing the last row's levels eases the list back under a heading that stays put", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  // No agent after OpenCode, so its last row is the list's.
+  const { page, errors, close } = await openPage("view=dispatch&opencode=large")
+  try {
+    await openSheet(page)
+    await page.$eval("[data-mobile-model-dropdown='opencode']", (el) => (el as HTMLElement).click())
+    await page.waitForFunction(() => document.querySelectorAll("[data-mobile-model-section]").length > 0)
+    const [last, plain] = await page.$$eval("[data-mobile-model-item*='/']", (items) => [
+      items.at(-1)!, items.filter((item) => item.children.length === 1).at(-1)!,
+    ].map((item) => item.getAttribute("data-mobile-model-item")!))
+    await page.$eval(`[data-mobile-model-row='${last}']`, (el) => (el as HTMLElement).click())
+    await sleep(600)
+    await page.$eval("[data-mobile-model-list]", (el) => { el.scrollTop = el.scrollHeight })
+    await sleep(100)
+    const { rows, headings } = await page.evaluate((plain) => new Promise<{ rows: number[]; headings: number[] }>((resolve) => {
+      const list = document.querySelector("[data-mobile-model-list]")!.getBoundingClientRect().top
+      const row = document.querySelector<HTMLElement>(`[data-mobile-model-row='${plain}']`)!
+      const heading = [...document.querySelectorAll("[data-mobile-model-section]")].find((el) => Math.abs(el.getBoundingClientRect().top - list) < 1)!
+      const rows = [row.getBoundingClientRect().top]
+      const headings = [heading.getBoundingClientRect().top]
+      row.click()
+      const started = performance.now()
+      const tick = () => {
+        rows.push(row.getBoundingClientRect().top)
+        headings.push(heading.getBoundingClientRect().top)
+        if (performance.now() - started < 450) requestAnimationFrame(tick)
+        else resolve({ rows, headings })
+      }
+      requestAnimationFrame(tick)
+    }), plain)
+    const way = rows.at(-1)! - rows[0]
+    const step = Math.max(...rows.slice(1).map((top, i) => Math.abs(top - rows[i])))
+    assert.ok(way > 40, `the list scrolled back (${way}px)`)
+    assert.ok(step < 0.6 * way, `it went ${step.toFixed(1)} of its ${way}px in one frame: ${rows.map(Math.round).join(" ")}`)
+    assert.ok(headings.every((top) => Math.abs(top - headings[0]) < 1), `the heading stayed put: ${headings.map(Math.round).join(" ")}`)
+    assert.deepEqual(errors, [])
+  } finally {
+    await close()
+  }
+})

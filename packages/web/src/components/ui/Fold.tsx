@@ -71,6 +71,10 @@ const drawnTop = (el: Element, scroller: Element | null) => el.getBoundingClient
 const drawnSlide = (el: Element) => Number.parseFloat(getComputedStyle(el).translate.split(" ")[1] ?? "") || 0
 // The slide each element is on, whichever fold put it there: a second `translate` animation would replace it.
 const sliding = new WeakMap<Element, Animation>()
+// The folds moving in each transcript, in the order they started. Every one of them hears of a row the virtualizer
+// moves, and only the last slides it: two slides for one move would double it, and the last has the clock that has
+// just begun.
+const moving = new WeakMap<Element, Element[]>()
 
 const rowOf = (el: Element) => el.closest("[data-transcript-row-key]")
 const heightOf = (style: string | null) => /(?:^|;)\s*height:\s*([^;]+)/.exec(style ?? "")?.[1]
@@ -104,8 +108,11 @@ export function Fold({ open, id, timing: clock, children }: {
     // Outside a transcript, what the scroller's list does as a whole: shortened at its end, it scrolls back.
     let page: Element | null = null
     if (scroller && !rowOf(fold)) for (page = fold; page && page.parentElement !== scroller; page = page.parentElement);
+    // A heading stuck to the scroller's top (`data-fold-sticky`) is held there against that slide. Last, once the
+    // groups holding it are on theirs.
+    const stuck = page ? [...scroller!.querySelectorAll("[data-fold-sticky]")] : []
     snapshot.current = {
-      places: followers(fold, rowOf(fold) ?? scroller).map((el) => ({ el, top: drawnTop(el, scroller) })),
+      places: [...followers(fold, rowOf(fold) ?? scroller), ...stuck].map((el) => ({ el, top: drawnTop(el, scroller) })),
       page: page && { el: page, top: drawnTop(page, scroller) },
       frame: scroller?.clientHeight ?? innerHeight,
       scrollTop: scroller?.scrollTop ?? 0,
@@ -144,6 +151,8 @@ export function Fold({ open, id, timing: clock, children }: {
     const carried = new Map<Element, number>()
     for (const slide of slides.current) {
       const el = (slide.effect as KeyframeEffect | null)?.target
+      // Another fold has the element now, with what was left of this slide in its own.
+      if (el && sliding.get(el) !== slide) continue
       const y = el ? Number(getComputedStyle(el).translate.split(" ")[1]?.replace("px", "")) : NaN
       if (el && Number.isFinite(y)) carried.set(el, y)
       slide.cancel()
@@ -176,10 +185,11 @@ export function Fold({ open, id, timing: clock, children }: {
     const offsets = new Map<Element, { from: number; slide: Animation }>()
     const slide = (el: Element, offset: number) => {
       if (Math.abs(offset) < 0.5) return
+      const on = sliding.get(el)
       const prior = offsets.get(el)
       // On another fold's slide: what is left to cover is measured from where that one has it.
-      const from = (prior ? prior.from : sliding.has(el) ? drawnSlide(el) : 0) + offset
-      ;(prior?.slide ?? sliding.get(el))?.cancel()
+      const from = (prior && prior.slide === on ? prior.from : on ? drawnSlide(el) : 0) + offset
+      on?.cancel()
       const s = el.animate([{ translate: `0 ${from}px` }, { translate: "0 0" }], { duration: animation.effect?.getTiming().duration as number, easing: timing.easing })
       if (animation.startTime !== null) s.startTime = animation.startTime
       offsets.set(el, { from, slide: s })
@@ -225,9 +235,10 @@ export function Fold({ open, id, timing: clock, children }: {
         if (row.parentElement !== transcript) continue
         const was = translateYOf(record.oldValue)
         const now = translateYOf(row.style.transform)
-        if (Number.isFinite(was) && Number.isFinite(now)) slide(row, was - now)
+        if (Number.isFinite(was) && Number.isFinite(now) && moving.get(transcript)?.at(-1) === fold) slide(row, was - now)
       }
     })
+    if (transcript) moving.set(transcript, [...(moving.get(transcript) ?? []), fold])
     if (transcript) watch!.observe(transcript, { attributes: true, attributeFilter: ["style"], attributeOldValue: true, subtree: true })
     // THE TAIL'S SCROLL, covered row by row and never on the transcript as a whole: a transform on the
     // transcript is overflow, so it grew the scroll height, the tail followed that, and the two chased each other
@@ -279,6 +290,7 @@ export function Fold({ open, id, timing: clock, children }: {
     void animation.finished.then(settle, settle)
     return () => {
       current = false
+      if (transcript) moving.set(transcript, (moving.get(transcript) ?? []).filter((other) => other !== fold))
       watch?.disconnect()
       resized?.disconnect()
       scroller?.removeEventListener("scroll", onScroll)

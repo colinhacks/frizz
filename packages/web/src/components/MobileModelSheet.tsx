@@ -325,7 +325,7 @@ export function MobileModelSheet({
     return sections.map((section, index) => (
       <div key={section.label || `s${index}`} role="group" aria-label={section.label || undefined}>
         {section.label && (
-          <div data-mobile-model-section={section.label} className="sticky top-0 z-[1] flex h-[30px] items-center bg-panel px-[18px] text-[12.5px] font-medium leading-4 text-muted">
+          <div data-mobile-model-section={section.label} data-fold-sticky="" className="sticky top-0 z-[1] flex h-[30px] items-center bg-panel px-[18px] text-[12.5px] font-medium leading-4 text-muted">
             <span className="truncate">{section.label}</span>
           </div>
         )}

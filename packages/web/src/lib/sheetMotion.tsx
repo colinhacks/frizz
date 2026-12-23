@@ -381,18 +381,19 @@ function standingHeight(sheet: HTMLElement): number {
  * WHAT IS UNDER THE PAGE HOLDS STILL (`data-sheet-foot`): the sheet's buttons and the keyboard's strip, which sit
  * on the bottom edge before and after. They slide the opposite way on the same clock, so a finger on its way to
  * Allow or Continue finds the button where it was. They pass over the page as it slides, so they carry the
- * sheet's color with them, down to the edge.
+ * sheet's color with them, down to the edge. A page with no buttons holds the empty strip still all the same:
+ * the keyboard's height is measured from it (lib/keyboardInset), and one sliding with the sheet read as a
+ * keyboard 315px tall before there was any.
  */
 function slideSheet(sheet: HTMLElement, scroller: HTMLElement, from: number, clock: SlideClock = { duration: PAGE_CROSS_MS, easing: SHEET_EASE }): { animations: Animation[]; settle: () => void } | null {
   const change = sheet.getBoundingClientRect().height - from
   if (Math.abs(change) <= 1) return null
   const foot = sheet.querySelector<HTMLElement>(":scope > [data-sheet-foot]")
-  const footHeight = foot?.offsetHeight ?? 0
   if (change < 0) scroller.style.paddingBottom = `${Number.parseFloat(getComputedStyle(scroller).paddingBottom) - change}px`
-  if (foot && footHeight > 0) {
+  if (foot) {
     const color = backgroundBehind(foot)
     foot.style.backgroundColor = color
-    foot.style.boxShadow = `0 ${footHeight}px 0 ${color}`
+    foot.style.boxShadow = `0 ${foot.offsetHeight}px 0 ${color}`
   }
   const settle = () => {
     scroller.style.paddingBottom = ""
@@ -405,7 +406,7 @@ function slideSheet(sheet: HTMLElement, scroller: HTMLElement, from: number, clo
   const timing: KeyframeAnimationOptions = { ...clock, fill: "forwards" }
   const [start, end] = change > 0 ? [change, 0] : [0, -change]
   const animations = [sheet.animate([{ translate: `0 ${start}px` }, { translate: `0 ${end}px` }], timing)]
-  if (foot && footHeight > 0) animations.push(foot.animate([{ translate: `0 ${-start}px` }, { translate: `0 ${-end}px` }], timing))
+  if (foot) animations.push(foot.animate([{ translate: `0 ${-start}px` }, { translate: `0 ${-end}px` }], timing))
   void animations[0].finished.then(() => {
     // A sheet already on its way out keeps both until it is gone: it leaves by its own height (`translateY(100%)`),
     // so losing the padding part-way down pulled it back up the screen.
