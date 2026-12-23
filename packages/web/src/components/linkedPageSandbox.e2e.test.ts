@@ -51,7 +51,8 @@ test("a linked page that reads its storage draws in a tab, on a phone and in the
   const browser = await launchHeadless()
   try {
     const errors: string[] = []
-    // The page's last line throws, once it has drawn, and the browser has to name that line as the file has it.
+    // The page's last line throws, once it has drawn, and the browser has to name that line as the file has it. Heard
+    // only on a page opened here: a tab the link opened has thrown before anything can listen.
     const line = pageHtml().split("\n").findIndex((l) => l.includes("late()")) + 1
     const watch = (page: Page) => page.on("pageerror", (e) => errors.push(`${(e as Error).message} at ${/:(\d+):\d+/.exec((e as Error).stack ?? "")?.[1]}`))
     const root = (page: Pick<Page, "waitForFunction" | "$eval">) =>
@@ -67,7 +68,6 @@ test("a linked page that reads its storage draws in a tab, on a phone and in the
       const opened = browser.waitForTarget((t) => t.type() === "page" && t.url().includes("/local-file"), { timeout: 15_000 })
       await link!.click()
       const tab = (await (await opened).page())!
-      watch(tab)
       assert.equal(await root(tab), DRAWN, `${viewport.width}px`)
       await tab.close()
       await thread.close()
@@ -85,7 +85,7 @@ test("a linked page that reads its storage draws in a tab, on a phone and in the
     await framed.goto(`${baseUrl}/project/${projectSlug}/thread/${slug}/page?path=${encodeURIComponent(file)}`, { waitUntil: "networkidle2" })
     const frame = await (await framed.waitForSelector("[data-page-feedback] iframe", { timeout: 15_000 }))!.contentFrame()
     assert.equal(await root(frame), DRAWN, "in the comments frame")
-    assert.deepEqual(errors, Array(4).fill(`late is not defined at ${line}`))
+    assert.deepEqual(errors, Array(2).fill(`late is not defined at ${line}`))
   } finally {
     await api.mutate("settingsSet", settings)
     await browser.close()
