@@ -1,6 +1,6 @@
 // THE ONE PLACE THIS REPO LAUNCHES A BROWSER TO AUTOMATE. Every script and every e2e test calls
 // `launchHeadless()`; nothing else calls `puppeteer.launch`, and `scripts/browser-launch-policy.test.mjs`
-// fails the suite if something does. Three decisions live here so that no call site can get them wrong.
+// fails the suite if something does. Five decisions live here so that no call site can get them wrong.
 //
 // 1. THE BROWSER IS PUPPETEER'S `chrome-headless-shell`, NEVER THE INSTALLED GOOGLE CHROME.
 //    An agent must not run the maintainer's real browser binary, on any profile (AGENTS.md § Agents
@@ -33,6 +33,21 @@
 //    (207, 34, 46). Pinning it makes a result independent of the machine that produced it. Pass
 //    `colorScheme: "light"` for the other, or emulate per page with `page.emulateMediaFeatures`.
 //
+// 4. ONLY SO MANY RUN AT ONCE ON THIS MAC, across every project, because each busy one goes ahead of all
+//    the ordinary work on it. The launch waits for a slot and says on stderr what it is waiting for;
+//    lib/browser-slots.mjs has the number, the measurements behind it and why it cannot deadlock.
+//
+// 5. `close()` ENDS THE BROWSER. Puppeteer asks it to close and then waits for its process to exit, with
+//    no limit, and on a busy Mac the headless shell often does not: its children are gone within half a
+//    second and the empty process stays. Measured 2026-12-22, 8 closes of 8 took over six seconds, and
+//    in ten minutes of everyone's browsers the stuck ones lasted up to 157s and were a quarter of all
+//    browser time, with the script behind each one waiting too. SIGTERM does not end it. So it is killed
+//    once it has had CLOSE_GRACE_MS, by when a temp profile holds nothing anyone will read.
+//
+// The flags are not where the CPU goes. Three real pages cost 1.40s of CPU with the set below and 1.38s
+// to 1.51s with `--disable-gpu`, no software rasterizer, one raster thread or the real GPU (which also
+// changes the pixels), measured 2026-12-22: software WebGL costs nothing on a page that draws none.
+//
 // `args` are ADDED to the base set, so a call site names only what is special about it:
 //
 //   const browser = await launchHeadless()
@@ -41,10 +56,14 @@
 // Puppeteer itself passes `--use-mock-keychain` (AGENTS.md § Never put a macOS keychain dialog on the
 // maintainer's screen), a fresh temp profile per launch, and tears the profile down on close.
 import puppeteer from "puppeteer"
+import { takeBrowserSlot } from "./browser-slots.mjs"
 
 const BASE_ARGS = ["--no-sandbox", "--force-color-profile=srgb"]
 // Blink's PreferredColorScheme enum: 0 is dark, 1 is light. `--force-dark-mode` does nothing to the shell.
 const COLOR_SCHEME_ARG = { dark: "--blink-settings=preferredColorScheme=0", light: "--blink-settings=preferredColorScheme=1" }
+const CLOSE_GRACE_MS = 1_000
+// A profile the caller named is read again later, so it gets time to be written out.
+const KEPT_PROFILE_GRACE_MS = 10_000
 const REFUSED = {
   executablePath: "the browser is puppeteer's chrome-headless-shell, never one you name",
   channel: "a channel is an INSTALLED Chrome",
@@ -60,14 +79,48 @@ export function isInstalledChrome(executable) {
   )
 }
 
+/** Make `close()` kill the browser's process group when it has not exited `graceMs` after being asked to. */
+export function endOnClose(browser, graceMs) {
+  const close = browser.close.bind(browser)
+  const { pid } = browser.process()
+  browser.close = async () => {
+    const kill = setTimeout(() => {
+      try {
+        process.kill(process.platform === "win32" ? pid : -pid, "SIGKILL")
+      } catch {
+        // It exited in the meantime.
+      }
+    }, graceMs)
+    try {
+      await close()
+    } finally {
+      clearTimeout(kill)
+    }
+  }
+}
+
+// A browser test waits for its slot HERE, as the file loads, and keeps it until the file ends. No test has
+// started then, so the wait is not charged to a test's own timeout.
+if (/\.e2e\.test\.ts$/.test(process.argv[1] ?? "") && Object.keys(process.env).some((name) => /^FRIZZ_\w*_E2E_URL$/.test(name))) await takeBrowserSlot()
+
 /** @param {Omit<import("puppeteer").LaunchOptions, "executablePath" | "channel" | "headless"> & { colorScheme?: "dark" | "light" }} [options] */
 export async function launchHeadless({ args = [], colorScheme = "dark", ...options } = {}) {
   for (const [key, why] of Object.entries(REFUSED)) {
     if (key in options) throw new Error(`launchHeadless: \`${key}\` is not accepted — ${why}. See scripts/lib/headless-browser.mjs.`)
   }
   if (!(colorScheme in COLOR_SCHEME_ARG)) throw new Error(`launchHeadless: colorScheme must be "dark" or "light", not ${JSON.stringify(colorScheme)}`)
-  const browser = await puppeteer.launch({ ...options, headless: "shell", args: [...BASE_ARGS, COLOR_SCHEME_ARG[colorScheme], ...args] })
-  const executable = browser.process()?.spawnfile ?? ""
+  const slot = await takeBrowserSlot()
+  let browser
+  try {
+    browser = await puppeteer.launch({ ...options, headless: "shell", args: [...BASE_ARGS, COLOR_SCHEME_ARG[colorScheme], ...args] })
+  } catch (error) {
+    slot.release()
+    throw error
+  }
+  slot.heldBy(browser.process().pid)
+  browser.process().once("exit", slot.release)
+  endOnClose(browser, options.userDataDir || args.some((arg) => arg.startsWith("--user-data-dir")) ? KEPT_PROFILE_GRACE_MS : CLOSE_GRACE_MS)
+  const executable = browser.process().spawnfile
   if (isInstalledChrome(executable)) {
     await browser.close()
     throw new Error(`launchHeadless: refusing to drive the installed Chrome at ${executable} — unset PUPPETEER_EXECUTABLE_PATH. See scripts/lib/headless-browser.mjs.`)

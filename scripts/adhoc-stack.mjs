@@ -28,6 +28,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { frizzPaths, projectStateDir } from "../packages/server/src/frizz-paths.ts"
 import { adhocFrizzRoot } from "./lib/adhoc-frizz-root.mjs"
+import { dropLaunchingSession, writeSandboxRules } from "./lib/adhoc-worker-env.mjs"
 import { adhocProjectRefusal } from "./lib/adhoc-project.mjs"
 
 const args = process.argv.slice(2)
@@ -193,6 +194,10 @@ if (!flag("prime")) process.env.FRIZZ_TENANT_PRIME_OFF = "1"
 // command" while the checkout had one. Drop every inherited worker-plugin bin, so the one Claude Code
 // appends for this stack's plugin is the only one.
 if (process.env.PATH) process.env.PATH = process.env.PATH.split(":").filter((dir) => !/[/\\]cc-worker[/\\]bin[/\\]?$/.test(dir)).join(":")
+// Nor does anything here inherit the session it was booted from, and a sandbox worker, which reads none of
+// this machine's instructions, is told not to start the installed Chrome (lib/adhoc-worker-env.mjs).
+dropLaunchingSession(process.env)
+if (home !== realHome) writeSandboxRules({ home, configHome: xdgDirs.XDG_CONFIG_HOME })
 process.chdir(projectDir)
 
 // Optional: drop a tiny fixture note so the board isn't stone empty when eyeballing the shell. Off by

@@ -45,6 +45,12 @@ test("only the shared launcher holds puppeteer itself", () => {
   assert.deepEqual(offenders(value, [HELPER, MCP_WRAPPER, "scripts/ink-gaps.mjs"]), [], `launch through launchHeadless() from ${HELPER} instead`)
 })
 
+test("the launcher takes one of this Mac's browser slots before it launches, and bounds the close", () => {
+  // What the slots and the bounded close do is tested in browser-slots.test.mjs. This is that every launch goes through both.
+  const launcher = read(HELPER).split("export async function launchHeadless")[1]
+  assert.match(launcher, /await takeBrowserSlot\(\)[^]*puppeteer\.launch\([^]*once\("exit", slot\.release\)[^]*endOnClose\(/)
+})
+
 test("no second automation library arrives without the launcher's decisions", () => {
   const library = /\bfrom\s+["'](playwright(-core)?|@playwright\/test|selenium-webdriver|chrome-launcher|chrome-remote-interface)["']|import\(\s*["'](playwright(-core)?|@playwright\/test|selenium-webdriver|chrome-launcher|chrome-remote-interface)["']\s*\)/
   assert.deepEqual(offenders(library), [])
