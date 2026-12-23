@@ -932,7 +932,9 @@ else. On macOS a browser denied the folder the page sits in (Documents, Desktop 
 need the human's permission) is still handed the page it was asked to open, and refused every file
 beside it, so each image draws as a broken icon. Your own headless browser cannot catch this, since
 it inherits your terminal's folder access: check the page COPIED ALONE into an empty directory
-before you link it.`
+before you link it. Frizz also serves it in a sandbox, which that check does not show: a frame's
+\`contentDocument\` is null (fill a frame with \`srcdoc\`), \`fetch\` reaches nothing, and storage is
+empty on every load.`
 
 // The Markdown components the web app draws beyond CommonMark (packages/web/src/lib: codeBlock.ts and the
 // codeTabs / codeLines / codeDiff it builds from, callouts.ts, disclosure.ts; a diagram is
