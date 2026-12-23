@@ -53,6 +53,13 @@ function world(t: { after: (fn: () => void) => void }, childThreads = true) {
       },
       interrupt: async () => {},
     },
+    antigravityBridge: {
+      isEnding: () => false, accountSwitchHold: () => undefined, commands: () => [],
+      followUp: async (input: { threadSlug: string; text: string }) => {
+        told.push({ slug: input.threadSlug, text: input.text })
+        return { agySessionId: "agy-1" }
+      },
+    },
   } as unknown as AppContext)
   const handed: { from: ThreadMessageSender; to: string; message: string }[] = []
   const scheduler = createScheduler({
@@ -84,7 +91,7 @@ function world(t: { after: (fn: () => void) => void }, childThreads = true) {
     tails.set(slug, { ...tails.get(slug)!, lastUserAt: new Date(Date.now() - 1000).toISOString(), lastAssistantAt: new Date().toISOString(), ...over })
   }
   return {
-    storage, tails, scheduler, told, handed, thread, view, restAgain,
+    storage, tails, scheduler, router, told, handed, thread, view, restAgain,
     adopt: (from: string, target: string, humanAsked?: true) => router.adoptChildThread.handler(input(from, target, humanAsked)),
     promote: (from: string, target: string, humanAsked?: true) => router.promoteChildThread.handler(input(from, target, humanAsked)),
     refuseDelivery: () => { refuseDelivery = true },
@@ -113,6 +120,7 @@ test("adopting a running thread moves its parent link alone, and tells it once w
   assert.deepEqual(w.told.map((m) => m.slug), ["worker"])
   assert.match(w.told[0]!.text, /from-thread=.{0,2}lead/)
   assert.match(w.told[0]!.text, /never in a ```question fence/)
+  assert.doesNotMatch(w.told[0]!.text, /rest on plain prose/, "it is told to sign off, and nothing in the same message says not to")
 })
 
 test("what a thread had put to the human stays with them once it is adopted, while its rests go to its parent", async (t) => {
@@ -159,6 +167,7 @@ test("a promoted child queues for the human again, and is told so", async (t) =>
   assert.equal(boardQueuedThread(view), true)
   assert.deepEqual(w.told.map((m) => m.slug), ["worker"], "the parent did it, so nobody else is told")
   assert.match(w.told[0]!.text, /NO LONGER A CHILD THREAD of this one/)
+  assert.doesNotMatch(w.told[0]!.text, /rest on plain prose/)
   await w.scheduler.tick()
   assert.equal(w.handed.length, 0, "a former parent hears nothing more")
 })
@@ -172,6 +181,7 @@ test("a child cannot leave by itself; when the human asked, it goes and its pare
   assert.equal((await w.promote("worker", "worker", true)).delivery, "self")
   assert.deepEqual(w.told.map((m) => m.slug), ["lead"])
   assert.match(w.told[0]!.text, /NO LONGER YOUR CHILD THREAD, as the human asked/)
+  assert.match(w.told[0]!.text, /rest on plain prose/, "the parent's own role is what it was")
   await assert.rejects(w.promote("lead", "worker"), /is not a child thread/)
 })
 
@@ -269,6 +279,41 @@ test("a question is judged by whose child the thread was when it wrote it, howev
   assert.deepEqual(asked(), ["free-1", "free-2"])
 })
 
+// A parent may run its work through one long-lived child that nudges the others, each on the harness that suits it.
+test("children of one parent message, ask and watch each other on any harness, and their parent hears none of it", async (t) => {
+  const w = world(t)
+  w.thread("lead", { turn: "in-flight" })
+  w.thread("orchestrator", { lastFence: awaiting("watching") })
+  w.thread("issues", { lastFence: awaiting("watching") })
+  w.storage.setBackend("issues", "antigravity")
+  for (const slug of ["orchestrator", "issues"]) {
+    await w.adopt("lead", slug)
+    // Each read that it is a child now, and parked again on its own watch.
+    w.restAgain(slug)
+  }
+  w.told.length = 0
+
+  await w.router.steerThread.handler({ input: { from: "orchestrator", to: "issues", message: "Take the crash report first." } })
+  const asked = await w.router.askThread.handler({ input: { from: "issues", to: "orchestrator", question: "Is the parser yours?" } })
+  await w.router.replyThreadAsk.handler({ input: { from: "orchestrator", id: asked.id, answer: "Yes." } })
+  assert.deepEqual(w.told.map((m) => m.slug), ["issues", "orchestrator", "issues"], "each message wakes the one it is for")
+  const watch = await w.router.addOwnThreadWatch.handler({ input: { slug: "orchestrator", target: "issues", for: "1d" } })
+  assert.equal(watch.watches.length, 1)
+  await w.router.addOwnBoardWatch.handler({ input: { slug: "orchestrator", for: "1d" } })
+  const { threads } = await w.router.listThreads.handler({ input: {} })
+  assert.deepEqual(threads.find((row) => row.slug === "lead")?.children?.map((c) => c.slug).sort(), ["issues", "orchestrator"])
+
+  // Each settles what it was told and rests: in plain words, or on its own watch again.
+  w.restAgain("issues", { peerTurn: true, lastFence: undefined })
+  w.restAgain("orchestrator", { peerTurn: true })
+  await w.scheduler.tick()
+  assert.equal(w.handed.length, 0)
+  // Work it finished for a sibling is still its parent's to hear.
+  w.restAgain("issues", { peerTurn: true, lastFence: { kind: "done", body: "- Fixed the crash.", hints: [] } })
+  await w.scheduler.tick()
+  assert.deepEqual(w.handed.map((h) => [h.from.slug, h.to]), [["issues", "lead"]])
+})
+
 // A child that signed off and is woken by its own watcher used to send its parent the same handoff at every wake.
 const NO_NEWS: Record<string, { first: Partial<SessionTelemetry>; again: Partial<SessionTelemetry>; done?: true }> = {
   "a done that still stands": { done: true, first: { restFromAt: at(0) }, again: { restFromAt: at(0) } },
@@ -293,11 +338,17 @@ for (const [what, shape] of Object.entries(NO_NEWS)) {
     for (const minute of [10, 20, 30]) assert.equal(await rest(minute, shape.again), 2, "nothing new")
     const row = w.storage.getSession("worker")!
     assert.equal(row.child_reported_at, at(30), "the rest counts as told, so a park on the child does not wait on it")
-    assert.equal(await rest(40, { ...shape.again, ...fault }), 3, "a stop is always news")
+    // A sibling's message is not the parent's; what the parent sends is owed an answer, however short.
+    const fenceAlone = { lastFence: awaiting("needs_input"), lastAssistantFenceAlone: true, lastNewsRestAt: at(5) }
+    assert.equal(await rest(33, { ...fenceAlone, peerTurn: true }), 2, "a sibling's nudge brought nothing new")
+    w.storage.recordThreadSteer({ slug: "lead", toProject: "p", toSlug: "worker", sentAtMs: Date.parse(at(35)) })
+    assert.equal(await rest(36, { ...fenceAlone, peerTurn: true }), 3, "the parent wrote to it")
+    assert.equal(await rest(38, fenceAlone), 3, "and has its answer")
+    assert.equal(await rest(40, { ...shape.again, ...fault }), 4, "a stop is always news")
     // Another parent has heard none of it.
     w.thread("next", { turn: "in-flight" })
     w.storage.changeParent("worker", "next", at(45))
-    assert.equal(await rest(50, shape.again), 4)
+    assert.equal(await rest(50, shape.again), 5)
     assert.equal(w.handed.at(-1)!.to, "next")
   })
 }

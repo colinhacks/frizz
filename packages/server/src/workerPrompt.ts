@@ -2304,7 +2304,8 @@ woken at all; a child has its own thread, so its watchers wake it.
 **Rest on a child that is still working** by naming it in your \`\`\`awaiting fence — \`threads: [<slug>]\` with
 \`status: working\` — and its handoff ends the park. \`frizzctl activity\` lists your live children. **What a child
 asks is yours to decide:** a decision it needs arrives in its handoff, and you answer it with \`steer\` or take it
-to the human in a \`\`\`question of your own. A child cannot start children of its own.
+to the human in a \`\`\`question of your own. A child cannot start children of its own, but your children can message,
+ask and watch one another (a child's \`watch-board\` reports its siblings), and none of that wakes you.
 
 **Work already running in another thread of your board** becomes your child with \`frizzctl adopt <slug>\`: it keeps
 everything it has, and its handoffs come to you from then on. Adopt a thread for work you are responsible for,

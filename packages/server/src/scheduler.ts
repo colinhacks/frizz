@@ -6905,10 +6905,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // own rests again on the same sign-off: one line under a done that still stands, or its fence alone. The
       // human's queue shows the same card for that and costs nothing; the parent was sent the whole handoff
       // again, and a turn on its full context, for every wake its child had. So a rest that only points back at
-      // one the parent has read counts as told. An answer to another thread's message is never one of these.
+      // one the parent has read counts as told, unless the parent has written to it since and this is what it
+      // came back with. Another thread's message is not the parent's: a sibling's nudge that a child took in
+      // and had nothing to add to is between those two.
+      const handedOffAt = Date.parse(row.child_handoff_at ?? "")
+      const answersParent = deps.storage.listThreadSteers(parent.slug).some((steer) => steer.to_slug === row.slug && steer.sent_at > handedOffAt)
       const pointsAt = done ? deps.storage.getThreadDone(row.slug)!.doneAt
         : tele.lastAssistantFenceAlone ? Date.parse(tele.lastNewsRestAt ?? "") : Number.NaN
-      if (!failedOrCrashed && tele.peerTurn !== true && pointsAt <= Date.parse(row.child_handoff_at ?? "")) {
+      if (!failedOrCrashed && !answersParent && pointsAt <= handedOffAt) {
         deps.storage.setChildReportedAt(row.slug, view.handoffRestAt)
         continue
       }

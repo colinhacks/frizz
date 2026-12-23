@@ -2215,7 +2215,7 @@ export function registeredDoneFence(
   // above the ledger — so it is split by the fence's own splitter, and the title reaches the card as the
   // same hint a fenced done carries instead of printing as the ledger's first line (2026-10-13).
   const { body, hints } = splitDoneFrontmatter(done.body)
-  return { kind: "done", body, hints, registered: true }
+  return { kind: "done", body, hints, registered: true, registeredAt: new Date(done.doneAt).toISOString() }
 }
 
 // Every per-thread REGISTRY the row builder needs, read whole ONCE per build and indexed by slug.

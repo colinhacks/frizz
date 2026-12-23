@@ -1714,7 +1714,8 @@ const WATCH_BOARD = {
     "reopened), or `all`. The default is `queued,question,steps`.\n\n" +
     "Each wake names every thread that changed and how, with the first line of its newest message; read one " +
     "whole with `frizzctl thread <slug>`. Changes that land while you are busy arrive together at your next " +
-    "rest. Your own thread is never reported, nor a child thread (its rests go to its parent). `--label` " +
+    "rest. Your own thread is never reported, nor another thread's children, whose rests go to it; if YOU are a " +
+    "child, your siblings are, each time one hands off to the parent you share. `--label` " +
     "keeps only threads carrying that label. To follow ONE thread, `frizzctl watch-thread` is the tool.\n\n" +
     "IT REPORTS WHAT CHANGES AFTER YOU REGISTER IT. What is already waiting is no news to it: read that with " +
     "`frizzctl threads` (the `rested` band is the queue) and `frizzctl thread`.\n\n" +
@@ -1775,7 +1776,8 @@ const WATCH_THREAD = {
     "WAKE WHEN ONE OTHER THREAD CHANGES — on your own board or any other this Frizz serves. The tool for " +
     "\"tell me when the thread I just steered (or spawned) finishes its turn\", and for an orchestrator " +
     "following the threads it runs. By default you are woken when that thread:\n\n" +
-    "  - comes to rest in the human's QUEUE (`queued`: a report, a done, a question, steps, a failure);\n" +
+    "  - comes to rest in the human's QUEUE (`queued`: a report, a done, a question, steps, a failure), or, " +
+    "if it is a child thread, hands off to its parent;\n" +
     "  - signs off DONE (`done`), even on a pinned row;\n" +
     "  - registers a new QUESTION card (`question`) or hands the human `steps:` (`steps`);\n" +
     "  - gets STUCK (`stuck`): a permission prompt, a usage limit, a crash, a provider error;\n" +

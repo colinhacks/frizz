@@ -930,6 +930,8 @@ export interface FenceView {
   // Set by the board alone, on the fence it synthesizes from a REGISTERED done (board.registeredDoneFence);
   // the tailer never sets it, because everything it parses came from a message.
   registered?: true
+  /** When that done was registered (shared ThreadFence.registeredAt). */
+  registeredAt?: string
   // An ```awaiting fence whose `steps:` is written empty: nothing on the to-do list is owed any more
   // (shared splitAwaitingFrontmatter). The fold drops what is still unticked, as a done does.
   clearsSteps?: true

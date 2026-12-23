@@ -1424,7 +1424,7 @@ export function createRouter(ctx: AppContext) {
       ? { sender: sent.sender.permissionMode, receiver: receiver.permissionMode }
       : undefined
     const id = randomUUID()
-    const message = formatThreadMessage(sent.from, sent.message, { tighter, ask: sent.ask, inboxId: id })
+    const message = formatThreadMessage(sent.from, sent.message, { tighter, ask: sent.ask, inboxId: id, roleChange: sent.roleChange })
     const label = sent.ask ? `${sent.ask.kind} ${sent.ask.id}: ` : ""
     const preview = tighter ? "Sender has tighter permissions; open for details" : deliverableInputText(sent.message).trim().replace(/\s+/g, " ").slice(0, 120)
     const peer = { id, sender: [sent.from.project, sent.from.slug].filter(Boolean).join("/"), preview: label + preview }
@@ -1981,10 +1981,11 @@ export function createRouter(ctx: AppContext) {
   }
 
   /** Tell a thread that its role changed. The change is already made, so a message that cannot be delivered
-   *  is reported to the caller (`untold`) and undoes nothing: a refused fence still names the parent. */
-  async function tellRole(from: SessionRow, to: string, message: string): Promise<{ delivery: RoleNoticeDelivery; why?: string }> {
+   *  is reported to the caller (`untold`) and undoes nothing: a refused fence still names the parent.
+   *  `roleChange` is false for the parent of a promoted child, whose own role is what it was. */
+  async function tellRole(from: SessionRow, to: string, message: string, roleChange = true): Promise<{ delivery: RoleNoticeDelivery; why?: string }> {
     try {
-      const { delivery } = await receiveThreadMessage({ from: { slug: from.slug, title: threadTitleOf(from) }, to, message, sender: threadPermissionOf(from) })
+      const { delivery } = await receiveThreadMessage({ from: { slug: from.slug, title: threadTitleOf(from) }, to, message, sender: threadPermissionOf(from), roleChange })
       return { delivery }
     } catch (err) {
       return { delivery: "untold", why: err instanceof Error ? err.message : String(err) }
@@ -5128,7 +5129,7 @@ export function createRouter(ctx: AppContext) {
         const told: { delivery: RoleNoticeDelivery; why?: string } = slug === caller.slug ? { delivery: "self" }
           : await tellRole(caller, slug, promotedThreadMessage({ parent: from, slug, byParent, ...asked }))
         const parentOpen = parentRow.state !== "archived" && parentRow.archived !== 1
-        if (!byParent && parentOpen) await tellRole(caller, parent.slug, childPromotedMessage({ slug, title: threadTitleOf(row), ...asked }))
+        if (!byParent && parentOpen) await tellRole(caller, parent.slug, childPromotedMessage({ slug, title: threadTitleOf(row), ...asked }), false)
         return { slug, title: threadTitleOf(row), ...told, parent: from }
       }, (result: PromoteChildThreadResult) => ({ detail: { promoted: result.slug, was: result.parent.slug, delivery: result.delivery } })),
     }),
