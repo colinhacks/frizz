@@ -13,6 +13,7 @@ import { watchBaseline } from "./board-watch.ts"
 import { createScheduler } from "./scheduler.ts"
 import { createStorage, type SessionRow } from "./storage.ts"
 import type { SessionTelemetry, Tailer } from "./tailer.ts"
+import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS } from "./wake-store.ts"
 
 // TWO RULES FROM ONE REPORT (2026-12-01, the Reylo board). A worker steered the project's Copywriter
 // thread for a draft and rested on
@@ -205,6 +206,29 @@ test("a park that held until its named shell finished is held from the finish, n
   assert.equal((await h.view()).needsYou, false, "the suite finished 20s ago, and its notice is on its way")
   finishedAgo(PARK_CORRECTION_HOLD_MS + 1_000)
   assert.equal((await h.view()).needsYou, true, "an hour after the rest, and the finish long past")
+})
+
+// The named work ended, its wake is written, and the five-minute spacing between a thread's wakes holds it
+// (wake-store.ts WAKE_QUIET_WINDOW_MS). Counted from the rest alone, the thread queued on an empty card in between.
+test("a quiet park whose named run ended stays out of the queue until its held wake lands", async (t) => {
+  const h = harness(t, 60 * 60_000)
+  h.rest([{ kind: "run", value: "acme/app/actions/runs/77" }, { kind: "status", value: "working" }, { kind: "for", value: "3h" }])
+  const outbox = createWakeDeliveryStore(h.storage.scope)
+  const wakeAt = (n: number, atMs: number) => outbox.enqueue({
+    id: `wake-${n}`, slug: WAITER, sessionId: `sid-${WAITER}`, fenceId: `prwatch:rnw_${n}:1`, hintKey: `prwatch:rnw_${n}`, message: "PASSED", reason: "run passed",
+  }, atMs).delivery
+  const lastWoken = h.nowMs - WAKE_QUIET_WINDOW_MS + 30_000
+  wakeAt(1, lastWoken)
+  outbox.claim("test", lastWoken, lastWoken + 60_000, 5)
+  assert.equal(outbox.acknowledge("wake-1", "test", lastWoken), true)
+  assert.equal((await h.view()).needsYou, true, "with no wake coming, an hour-old rest on nothing is the human's")
+  const wake = wakeAt(2, h.nowMs - 4 * 60_000)
+  assert.equal(wake.nextAttemptAt, h.nowMs + 30_000, "written four minutes ago, and held")
+  const held = await h.view()
+  assert.equal(held.needsYou, false, "the run's own report is about to wake it")
+  assert.equal(held.deliveryInFlight, true, "drawn as a thread about to be woken")
+  h.setClock(wake.nextAttemptAt + PARK_CORRECTION_HOLD_MS)
+  assert.equal((await h.view()).needsYou, true, "a wake that never lands does not hide the thread")
 })
 
 test("a refused park answering `needs_input` is the human's at once, and the correction says so", async (t) => {

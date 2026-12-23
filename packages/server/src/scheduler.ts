@@ -5,7 +5,7 @@ import { boardWatchExpiredWakeMessage, boardWatchWakeMessage, boardWatchedViews,
 import { readSignOffFaults } from "./signoff-completeness.ts"
 import { autonomousGoalOf, childOfRow, parentTimeline, questionFenceCorrection, QUESTION_FAULTS_OUTLIVE_HUMAN_FROM, QUESTION_FENCES_REGISTER_FROM, standingQuestions, syncQuestionFences, type QuestionFaultBook } from "./question-fences.ts"
 import { humanStepsNow, humanTodoView } from "./human-todos.ts"
-import { publishGithubRunStatus, runBookKey, runWatchLiveKeys, GITHUB_ISSUE_STATUS_SETTING, GITHUB_STATUS_SETTING, githubStatusKey, idlePrsOf, liveActivityOf, PARK_BUMP_MAX, parkCapSpent, parkExpiresAt, parkIsHonoured, parkOnHuman, parkWaitsOnThisSide, readAwaitingPark, readGithubStatusBook, threadFenceKey, unaccountedItems, type AwaitingPark, type GithubStatusBook } from "./awaiting.ts"
+import { publishGithubRunStatus, runBookKey, runWatchLiveKeys, GITHUB_ISSUE_STATUS_SETTING, GITHUB_STATUS_SETTING, githubStatusKey, idlePrsOf, liveActivityOf, PARK_BUMP_MAX, parkCapSpent, parkExpiresAt, parkIsHonoured, parkOnHuman, parkWaitsOnThisSide, readAwaitingPark, readGithubStatusBook, threadFenceKey, unaccountedItems, type AwaitingPark, type GithubStatusBook, type LiveActivity } from "./awaiting.ts"
 import type { CommandWatchRow, PrWatchRow, SessionRow, Storage, ThreadAskRow, ThreadQuestionRow } from "./storage.ts"
 import { hasInboxMessages } from "./thread-inbox.ts"
 import type { CommandRunResult, CommandWatchService, MonitorEvent, MonitorProcess } from "./command-watch.ts"
@@ -1674,6 +1674,8 @@ export function childRestOutcome(
   tele: Pick<SessionTelemetry, "lastFence" | "limitFault" | "apiFault" | "lastAssistant" | "lastAssistantLine">,
   registeredDone: boolean,
   limit?: { backend?: string | null; nowMs: number; stopped?: boolean },
+  /** Why a `working`/`watching` park of its own could not hold (stuckWaitReason): that rest asks its parent for nothing. */
+  stuckWait?: string,
 ): string {
   if (tele.limitFault) return childLimitStop(limit?.backend, tele.limitFault, limit?.nowMs ?? Date.now(), limit?.stopped).outcome
   if (view.crashed) return "its worker stopped mid-turn without signing off"
@@ -1683,8 +1685,20 @@ export function childRestOutcome(
     return detail ? `it stopped on a provider error (${detail})` : "it stopped on a provider error"
   }
   if (registeredDone || tele.lastFence?.kind === "done") return "it signed off as done"
+  if (stuckWait) return `it says it is still waiting, but ${stuckWait}`
   if (tele.lastFence?.kind === "awaiting") return "it is waiting on you"
   return "it came to rest without a sign-off"
+}
+
+/** What is wrong with a quiet park Frizz has stopped holding, for the parent it is handed to. */
+function stuckWaitReason(park: AwaitingPark, live: LiveActivity, told: number): string {
+  const dead = unaccountedItems(park.items, live)
+  const why = dead.length > 0 ? `nothing live answers to ${dead.map((i) => `\`${AWAITING_KEY_OF[i.kind]}: [${i.value}]\``).join(", ")}`
+    : park.items.length === 0 ? "it named nothing that could wake it"
+    : park.forMs === null ? "it gave no `for:`, so the wait could not run out"
+    : parkIsHonoured(park, live) ? "its `for:` has run out"
+    : "nothing it named will move unless this side acts"
+  return told > 0 ? `${why}, and it has not settled that since Frizz told it` : why
 }
 
 /** The body of the `<thread-message>` a parent receives when its child rests (evalChildHandoffs). The
@@ -3785,6 +3799,30 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     }
   }
 
+  /** What an ```awaiting fence's names are checked against, for a rest at `spokeAt`. */
+  function parkLiveOf(row: SessionRow, tele: SessionTelemetry, spokeAt: string, github: GithubStatusBook, threads: ReadonlySet<string>): LiveActivity {
+    return liveActivityOf(
+      tele,
+      registeredPrWatchesOf(deps.storage, row.slug),
+      armedTimerIdsOf(deps.storage, row.slug),
+      registeredIssueWatchesOf(deps.storage, row.slug),
+      armedCommandWatchIdsOf(deps.storage, row.slug),
+      // Only on a QUIET park (`working` or `watching`), which is the one place the board reads it
+      // (needsInputParkHolds). A `needs_input` handoff naming its own green PR is exactly the rest this
+      // asks for, and a fence with no answer is judged by rules that never see the PR readings.
+      awaitingNeedsInput(tele.lastFence?.hints ?? []) === false ? idlePrsOf(github, Date.parse(spokeAt)) : undefined,
+      threads,
+      registeredRunWatchesOf(deps.storage, row.slug),
+      armedBoardWatchIdsOf(deps.storage, row.slug),
+    )
+  }
+
+  /** The threads a `threads:` line of this row may name: `children` still live, and the threads it steered, asked or
+   *  watches and has not heard back from (child-threads.ts awaitedThreads). */
+  function waitedThreadsOf(row: SessionRow, children: ReadonlySet<string>, nowMs: number, answerable?: ReturnType<typeof steerAnswerable>): ReadonlySet<string> {
+    return awaitedThreads(children, deps.storage.listThreadSteers(row.slug), nowMs, answerable, deps.storage.listThreadStatusWatches(row.slug, { armedOnly: true }), deps.storage.listAsksOut(row.slug))
+  }
+
   function evalParkIntegrity(nowMs: number): void {
     // Read once per pass: what each watched PR last said. Which of them wait on nothing but their own
     // thread (parkWaitsOnThisSide) is asked per rest, because only a reading newer than the rest can say.
@@ -3833,21 +3871,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // worker whose contract predates the fence, as a claim on the named cards.
       const park = readAwaitingPark(tele.lastFence.hints)
 
-      const live = liveActivityOf(
-        tele,
-        registeredPrWatchesOf(deps.storage, row.slug),
-        armedTimerIdsOf(deps.storage, row.slug),
-        registeredIssueWatchesOf(deps.storage, row.slug),
-        armedCommandWatchIdsOf(deps.storage, row.slug),
-        // Only on a QUIET park (`working` or `watching`), which is the one place the board reads it
-        // (needsInputParkHolds). A `needs_input` handoff naming its own green PR is exactly the rest this
-        // asks for, and a fence with no answer is judged by rules that never see the PR readings.
-        awaitingNeedsInput(tele.lastFence.hints) === false ? idlePrsOf(github, Date.parse(spokeAt)) : undefined,
-        // CHILD THREADS, and the threads it steered and has not heard back from (awaitedThreads).
-        awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], childTeleOf, nowMs, childStopStateOf, childAwaitsAnswer(deps.storage)), deps.storage.listThreadSteers(row.slug), nowMs, answerable, deps.storage.listThreadStatusWatches(row.slug, { armedOnly: true }), deps.storage.listAsksOut(row.slug)),
-        registeredRunWatchesOf(deps.storage, row.slug),
-        armedBoardWatchIdsOf(deps.storage, row.slug),
-      )
+      // CHILD THREADS, and the threads it steered and has not heard back from.
+      const live = parkLiveOf(row, tele, spokeAt, github, waitedThreadsOf(row, liveChildThreads(children.get(row.slug) ?? [], childTeleOf, nowMs, childStopStateOf, childAwaitsAnswer(deps.storage)), nowMs, answerable))
       // A command watch's settled rows, by id: one that PASSED has already woken the thread, the way a
       // fired timer has, and one that expired or was cancelled is a wait that is over for another reason.
       const settledCommands = new Map(
@@ -7022,6 +7047,15 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       handoff = said ?? tele.lastAssistant ?? ""
     }
     const title = view.title || row.slug
+    const quietFence = !done && tele.lastFence?.kind === "awaiting" && awaitingNeedsInput(tele.lastFence.hints) === false ? tele.lastFence : undefined
+    // A child has no children of its own to wait on (`spawn-child` refuses it one), so only what it asked and steered.
+    const stuckWait = quietFence
+      ? stuckWaitReason(
+          readAwaitingPark(quietFence.hints),
+          parkLiveOf(row, tele, tele.lastAssistantAt ?? "", readGithubStatusBook(deps.storage.getSetting(GITHUB_STATUS_SETTING)), waitedThreadsOf(row, new Set(), nowMs)),
+          row.park_bumps ?? 0,
+        )
+      : undefined
     try {
       await deps.deliverToThread({
         from: { slug: row.slug, title },
@@ -7029,7 +7063,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         message: childHandoffMessage({
           slug: row.slug,
           title,
-          outcome: limitStop ? limitStop.outcome : childRestOutcome(view, tele, Boolean(done)),
+          outcome: limitStop ? limitStop.outcome : childRestOutcome(view, tele, Boolean(done), undefined, stuckWait),
           handoff,
           ...(limitStop ? { limitStop: { autoResume: limitStop.autoResume } } : {}),
           ...(view.cardsWithHuman ? { withHuman: view.cardsWithHuman } : {}),

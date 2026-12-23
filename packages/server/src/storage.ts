@@ -5,6 +5,7 @@ import { createInteractionStore, type InteractionStore } from "./interaction-sto
 import { scopeDatabase, type ProjectScope } from "./project-scope.ts"
 import { ensureChangeTracking, pruneSessionChanges, registryRevision, sessionChangesSince, sessionLogHead, trackingIntact, type TrackedRegistryTable } from "./change-tracking.ts"
 import { log } from "./logging.ts"
+import { ensureWakeDeliverySchema } from "./wake-store.ts"
 import { parseHumanSteps, type HumanStep, type RegisteredHumanSteps } from "./human-todos.ts"
 
 // The UI-state store (never .frizz/): session registry + settings. ONE SQLite file for the whole
@@ -1326,6 +1327,9 @@ export interface Storage {
   /** The thread's completion, or undefined. It is the CALLER's job to check `doneAt` against the newest
    *  user record — a done row is spent by the human sending more work, and this returns it either way.
    *  `archiveAtRest`: the worker ran `frizzctl done --archive`, and the archive has not landed yet. */
+  /** When the newest wake on its way to this thread may go out (wake-store.ts: the spacing between a thread's
+   *  wakes can put that minutes off), or undefined with none. One whose delivery has failed is not counted. */
+  wakeDueAt(slug: string): number | undefined
   getThreadDone(slug: string): { body: string; doneAt: number; archiveAtRest?: boolean } | undefined
   /** Every thread whose `frizzctl done --archive` is still waiting for its rest. */
   threadDoneArchivesPending(): string[]
@@ -2186,6 +2190,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
     db.pragma("journal_mode = WAL")
   }
   ensureStorageSchema(db)
+  // Read here for the board (wakeDueAt); its writer is the scheduler's own store.
+  ensureWakeDeliverySchema(db)
   const scope = scopeDatabase(db, projectId)
 
   const interactions = createInteractionStore(db, { projectId })
@@ -3092,6 +3098,10 @@ export function createStorage(source: string | Database, projectId: string): Sto
   )
   // The board's batched read. No ORDER BY to match: the table's primary key is (project_id,
   // thread_slug), so a slug selects at most one row and there is nothing for an order to decide.
+  const wakeDueAtStmt = scope.prepare<[string], { at: number | null }>(`
+    SELECT MAX(next_attempt_at) AS at FROM wake_delivery
+    WHERE project_id = @project_id AND thread_slug = ? AND ((state = 'pending' AND attempts = 0) OR (state = 'leased' AND attempts = 1))
+  `)
   const allThreadDoneStmt = scope.prepare<[], { thread_slug: string; body: string; done_at: number }>(
     "SELECT thread_slug, body, done_at FROM thread_done WHERE project_id = @project_id",
   )
@@ -4347,6 +4357,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     dismissThreadQuestion: (id, atMs) => dismissThreadQuestionStmt.run(atMs, id).changes === 1,
     unsettleUndelivered: (slug, id) => reopenAnsweredStmt.run(id, slug).changes === 1 || undeliverDismissalStmt.run(id, slug).changes === 1,
     markThreadDone: (slug, body, atMs, archiveAtRest = false) => { markThreadDoneStmt.run(slug, body, atMs, archiveAtRest ? 1 : 0) },
+    wakeDueAt: (slug) => wakeDueAtStmt.get(slug)?.at ?? undefined,
     getThreadDone: (slug) => {
       const row = getThreadDoneStmt.get(slug) as { body: string; done_at: number; archive_at_rest: number } | undefined
       return row ? { body: row.body, doneAt: row.done_at, ...(row.archive_at_rest === 1 ? { archiveAtRest: true } : {}) } : undefined

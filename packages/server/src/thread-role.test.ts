@@ -15,6 +15,7 @@ import { createRouter } from "./router.ts"
 import { createScheduler } from "./scheduler.ts"
 import { createStorage, type SessionRow } from "./storage.ts"
 import { applyEvent, newTailState, type SessionTelemetry, type Tailer } from "./tailer.ts"
+import { createWakeDeliveryStore } from "./wake-store.ts"
 
 // WHOSE CHILD A THREAD IS CAN CHANGE WHILE IT LIVES (`frizzctl adopt`, `frizzctl promote`, 2026-12-22). One
 // project here is a real store, board, router and scheduler over a hand-fed tail, because what matters is the
@@ -318,6 +319,41 @@ test("children of one parent message, ask and watch each other on any harness, a
   w.restAgain("issues", { peerTurn: true, lastFence: undefined })
   await w.scheduler.tick()
   assert.equal(w.handed.length, 1)
+})
+
+// A CI watcher rested on a run; the run ended, and the report was waiting out the spacing between wakes when a
+// sibling wrote. Handing the rest over ahead of that message sent the parent a bare fence (2026-12-23).
+test("a child's quiet wait is not a handoff while a wake of its own is coming, whoever writes to it", async (t) => {
+  const w = world(t)
+  const quietWait = {
+    kind: "awaiting" as const, body: "",
+    hints: [{ kind: "run" as const, value: "acme/app/actions/runs/77" }, { kind: "status" as const, value: "working" }, { kind: "for" as const, value: "2h" }],
+  }
+  w.thread("lead", { turn: "in-flight" })
+  for (const slug of ["watcher", "sibling"]) {
+    w.thread(slug)
+    w.storage.setParentSlug(slug, "lead")
+  }
+  const restedAt = Date.now() - 4 * 60_000
+  w.tails.set("sibling", tele({ turn: "in-flight" }))
+  w.tails.set("watcher", tele({ lastUserAt: new Date(restedAt - 1000).toISOString(), lastAssistantAt: new Date(restedAt).toISOString(), lastFence: quietWait }))
+  const outbox = createWakeDeliveryStore(w.storage.scope)
+  const wakeAt = (n: number, atMs: number) => outbox.enqueue({
+    id: `wake-${n}`, slug: "watcher", sessionId: "sid-watcher", fenceId: `prwatch:rnw_${n}:1`, hintKey: `prwatch:rnw_${n}`, message: "PASSED", reason: "run passed",
+  }, atMs).delivery
+  wakeAt(1, restedAt - 10_000)
+  outbox.claim("test", restedAt - 10_000, restedAt, 5)
+  outbox.acknowledge("wake-1", "test", restedAt - 10_000)
+  const wake = wakeAt(2, restedAt + 60_000)
+  await w.router.steerThread.handler({ input: { from: "sibling", to: "watcher", message: "Watch main's next run too." } })
+  assert.equal(w.handed.length, 0)
+
+  // Nothing is coming and it still has not settled: now its parent hears, and hears why.
+  outbox.supersede(wake.id, Date.now(), "test")
+  w.storage.setDeliveryLedger("watcher", null)
+  await w.router.steerThread.handler({ input: { from: "sibling", to: "watcher", message: "And the one after." } })
+  assert.equal(w.handed.length, 1)
+  assert.match(w.handed[0]!.message, /it says it is still waiting, but nothing live answers to `runs: \[acme\/app\/actions\/runs\/77\]`/)
 })
 
 // The usual advice under another thread's message is to steer the answer back and rest on plain prose. A child

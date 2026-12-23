@@ -373,6 +373,12 @@ export const PARK_CORRECTION_HOLD_MS = 3 * 60_000
  * `finished` is the fold's retired shells and sub-agents: a park whose named work finished under it
  * stopped holding when that work ended, not when the worker rested, and the runtime's own completion
  * notice is about to wake the worker.
+ *
+ * `wakeDueAt` is when the newest wake on its way to the thread may go out. A watched run, a timer or a monitor
+ * that ends writes its wake in the same pass, and the spacing between a thread's wakes can hold that wake for five
+ * minutes, on a rest that may be hours old. Counted from the rest alone, the thread queued in between: on an empty
+ * card for the human, or as a bare fence handed to a child's parent (2026-12-23). So the window runs from the
+ * instant that wake is due, whatever the cap says.
  */
 export function refusedParkInCorrection(input: {
   hints: readonly AwaitingHint[]
@@ -380,6 +386,7 @@ export function refusedParkInCorrection(input: {
   row: { park_bumps?: number | null; park_bump_anchor?: string | null }
   restedAt: string | undefined
   nowMs: number
+  wakeDueAt?: () => number | undefined
   finished?: readonly { id?: string; taskId?: string; label?: string; finishedAt?: string }[]
 }): boolean {
   if (awaitingNeedsInput(input.hints) !== false || !input.restedAt) return false
@@ -391,6 +398,8 @@ export function refusedParkInCorrection(input: {
   const expiresAt = parkExpiresAt(park, restMs)
   const expired = expiresAt !== null && input.nowMs >= expiresAt
   if (honoured && !expired) return false
+  const dueAt = input.wakeDueAt?.()
+  if (dueAt !== undefined && input.nowMs - dueAt < PARK_CORRECTION_HOLD_MS) return true
   let refusedAt = honoured && expiresAt !== null ? expiresAt : restMs
   if (!honoured) {
     const named = new Set(park.items.map((i) => i.value))

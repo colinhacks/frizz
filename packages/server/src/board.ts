@@ -1377,6 +1377,9 @@ export function deriveNeedsYou(
   // When `frizzctl todo` last handed the human a step they still owe (human-todos commandHandoffAt), a
   // handoff the fence's `handoffAt` cannot see. The caller's, because the list's other half is in storage.
   todoHandoffAt?: number,
+  // When the newest wake on its way to this thread may go out (storage wakeDueAt), for a refused quiet park. A
+  // function, because only that one rest asks.
+  wakeDueAt?: () => number | undefined,
 ): boolean {
   // Snooze is explicit operator lifecycle state. It must be checked before provider/question/crash
   // gates so choosing Snooze from any queue card actually parks that card until its exact deadline.
@@ -1472,7 +1475,7 @@ export function deriveNeedsYou(
   // the legacy park rule would have excused it. The cut decides only whether the answer is REQUIRED.
   const answered = tele?.lastFence?.kind === "awaiting" && awaitingNeedsInput(tele.lastFence.hints) !== null
   if (answered || needsInputRequired(row.spawned_at)) {
-    return needsInputQueues(row, tele, runtime, nowMs, excuseLiveOwnWork, registeredPrWatches, armedTimerIds, github, queuedBy, liveChildren, questionSettledAt, todoHandoffAt)
+    return needsInputQueues(row, tele, runtime, nowMs, excuseLiveOwnWork, registeredPrWatches, armedTimerIds, github, queuedBy, liveChildren, questionSettledAt, todoHandoffAt, wakeDueAt)
   }
   // Declared parks are STRONGER excusals than the awaiting-background card below, so they are checked
   // first: a worker that declared an awaiting-human fence stays held even if a child of its is still
@@ -1606,6 +1609,7 @@ function needsInputQueues(
   liveChildren: ReadonlySet<string> = new Set(),
   questionSettledAt?: number,
   todoHandoffAt?: number,
+  wakeDueAt?: () => number | undefined,
 ): boolean {
   const holds = excuseLiveOwnWork && quietParkHolds(tele, runtime, nowMs, registeredPrWatches, armedTimerIds, github, liveChildren)
   // A step `frizzctl todo` handed over holds the park as a fence's `steps:` do, but only a fence's handoff
@@ -1617,7 +1621,7 @@ function needsInputQueues(
   // RULE 1, REFUSED: the worker said the rest is not for the human, Frizz could not honour the park, and
   // the scheduler is correcting it. Out of the queue while that correction is owed — unless an earlier
   // handoff the human has not reached is standing, which a refused fence never takes back.
-  if (excuseLiveOwnWork && !holds && !handoffStands(row, tele, questionSettledAt) && !todoHandoffStands(row, tele, questionSettledAt, todoHandoffAt) && deriveParkInCorrection(row, tele, runtime, nowMs, registeredPrWatches, armedTimerIds, github, liveChildren)) return false
+  if (excuseLiveOwnWork && !holds && !handoffStands(row, tele, questionSettledAt) && !todoHandoffStands(row, tele, questionSettledAt, todoHandoffAt) && deriveParkInCorrection(row, tele, runtime, nowMs, registeredPrWatches, armedTimerIds, github, liveChildren, wakeDueAt)) return false
   const queued = runtime !== "exited" && tele?.lastFence?.kind !== "done" && (hasLiveOwnWork(tele, registeredPrWatches) || hasParkedTimerWatch(tele, armedTimerIds))
     ? !bgSnoozeArmed(row)
     : true
@@ -1698,6 +1702,7 @@ export function deriveParkInCorrection(
   armedTimerIds: ReadonlySet<string> = new Set(),
   github: GithubStatusBook = {},
   liveChildren: ReadonlySet<string> = new Set(),
+  wakeDueAt?: () => number | undefined,
 ): boolean {
   const fence = tele?.lastFence
   if (runtime !== "turn-idle" || fence?.kind !== "awaiting") return false
@@ -1709,6 +1714,7 @@ export function deriveParkInCorrection(
     row,
     restedAt: tele?.lastAssistantAt,
     nowMs,
+    wakeDueAt,
     finished: [...(tele?.retiredShells ?? []), ...(tele?.retiredSubAgents ?? [])],
   })
 }
@@ -2687,7 +2693,8 @@ function sessionThreadView(
   // A step `frizzctl todo` handed over since the newest fence handoff is a handoff of its own, which the
   // fence's `handoffAt` cannot see (human-todos commandHandoffAt): it holds the thread in the queue the same way.
   const todoHandoffAt = commandHandoffAt(humanSteps, humanTodos, finiteMs(tele?.handoffAt))
-  const queuesForHuman = archived ? false : deriveNeedsYou(row, tele, runtime, interactionPresence.needsUser, nowMs, limitPause, true, deliveryProcessGone, github, registeredPrWatches, armedTimerIds, armedWatches, standingCount, answerInFlight, queuedBy, liveChildren, questionSettledAt, todoHandoffAt)
+  const wakeDueAt = () => storage.wakeDueAt(row.slug)
+  const queuesForHuman = archived ? false : deriveNeedsYou(row, tele, runtime, interactionPresence.needsUser, nowMs, limitPause, true, deliveryProcessGone, github, registeredPrWatches, armedTimerIds, armedWatches, standingCount, answerInFlight, queuedBy, liveChildren, questionSettledAt, todoHandoffAt, wakeDueAt)
   // CHILD THREADS: a rest that would have queued a child for the human is its PARENT's to read instead —
   // see deriveChildHandoff. Everything below reads the result, so a child handing off is out of the
   // queue on every surface and in every count, the same way a quiet park is.
@@ -2707,7 +2714,7 @@ function sessionThreadView(
   const needsYou = queuesForHuman && (!handoffToParent || (heldCards !== undefined && (heldCards.steps > 0 || standingCount > 0)))
   // A REFUSED QUIET PARK FRIZZ IS CORRECTING is a wake on its way, like an answer's: the row spins, in the
   // Running band, until the worker's next turn starts (deriveParkInCorrection).
-  const parkInCorrection = !archived && !needsYou && !bgSnoozeArmed(row) && deriveParkInCorrection(row, tele, runtime, nowMs, registeredPrWatches, armedTimerIds, github, liveChildren)
+  const parkInCorrection = !archived && !needsYou && !bgSnoozeArmed(row) && deriveParkInCorrection(row, tele, runtime, nowMs, registeredPrWatches, armedTimerIds, github, liveChildren, wakeDueAt)
   const deliveryInFlight = !archived && deriveDeliveryInFlight(row, runtime, needsYou, deliveryProcessGone, answerInFlight || parkInCorrection, nowMs)
   const awaitingBackground = archived ? false : deriveAwaitingBackground(row, tele, runtime, interactionPresence.needsUser, nowMs, limitPause, deliveryProcessGone, github, registeredPrWatches, armedTimerIds, armedWatches, liveChildren)
   // hasFreshDelivery rather than deliveryInFlight: the spin stops after a minute, and a message still on
