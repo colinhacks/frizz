@@ -257,6 +257,9 @@ test("the phone's Settings sheet holds the page through the lock, over the board
       return { color: getComputedStyle(el).backgroundColor, top, bottom, screen: innerHeight }
     })
     assert.deepEqual(backdrop, { color: "rgb(0, 0, 0)", top: 0, bottom: backdrop.screen, screen: backdrop.screen })
+    // And it shows around the page only, never through it: a list shorter than the screen ends partway down `#root`.
+    const [ground, pageColor] = await phone.evaluate(() => [document.getElementById("root")!, document.body].map((el) => getComputedStyle(el).backgroundColor))
+    assert.equal(ground, pageColor, "the receding page paints its own background")
     await done()
     assert.equal(await second(), readerTop, "closing lands where the reader's row went")
     assert.equal((await pin()).scrollY, y + 80)
