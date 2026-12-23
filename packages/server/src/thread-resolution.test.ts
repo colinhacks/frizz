@@ -203,6 +203,9 @@ const THREAD_COMMANDS: Record<string, (ref: string) => string[][]> = {
   // deletes it. `threads --find` takes a name, not a thread: the first test finds the child by it.
   takeover: () => [],
   threads: () => [],
+  // Its own parent again: refused by name. Promoting it and taking it back is the pair that changes it.
+  adopt: (ref) => [["adopt", ref]],
+  promote: (ref) => [["promote", ref], ["adopt", ref, "--human-asked"]],
 }
 const ENDINGS = (ref: string) => [["takeover", ref], ["manage", "forget", ref]]
 
@@ -308,8 +311,8 @@ test("every command that takes a thread finds a child by its slug, its session i
     const ref = next()
     for (const argv of argvs(ref)) await walk(acme, PARENT, argv, name)
   }
-  // The steer and the question reached the child's own session.
-  assert.deepEqual(acme.delivered, [{ slug: CHILD, sessionId: CHILD_SESSION }, { slug: CHILD, sessionId: CHILD_SESSION }])
+  // The steer, the question, and the news of its promotion and of its adoption reached the child's own session.
+  assert.deepEqual(acme.delivered, Array(4).fill({ slug: CHILD, sessionId: CHILD_SESSION }))
   assert.equal(acme.storage.getSession(CHILD)?.title, CHILD_TITLE)
 
   // From a thread on another board: a link names the child's project, and a bare slug or session id is

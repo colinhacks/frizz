@@ -220,6 +220,8 @@ export const REMOTE_ACCESS = {
   spawnThread: "deny",
   agentQuota: "deny",
   spawnChild: "deny",
+  adoptChildThread: "deny",
+  promoteChildThread: "deny",
   listThreads: "deny",
   findThreads: "deny",
   findDecisions: "deny",

@@ -1,0 +1,316 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { boardQueuedThread, childHeldOnHuman, type ThreadMessageSender, type ThreadView } from "@frizz/shared"
+import { createBoard } from "./board.ts"
+import { Bus, Emitter } from "./bus.ts"
+import { childAwaitsAnswer, liveChildThreads, parentSlugAt } from "./child-threads.ts"
+import type { AppContext } from "./context.ts"
+import { humanStepId } from "./human-todos.ts"
+import type { Project } from "./project.ts"
+import { parentTimeline, syncQuestionFences } from "./question-fences.ts"
+import { createRouter } from "./router.ts"
+import { createScheduler } from "./scheduler.ts"
+import { createStorage, type SessionRow } from "./storage.ts"
+import { applyEvent, newTailState, type SessionTelemetry, type Tailer } from "./tailer.ts"
+
+// WHOSE CHILD A THREAD IS CAN CHANGE WHILE IT LIVES (`frizzctl adopt`, `frizzctl promote`, 2026-12-22). One
+// project here is a real store, board, router and scheduler over a hand-fed tail, because what matters is the
+// seam: the router moves one link, and the queue, the handoffs and the question rules must all follow it.
+
+const BASE = Date.now() - 48 * 3_600_000
+const at = (minutes: number) => new Date(BASE + minutes * 60_000).toISOString()
+const tele = (over: Partial<SessionTelemetry> = {}): SessionTelemetry =>
+  ({ turn: "idle", permPrompt: false, subAgents: [], bgShells: [], pendingQuestion: false, lastUserAt: at(0), lastAssistantAt: at(5), ...over })
+const awaiting = (value: string) => ({ kind: "awaiting" as const, body: "", hints: [{ kind: "status" as const, value }] })
+
+function world(t: { after: (fn: () => void) => void }, childThreads = true) {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-thread-role-"))
+  const storage = createStorage(join(dir, "ui.db"), "p")
+  const project: Project = { dir, id: "p", name: "fixture", label: "fixture", stateDir: dir, cwdSlug: "fixture" }
+  const tails = new Map<string, SessionTelemetry>()
+  const tailer = {
+    get: (slug: string) => tails.get(slug), foreignIds: () => [], subAgent: () => undefined,
+    forget: () => {}, start: () => {}, stop: () => {}, tick: () => {},
+  } as unknown as Tailer
+  const bus = new Bus()
+  const board = createBoard(project, storage, bus, tailer, "boot")
+  const told: { slug: string; text: string }[] = []
+  let refuseDelivery = false
+  const enders: (() => void)[] = []
+  const router = createRouter({
+    project, storage, board, tailer, bus, interactions: storage.interactions, transcriptChange: new Emitter<string[]>(),
+    endWithContext: (fn: () => void) => void enders.push(fn),
+    getSettings: () => ({ permissionMode: "bypassPermissions", childThreads }),
+    scheduler: { kick: () => {} }, audit: { append: () => {} }, activeTenants: () => [],
+    codexAppServer: {
+      binding: (slug: string) => ({ state: "active", currentTurnId: tails.get(slug)?.turn === "in-flight" ? "turn-1" : null }), turnLiveness: () => undefined, resumeOwnedSession: async () => {},
+      followUp: async (input: { threadSlug: string; text?: string; message?: string; prompt?: string }) => {
+        if (refuseDelivery) throw new Error("the worker is gone")
+        told.push({ slug: input.threadSlug, text: JSON.stringify(input) })
+      },
+      interrupt: async () => {},
+    },
+  } as unknown as AppContext)
+  const handed: { from: ThreadMessageSender; to: string; message: string }[] = []
+  const scheduler = createScheduler({
+    storage, tailer, resume: () => {}, log: () => {}, wakeQuietWindowMs: 0,
+    boardThreads: async () => (await board.rebuild()).threads,
+    lastAssistantText: () => "The resolver is fixed.",
+    deliverToThread: async (sent) => void handed.push(sent),
+  })
+  t.after(async () => {
+    await scheduler.stop()
+    for (const end of enders) end()
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const thread = (slug: string, tail: Partial<SessionTelemetry> = {}, over: Partial<SessionRow> = {}) => {
+    storage.upsertSession({
+      slug, session_id: `sid-${slug}`, thread_name: `frizz-${slug}`, spawned_at: at(0), last_read_at: null, unread: 0, exited: 0,
+      archived: 0, rested_at: null, title_auto: 0, title: `The ${slug}`, state: "open", meta: null, seen_at: null, transcript_id: null, ...over,
+    })
+    storage.setBackend(slug, "codex")
+    storage.setCodexRuntime(slug, "app-server")
+    tails.set(slug, tele(tail))
+  }
+  const view = async (slug: string): Promise<ThreadView> => (await board.rebuild()).threads.find((v) => v.id === slug)!
+  const input = (from: string, thread: string, humanAsked?: true) => ({ input: { from, thread, ...(humanAsked ? { humanAsked } : {}) } })
+  /** The worker read what Frizz sent it and came to rest again. */
+  const restAgain = (slug: string, over: Partial<SessionTelemetry> = {}) => {
+    storage.setDeliveryLedger(slug, null)
+    tails.set(slug, { ...tails.get(slug)!, lastUserAt: new Date(Date.now() - 1000).toISOString(), lastAssistantAt: new Date().toISOString(), ...over })
+  }
+  return {
+    storage, tails, scheduler, told, handed, thread, view, restAgain,
+    adopt: (from: string, target: string, humanAsked?: true) => router.adoptChildThread.handler(input(from, target, humanAsked)),
+    promote: (from: string, target: string, humanAsked?: true) => router.promoteChildThread.handler(input(from, target, humanAsked)),
+    refuseDelivery: () => { refuseDelivery = true },
+  }
+}
+
+const question = (id: string) => JSON.stringify({ question: "Which store?", kind: "question", handle: id, options: [{ label: "SQLite" }, { label: "JSON" }] })
+
+test("adopting a running thread moves its parent link alone, and tells it once what being a child means", async (t) => {
+  const w = world(t)
+  w.thread("lead")
+  w.thread("worker", { turn: "in-flight" })
+  w.storage.armThreadTimer({ id: "tmr_1", slug: "worker", prompt: "Look again", fireAtMs: Date.now() + 3_600_000, createdAtMs: BASE })
+  w.storage.armPrWatch({ id: "prw_1", slug: "worker", owner: "acme", repo: "app", number: 391, createdAtMs: BASE, expiresAtMs: Date.now() + 86_400_000 })
+  w.storage.upsertThreadWorktree({ id: "wtr_1", slug: "worker", path: "/Users/me/app", base: "main", createdAtMs: BASE })
+  const before = w.storage.getSession("worker")!
+  const { slug, delivery, questions, steps, why } = await w.adopt("lead", "worker")
+  assert.deepEqual({ slug, delivery, questions, steps, why }, { why: undefined, slug: "worker", delivery: "running", questions: [], steps: 0 })
+
+  const { parent_slug, parent_changes, ...after } = w.storage.getSession("worker")!
+  assert.equal(parent_slug, "lead")
+  for (const key of ["session_id", "exited", "state", "spawned_at", "permission_mode"] as const) assert.equal(after[key], before[key], key)
+  assert.deepEqual(w.storage.listThreadTimers("worker", { armedOnly: true }).map((r) => r.id), ["tmr_1"])
+  assert.deepEqual(w.storage.listPrWatches("worker", { armedOnly: true }).map((r) => r.id), ["prw_1"])
+  assert.equal((await w.view("worker")).parentSlug, "lead")
+  assert.deepEqual(w.told.map((m) => m.slug), ["worker"])
+  assert.match(w.told[0]!.text, /from-thread=.{0,2}lead/)
+  assert.match(w.told[0]!.text, /never in a ```question fence/)
+})
+
+test("what a thread had put to the human stays with them once it is adopted, while its rests go to its parent", async (t) => {
+  const w = world(t)
+  const step = { id: humanStepId("Approve the deploy"), text: "Approve the deploy", listedAt: BASE, listed: true }
+  w.thread("lead", { turn: "in-flight" })
+  w.thread("worker", { humanSteps: [step], humanStepsAt: BASE, restFromAt: at(0), restFromSpawner: true })
+  w.storage.askThreadQuestion({ id: "qst_1", slug: "worker", spec: question("store"), askedAtMs: BASE + 60_000, handle: "store" })
+  const adopted = await w.adopt("lead", "worker")
+  assert.deepEqual([adopted.questions, adopted.steps], [["store"], 1])
+  assert.match(w.told[0]!.text, /open question \(`store`\) and the step you handed over/)
+  assert.equal(w.storage.listThreadQuestions("worker", { openOnly: true }).length, 1, "the card is not withdrawn")
+
+  w.restAgain("worker", { lastFence: awaiting("needs_input") })
+  const worker = await w.view("worker")
+  assert.equal(childHeldOnHuman(worker), true, "the human still sees it needs them")
+  assert.equal(worker.handoffToParent, true, "and its parent hears of the rest as well")
+  assert.equal(boardQueuedThread(worker), false)
+  const lead = await w.view("lead")
+  assert.deepEqual([lead.needsYou, lead.queuedByChild], [true, true])
+
+  await w.scheduler.tick()
+  assert.equal(w.handed.length, 1)
+  assert.match(w.handed[0]!.message, /Already with the human, from before it was your child: its question `store` and 1 step\./)
+  // Its answer will wake it, so a parent parked on it is waiting on something.
+  const live = () => [...liveChildThreads([w.storage.getSession("worker")!], (s) => w.tails.get(s), Date.now(), undefined, childAwaitsAnswer(w.storage))]
+  assert.deepEqual(live(), ["worker"])
+  w.storage.answerThreadQuestion("qst_1", JSON.stringify({ q: "SQLite" }), Date.now())
+  assert.deepEqual(live(), [])
+})
+
+test("a promoted child queues for the human again, and is told so", async (t) => {
+  const w = world(t)
+  w.thread("lead", { turn: "in-flight" })
+  w.thread("worker", { lastFence: awaiting("needs_input") })
+  w.storage.setParentSlug("worker", "lead")
+  assert.equal((await w.view("worker")).needsYou, false)
+  const promoted = await w.promote("lead", "worker")
+  assert.deepEqual([promoted.delivery, promoted.parent.slug], ["resting", "lead"])
+  w.restAgain("worker")
+  const view = await w.view("worker")
+  assert.equal(view.parentSlug, undefined)
+  assert.equal(view.handoffToParent, undefined)
+  assert.equal(boardQueuedThread(view), true)
+  assert.deepEqual(w.told.map((m) => m.slug), ["worker"], "the parent did it, so nobody else is told")
+  assert.match(w.told[0]!.text, /NO LONGER A CHILD THREAD of this one/)
+  await w.scheduler.tick()
+  assert.equal(w.handed.length, 0, "a former parent hears nothing more")
+})
+
+test("a child cannot leave by itself; when the human asked, it goes and its parent is told", async (t) => {
+  const w = world(t)
+  for (const slug of ["lead", "worker", "other"]) w.thread(slug)
+  w.storage.setParentSlug("worker", "lead")
+  for (const by of ["worker", "other"]) await assert.rejects(w.promote(by, "worker"), /which decides that: ask it with `frizzctl steer lead`/)
+  assert.equal(w.storage.getSession("worker")!.parent_slug, "lead")
+  assert.equal((await w.promote("worker", "worker", true)).delivery, "self")
+  assert.deepEqual(w.told.map((m) => m.slug), ["lead"])
+  assert.match(w.told[0]!.text, /NO LONGER YOUR CHILD THREAD, as the human asked/)
+  await assert.rejects(w.promote("lead", "worker"), /is not a child thread/)
+})
+
+test("every adoption that makes no sense is refused with its reason, and changes nothing", async (t) => {
+  const w = world(t)
+  for (const slug of ["lead", "mine", "theirs", "boss", "grown", "kid", "finished", "free"]) w.thread(slug)
+  w.storage.setParentSlug("mine", "lead")
+  w.storage.setParentSlug("theirs", "boss")
+  w.storage.setParentSlug("kid", "grown")
+  w.storage.setState("finished", "archived")
+  const refused: [string, string, RegExp][] = [
+    ["lead", "lead", /cannot be its own child/],
+    ["lead", "mine", /already your child thread/],
+    ["lead", "theirs", /already a child thread, of «The boss»/],
+    ["lead", "grown", /has a child thread of its own \(`kid`\)/],
+    ["lead", "finished", /is marked done/],
+    ["mine", "free", /itself a child thread, of «The lead»/],
+    ["lead", "nobody", /no thread `nobody`/],
+  ]
+  const links = () => ["lead", "mine", "theirs", "boss", "grown", "kid", "finished", "free"].map((s) => w.storage.getSession(s)!.parent_slug ?? null)
+  const before = links()
+  for (const [from, target, why] of refused) await assert.rejects(w.adopt(from, target, true), why, `${from} → ${target}`)
+  assert.deepEqual(links(), before)
+  assert.deepEqual(w.told, [])
+  // A child that has finished is no reason to refuse its parent.
+  w.storage.setState("kid", "archived")
+  assert.equal((await w.adopt("lead", "grown")).slug, "grown")
+
+  const off = world(t, false)
+  off.thread("lead")
+  off.thread("free")
+  await assert.rejects(off.adopt("lead", "free"), /switched off/)
+})
+
+test("a thread the human is using is adopted only when they asked for it", async (t) => {
+  const w = world(t)
+  const recent = new Date(Date.now() - 600_000).toISOString()
+  w.thread("lead")
+  w.thread("typed", { restFromAt: recent })
+  w.thread("pinned", {}, {})
+  w.storage.setPinnedAt("pinned", at(1))
+  w.thread("answered")
+  w.storage.askThreadQuestion({ id: "qst_a", slug: "answered", spec: question("store"), askedAtMs: BASE, handle: "store" })
+  w.storage.answerThreadQuestion("qst_a", JSON.stringify({ q: "SQLite" }), Date.now() - 600_000)
+  w.thread("replied", { restFromAt: at(0), lastFence: awaiting("needs_input") })
+  w.thread("spawned", { restFromAt: recent, restFromSpawner: true, lastFence: awaiting("needs_input") })
+  w.thread("quiet", { turn: "in-flight", restFromAt: at(0) })
+  for (const [slug, why] of [["typed", /last wrote to it 10m ago/], ["pinned", /pinned it/], ["answered", /last wrote to it 10m ago/], ["replied", /in the human's queue/]] as const) {
+    await assert.rejects(w.adopt("lead", slug), why, slug)
+    assert.equal(w.storage.getSession(slug)!.parent_slug ?? null, null)
+  }
+  for (const slug of ["spawned", "quiet"]) assert.equal((await w.adopt("lead", slug)).slug, slug)
+  await w.adopt("lead", "typed", true)
+  assert.match(w.told.at(-1)!.text, /as the human asked/)
+})
+
+test("a thread that cannot be told is still adopted, and the caller hears that it was not told", async (t) => {
+  const w = world(t)
+  w.thread("lead")
+  w.thread("worker")
+  w.refuseDelivery()
+  const adopted = await w.adopt("lead", "worker")
+  assert.equal(adopted.delivery, "untold")
+  assert.match(adopted.why ?? "", /worker is gone/)
+  assert.equal(w.storage.getSession("worker")!.parent_slug, "lead")
+})
+
+test("a question is judged by whose child the thread was when it wrote it, however often that changed", (t) => {
+  const { storage, thread } = world(t)
+  thread("lead")
+  thread("worker")
+  const ask = (m: number, id: string) => ({ at: at(m), text: `\`\`\`question\nid: ${id}\nkind: text\nquestion: What about ${id}?\n\`\`\`` })
+  const sightings = [ask(1, "free-1"), ask(3, "child-1"), ask(5, "free-2"), ask(7, "child-2")]
+  const sync = (upTo: number) => {
+    const row = storage.getSession("worker")!
+    return syncQuestionFences(storage, { slug: "worker", spawnedAt: row.spawned_at, sightings: sightings.slice(0, upTo), childOf: parentTimeline(storage, row) }).faults
+  }
+  const asked = () => storage.listThreadQuestions("worker").map((q) => q.handle).sort()
+  assert.deepEqual(sync(1), [])
+  storage.changeParent("worker", "lead", at(2))
+  assert.deepEqual(sync(2).map((f) => f.id), ["child-1"])
+  assert.match(sync(2)[0]!.faults[0]!, /goes to your PARENT/)
+  storage.changeParent("worker", null, at(4))
+  assert.deepEqual(sync(3).map((f) => f.id), ["child-1"], "a refused question does not come alive when the child is promoted")
+  assert.match(sync(3)[0]!.faults[0]!, /you no longer report to that thread/)
+  storage.changeParent("worker", "lead", at(6))
+  assert.deepEqual(sync(4).map((f) => f.id), ["child-1", "child-2"])
+  assert.deepEqual(asked(), ["free-1", "free-2"])
+  // A parent that is forgotten lets its children go the same way: on the record.
+  storage.forgetSession("lead")
+  const orphan = storage.getSession("worker")!
+  assert.equal(orphan.parent_slug, null)
+  assert.equal(parentSlugAt(orphan, Date.parse(at(3))), "lead")
+  sync(4)
+  assert.deepEqual(asked(), ["free-1", "free-2"])
+})
+
+// A child that signed off and is woken by its own watcher used to send its parent the same handoff at every wake.
+const NO_NEWS: Record<string, { first: Partial<SessionTelemetry>; again: Partial<SessionTelemetry>; done?: true }> = {
+  "a done that still stands": { done: true, first: { restFromAt: at(0) }, again: { restFromAt: at(0) } },
+  "the fence of a handoff alone": { first: { lastFence: awaiting("needs_input"), lastNewsRestAt: at(5) }, again: { lastFence: awaiting("needs_input"), lastAssistantFenceAlone: true, lastNewsRestAt: at(5) } },
+}
+for (const [what, shape] of Object.entries(NO_NEWS)) {
+  test(`a parent is not sent ${what} again when its child wakes with nothing new`, async (t) => {
+    const w = world(t)
+    w.thread("lead", { turn: "in-flight" })
+    w.thread("worker", shape.first)
+    w.storage.setParentSlug("worker", "lead")
+    if (shape.done) w.storage.markThreadDone("worker", "- Fixed the resolver.", Date.parse(at(4)))
+    const rest = async (minute: number, over: Partial<SessionTelemetry>) => {
+      w.tails.set("worker", tele({ lastUserAt: at(minute - 1), lastAssistantAt: at(minute), ...over }))
+      await w.scheduler.tick()
+      return w.handed.length
+    }
+    // A stop reported before the handoff ever was does not count as having told it.
+    const fault = { apiFault: true, lastAssistant: "API Error: 500", lastNewsRestAt: at(4) }
+    assert.equal(await rest(4.5, fault), 1)
+    assert.equal(await rest(5, shape.first), 2)
+    for (const minute of [10, 20, 30]) assert.equal(await rest(minute, shape.again), 2, "nothing new")
+    const row = w.storage.getSession("worker")!
+    assert.equal(row.child_reported_at, at(30), "the rest counts as told, so a park on the child does not wait on it")
+    assert.equal(await rest(40, { ...shape.again, ...fault }), 3, "a stop is always news")
+    // Another parent has heard none of it.
+    w.thread("next", { turn: "in-flight" })
+    w.storage.changeParent("worker", "next", at(45))
+    assert.equal(await rest(50, shape.again), 4)
+    assert.equal(w.handed.at(-1)!.to, "next")
+  })
+}
+
+test("the fold remembers the newest rest that said something, past the rests on a fence alone", () => {
+  const state = newTailState("t", "sid", "/x")
+  const turn = (minute: number, finalText: string) => {
+    applyEvent(state, { kind: "user-message", text: "wake", synthetic: true, at: at(minute - 1) })
+    applyEvent(state, { kind: "turn-end", finalText, at: at(minute) })
+    return state.lastNewsRestAt
+  }
+  const alone = "```awaiting\nstatus: needs_input\n```"
+  assert.equal(turn(5, `The draft is ready to read.\n\n${alone}`), at(5))
+  assert.equal(turn(10, alone), at(5))
+  assert.equal(turn(15, "The second draft is ready."), at(15))
+})

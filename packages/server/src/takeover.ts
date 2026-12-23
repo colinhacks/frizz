@@ -71,6 +71,7 @@ export function takeoverOrientation(input: TakeoverOrientationInput): string {
     "",
     owned.length ? "Moved to you, so it wakes you instead:" : "It had nothing registered to move to you.",
     ...owned,
+    ...(moves.leftParent ? [`- **You are no longer a child thread** of \`${moves.leftParent}\`. You report to the human now: your rests go to their queue, and a decision you need is a \`\`\`question fence.`] : []),
     ...(moves.goalKept ? ["- Its goal stayed on it, because you already have one of your own."] : []),
     "",
     ...(moves.title ? [`This thread goes by its title now, «${source.title}».`, ""] : []),

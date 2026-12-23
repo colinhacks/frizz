@@ -16,7 +16,7 @@ import { liveChildThreads } from "./child-threads.ts"
 import type { AppContext } from "./context.ts"
 import type { DispatchOptions } from "./dispatch.ts"
 import type { Project } from "./project.ts"
-import { syncQuestionFences } from "./question-fences.ts"
+import { parentTimeline, syncQuestionFences } from "./question-fences.ts"
 import { createRouter } from "./router.ts"
 import { createScheduler } from "./scheduler.ts"
 import { createStorage, type SessionRow, type Storage } from "./storage.ts"
@@ -461,7 +461,9 @@ test("a child cannot start children of its own", async (t) => {
 
 test("a child's question fence is refused toward its parent, and only a secret still reaches the human", (t) => {
   const { storage } = sandbox(t)
+  storage.upsertSession(row("parent", { title: "Triage the issues" }))
   storage.upsertSession(row("child"))
+  storage.setParentSlug("child", "parent")
   const at = new Date(Date.now() + 7 * 86_400_000).toISOString()
   const fence = (body: string) => `\`\`\`question\n${body}\n\`\`\``
   const sightings = [{
@@ -471,7 +473,7 @@ test("a child's question fence is refused toward its parent, and only a secret s
       fence("id: npm-otp\nkind: secret\nquestion: The npm one-time code"),
     ].join("\n\n"),
   }]
-  const out = syncQuestionFences(storage, { slug: "child", spawnedAt: T0, sightings, childOf: { slug: "parent", title: "Triage the issues" } })
+  const out = syncQuestionFences(storage, { slug: "child", spawnedAt: T0, sightings, childOf: parentTimeline(storage, storage.getSession("child")!) })
   assert.deepEqual(out.faults.map((f) => f.id), ["flag-name"])
   assert.match(out.faults[0]!.faults[0]!, /child thread of «Triage the issues»/)
   assert.deepEqual(storage.listThreadQuestions("child").map((q) => q.handle), ["npm-otp"])

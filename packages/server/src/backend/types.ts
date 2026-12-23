@@ -165,6 +165,9 @@ export interface NormalizedTail {
    *  standing sign-off's fence again word for word (tailer restatesSignOff): a rest with nothing new,
    *  which leaves the sign-off before it standing. Absent on a fold cached before 2026-11-11. */
   lastAssistantFenceAlone?: boolean
+  /** When the newest rest that said something came (`lastAssistantFenceAlone` false). Absent on a fold cached
+   *  before 2026-12-22. */
+  lastNewsRestAt?: string
   /** The latest assistant text opens with the worker's sign-off marker and says something besides it
    *  (shared sign-off-marker.ts): the worker's own word that this rest is a handoff for the human, so it
    *  is not a bare rest whether or not it carries a fence (scheduler SOURCE 9, web RestedCard). Absent
@@ -367,6 +370,9 @@ export interface FoldState {
    *  standing sign-off's fence again word for word (tailer restatesSignOff): a rest with nothing new,
    *  which leaves the sign-off before it standing. Absent on a fold cached before 2026-11-11. */
   lastAssistantFenceAlone?: boolean
+  /** When the newest rest that said something came (`lastAssistantFenceAlone` false). Absent on a fold cached
+   *  before 2026-12-22. */
+  lastNewsRestAt?: string
   /** The latest assistant text opens with the worker's sign-off marker and says something besides it
    *  (shared sign-off-marker.ts): the worker's own word that this rest is a handoff for the human, so it
    *  is not a bare rest whether or not it carries a fence (scheduler SOURCE 9, web RestedCard). Absent

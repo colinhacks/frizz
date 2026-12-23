@@ -3,7 +3,7 @@ import { AWAITING_FENCE_KEY_OF, awaitingNeedsInput, needsInputRequired, DONE_FEN
 import { takeLoopTurn } from "./loop-turns.ts"
 import { boardWatchExpiredWakeMessage, boardWatchWakeMessage, boardWatchedViews, diffThreads, parseBoardWatchCursor, type WatchEntry } from "./board-watch.ts"
 import { readSignOffFaults } from "./signoff-completeness.ts"
-import { autonomousGoalOf, childOfRow, questionFenceCorrection, QUESTION_FAULTS_OUTLIVE_HUMAN_FROM, QUESTION_FENCES_REGISTER_FROM, standingQuestions, syncQuestionFences, type QuestionFaultBook } from "./question-fences.ts"
+import { autonomousGoalOf, childOfRow, parentTimeline, questionFenceCorrection, QUESTION_FAULTS_OUTLIVE_HUMAN_FROM, QUESTION_FENCES_REGISTER_FROM, standingQuestions, syncQuestionFences, type QuestionFaultBook } from "./question-fences.ts"
 import { humanStepsNow, humanTodoView } from "./human-todos.ts"
 import { publishGithubRunStatus, runBookKey, runWatchLiveKeys, GITHUB_ISSUE_STATUS_SETTING, GITHUB_STATUS_SETTING, githubStatusKey, idlePrsOf, liveActivityOf, PARK_BUMP_MAX, parkCapSpent, parkExpiresAt, parkIsHonoured, parkOnHuman, parkWaitsOnThisSide, readAwaitingPark, readGithubStatusBook, threadFenceKey, unaccountedItems, type AwaitingPark, type GithubStatusBook } from "./awaiting.ts"
 import type { CommandWatchRow, PrWatchRow, SessionRow, Storage, ThreadAskRow, ThreadQuestionRow } from "./storage.ts"
@@ -19,7 +19,7 @@ import { NETWORK_PROBE_INTERVAL_MS, networkBlockAutoResumes, networkContinueNotB
 import { faultResetInstant, limitFaultIsStale, limitFaultResetKey, mayHaveLiveBackgroundWork, quotaWindowKeyFor, quotaWindowRecovered, resolveLimitAutoResume, scopedQuotaWindow, scopedQuotaWindowRecovered } from "./backend/usage-limit.ts"
 import { claudeFallbackModel, claudeModelFromLimitName, claudeProfile, normalizeObservedThreadModel } from "./backend/thread-profiles.ts"
 import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS, type WakeDelivery } from "./wake-store.ts"
-import { awaitedThreads, childStopAt, childrenByParent, liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
+import { awaitedThreads, childAwaitsAnswer, childStopAt, childrenByParent, liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 // The board owns the registered-done lifetime rule, and the waker must read it by exactly the same rule
 // or the two disagree about whether a thread is finished.
 import { ASK_END_GRACE_MS, ASK_REMINDER_MAX, askThreadTitle, claimThreadAsk, neverDelivered, owedThreadAsk, threadAskEnd, threadAskerOf, unansweredAtRest, unansweredReason, type ThreadAskProject } from "./thread-asks.ts"
@@ -1683,6 +1683,9 @@ export function childHandoffMessage(input: {
   outcome: string
   handoff: string
   limitStop?: { autoResume: boolean }
+  /** What it put to the human before it was adopted and they have not settled (board.ts cardsWithHuman):
+   *  its open questions by id, and how many steps. */
+  withHuman?: { questions: readonly string[]; steps: number }
 }): string {
   const CAP = 24_000
   const text = input.handoff.trim()
@@ -1697,8 +1700,16 @@ export function childHandoffMessage(input: {
         `\`frizzctl steer ${input.slug} --message-file <file|->\`, or escalate to the human.`
     : " This is its handoff, which came to you instead of the human. Answer it, or send it more work, with " +
       `\`frizzctl steer ${input.slug} --message-file <file|->\`; what it needs from the human is yours to ask.`
+  const { questions = [], steps = 0 } = input.withHuman ?? {}
+  const open = [
+    ...(questions.length ? [`question${questions.length === 1 ? "" : "s"} ${questions.map((id) => `\`${id}\``).join(", ")}`] : []),
+    ...(steps ? [`${steps} step${steps === 1 ? "" : "s"}`] : []),
+  ].join(" and ")
+  const already = open
+    ? ` Already with the human, from before it was your child: its ${open}. The answer goes to it, so do not ask them again.`
+    : ""
   return (
-    `Your child thread «${input.title}» (\`${input.slug}\`) came to rest: ${input.outcome}.${guidance}\n\n` +
+    `Your child thread «${input.title}» (\`${input.slug}\`) came to rest: ${input.outcome}.${guidance}${already}\n\n` +
     (handoff || "(It wrote nothing.)")
   )
 }
@@ -3308,7 +3319,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         inheritedUntil: row.fork_cut_at ?? undefined,
         sightings: tele.questionSightings,
         autonomousGoal: autonomousGoalOf(row),
-        childOf: childOfRow(deps.storage, row),
+        childOf: parentTimeline(deps.storage, row),
         faultBook: deps.questionFaults,
       })
       if (sync.registered.length > 0) log(`waker: ${row.slug} registered question(s) ${sync.registered.map((q) => q.handle).join(", ")}`)
@@ -3807,7 +3818,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         // asks for, and a fence with no answer is judged by rules that never see the PR readings.
         awaitingNeedsInput(tele.lastFence.hints) === false ? idlePrsOf(github, Date.parse(spokeAt)) : undefined,
         // CHILD THREADS, and the threads it steered and has not heard back from (awaitedThreads).
-        awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], childTeleOf, nowMs, childStopStateOf), deps.storage.listThreadSteers(row.slug), nowMs, answerable, deps.storage.listThreadStatusWatches(row.slug, { armedOnly: true }), deps.storage.listAsksOut(row.slug)),
+        awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], childTeleOf, nowMs, childStopStateOf, childAwaitsAnswer(deps.storage)), deps.storage.listThreadSteers(row.slug), nowMs, answerable, deps.storage.listThreadStatusWatches(row.slug, { armedOnly: true }), deps.storage.listAsksOut(row.slug)),
         registeredRunWatchesOf(deps.storage, row.slug),
         armedBoardWatchIdsOf(deps.storage, row.slug),
       )
@@ -6890,6 +6901,17 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const limitStop = tele.limitFault ? childLimitStop(row.backend, tele.limitFault, nowMs, row.exited === 1) : undefined
       const failedOrCrashed = Boolean(limitStop || view.crashed || view.providerError || tele.apiFault)
       const done = failedOrCrashed ? undefined : registeredDoneFence(deps.storage.getThreadDone(row.slug), doneEndsAt(tele), undefined, tele.peerTurn === true ? tele.lastUserAt : undefined)
+      // NOTHING NEW IS NOT A HANDOFF (2026-12-22). A child that signed off and is then woken by a watcher of its
+      // own rests again on the same sign-off: one line under a done that still stands, or its fence alone. The
+      // human's queue shows the same card for that and costs nothing; the parent was sent the whole handoff
+      // again, and a turn on its full context, for every wake its child had. So a rest that only points back at
+      // one the parent has read counts as told. An answer to another thread's message is never one of these.
+      const pointsAt = done ? deps.storage.getThreadDone(row.slug)!.doneAt
+        : tele.lastAssistantFenceAlone ? Date.parse(tele.lastNewsRestAt ?? "") : Number.NaN
+      if (!failedOrCrashed && tele.peerTurn !== true && pointsAt <= Date.parse(row.child_handoff_at ?? "")) {
+        deps.storage.setChildReportedAt(row.slug, view.handoffRestAt)
+        continue
+      }
       let handoff: string
       if (limitStop || view.providerError || tele.apiFault) {
         // Provider-error and API-fault stops either project as `kind: "event"` (skipped by
@@ -6937,13 +6959,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
             outcome: limitStop ? limitStop.outcome : childRestOutcome(view, tele, Boolean(done)),
             handoff,
             ...(limitStop ? { limitStop: { autoResume: limitStop.autoResume } } : {}),
+            ...(view.cardsWithHuman ? { withHuman: view.cardsWithHuman } : {}),
           }),
         })
       } catch (err) {
         log(`waker: child handoff ${row.slug} → ${parent.slug} failed, retrying next tick: ${err instanceof Error ? err.message : String(err)}`)
         continue
       }
-      deps.storage.setChildReportedAt(row.slug, view.handoffRestAt)
+      deps.storage.setChildReportedAt(row.slug, view.handoffRestAt, !failedOrCrashed)
       log(`waker: child ${row.slug} reported its rest to ${parent.slug}`)
     }
   }

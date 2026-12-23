@@ -158,8 +158,8 @@ const SPAWN_CHILD = {
     "can rest, own a PR watcher and be woken by it. What makes it a child: every rest of its that would have " +
     "gone to the human's queue — its `done`, a `needs_input` handoff, a crash — is handed to YOU instead, as a " +
     "message that wakes you, and it sits under your thread on the board rather than in the queue. Answer it, or " +
-    "give it more work, with `frizzctl steer <slug>`. Only a permission approval, a secret it needs and a " +
-    "usage-limit stop still go to the human directly. " +
+    "give it more work, with `frizzctl steer <slug>`. Only a permission approval, a secret it needs, a " +
+    "sign-in failure and a network block still go to the human directly. A quiet park, and a wake that brought it nothing new, tell you nothing. " +
     "WHEN TO USE IT, and when not: an in-session sub-agent is still the tool for a helper that finishes inside your " +
     "turn — a review, a research prong, a verification pass — because it is cheaper (no worker prompt, no cold " +
     "start, no process of its own). A child thread is for work a sub-agent structurally cannot do: work that must " +
@@ -187,6 +187,62 @@ const SPAWN_CHILD = {
       title: { type: "string", description: "Optional short title for the child (else derived from the prompt)." },
     },
     required: ["prompt", "model"],
+  },
+}
+
+// WHOSE CHILD A THREAD IS (2026-12-22): the server's `adoptChildThread` and `promoteChildThread` (router.ts), for work
+// already running in a thread that was started as a sibling, or a child the human wants to talk to directly.
+const HUMAN_ASKED = {
+  type: "boolean",
+  description: "Pass it only when THE HUMAN told you to do this. It is recorded, and the thread is told so.",
+}
+const ADOPT = {
+  name: "adopt",
+  description:
+    "Make a thread that ALREADY EXISTS on your board your CHILD THREAD, running or resting, without " +
+    "interrupting it. From then on it is what `spawn-child` starts: it sits under your thread on the board, " +
+    "and every rest of its that would have gone to the human's queue is handed to YOU, as a message that wakes " +
+    "you. It keeps its session, worktrees, watches, timers, goal and links, and Frizz tells it that its role " +
+    "changed. What it had already asked the human stays with the human, and the answer goes to it.\n\n" +
+    "Use it when work you are responsible for is already running in another thread; to start new work, use " +
+    "`spawn-child`. `frizzctl promote` undoes it.\n\n" +
+    "REFUSED (exit 2, nothing changed): your own thread, a thread on another board, one marked done, one that " +
+    "is already somebody's child or has open children of its own, and any thread at all while YOU are a child " +
+    "or child threads are switched off in Settings. Refused too for a thread THE HUMAN IS USING (they pinned it, wrote to it or " +
+    "answered it in the last day, or its reply to them is in their queue), because its next reply would come " +
+    "to you instead of to them: ask them on a question card, or pass `--human-asked` if they told you to.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      thread: {
+        type: "string",
+        description: "The thread to adopt: its slug, or any link naming it. Not its title: a name is refused, with the threads it matches.",
+      },
+      human_asked: HUMAN_ASKED,
+    },
+    required: ["thread"],
+  },
+}
+const PROMOTE = {
+  name: "promote",
+  description:
+    "Make a CHILD THREAD an ordinary thread again: it gets its own row on the board, its rests go to the " +
+    "human's queue, and it may ask them questions. Use it when the human wants to talk to a child directly, " +
+    "or its work no longer needs you. It is not interrupted, keeps everything it has, and is told that its " +
+    "role changed. A handoff of its that you have not answered goes to the human with its next sign-off.\n\n" +
+    "You may promote your own children freely. For another thread's child, or for YOURSELF when you are one, it " +
+    "is the parent's decision: refused (exit 2, nothing changed) unless the human told you to and you pass " +
+    "`--human-asked`, and the parent is then told.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      thread: {
+        type: "string",
+        description: "The child thread to promote: its slug, or any link naming it (your own slug, for yourself).",
+      },
+      human_asked: HUMAN_ASKED,
+    },
+    required: ["thread"],
   },
 }
 
@@ -2092,12 +2148,14 @@ const MANAGE = {
   },
 }
 
-const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD, PROJECTS, ARCHIVE, PIN, RENAME, SNOOZE, ANSWER, MANAGE, LABEL, WATCH_THREAD, SHARE, ASK_THREAD, REPLY, DECISIONS, SEARCH, INBOX, TODO]
+const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD, PROJECTS, ARCHIVE, PIN, RENAME, SNOOZE, ANSWER, MANAGE, LABEL, WATCH_THREAD, SHARE, ASK_THREAD, REPLY, DECISIONS, SEARCH, INBOX, TODO, ADOPT, PROMOTE]
 
 /** @type {Record<string, (args: Record<string, unknown>) => Promise<string | Refused>>} */
 const HANDLERS = {
   [SPAWN_THREAD.name]: spawnThread,
   [SPAWN_CHILD.name]: spawnChild,
+  [ADOPT.name]: adopt,
+  [PROMOTE.name]: promote,
   [GOAL.name]: goal,
   [TIMER.name]: timer,
   [WATCH_PR.name]: watchPr,
@@ -3576,6 +3634,60 @@ async function spawnChild(args) {
     `\`frizzctl steer ${result.slug} --message-file <file|->\`. To rest while it works, name it in your fence: ` +
     `\`threads: [${result.slug}]\`.\n\nIt sits under your thread on the board; this link opens it:\n\n` +
     `[${title || result.slug}](/thread/${result.slug})`
+  )
+}
+
+/** The body `adopt` and `promote` send: the thread named, on the project a link names, for this thread.
+ * @param {Record<string, unknown>} args @param {string} verb */
+function reparentArgs(args, verb) {
+  const raw = typeof args.thread === "string" ? args.thread.trim() : ""
+  if (!raw) throw new Error(`\`thread\` is required — the slug of the thread to ${verb}, or a link naming it`)
+  const { slug: thread, project } = threadRef(raw)
+  return { from: threadSlug(), thread, ...(project ? { project } : {}), ...(args.human_asked === true ? { humanAsked: true } : {}) }
+}
+
+/** How a thread learned that its role changed, as both receipts say it.
+ * @param {{ slug: string, delivery: string, why?: string }} result @returns {string} */
+function roleTold(result) {
+  if (result.delivery === "untold") {
+    return `Frizz could NOT tell it (${result.why ?? "the message was not delivered"}). The change stands, so tell it yourself: \`frizzctl steer ${result.slug}\`.`
+  }
+  return `Frizz told it. ${arrival(result.delivery)}`
+}
+
+/** The `adopt` handler. @param {Record<string, unknown>} args @returns {Promise<string>} */
+async function adopt(args) {
+  const result = (await callRpc("adoptChildThread", reparentArgs(args, "adopt")))?.result
+  if (!result?.slug) throw new Error(`adoptChildThread returned no receipt: ${JSON.stringify(result)?.slice(0, 300)}`)
+  const withHuman = [
+    ...(result.questions.length ? [`question${result.questions.length === 1 ? "" : "s"} ${result.questions.map((id) => `\`${id}\``).join(", ")}`] : []),
+    ...(result.steps ? [`${result.steps} step${result.steps === 1 ? "" : "s"}`] : []),
+  ].join(" and ")
+  return (
+    `«${result.title}» (\`${result.slug}\`) is your child thread now. ${roleTold(result)}\n\n` +
+    "Its handoffs come to you from here on, as messages that wake you. Answer one, or send it work, with " +
+    `\`frizzctl steer ${result.slug} --message-file <file|->\`. To rest while it works, name it in your fence: \`threads: [${result.slug}]\`. ` +
+    `\`frizzctl promote ${result.slug}\` undoes this.` +
+    (withHuman ? `\n\nIt already has ${withHuman} open with the human. They stay with them and the answer goes to it, so do not ask them again.` : "") +
+    `\n\nLink for your handoff: [${result.title}](/thread/${result.slug})`
+  )
+}
+
+/** The `promote` handler. @param {Record<string, unknown>} args @returns {Promise<string>} */
+async function promote(args) {
+  const result = (await callRpc("promoteChildThread", reparentArgs(args, "promote")))?.result
+  if (!result?.slug) throw new Error(`promoteChildThread returned no receipt: ${JSON.stringify(result)?.slice(0, 300)}`)
+  if (result.delivery === "self") {
+    return (
+      `You are no longer a child thread of «${result.parent.title}» (\`${result.parent.slug}\`), which has been told. You report to the human now:\n` +
+      "- Your rests go to their queue, as your contract describes. They have not followed the work, so your next sign-off covers it.\n" +
+      "- A decision you need is a ```question fence again. One you wrote while you were a child was never asked: ask it again if you still need it."
+    )
+  }
+  return (
+    `«${result.title}» (\`${result.slug}\`) is an ordinary thread again, and reports to the human instead of «${result.parent.title}». ${roleTold(result)}\n\n` +
+    `Its handoffs no longer reach its former parent, so take it out of any \`threads:\` line. \`frizzctl steer ${result.slug}\` still reaches it.\n\n` +
+    `Link for your handoff: [${result.title}](/thread/${result.slug})`
   )
 }
 
@@ -5505,6 +5617,18 @@ const CLI = {
       'frizzctl spawn-child --backend antigravity --model gemini-4-neon --prompt-file prompt.md',
       'frizzctl spawn-child --backend acp --model gemini --prompt-file prompt.md',
     ],
+  },
+  adopt: {
+    group: "Other threads",
+    summary: "Make a thread that already exists your child, so its handoffs come to you",
+    positional: ["thread"],
+    examples: ["frizzctl adopt fix-the-resolver-cache", "frizzctl adopt fix-the-resolver-cache --human-asked"],
+  },
+  promote: {
+    group: "Other threads",
+    summary: "Make a child an ordinary thread again, reporting to the human",
+    positional: ["thread"],
+    examples: ["frizzctl promote fix-the-resolver-cache", "frizzctl promote fix-the-resolver-cache --human-asked"],
   },
   models: {
     group: "Other threads",
