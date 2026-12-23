@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { proxy, useSnapshot } from "valtio"
-import type { ThreadView, TranscriptMessage } from "@frizz/shared"
+import { sentByOthers, type ThreadView, type TranscriptMessage } from "@frizz/shared"
 import { partitionBoard } from "./boardPartition.ts"
-import { sentByOthers } from "./messagePresentation.ts"
 
 // OPTIMISTIC STEER STATE — "your message is in, this thread is working again", rendered the instant
 // the operator commits rather than when the server can prove it.

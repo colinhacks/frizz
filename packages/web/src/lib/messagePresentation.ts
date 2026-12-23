@@ -1,4 +1,4 @@
-import type { TranscriptMessage } from "@frizz/shared"
+import { sentByAnotherAgent, type TranscriptMessage } from "@frizz/shared"
 import { isAnswersMessage } from "./answersMessage.ts"
 
 // Rendering-only text choice. The server keeps a generated prompt's full `text` for transcript logic
@@ -9,20 +9,6 @@ export function messagePresentationText(message: Pick<TranscriptMessage, "text" 
 
 export type HumanTurnLike = { role: string; kind?: string; boundary?: string } &
   Partial<Pick<TranscriptMessage, "text" | "displayText" | "queued" | "wake" | "peerFrom" | "agentInstruction" | "sessionPeer">>
-
-/** Did another AGENT write this user turn: a sub-agent reporting up (`peerFrom`), a coordinator or peer
- *  speaking into a child (`agentInstruction`), another thread or session (`sessionPeer`)? The one list of
- *  them, so a new kind of sender is added once and every reader of "did the human send this" learns it. */
-export function sentByAnotherAgent(m: Pick<HumanTurnLike, "peerFrom" | "agentInstruction" | "sessionPeer">): boolean {
-  return Boolean(m.peerFrom || m.agentInstruction || m.sessionPeer)
-}
-
-/** …or Frizz itself, whose `wake` is the fourth writer. Kept apart from the list above because a wake can
- *  carry the human's own words (an answers delivery, isAnswersMessage), which a reader that draws or
- *  counts answers has to let through. */
-export function sentByOthers(m: Pick<HumanTurnLike, "wake" | "peerFrom" | "agentInstruction" | "sessionPeer">): boolean {
-  return Boolean(m.wake) || sentByAnotherAgent(m)
-}
 
 /** A durable human lifecycle action spliced into the transcript (Snooze or Mark as done). */
 export function isHumanInteraction(m: HumanTurnLike): boolean {

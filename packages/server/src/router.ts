@@ -358,7 +358,7 @@ import { registeredCheckoutRoot, registeredWorktreeRoots, resolvesToCommit } fro
 import { resolveThreadLink, threadLinkView } from "./thread-links.ts"
 import { findBoardThreads, listBoardThreads } from "./thread-listing.ts"
 import { findDecisions, type DecisionSource } from "./decisions.ts"
-import { lastHumanMessage, threadReading } from "./thread-reading.ts"
+import { stretchStart, threadReading } from "./thread-reading.ts"
 import { boardWatchedViews, watchBaseline } from "./board-watch.ts"
 import { buildHandoffDigest, readClaudeCompactionSummary } from "./handoff-digest.ts"
 import { limitStopLine, takeoverOrientation } from "./takeover.ts"
@@ -366,7 +366,7 @@ import { ghInstalled, ghAuthed, ghRepo, gitGithubRemote, gitRemoteConfig, isSear
 import { githubAppInstallGapFor } from "./github-app-install.ts"
 import { createGithubHovercardService } from "./github-hovercard.ts"
 import { cancelGithubSignIn, clearGithubCredential, githubAppClientId, githubCredentialStatus, githubSignInState, startGithubSignIn } from "./github-credential.ts"
-import { resolveLegacyThreadFile, openScratchFile, type ScratchFileHandle, scratchDirRelPath, claudeContractOptions, claudeWorkerSystemPrompt, coldResumePermission, forkOrientation, forkTitle, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
+import { resolveLegacyThreadFile, openScratchFile, type ScratchFileHandle, scratchDirRelPath, claudeContractOptions, claudeWorkerSystemPrompt, coldResumePermission, type DispatchOptions, forkOrientation, forkTitle, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
 import { readCodexModels } from "./backend/codex-models.ts"
 import { sharedChangelogReader } from "./changelog.ts"
 import { peekClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
@@ -1591,6 +1591,18 @@ export function createRouter(ctx: AppContext) {
     return spawnQuotaRefusal(ctx.spawnQuota, backend, model)
   }
 
+  /** Who wrote the prompt a new thread opens on: the human, or a thread that asked for it. */
+  type PromptAuthor = "human" | { thread: ThreadMessageSender; child?: true }
+
+  // THE ONE DOOR TO THE DISPATCHER, so no thread starts without saying who wrote its prompt. Another
+  // thread's prompt carries the footer that names it: how the new thread steers back, and how every
+  // reader of the transcript knows a person did not write it (shared promptSpawner). A fork asked for with
+  // `frizzctl manage fork` went through the human's own route until 2026-12-22 and named nobody.
+  function startThread(author: PromptAuthor, input: DispatchInput, opts?: DispatchOptions): Promise<{ slug: string; sessionId: string }> {
+    const footer = author === "human" ? "" : author.child ? childThreadFooter(author.thread) : spawnedThreadFooter(author.thread)
+    return ctx.dispatcher.dispatch(footer ? { ...input, prompt: input.prompt + footer } : input, opts)
+  }
+
   // THE RECEIVING HALF OF `frizzctl spawn-thread`: this project's own dispatch, for a worker in this
   // project or another one. Audited HERE as a `dispatch` naming the spawner, because this is the board
   // the thread lands on, and so the log a reader of this project checks first. The new thread starts no
@@ -1613,7 +1625,7 @@ export function createRouter(ctx: AppContext) {
       async () => {
         const refusal = await quotaRefusal(resolvedBackend, input.model ?? ctx.getSettings().model)
         if (refusal) throw new RpcRefusal(refusal)
-        const made = await ctx.dispatcher.dispatch(input, { backend: input.backend ?? inferred, permissionMode })
+        const made = await startThread({ thread: from }, input, { backend: input.backend ?? inferred, permissionMode })
         if (pin) {
           ctx.storage.setPinnedAt(made.slug, new Date().toISOString())
           ctx.board.refresh()
@@ -1624,6 +1636,57 @@ export function createRouter(ctx: AppContext) {
     )
   }
   ctx.threadSpawner = spawnForThread
+
+  // FORK A THREAD (2026-12-04): a new thread whose Claude session starts as a copy of this one's
+  // conversation, cut after its latest finished turn — a turn still running is not copied, as an aside
+  // does not read one. The original is not touched: not its session, its transcript or its registrations.
+  // The fork runs on the same harness in the same checkout, in the mode the original is in now (as a child
+  // on the same harness does), on the model and effort picked for it or else the original's.
+  // `author` is who wrote the fork's first message: the human's Send menu, or a thread's `frizzctl manage fork`.
+  function forkThreadFrom(author: PromptAuthor, input: ForkThreadInput): Promise<ForkThreadResult> {
+    return audit("forkThread", {
+      project: thisProject,
+      thread: input.slug,
+      detail: { prompt: textDigest(input.prompt), model: input.model ?? null, effort: input.effort ?? null },
+    }, async (): Promise<ForkThreadResult> => {
+      const source = ctx.storage.getSession(input.slug)
+      if (!source) throw new RpcRefusal(`no thread ${input.slug} in this project`)
+      if ((source.backend ?? "claude") !== "claude") throw new RpcRefusal("only a Claude thread can be forked for now")
+      const transcriptId = source.transcript_id ?? source.session_id
+      const end = claudeLastTurnEnd(ctx.project, transcriptId)
+      if (!end) throw new RpcRefusal("there's nothing to fork until the thread's first turn finishes")
+      const mode = PermissionMode.safeParse(source.permission_pending ?? source.permission_mode)
+      const { slug: _slug, ...rest } = input
+      // ITS OWN NAME FROM THE START: the copied session keeps writing the ORIGINAL's ai-title records
+      // (measured 2026-12-04), and an unlocked dispatch title yields to the ai-title (resolveSessionTitle),
+      // so the fork read exactly like its original for good. Recorded as the thread's agent title, it
+      // outranks that inherited ai-title, while the worker's `frizzctl title` and a human rename still
+      // replace it.
+      // A name two forks started at once could both pick is held until the first one's row has it.
+      const title = input.title ?? forkTitle(threadTitleOf(source), [...ctx.storage.allSessions().map(threadTitleOf), ...forkTitlesInFlight])
+      forkTitlesInFlight.add(title)
+      try {
+        const made = await startThread(
+          author,
+          {
+            ...rest,
+            title,
+            ...(input.model ?? source.model ? { model: input.model ?? source.model ?? undefined } : {}),
+            ...(input.effort ?? source.effort ? { effort: (input.effort ?? source.effort ?? undefined) as ForkThreadInput["effort"] } : {}),
+          },
+          {
+            backend: "claude",
+            ...(mode.success ? { permissionMode: mode.data } : {}),
+            fork: { fromSlug: source.slug, fromSessionId: transcriptId, at: end.uuid, atRest: end.rest, cutAt: end.at, orientation: forkOrientation({ slug: source.slug, title: threadTitleOf(source) }) },
+          },
+        )
+        if (ctx.storage.setAgentTitle(made.slug, title)) ctx.board.refresh()
+        return { slug: made.slug, sessionId: made.sessionId }
+      } finally {
+        forkTitlesInFlight.delete(title)
+      }
+    }, (result: ForkThreadResult) => ({ detail: { forked: result.slug } }))
+  }
 
   type OpenProject = ReturnType<NonNullable<AppContext["activeTenants"]>>[number]
   const projectSlugOf = (id: string) => findById(id)?.slug ?? id
@@ -1693,11 +1756,11 @@ export function createRouter(ctx: AppContext) {
     try {
       await transcriptFoldCaughtUp(ctx.project, ctx.storage, slug, ctx.backendFor)
       // The latest PAGE, projected as every surface draws it (sign-offs marked, rests divided). On a long
-      // stretch of wakes it can start after the human's message: then the whole projection, which the
-      // takeover digest reads too, so "since the human typed" has its start.
+      // stretch of wakes it can start after the human's message, or the prompt another thread opened it
+      // with: then the whole projection, which the takeover digest reads too, so the stretch has its start.
       const page = readLatestThreadTranscriptPage(ctx.project, ctx.storage, slug, ctx.backendFor)
       messages = page.messages
-      if (page.hasEarlier && !lastHumanMessage(messages)) messages = readWholeThreadTranscript(ctx.project, ctx.storage, slug, ctx.backendFor).messages
+      if (page.hasEarlier && !stretchStart(messages)) messages = readWholeThreadTranscript(ctx.project, ctx.storage, slug, ctx.backendFor).messages
     } catch (err) {
       unavailable = err instanceof Error ? err.message : String(err)
     }
@@ -4474,7 +4537,7 @@ export function createRouter(ctx: AppContext) {
             detail: { prompt: textDigest(dispatchInput.prompt), backend, model: dispatchInput.model ?? null, effort: dispatchInput.effort ?? null, ...(pin ? { pin: true } : {}) },
           },
           async () => {
-            const made = await ctx.dispatcher.dispatch(dispatchInput, { backend: dispatchInput.backend ?? inferred })
+            const made = await startThread("human", dispatchInput, { backend: dispatchInput.backend ?? inferred })
             if (pin) {
               ctx.storage.setPinnedAt(made.slug, new Date().toISOString())
               ctx.board.refresh()
@@ -4823,8 +4886,8 @@ export function createRouter(ctx: AppContext) {
     // sender, reads what it runs as, and finds the named project if there is one (openProjectNamed); that
     // project's router then dispatches it (AppContext.threadSpawner), so the thread, its worker's cwd, its
     // board and its audit record are all that project's. The footer telling the new thread how to steer
-    // back is written HERE, because only the server knows the sender's project slug — the worker holds
-    // its registry id.
+    // back is written by the server (startThread), because only it knows the sender's project slug — the
+    // worker holds its registry id.
     spawnThread: mutation({
       input: SpawnThreadInput,
       output: SpawnThreadResult,
@@ -4855,7 +4918,6 @@ export function createRouter(ctx: AppContext) {
             ...rest,
             ...(target.dispatchBackend !== undefined ? { backend: target.dispatchBackend } : {}),
             ...(target.model !== undefined ? { model: target.model } : {}),
-            prompt: input.prompt + spawnedThreadFooter(from),
           }
           const spawner = threadPermissionOf(sender)
           if (!open) return spawnForThread({ from, input: dispatch, spawner, pin })
@@ -4918,12 +4980,12 @@ export function createRouter(ctx: AppContext) {
             : undefined
           const from: ThreadMessageSender = { slug: sender.slug, title: threadTitleOf(sender) }
           const { from: _from, ...rest } = input
-          const made = await ctx.dispatcher.dispatch(
+          const made = await startThread(
+            { thread: from, child: true },
             {
               ...rest,
               ...(target.dispatchBackend !== undefined ? { backend: target.dispatchBackend } : {}),
               ...(target.model !== undefined ? { model: target.model } : {}),
-              prompt: input.prompt + childThreadFooter(from),
             },
             { backend: kind, parentSlug: sender.slug, ...(inherited?.success ? { permissionMode: inherited.data } : {}) },
           )
@@ -4932,55 +4994,11 @@ export function createRouter(ctx: AppContext) {
       },
     }),
 
-    // FORK A THREAD (2026-12-04): a new thread whose Claude session starts as a copy of this one's
-    // conversation, cut after its latest finished turn — a turn still running is not copied, as an aside
-    // does not read one. The original is not touched: not its session, its transcript or its registrations. The fork runs on the same harness in the same checkout, in
-    // the mode the original is in now (as a child on the same harness does), on the model and effort
-    // the human picked or else the original's.
+    // The human's fork, from the thread's Send menu (forkThreadFrom).
     forkThread: mutation({
       input: ForkThreadInput,
       output: ForkThreadResult,
-      handler: ({ input }) => audit("forkThread", {
-        project: thisProject,
-        thread: input.slug,
-        detail: { prompt: textDigest(input.prompt), model: input.model ?? null, effort: input.effort ?? null },
-      }, async (): Promise<ForkThreadResult> => {
-        const source = ctx.storage.getSession(input.slug)
-        if (!source) throw new RpcRefusal(`no thread ${input.slug} in this project`)
-        if ((source.backend ?? "claude") !== "claude") throw new RpcRefusal("only a Claude thread can be forked for now")
-        const transcriptId = source.transcript_id ?? source.session_id
-        const end = claudeLastTurnEnd(ctx.project, transcriptId)
-        if (!end) throw new RpcRefusal("there's nothing to fork until the thread's first turn finishes")
-        const mode = PermissionMode.safeParse(source.permission_pending ?? source.permission_mode)
-        const { slug: _slug, ...rest } = input
-        // ITS OWN NAME FROM THE START: the copied session keeps writing the ORIGINAL's ai-title records
-        // (measured 2026-12-04), and an unlocked dispatch title yields to the ai-title (resolveSessionTitle),
-        // so the fork read exactly like its original for good. Recorded as the thread's agent title, it
-        // outranks that inherited ai-title, while the worker's `frizzctl title` and a human rename still
-        // replace it.
-        // A name two forks started at once could both pick is held until the first one's row has it.
-        const title = input.title ?? forkTitle(threadTitleOf(source), [...ctx.storage.allSessions().map(threadTitleOf), ...forkTitlesInFlight])
-        forkTitlesInFlight.add(title)
-        try {
-          const made = await ctx.dispatcher.dispatch(
-            {
-              ...rest,
-              title,
-              ...(input.model ?? source.model ? { model: input.model ?? source.model ?? undefined } : {}),
-              ...(input.effort ?? source.effort ? { effort: (input.effort ?? source.effort ?? undefined) as ForkThreadInput["effort"] } : {}),
-            },
-            {
-              backend: "claude",
-              ...(mode.success ? { permissionMode: mode.data } : {}),
-              fork: { fromSlug: source.slug, fromSessionId: transcriptId, at: end.uuid, atRest: end.rest, cutAt: end.at, orientation: forkOrientation({ slug: source.slug, title: threadTitleOf(source) }) },
-            },
-          )
-          if (ctx.storage.setAgentTitle(made.slug, title)) ctx.board.refresh()
-          return { slug: made.slug, sessionId: made.sessionId }
-        } finally {
-          forkTitlesInFlight.delete(title)
-        }
-      }, (result: ForkThreadResult) => ({ detail: { forked: result.slug } })),
+      handler: ({ input }) => forkThreadFrom("human", input),
     }),
 
     // ASK ASIDE (aside.ts): a read-only, unsaved answer about this thread's conversation up to its last
@@ -8588,7 +8606,7 @@ export function createRouter(ctx: AppContext) {
             const res = await audit(
               "githubDispatch",
               { project: thisProject, detail: { repo, kind: it.kind, number: it.number, prompt: textDigest(prompt) } },
-              () => ctx.dispatcher.dispatch(request.payload, request.options),
+              () => startThread("human", request.payload, request.options),
               (result) => ({ thread: result.slug, detail: { sessionId: result.sessionId } }),
             )
             dispatched.push({ number: it.number, kind: it.kind, slug: res.slug })
@@ -8930,14 +8948,12 @@ export function createRouter(ctx: AppContext) {
           }
 
           case "fork": {
-            const forked = await wrapRefusal(() => procedures.forkThread.handler({
-              input: {
-                slug: row.slug,
-                prompt: command.prompt,
-                ...(command.title ? { title: command.title } : {}),
-                ...(command.model ? { model: command.model } : {}),
-                ...(command.effort ? { effort: command.effort as ForkThreadInput["effort"] } : {}),
-              },
+            const forked = await wrapRefusal(() => forkThreadFrom({ thread: from }, {
+              slug: row.slug,
+              prompt: command.prompt,
+              ...(command.title ? { title: command.title } : {}),
+              ...(command.model ? { model: command.model } : {}),
+              ...(command.effort ? { effort: command.effort as ForkThreadInput["effort"] } : {}),
             }))
             const forkedRow = ctx.storage.getSession(forked.slug)
             const forkedTitle = forkedRow ? threadTitleOf(forkedRow) : (command.title ?? forked.slug)
