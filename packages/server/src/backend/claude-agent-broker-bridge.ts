@@ -681,7 +681,7 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
       // broker is the only transport that meant no worker ever received a lift (fixed 2026-08-19; see
       // claudeWorkerEnv). Spread here rather than inherited, which is what gives these per-thread
       // values priority over anything in the environment frizz itself was launched with.
-      ...claudeWorkerEnv(),
+      ...claudeWorkerEnv(deps.env),
       // The auto-compact ceiling, from Settings (500K by default). Without it a `[1m]` worker compacts
       // only near 1M, re-sending up to 5x a TUI session's conversation on every turn past 200K.
       ...claudeCompactionEnv(deps.getSettings?.()),
