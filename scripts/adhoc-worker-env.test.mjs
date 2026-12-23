@@ -1,9 +1,11 @@
 import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
+import { once } from "node:events"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { dropLaunchingSession, writeSandboxRules } from "./lib/adhoc-worker-env.mjs"
+import { dropLaunchingSession, stopProcessesOf, writeSandboxRules } from "./lib/adhoc-worker-env.mjs"
 
 test("a stack's workers never inherit the session that launched it", () => {
   const env = {
@@ -28,6 +30,24 @@ test("a sandbox home carries the browser rule, and a file already there is left 
     assert.match(readFileSync(join(configHome, "opencode", "AGENTS.md"), "utf8"), /--use-mock-keychain/)
     assert.equal(readFileSync(join(home, ".gemini", "AGENTS.md"), "utf8"), "mine")
   } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test("stopping a stack stops the daemons it left, and nobody else's", async () => {
+  const home = mkdtempSync(join(tmpdir(), "adhoc-stop-"))
+  // The other one names this home in its arguments, as a shell looking for it does.
+  const daemon = (HOME) => spawn(process.execPath, ["-e", "console.log('up'); setInterval(() => {}, 1000)", ` HOME=${home} `], { detached: true, stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, HOME } })
+  const [mine, other] = [daemon(home), daemon(`${home}-other`)]
+  try {
+    await Promise.all([once(mine.stdout, "data"), once(other.stdout, "data")])
+    const gone = once(mine, "exit")
+    assert.deepEqual(stopProcessesOf(home), [mine.pid])
+    assert.deepEqual(await gone, [null, "SIGTERM"])
+    assert.equal(other.exitCode ?? other.signalCode, null)
+  } finally {
+    mine.kill("SIGKILL")
+    other.kill("SIGKILL")
     rmSync(home, { recursive: true, force: true })
   }
 })

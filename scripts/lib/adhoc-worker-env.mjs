@@ -1,6 +1,7 @@
 // What a disposable stack must not hand its workers, and what it must tell them (scripts/adhoc-stack.mjs).
 import { mkdirSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { pidsWithEnv } from "../test-guard/run-processes.mjs"
 
 // The launching Claude Code session's own variables: what names it, and the socket and token that reach
 // it. A stack booted from inside a session inherits them, and a live Codex worker wrote the messaging pair
@@ -28,4 +29,18 @@ export function writeSandboxRules({ home, configHome }) {
     mkdirSync(dirname(file), { recursive: true })
     try { writeFileSync(file, BROWSER_RULE, { flag: "wx" }) } catch (error) { if (error.code !== "EEXIST") throw error }
   }
+}
+
+/**
+ * Stops every process started with `home` as its HOME, and answers with their ids. The daemons a dispatch starts
+ * (Claude's broker, Codex's app server, OpenCode's service) outlive the server on purpose, and on 2026-12-22 two
+ * of them ran on for an hour after their stacks had stopped. Only for a HOME this run made: nothing else has it.
+ */
+export function stopProcessesOf(home) {
+  const stopped = []
+  for (const pid of pidsWithEnv("HOME", home)) {
+    if (pid === process.pid) continue
+    try { process.kill(pid, "SIGTERM"); stopped.push(pid) } catch {}
+  }
+  return stopped
 }
