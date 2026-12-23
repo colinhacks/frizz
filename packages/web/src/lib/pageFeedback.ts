@@ -11,8 +11,10 @@ export interface Rect { x: number; y: number; width: number; height: number }
 export type PagePlace = Omit<PageAnchor, "path" | "file"> & { quote: string; start: number; end: number }
 
 export type FromPage =
-  /** `comments` false: the page asked for no bar (`<meta name="frizz-comments" content="off">`). */
-  | { type: "ready"; title: string; comments: boolean }
+  /** `asks`: its author asked for comments, by `<meta name="frizz-comments" content="on">` or a box marked on it. */
+  | { type: "ready"; title: string; asks: boolean }
+  /** It does after all: its script has drawn a box since. */
+  | { type: "asks" }
   | { type: "press" }
   | { type: "escape" }
   | { type: "scroll"; x: number; y: number }
@@ -27,7 +29,8 @@ export type FromPage =
   | { type: "field"; name: string; label: string; value: string | null; state: string; start: number }
 
 export type ToPage =
-  | { type: "state"; comments: { id: string; anchor: PagePlace }[]; draft: PagePlace | null; focus: string | null; picking: boolean }
+  /** `takes`: whether a comment can be left on it. Until one can, ⌘I in it is the page's own. */
+  | { type: "state"; comments: { id: string; anchor: PagePlace }[]; draft: PagePlace | null; focus: string | null; picking: boolean; takes: boolean }
   | { type: "reveal"; id: string }
   /** This much of the frame's foot is under a phone's sheet: what the sheet is about scrolls clear of it. */
   | { type: "covered"; height: number }
@@ -65,8 +68,9 @@ function readPlace(value: unknown): PagePlace | null {
 export function readFromPage(data: unknown): FromPage | null {
   const m = data as Record<string, unknown> | null
   switch (m?.type) {
-    case "ready": return { type: "ready", title: (str(m.title) ?? "").slice(0, 300), comments: m.comments !== false }
+    case "ready": return { type: "ready", title: (str(m.title) ?? "").slice(0, 300), asks: m.asks === true }
     case "press":
+    case "asks":
     case "escape": return { type: m.type }
     case "scroll": {
       const [x, y] = [num(m.x), num(m.y)]

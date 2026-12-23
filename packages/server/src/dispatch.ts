@@ -361,17 +361,17 @@ function homeProjectParent(): string {
 export interface WorkerContractOptions {
   childThreads?: boolean
   transcriptSearch?: boolean
-  pageComments?: boolean
+  interactivePages?: boolean
   commandWatches?: boolean
 }
 
 /** The settings a contract reads: each opt-in a worker is taught only while the operator has it on
- *  (Settings.childThreads, Settings.transcriptSearch, Settings.pageComments). Every backend's caller goes through this, so a new
+ *  (Settings.childThreads, Settings.transcriptSearch, Settings.interactivePages). Every backend's caller goes through this, so a new
  *  one reaches all of them at once. */
-export type ContractSettings = Partial<Pick<Settings, "childThreads" | "transcriptSearch" | "pageComments">>
+export type ContractSettings = Partial<Pick<Settings, "childThreads" | "transcriptSearch" | "interactivePages">>
 
 export function settingsContract(settings: ContractSettings): WorkerContractOptions {
-  return { childThreads: settings.childThreads, transcriptSearch: settings.transcriptSearch, pageComments: settings.pageComments }
+  return { childThreads: settings.childThreads, transcriptSearch: settings.transcriptSearch, interactivePages: settings.interactivePages }
 }
 
 /** The contract options of a Claude thread launching in `mode`. A worker told about a wait Frizz will
@@ -391,7 +391,7 @@ export function loadWorkerPrompt(kind: BackendKind = "claude", contract: WorkerC
     monitorsDir: monitorScriptsDir(),
     childThreads: contract.childThreads === true,
     transcriptSearch: contract.transcriptSearch === true,
-    pageComments: contract.pageComments === true,
+    interactivePages: contract.interactivePages === true,
     commandWatches: contract.commandWatches === true,
   })
 }

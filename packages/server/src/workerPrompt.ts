@@ -2283,22 +2283,26 @@ Before you re-derive a root cause, re-run a measurement or reopen an approach, l
 have done it. Read a hit with \`frizzctl thread <slug>\`, and check what it found against the code as it is
 now. It matches words, not meaning, so search for the names and phrases that thread would have used.`
 
-// COMMENTS ON PAGES (Settings.pageComments, 2026-12-22): included only while the operator has it on. Off, a page
-// opens with nothing under it, and a box marked for an answer would send none.
-const PAGE_COMMENTS = `## The human answers on the page itself (the operator switched it on)
+// INTERACTIVE PAGES (Settings.interactivePages, 2026-12-22): included only while the operator has it on. Off, a page
+// opens bare in a tab, and a box marked for an answer would send none.
+const INTERACTIVE_PAGES = `## Pages the human can answer on (the operator switched it on)
 
-Frizz opens a page you linked with a bar under it: they comment on
-any passage or element there, and it all comes back as one message, each comment under what it is about. A
-Markdown report takes comments the same way. To ask for something on the page, mark an element
-\`data-feedback="<name>"\`: an \`<input>\`, \`<textarea>\` or \`<select>\`, radios or checkboxes sharing one
-name, or any other element, whose text the human then edits in place (copy you want reworded). Only what they
-changed is sent, under that name. Draw no Send button and no comment box of your own, and collect nothing in a
-script. A control your script draws (a slider, a list to reorder) sets the value of an \`<input>\` marked that
-way and dispatches \`input\` on it. Rewrite the file in place and the tab they have open follows, their
-unsent comments still on it. They may be on a phone: it has to work at 390px. A page that wants nothing back,
-such as a demo that is its whole window, says \`<meta name="frizz-comments" content="off">\` and opens without the
-bar. An "artifact" they ask you for is a page like this, never one your harness publishes somewhere else. A
-decision the thread waits on is still a \`\`\`question fence.`
+An HTML page you linked opens in a tab that follows its file: rewrite it in place and the tab they have open shows
+the new one, with any comments they have not sent still on it. They may be on a phone, so it has to work at 390px. An "artifact"
+they ask you for is a page like this, never one your harness publishes somewhere else.
+
+**WHETHER A PAGE TAKES COMMENTS IS YOUR CALL, AND IT TAKES NONE UNTIL YOU SAY SO.** Put
+\`<meta name="frizz-comments" content="on">\` in the head of one you want a reaction to (mockups, options, a layout,
+copy, a plan) and it opens with a bar under it: they comment on any passage or element there, and all of it comes back
+as one message, each comment under what it is about. Leave it out of a page that is only to be used or looked at
+(a demo, a tool, a chart), which opens with nothing around it. A Markdown report always takes comments.
+
+To ask for something in particular, mark an element \`data-feedback="<name>"\`, which brings the same bar
+without the tag: an \`<input>\`, \`<textarea>\` or \`<select>\`, radios or checkboxes sharing one name, or any other
+element, whose text the human then edits in place (copy you want reworded). Only what they changed is sent, under that
+name. Draw no Send button and no comment box of your own, and collect nothing in a script. A control your
+script draws (a slider, a list to reorder) sets the value of an \`<input>\` marked that way and dispatches
+\`input\` on it. A decision the thread waits on is still a \`\`\`question fence.`
 
 // CHILD THREADS (Settings.childThreads, 2026-11-04): included only while the operator has the experiment
 // switched on (buildWorkerPrompt's \`childThreads\`), so a worker on a machine that has not opted in is never
@@ -2505,7 +2509,7 @@ checks. Depth scales with blast radius and yields to the project's conventions.`
  */
 const MONITORS_DIR_FALLBACK = "<frizz>/cc-worker/skills/gh/scripts"
 
-export function buildWorkerPrompt(kind: BackendKind = "claude", opts: { monitorsDir?: string; childThreads?: boolean; transcriptSearch?: boolean; pageComments?: boolean; commandWatches?: boolean } = {}): string {
+export function buildWorkerPrompt(kind: BackendKind = "claude", opts: { monitorsDir?: string; childThreads?: boolean; transcriptSearch?: boolean; interactivePages?: boolean; commandWatches?: boolean } = {}): string {
   // Claude gets the LEAN list: frizz mechanics + the autonomy anchor, and nothing that merely narrates
   // good engineering. Codex keeps its own THREAD_EXECUTION (its bounded-delegation policy lives there)
   // and TRIVIAL_PROMPTS. See the SIZING note at the top of this file.
@@ -2532,7 +2536,7 @@ export function buildWorkerPrompt(kind: BackendKind = "claude", opts: { monitors
     lean ? null : THREAD_EXECUTION[prose],
     AGENT_COMPLETION,
     VISUAL_EVIDENCE,
-    opts.pageComments ? PAGE_COMMENTS : null,
+    opts.interactivePages ? INTERACTIVE_PAGES : null,
     MARKDOWN_COMPONENTS,
     REGISTERED_LINKS,
     MCP_RELOAD[kind] ?? null,

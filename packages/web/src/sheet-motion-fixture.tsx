@@ -5,6 +5,7 @@ import "./styles.css"
 import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_SOLID, SheetKeyboardFooter, SheetPageTitle } from "./components/MobileBottomSheet.tsx"
 import { SheetPresence } from "./lib/sheetMotion.tsx"
 import { focusInTap } from "./lib/focusInTap.ts"
+import { useKeyboardInset } from "./lib/keyboardInset.ts"
 import { Dialog } from "./components/ui/Dialog.tsx"
 
 // One phone bottom sheet with its real motion (lib/sheetMotion.tsx): it rises, leaves inside
@@ -143,6 +144,19 @@ function RenameFixture() {
   )
 }
 
+// `?frame`: a page framed on the phone with its own field, over a bar that rides the keyboard (PageFeedbackPage).
+// Driven by sheetMotion.e2e.test.ts.
+function FrameFixture() {
+  const root = useRef<HTMLDivElement>(null)
+  const inset = useKeyboardInset(root, true)
+  return (
+    <div ref={root} className="fixed inset-0 flex flex-col bg-bg text-fg" style={{ paddingBottom: inset }}>
+      <iframe title="Framed page" className="min-h-0 flex-1" srcDoc="<input aria-label='Name'>" />
+      <div data-fixture-act className="h-11 shrink-0 border-t border-border px-4 leading-[44px]">Comment</div>
+    </div>
+  )
+}
+
 // `?dialog`: the desktop's paging dialog (ui/Dialog with `scrollKey` and `onBack`), as a project's settings
 // page from their list to the icon's: the pages cross while the dialog glides to the new page's height.
 function DialogPagesFixture() {
@@ -222,4 +236,4 @@ function SwapForm({ close, back }: { close: () => void; back: () => void }) {
 }
 
 const mode = new URLSearchParams(location.search)
-createRoot(document.getElementById("root")!).render(mode.has("pages") ? <PagesFixture /> : mode.has("rename") ? <RenameFixture /> : mode.has("dialog") ? <DialogPagesFixture /> : mode.has("swap") ? <DialogSwapFixture /> : <Fixture />)
+createRoot(document.getElementById("root")!).render(mode.has("pages") ? <PagesFixture /> : mode.has("rename") ? <RenameFixture /> : mode.has("frame") ? <FrameFixture /> : mode.has("dialog") ? <DialogPagesFixture /> : mode.has("swap") ? <DialogSwapFixture /> : <Fixture />)
