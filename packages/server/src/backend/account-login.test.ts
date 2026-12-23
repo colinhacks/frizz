@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, delimiter, dirname, join } from "node:path"
 import type { AccountLoginStatus } from "@frizz/shared"
@@ -130,7 +130,12 @@ function fixture(t: { after(fn: () => void): void }, extraEnv: NodeJS.ProcessEnv
     claudeBin: write("claude", FAKE_CLAUDE), codexBin: write("codex", FAKE_CODEX), log, login, codexHome,
     readLog: () => JSON.parse(readFileSync(log, "utf8")) as { argv: string[]; browser: string | null; pid: number },
     /** The person on OpenAI's device page: approve the code, or let it expire. */
-    device: (verdict: "approve" | "deny") => writeFileSync(gate, verdict),
+    // Renamed into place: the fake polls this file, and one read between its creation and its write was an empty
+    // verdict, which it took for a denial.
+    device: (verdict: "approve" | "deny") => {
+      writeFileSync(`${gate}.next`, verdict)
+      renameSync(`${gate}.next`, gate)
+    },
   }
 }
 
