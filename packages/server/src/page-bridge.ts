@@ -26,6 +26,7 @@ const BRIDGE = String.raw`(() => {
   let draft = null
   let focus = null
   let picking = false
+  let takes = false
   let hovered = null
   let pressed = false
   let index = null
@@ -356,7 +357,7 @@ const BRIDGE = String.raw`(() => {
     if (event.key === "Escape") post({ type: "escape" })
     if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "i") {
       const selection = readSelection()
-      if (!selection) return
+      if (!takes || !selection) return
       event.preventDefault()
       post({ type: "comment", anchor: selection.anchor, rect: box(selection.range.getBoundingClientRect()) })
     }
@@ -429,6 +430,19 @@ const BRIDGE = String.raw`(() => {
   addEventListener("input", tellField, true)
   addEventListener("change", tellField, true)
 
+  // A PAGE TAKES COMMENTS ONLY WHERE ITS AUTHOR ASKED FOR THEM: by the tag in its head, or by marking a box.
+  const asks = () => {
+    const tag = document.querySelector('meta[name="frizz-comments" i]')
+    return fields.size > 0 || Boolean(tag && tag.content.trim().toLowerCase() !== "off")
+  }
+  let asked = false
+  // A page its own script draws has its boxes only once that has run.
+  function tellAsks() {
+    if (!port || asked || !asks()) return
+    asked = true
+    post({ type: "asks" })
+  }
+
   // ── the board's side ──
   function take(message) {
     switch (message.type) {
@@ -444,6 +458,7 @@ const BRIDGE = String.raw`(() => {
         comments = message.comments
         draft = message.draft
         focus = message.focus
+        takes = message.takes
         if (picking !== message.picking) { picking = message.picking; hovered = null; adopt() }
         return repaint()
       }
@@ -495,6 +510,7 @@ const BRIDGE = String.raw`(() => {
       if (records.some((r) => r.type !== "attributes" || r.attributeName === "hidden")) {
         index = null
         gatherFields()
+        tellAsks()
       }
       repaint()
     }).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "style", "hidden", "open"] })
@@ -502,8 +518,8 @@ const BRIDGE = String.raw`(() => {
       if (event.source !== window.parent || event.data?.frizz !== "page-port" || port) return
       port = event.ports[0]
       port.onmessage = (e) => take(e.data)
-      const wanted = document.querySelector('meta[name="frizz-comments" i]')
-      post({ type: "ready", title: document.title, comments: !wanted || wanted.content.trim().toLowerCase() !== "off" })
+      asked = asks()
+      post({ type: "ready", title: document.title, asks: asked })
     })
     window.parent.postMessage({ frizz: "page-hello" }, "*")
   }

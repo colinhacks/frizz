@@ -26,6 +26,12 @@ test("a message off the page's port is read field by field, and anything else is
   ]) assert.equal(readFromPage(bad), null, JSON.stringify(bad)?.slice(0, 120))
 })
 
+test("a page takes comments only when it says so", () => {
+  assert.deepEqual(readFromPage({ type: "ready", title: "Demo" }), { type: "ready", title: "Demo", asks: false })
+  assert.deepEqual(readFromPage({ type: "ready", title: "Demo", asks: "yes" }), { type: "ready", title: "Demo", asks: false })
+  assert.deepEqual(readFromPage({ type: "ready", title: "Options", asks: true }), { type: "ready", title: "Options", asks: true })
+})
+
 test("an emptied feedback box says nothing, and one with no label goes by its name", () => {
   assert.deepEqual(readFromPage({ type: "field", name: "notes", label: "", value: "", state: "[]", start: 7 }), { type: "field", name: "notes", label: "notes", value: null, state: "[]", start: 7 })
 })

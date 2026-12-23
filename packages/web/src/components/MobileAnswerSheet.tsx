@@ -63,8 +63,8 @@ export function MobileAnswerSheet({
   }, [onClose])
 
   const block = blocks[Math.min(step, blocks.length - 1)]
-  // Each question crosses the last, and the sheet eases to its height (lib/sheetMotion usePageCrossing).
-  usePageCrossing(String(block?.bi ?? "none"), { scroller: () => panel?.querySelector<HTMLElement>("[data-mobile-answer-body]") ?? null, active: phase === "open", resize: panel })
+  // Each question crosses the last, and the sheet slides to its height (lib/sheetMotion usePageCrossing).
+  usePageCrossing(String(block?.bi ?? "none"), { scroller: () => panel?.querySelector<HTMLElement>("[data-mobile-answer-body]") ?? null, active: phase === "open", sheet: panel })
   if (!block) return null
   const last = step >= blocks.length - 1
   // PORTALED TO THE BODY, and not for tidiness. A `position: fixed` element resolves against the
@@ -124,7 +124,7 @@ export function MobileAnswerSheet({
           />
         </div>
 
-        <div className="flex shrink-0 flex-col items-center gap-3 border-t border-border/70 px-4 pb-[30px] pt-3">
+        <div data-sheet-foot="" className="flex shrink-0 flex-col items-center gap-3 border-t border-border/70 px-4 pb-[30px] pt-3">
           {blocks.length > 1 ? (
             <div className="flex items-center gap-1.5">
               {blocks.map((b, i) => (

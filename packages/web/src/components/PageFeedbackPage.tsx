@@ -29,10 +29,15 @@ import { CommentCard, CommentSheet, newCommentId, PhoneSelectionBar, SelectionCo
 import { PageFrame } from "./PageFrame.tsx"
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "./ui/Popover.tsx"
 
-// AN AGENT'S HTML PAGE, OPENED TO BE COMMENTED ON (maintainer 2026-12-22, who picked a tab of its own over a
-// column beside the thread; a phone opens it in place, lib/pageRoute.ts openPageInPlace): the page at the full width of the window, and one bar under it. A passage is
-// selected or an element pointed at, a comment written on it, a feedback box on the page filled in, and Send
-// takes all of it to the thread as one message, with the bar's note on top.
+// AN AGENT'S HTML PAGE (maintainer 2026-12-22, who picked a tab of its own over a column beside the thread; a phone
+// opens it in place, lib/pageRoute.ts openPageInPlace): the page at the full width of the window, followed as the
+// worker rewrites it.
+//
+// IT TAKES COMMENTS WHERE ITS AGENT ASKED FOR THEM (the maintainer's call too, the same day), with
+// `<meta name="frizz-comments" content="on">` or a box marked on it. Then there is one bar under it: a passage is
+// selected or an element pointed at, a comment written on it, a feedback box filled in, and Send takes all of it to
+// the thread as one message, with the bar's note on top. Any other page has nothing of ours around it, except on a
+// phone, where the page took the thread's place and the bar holds the way back.
 //
 // NOTHING HERE IS A SECOND COMMENT SYSTEM. What is left on the page joins the thread's own pending comments
 // (lib/transcriptComments.ts), so the thread's prompt box counts them and its send carries them too, and a
@@ -41,9 +46,6 @@ import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "./ui/Pop
 // THE PAGE IS IN A SANDBOXED FRAME this origin cannot read (server local-file.ts HTML_FEEDBACK_CSP), so a script
 // the server appends to it (page-bridge.ts) says what is selected and where things stand, over one port. The
 // bar and the cards are drawn out here, over the frame, and only they can send anything.
-//
-// A PAGE CAN SAY IT WANTS NO COMMENTS (`<meta name="frizz-comments" content="off">`): a finished thing, a demo that
-// is its whole window. It opens with nothing of ours around it.
 
 type Page = TranscriptComment & { page: PageAnchor }
 interface Frame { key: number; src: string }
@@ -70,7 +72,10 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
   const [focus, setFocus] = useState<string | null>(null)
   const [picking, setPicking] = useState(false)
   const [selected, setSelected] = useState<PagePlace | null>(null)
-  const [plain, setPlain] = useState(false)
+  // Null until the page has said. Comments already waiting on one stay in reach, whatever its rewrite asks for.
+  const [asks, setAsks] = useState<boolean | null>(null)
+  const takes = comments.length > 0 || asks
+  const phone = useIsMobile()
   const dirty = useRef(false)
   const rects = useRef<{ draft: Rect | null; focus: Rect | null; selection: Rect | null }>({ draft: null, focus: null, selection: null })
 
@@ -78,7 +83,9 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
     switch (message.type) {
       case "ready":
         document.title = message.title || basename(path)
-        return setPlain(!message.comments)
+        return setAsks(message.asks)
+      case "asks":
+        return setAsks(true)
       case "press":
         // The frame has the pointer, so no press inside it reaches this document: a card whose words are as
         // they were closes on one, and one being changed stays, as the transcript's cards do.
@@ -94,7 +101,7 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
         return setSelected(message.anchor)
       case "comment":
       case "pick":
-        if (dirty.current) return
+        if (dirty.current || !takes) return
         return startDraft(message.anchor, message.rect)
       case "hit":
         if (dirty.current) return
@@ -152,8 +159,8 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
     post({ type: "restore", fields: Object.fromEntries(elsewhere.map((c) => [c.page.field, c.page.state])), scroll: null })
   }, [post, comments])
   useEffect(() => {
-    post({ type: "state", comments: comments.map((c) => ({ id: c.id, anchor: placeOf(c) })), draft, focus, picking })
-  }, [post, comments, draft, focus, picking])
+    post({ type: "state", comments: comments.map((c) => ({ id: c.id, anchor: placeOf(c) })), draft, focus, picking: picking && takes === true, takes: takes === true })
+  }, [post, comments, draft, focus, picking, takes])
   useEffect(() => {
     if (!picking) return
     const onKey = (event: KeyboardEvent) => {
@@ -207,7 +214,7 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
           {coarse && (
             <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col p-4 [&>*]:pointer-events-auto">
               <PhoneSelectionBar
-                ready={Boolean(selected && !draft && !plain)}
+                ready={Boolean(selected && !draft && takes)}
                 hold={() => {
                   const rect = rects.current.selection
                   return selected && (() => startDraft(selected, rect))
@@ -217,7 +224,8 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
             </div>
           )}
         </div>
-        {!plain && <PageBar
+        {(takes || phone) && <PageBar
+          takes={takes}
           slug={slug}
           path={path}
           comments={comments}
@@ -236,7 +244,7 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
           write={write}
         />}
 
-        {!coarse && <SelectionCommentButton open={Boolean(selected && !draft && !plain)} anchor={anchorOf.selection} onClose={() => setSelected(null)} onStart={() => selected && startDraft(selected, rects.current.selection)} />}
+        {!coarse && <SelectionCommentButton open={Boolean(selected && !draft && takes)} anchor={anchorOf.selection} onClose={() => setSelected(null)} onStart={() => selected && startDraft(selected, rects.current.selection)} />}
 
         {coarse ? (
           <>
@@ -359,7 +367,7 @@ function usePageFrames(path: string, comments: readonly Page[], onMessage: (mess
   const shown = useRef<number | null>(null)
   // The frame that has loaded and is waiting, and whether the reader's caret is in a box of the one it replaces:
   // taking over then would drop the caret mid-word.
-  const ready = useRef<{ key: number; title: string; comments: boolean } | null>(null)
+  const ready = useRef<{ key: number; title: string; asks: boolean } | null>(null)
   const typing = useRef(false)
   const takeOver = useRef(() => {
     const next = ready.current
@@ -386,10 +394,11 @@ function usePageFrames(path: string, comments: readonly Page[], onMessage: (mess
         const message = readFromPage(e.data)
         if (!message) return
         if (message.type === "ready") {
-          ready.current = { key, title: message.title, comments: message.comments }
+          ready.current = { key, title: message.title, asks: message.asks }
           return typing.current ? undefined : takeOver.current()
         }
-        // The frame loading behind the one being read says nothing yet but that it is ready.
+        // The frame loading behind the one being read says nothing yet but that it is ready, and what it asks for.
+        if (message.type === "asks" && ready.current?.key === key) ready.current.asks = true
         if (key !== shown.current) return
         if (message.type === "scroll") scroll.current = { x: message.x, y: message.y }
         else if (message.type === "typing") {
@@ -436,8 +445,8 @@ function useFrameAnchors(rects: { readonly current: { draft: Rect | null; focus:
 }
 
 // ── the bar ─────────────────────────────────────────────────────────────────────────────────────────────
-// The thread it answers to, Comment, what is waiting to go, a note, and Send. Every one of them stands there
-// from the first frame, grayed while it has nothing to do.
+// The thread it answers to, and on a page that takes comments: Comment, what is waiting to go, a note, and Send,
+// every one of them grayed while it has nothing to do.
 
 const SENT_MS = 2000
 // A label's box is its capitals, so centering it beside an icon, or in a fill, centers what the eye reads. By its
@@ -445,9 +454,11 @@ const SENT_MS = 2000
 const BAR_LABEL = "[text-box:trim-both_cap_alphabetic]"
 const BAR_BUTTON = "flex shrink-0 items-center justify-center gap-1.5 rounded-lg outline-none transition-colors focus-visible:ring-1 focus-visible:ring-focus-ink-60 disabled:opacity-40"
 
-function PageBar({ slug, path, comments, picking, selected, onComment, onShow, onRemove, write }: {
+function PageBar({ slug, path, takes, comments, picking, selected, onComment, onShow, onRemove, write }: {
   slug: string
   path: string
+  /** Whether the page takes comments, null until it has said: without them the bar is a phone's way back. */
+  takes: boolean | null
   comments: readonly Page[]
   picking: boolean
   selected: PagePlace | null
@@ -481,7 +492,7 @@ function PageBar({ slug, path, comments, picking, selected, onComment, onShow, o
   const noteRef = useRef<HTMLTextAreaElement>(null)
   useLayoutEffect(() => {
     if (noteRef.current) fitTextareaHeight(noteRef.current, (collapsed) => Math.min(collapsed.scrollHeight, 140))
-  }, [note, phone])
+  }, [note, phone, takes])
   useEffect(() => {
     if (n === 0) setListOpen(false)
   }, [n])
@@ -511,6 +522,7 @@ function PageBar({ slug, path, comments, picking, selected, onComment, onShow, o
   }
 
   const size = coarse ? "h-10" : "h-8"
+  const named = !phone || takes === false
   const count = (
     <button type="button" data-page-comments={n} disabled={n === 0} aria-label={`${n} comment${n === 1 ? "" : "s"}`} onClick={coarse ? () => setListOpen(true) : undefined} className={`${BAR_BUTTON} ${size} ${coarse ? "min-w-10 text-[14px]" : "min-w-8 text-[12.5px]"} px-2 ${n > 0 ? "text-attention hover:bg-hover" : "text-muted-60"}`}>
       <MessageSquare size={coarse ? 16 : 14} strokeWidth={2.1} aria-hidden />
@@ -529,60 +541,64 @@ function PageBar({ slug, path, comments, picking, selected, onComment, onShow, o
           event.preventDefault()
           history.back()
         }}
-        className={`${BAR_BUTTON} ${size} text-muted hover:bg-hover hover:text-fg ${phone ? "-ml-1 -mr-1.5 w-9" : "min-w-0 max-w-[320px] shrink pl-1 pr-2.5 text-[12.5px]"}`}>
+        className={`${BAR_BUTTON} ${size} text-muted hover:bg-hover hover:text-fg ${!named ? "-ml-1 -mr-1.5 w-9" : phone ? "-ml-1 min-w-0 shrink pl-[10px] pr-2.5 text-[14px]" : "min-w-0 max-w-[320px] shrink pl-1 pr-2.5 text-[12.5px]"}`}>
         <ChevronLeft size={16} aria-hidden className="shrink-0" />
         {/* Clipped sideways alone: `truncate` would cut the descenders off a box that ends at the baseline. */}
-        {!phone && <span className={`${BAR_LABEL} min-w-0 text-ellipsis whitespace-nowrap [overflow-x:clip]`}>{thread?.title ?? slug}</span>}
+        {named && <span className={`${BAR_LABEL} min-w-0 text-ellipsis whitespace-nowrap [overflow-x:clip]`}>{thread?.title ?? slug}</span>}
       </a>
       <span aria-hidden className={`flex ${size} w-[15px] shrink-0 items-center`}>{running && <BoxSpinner />}</span>
-      <span className={phone ? "hidden" : "min-w-0 flex-1"} />
-      <button
-        type="button"
-        data-page-pick
-        aria-pressed={picking}
-        aria-label="Comment"
-        onPointerDown={() => { held.current = selected }}
-        onClick={() => {
-          onComment(held.current ?? selected)
-          held.current = null
-        }}
-        className={`${BAR_BUTTON} ${size} ${phone ? "w-10" : "px-2.5 text-[12.5px] font-medium"} ${picking ? "bg-attention/15 text-attention" : selected ? "text-attention hover:bg-hover" : "text-fg/85 hover:bg-hover"}`}
-      >
-        <MessageSquarePlus size={coarse ? 17 : 15} strokeWidth={2} aria-hidden />
-        {!phone && <span className={BAR_LABEL}>Comment</span>}
-      </button>
-      {coarse ? (
+      {takes && (
         <>
-          {count}
-          <SheetPresence>{listOpen && <PageCommentsSheet comments={comments} onClose={() => setListOpen(false)} onShow={onShow} onRemove={onRemove} />}</SheetPresence>
+          <span className={phone ? "hidden" : "min-w-0 flex-1"} />
+          <button
+            type="button"
+            data-page-pick
+            aria-pressed={picking}
+            aria-label="Comment"
+            onPointerDown={() => { held.current = selected }}
+            onClick={() => {
+              onComment(held.current ?? selected)
+              held.current = null
+            }}
+            className={`${BAR_BUTTON} ${size} ${phone ? "w-10" : "px-2.5 text-[12.5px] font-medium"} ${picking ? "bg-attention/15 text-attention" : selected ? "text-attention hover:bg-hover" : "text-fg/85 hover:bg-hover"}`}
+          >
+            <MessageSquarePlus size={coarse ? 17 : 15} strokeWidth={2} aria-hidden />
+            {!phone && <span className={BAR_LABEL}>Comment</span>}
+          </button>
+          {coarse ? (
+            <>
+              {count}
+              <SheetPresence>{listOpen && <PageCommentsSheet comments={comments} onClose={() => setListOpen(false)} onShow={onShow} onRemove={onRemove} />}</SheetPresence>
+            </>
+          ) : (
+            <Popover open={listOpen} onOpenChange={setListOpen}>
+              <PopoverTrigger asChild>{count}</PopoverTrigger>
+              <PopoverContent side="top" align="end" sideOffset={16} className="max-h-[min(420px,60vh)] w-[340px] overflow-y-auto py-1 [scrollbar-gutter:auto]" data-page-comment-list="" data-scroll-view="one">
+                <PageCommentRows comments={comments} onShow={(c) => { setListOpen(false); onShow(c) }} onRemove={onRemove} />
+              </PopoverContent>
+            </Popover>
+          )}
+          <textarea
+            ref={noteRef}
+            value={note}
+            rows={1}
+            placeholder="Add a note…"
+            aria-label="Note"
+            data-page-note
+            data-1p-ignore
+            onChange={(event) => setNote(event.target.value)}
+            onKeyDown={(event) => {
+              if (!shouldSubmitStagedEnter(boxKey(event))) return
+              event.preventDefault()
+              send()
+            }}
+            className={`block resize-none rounded-lg border border-border-strong bg-bg text-fg outline-none [overflow-wrap:anywhere] placeholder:text-muted focus:border-muted ${phone ? "min-w-0 flex-1" : "w-[clamp(220px,32vw,460px)]"} ${coarse ? "min-h-10 px-3 py-[8px] text-[16px] leading-[22px]" : "min-h-8 px-2.5 py-[6px] text-[12.5px] leading-[18px]"}`}
+          />
+          <button type="button" data-page-send disabled={empty} aria-label={empty && sent ? "Sent" : "Send"} onClick={send} className={`${BAR_BUTTON} ${size} bg-fg font-medium text-bg enabled:hover:opacity-90 ${sent ? "disabled:opacity-60" : "disabled:opacity-30"} ${phone ? "w-10" : "w-[54px] text-[12.5px]"}`}>
+            {phone ? empty && sent ? <Check size={18} strokeWidth={2.4} aria-hidden /> : <ArrowUp size={18} strokeWidth={2.4} aria-hidden /> : <span className={BAR_LABEL}>{empty && sent ? "Sent" : "Send"}</span>}
+          </button>
         </>
-      ) : (
-        <Popover open={listOpen} onOpenChange={setListOpen}>
-          <PopoverTrigger asChild>{count}</PopoverTrigger>
-          <PopoverContent side="top" align="end" sideOffset={16} className="max-h-[min(420px,60vh)] w-[340px] overflow-y-auto py-1 [scrollbar-gutter:auto]" data-page-comment-list="" data-scroll-view="one">
-            <PageCommentRows comments={comments} onShow={(c) => { setListOpen(false); onShow(c) }} onRemove={onRemove} />
-          </PopoverContent>
-        </Popover>
       )}
-      <textarea
-        ref={noteRef}
-        value={note}
-        rows={1}
-        placeholder="Add a note…"
-        aria-label="Note"
-        data-page-note
-        data-1p-ignore
-        onChange={(event) => setNote(event.target.value)}
-        onKeyDown={(event) => {
-          if (!shouldSubmitStagedEnter(boxKey(event))) return
-          event.preventDefault()
-          send()
-        }}
-        className={`block resize-none rounded-lg border border-border-strong bg-bg text-fg outline-none [overflow-wrap:anywhere] placeholder:text-muted focus:border-muted ${phone ? "min-w-0 flex-1" : "w-[clamp(220px,32vw,460px)]"} ${coarse ? "min-h-10 px-3 py-[8px] text-[16px] leading-[22px]" : "min-h-8 px-2.5 py-[6px] text-[12.5px] leading-[18px]"}`}
-      />
-      <button type="button" data-page-send disabled={empty} aria-label={empty && sent ? "Sent" : "Send"} onClick={send} className={`${BAR_BUTTON} ${size} bg-fg font-medium text-bg enabled:hover:opacity-90 ${sent ? "disabled:opacity-60" : "disabled:opacity-30"} ${phone ? "w-10" : "w-[54px] text-[12.5px]"}`}>
-        {phone ? empty && sent ? <Check size={18} strokeWidth={2.4} aria-hidden /> : <ArrowUp size={18} strokeWidth={2.4} aria-hidden /> : <span className={BAR_LABEL}>{empty && sent ? "Sent" : "Send"}</span>}
-      </button>
     </div>
   )
 }

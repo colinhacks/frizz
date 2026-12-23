@@ -7,36 +7,36 @@ import { isMobileViewport } from "./mobile.ts"
 import { spaNavigate } from "./navigation.ts"
 import { standaloneThreadHref } from "./standaloneThreadRoute.ts"
 
-// THE ADDRESS OF AN AGENT'S HTML PAGE, opened to be commented on: `/project/<p>/thread/<slug>/page?path=<file>`,
+// THE ADDRESS OF AN AGENT'S HTML PAGE, opened from its thread: `/project/<p>/thread/<slug>/page?path=<file>`,
 // a tab of its own (components/PageFeedbackPage.tsx). It sits under the thread because that is where what is
 // said on it goes, and the file is in the query, whole, as `/local-file` takes it. A page opened from outside
 // any thread has nowhere to send a comment, and keeps the plain `/local-file` tab (markdownTargets localFileHref).
 
-// OPT-IN (Settings.pageComments): off, a page an agent links opens as the plain `/local-file` tab and a Markdown
-// file in a reader takes no comments. Held here, outside React, because a link is minted in lib/markdown.ts and
+// OPT-IN (Settings.interactivePages): off, a page an agent links opens as the plain `/local-file` tab, a Markdown
+// file in a reader takes no comments, and no worker is told of either. Held here, outside React, because a link is minted in lib/markdown.ts and
 // a saved file opened from a click; what renders by it subscribes. The address itself always answers, so a tab
 // open when the setting is turned off keeps what was written on it.
-let commentsOn = false
+let switchedOn = false
 const listeners = createListeners()
 
-export function setPageComments(on: boolean): void {
-  if (on === commentsOn) return
-  commentsOn = on
+export function setInteractivePages(on: boolean): void {
+  if (on === switchedOn) return
+  switchedOn = on
   listeners.notify()
 }
 
-export const pageCommentsOn = (): boolean => commentsOn
+export const interactivePagesOn = (): boolean => switchedOn
 
-export function usePageComments(): boolean {
-  return useSyncExternalStore(listeners.subscribe, pageCommentsOn, pageCommentsOn)
+export function useInteractivePages(): boolean {
+  return useSyncExternalStore(listeners.subscribe, interactivePagesOn, interactivePagesOn)
 }
 
 /** Keeps the above on the server's answer: mounted once a page (components/PageHosts.tsx). */
-export function usePageCommentsSetting(): void {
+export function useInteractivePagesSetting(): void {
   const settings = useQuery({ queryKey: ["settingsGet"], queryFn: () => rpc.settingsGet(), placeholderData: keepPreviousData })
-  const on = settings.data?.pageComments
+  const on = settings.data?.interactivePages
   useEffect(() => {
-    if (settings.data) setPageComments(on === true)
+    if (settings.data) setInteractivePages(on === true)
   }, [settings.data, on])
 }
 

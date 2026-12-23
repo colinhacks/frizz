@@ -3,7 +3,7 @@ import { mdToHtml, mdInlineToHtml } from "./markdown.ts"
 import { githubRepoFor, subscribeGithubRepo } from "./githubAutolink.ts"
 import { githubRefsInHtml, noteGithubRefs } from "./githubHovercards.ts"
 import { localPathBaseFor, subscribeLocalPathBase, type LocalPathBase } from "./localPathBase.ts"
-import { usePageComments } from "./pageRoute.ts"
+import { useInteractivePages } from "./pageRoute.ts"
 import { useProjectScope } from "./projectScope.tsx"
 import { ThreadSlugContext } from "./threadContexts.ts"
 import { messageProseText } from "./transcriptComments.ts"
@@ -49,10 +49,10 @@ export function useLocalPathBase(): LocalPathBase {
   return useSyncExternalStore(subscribeLocalPathBase, read, read)
 }
 
-/** The thread this prose is in, when a page it links opens to be commented on there (lib/pageRoute.ts), else null. */
-function useCommentedThread(): string | null {
+/** The thread this prose is in, when a page it links opens under that thread's address (lib/pageRoute.ts), else null. */
+function usePageThread(): string | null {
   const thread = useContext(ThreadSlugContext)
-  return usePageComments() ? thread : null
+  return useInteractivePages() ? thread : null
 }
 
 /**
@@ -65,7 +65,7 @@ export function useMarkdownHtml(md: string, opts?: { baseDir?: string; asDocumen
   const base = useLocalPathBase()
   // The project a worker's `/thread/<slug>` link names on the Console (lib/base-path.ts prefixedAppRoute).
   const project = useProjectScope()
-  const thread = useCommentedThread()
+  const thread = usePageThread()
   const { baseDir, asDocument } = opts ?? {}
   const dir = baseDir ?? base.dir
   const html = useMemo(
@@ -118,7 +118,7 @@ export function useInlineMarkdownHtml(md: string): string {
   const repo = useGithubRepoForLinks()
   const base = useLocalPathBase()
   const project = useProjectScope()
-  const thread = useCommentedThread()
+  const thread = usePageThread()
   const html = useMemo(
     () => mdInlineToHtml(md, { baseDir: base.dir, homeDir: base.home, project, thread, githubRepo: repo }),
     [md, base.dir, base.home, project, thread, repo],

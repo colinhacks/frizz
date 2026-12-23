@@ -65,8 +65,7 @@ async function tapEffort(page: Page, effort: string) {
   const level = `[data-mobile-effort-levels] [data-mobile-effort='${effort}']`
   await page.waitForFunction((level) => {
     const button = document.querySelector(level)
-    const shell = button?.closest<HTMLElement>(".grid")
-    return Boolean(button && shell && getComputedStyle(shell).opacity === "1" && button.getBoundingClientRect().height >= 30)
+    return button?.closest("[data-fold]")?.getAttribute("data-fold") === "static"
   }, {}, level)
   await page.$eval(level, (el) => el.scrollIntoView({ block: "nearest" }))
   await page.tap(level)
@@ -176,13 +175,13 @@ test("one list of levels, under the checked model: checking another moves it the
     await tapRow(page, "sonnet")
     // Mid-move: the row it left still draws its levels, inert and shutting; only the checked one answers.
     const during = await page.evaluate(() => ({
-      panels: document.querySelectorAll("[data-mobile-model-item] .grid").length,
+      panels: document.querySelectorAll("[data-mobile-model-item] [data-fold]").length,
       live: [...document.querySelectorAll("[data-mobile-effort-levels]")].map((el) => el.getAttribute("data-mobile-effort-levels")),
       inert: Boolean(document.querySelector("[data-mobile-model-item='opus'] [inert]")),
     }))
     assert.deepEqual(during, { panels: 2, live: ["sonnet"], inert: true })
     await sleep(400)
-    assert.equal(await page.$$eval("[data-mobile-model-item] .grid", (els) => els.length), 1)
+    assert.equal(await page.$$eval("[data-mobile-model-item] [data-fold]", (els) => els.length), 1)
     assert.equal(await levelsModel(page), "sonnet")
     // A model with no effort axis (an ACP agent) draws no levels at all.
     await page.$eval("[data-mobile-model-dropdown='acp:cursor']", (el) => el.scrollIntoView({ block: "center" }))
@@ -260,6 +259,183 @@ test("a running thread's picker keeps its upgrade note in a footer under the lis
       return { inFooter: footer.contains(upgrade), inList: list.contains(footer), onScreen: upgrade.getBoundingClientRect().bottom <= innerHeight }
     })
     assert.deepEqual(order, { inFooter: true, inList: false, onScreen: true })
+    assert.deepEqual(errors, [])
+  } finally {
+    await close()
+  }
+})
+
+// The levels move from one row to the next in ui/Fold, and the sheet slides to its new height (useSheetSlide), so
+// the whole move is laid out once. Each frame of it: no row or sheet edge starts away from where it stood, goes
+// the wrong way or past its place, and nothing but the bodies' own reveal is left to the main thread. On a list
+// taller than the sheet, on one the sheet is as tall as, and at a list's end, where losing the levels scrolls it back.
+for (const view of [
+  { name: "a long list", query: LARGE, from: "opus", to: "sonnet" },
+  { name: "a long list, upward", query: LARGE, from: "sonnet", to: "opus" },
+  { name: "the end of a list, to a model with no levels", query: "view=dispatch&codex=full&acp=2", from: "last", to: "acp" },
+  // A screen tall enough to show the whole list, so the sheet is as tall as it and changes with it.
+  { name: "a sheet that shrinks with its list", query: "view=dispatch&codex=full&acp=2", from: "last", to: "acp", height: 1800 },
+  { name: "a sheet that grows with its list", query: "view=dispatch&codex=full&acp=2", from: "acp", to: "sonnet", height: 1800 },
+]) {
+  test(`the levels move without a row jumping: ${view.name}`, { skip: !baseUrl, timeout: 60_000 }, async () => {
+    const { page, errors, close } = await openPage(view.query, { width: 390, height: view.height ?? 844 })
+    try {
+      await openSheet(page)
+      const pickAt = async (model: string) => {
+        await page.$eval(`[data-mobile-model-row='${model}']`, (el) => (el as HTMLElement).click())
+        await sleep(600)
+      }
+      const rows = await rowsOf(page, "")
+      let [from, to] = [view.from, view.to]
+      if (to === "acp" || from === "acp") {
+        await page.$eval("[data-mobile-model-dropdown='acp:cursor']", (el) => (el as HTMLElement).click())
+        await page.waitForFunction(() => document.querySelectorAll("[data-mobile-model-row^='acp:cursor']").length > 0, { timeout: 3_000 })
+        await sleep(600)
+        const acp = (await rowsOf(page, "acp:cursor"))[0]
+        if (from === "acp") from = acp
+        else [from, to] = [rows.filter((row) => !row.startsWith("acp")).at(-1)!, acp]
+      }
+      await pickAt(from)
+      await page.$eval("[data-mobile-model-list]", (el, end) => { if (end) el.scrollTop = el.scrollHeight }, view.to === "acp")
+      const { frames, animated } = await page.evaluate((to) => new Promise<{ frames: Record<string, number>[]; animated: string[] }>((resolve) => {
+        const sheet = document.querySelector("[data-mobile-model-sheet]")!
+        const read = () => Object.fromEntries([["sheet", sheet.getBoundingClientRect().top], ...[...document.querySelectorAll("[data-mobile-model-row]")].map((el) => [el.getAttribute("data-mobile-model-row")!, el.getBoundingClientRect().top] as const)
+          .filter(([, top]) => top > 0 && top < innerHeight)])
+        const frames = [read()]
+        const animated = new Set<string>()
+        document.querySelector<HTMLElement>(`[data-mobile-model-row='${to}']`)!.click()
+        const started = performance.now()
+        const tick = () => {
+          frames.push(read())
+          for (const a of sheet.getAnimations({ subtree: true })) {
+            if (a instanceof CSSTransition) animated.add(a.transitionProperty)
+            else for (const k of (a.effect as KeyframeEffect).getKeyframes()) for (const key of Object.keys(k)) if (!["offset", "computedOffset", "easing", "composite"].includes(key)) animated.add(key)
+          }
+          // Short of the scroll that brings the new levels up, which starts once they are open.
+          if (performance.now() - started < 225) requestAnimationFrame(tick)
+          else resolve({ frames, animated: [...animated].sort() })
+        }
+        requestAnimationFrame(tick)
+      }), to)
+      assert.deepEqual(animated.filter((property) => !["background-color", "clipPath", "opacity", "translate"].includes(property)), [])
+      assert.ok(frames.length > 6, `${frames.length} frames`)
+      let moved = 0
+      for (const key of Object.keys(frames[0])) {
+        const tops = frames.map((frame) => frame[key]).filter((top) => top !== undefined)
+        const way = Math.sign(tops.at(-1)! - tops[0])
+        if (Math.abs(tops.at(-1)! - tops[0]) > 4) moved++
+        const back = Math.max(...tops.slice(1).map((top, i) => (way || 1) * (tops[i] - top)), ...(way ? [] : tops.map((top) => Math.abs(top - tops[0]))))
+        assert.ok(back <= 1.5, `${key} went back ${back.toFixed(1)}px: ${tops.map(Math.round).join(" ")}`)
+        const leap = Math.abs(tops[1] - tops[0])
+        assert.ok(leap < Math.max(12, 0.6 * Math.abs(tops.at(-1)! - tops[0])), `${key} jumped ${leap.toFixed(1)}px on the first frame: ${tops.map(Math.round).join(" ")}`)
+      }
+      assert.ok(moved > 0, "something moved")
+      if (view.height) assert.ok(Math.abs(frames.at(-1)!.sheet - frames[0].sheet) > 20, "the sheet changed height")
+      assert.deepEqual(errors, [])
+    } finally {
+      await close()
+    }
+  })
+}
+
+// Two lines of levels becoming one, or none: the sheet slides down to a shorter list, and until it is there the
+// list must still reach as far as the rows sliding up into it, or the row just tapped is cut off.
+for (const view of [
+  { name: "under a list alone", query: "view=thread&state=current" },
+  { name: "over the upgrade note", query: "view=thread&state=available" },
+]) {
+  test(`the tapped row is never cut off and the footer never moves: ${view.name}`, { skip: !baseUrl, timeout: 60_000 }, async () => {
+    const { page, errors, close } = await openPage(view.query)
+    try {
+      await openSheet(page)
+      const watch = (model: string) => page.evaluate((model) => new Promise<{ sheet: number; cut: number; foot: number | null }[]>((resolve) => {
+        const row = document.querySelector<HTMLElement>(`[data-mobile-model-row='${model}']`)!
+        const list = document.querySelector("[data-mobile-model-list]")!
+        const read = () => {
+          const [r, l] = [row.getBoundingClientRect(), list.getBoundingClientRect()]
+          return {
+            sheet: document.querySelector("[data-mobile-model-sheet]")!.getBoundingClientRect().top,
+            cut: Math.max(l.top - r.top, r.bottom - l.bottom),
+            foot: document.querySelector("[data-mobile-model-footer]")?.getBoundingClientRect().bottom ?? null,
+          }
+        }
+        const out = [read()]
+        row.click()
+        const started = performance.now()
+        const tick = () => {
+          out.push(read())
+          if (performance.now() - started < 600) requestAnimationFrame(tick)
+          else resolve(out)
+        }
+        requestAnimationFrame(tick)
+      }), model)
+      // Six levels take two lines and five take one, at a width that depends on the machine's fonts.
+      const linesAt = async (width: number) => {
+        await page.setViewport({ width, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+        const heights: number[] = []
+        for (const model of ["haiku", "opus"]) {
+          await watch(model)
+          heights.push(await page.$eval("[data-mobile-effort-levels]", (el) => (el as HTMLElement).offsetHeight))
+        }
+        return heights[1] - heights[0]
+      }
+      let width = 370
+      while (await linesAt(width) < 20) assert.ok((width += 20) <= 470, "no width puts five levels on one line and six on two")
+      for (const model of ["haiku", "opus"]) {
+        const frames = await watch(model)
+        assert.ok(Math.abs(frames.at(-1)!.sheet - frames[0].sheet) > 20, `${model}: the sheet changed height`)
+        const cut = Math.max(...frames.map((frame) => frame.cut))
+        assert.ok(cut <= 1, `${model} was cut off by ${cut.toFixed(1)}px: ${frames.map((frame) => Math.round(frame.cut)).join(" ")}`)
+        const foot = frames.map((frame) => frame.foot).filter((bottom) => bottom !== null)
+        assert.equal(foot.length > 0, view.query.endsWith("available"))
+        if (foot.length) assert.ok(Math.max(...foot) - Math.min(...foot) <= 1.5, `the footer moved at ${model}: ${foot.map(Math.round).join(" ")}`)
+      }
+      assert.deepEqual(errors, [])
+    } finally {
+      await close()
+    }
+  })
+}
+
+// The levels of the list's last row close with nothing under them, at the list's end, for a model that has none: the
+// list is that much shorter, so it scrolls back. What the closing body still draws is no part of the list's length
+// (styles.css `.fold[data-fold="leaving"]`), or it all came back at once when the body went, and the provider heading
+// stuck over the rows does not travel with them (ui/Fold `data-fold-sticky`).
+test("closing the last row's levels eases the list back under a heading that stays put", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  // No agent after OpenCode, so its last row is the list's.
+  const { page, errors, close } = await openPage("view=dispatch&opencode=large")
+  try {
+    await openSheet(page)
+    await page.$eval("[data-mobile-model-dropdown='opencode']", (el) => (el as HTMLElement).click())
+    await page.waitForFunction(() => document.querySelectorAll("[data-mobile-model-section]").length > 0)
+    const [last, plain] = await page.$$eval("[data-mobile-model-item*='/']", (items) => [
+      items.at(-1)!, items.filter((item) => item.children.length === 1).at(-1)!,
+    ].map((item) => item.getAttribute("data-mobile-model-item")!))
+    await page.$eval(`[data-mobile-model-row='${last}']`, (el) => (el as HTMLElement).click())
+    await sleep(600)
+    await page.$eval("[data-mobile-model-list]", (el) => { el.scrollTop = el.scrollHeight })
+    await sleep(100)
+    const { rows, headings } = await page.evaluate((plain) => new Promise<{ rows: number[]; headings: number[] }>((resolve) => {
+      const list = document.querySelector("[data-mobile-model-list]")!.getBoundingClientRect().top
+      const row = document.querySelector<HTMLElement>(`[data-mobile-model-row='${plain}']`)!
+      const heading = [...document.querySelectorAll("[data-mobile-model-section]")].find((el) => Math.abs(el.getBoundingClientRect().top - list) < 1)!
+      const rows = [row.getBoundingClientRect().top]
+      const headings = [heading.getBoundingClientRect().top]
+      row.click()
+      const started = performance.now()
+      const tick = () => {
+        rows.push(row.getBoundingClientRect().top)
+        headings.push(heading.getBoundingClientRect().top)
+        if (performance.now() - started < 450) requestAnimationFrame(tick)
+        else resolve({ rows, headings })
+      }
+      requestAnimationFrame(tick)
+    }), plain)
+    const way = rows.at(-1)! - rows[0]
+    const step = Math.max(...rows.slice(1).map((top, i) => Math.abs(top - rows[i])))
+    assert.ok(way > 40, `the list scrolled back (${way}px)`)
+    assert.ok(step < 0.6 * way, `it went ${step.toFixed(1)} of its ${way}px in one frame: ${rows.map(Math.round).join(" ")}`)
+    assert.ok(headings.every((top) => Math.abs(top - headings[0]) < 1), `the heading stayed put: ${headings.map(Math.round).join(" ")}`)
     assert.deepEqual(errors, [])
   } finally {
     await close()

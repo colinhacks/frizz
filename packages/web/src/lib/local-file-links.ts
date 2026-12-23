@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { fileRpc, localFileUrl } from "./consoleProjects.ts"
 import { isPlainLeftClick } from "./standaloneThreadRoute.ts"
-import { isThreadPageAddress, openPageInPlace, pageCommentsOn, threadPageHref } from "./pageRoute.ts"
+import { isThreadPageAddress, openPageInPlace, interactivePagesOn, threadPageHref } from "./pageRoute.ts"
 import { standaloneThreadSlug } from "./standaloneThreadRoute.ts"
 import { openLightbox, pushMarkdownDrawer, showToast, store, topThreadSlug } from "../store.ts"
 import { copyTextToClipboard } from "./clipboard.ts"
@@ -195,7 +195,7 @@ export function openLocalPath(path: string, image = false): void {
     // Synchronously, inside the click: a browser blocks a window opened after an await. No referrer,
     // like the Markdown link's `rel="noopener noreferrer"`: the page's script would read the thread's
     // URL off `document.referrer`.
-    const thread = pageCommentsOn() ? topThreadSlug() ?? standaloneThreadSlug() : null
+    const thread = interactivePagesOn() ? topThreadSlug() ?? standaloneThreadSlug() : null
     if (thread && openPageInPlace(threadPageHref(thread, path))) return
     window.open(thread ? threadPageHref(thread, path) : localFileUrl(path), "_blank", "noopener,noreferrer")
     return

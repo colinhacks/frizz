@@ -221,15 +221,48 @@ test("a field tapped while the phone's new-thread page slides away keeps the foc
   }
 })
 
+// Press, and stop the page crossing it starts at 90ms, for as many readings as a test wants. A sleep and then a
+// round trip per reading raced the fade, and lost on a busy machine: the old page was gone before it was looked at.
+// The old page's arrival is heard in the commit that draws it, before a frame of the crossing has run.
+async function midCrossing(page: Page, press: () => Promise<void>, read: () => Promise<unknown>): Promise<void> {
+  const held = await page.evaluateHandle(() => {
+    const crossing = new Promise<Animation[]>((resolve) => {
+      const watch = new MutationObserver(() => {
+        if (!document.querySelector("[data-page-leaving]")) return
+        watch.disconnect()
+        const animations = document.getAnimations()
+        for (const animation of animations) {
+          animation.pause()
+          animation.currentTime = 90
+        }
+        resolve(animations)
+      })
+      watch.observe(document.body, { childList: true, subtree: true })
+    })
+    return { crossing }
+  })
+  await press()
+  await held.evaluate(({ crossing }) => crossing)
+  await read()
+  // Only what is still held: `play` would start one that turning back has cancelled over again.
+  await held.evaluate(async ({ crossing }) => { for (const animation of await crossing) if (animation.playState === "paused") animation.play() })
+}
+
 // A SHEET THAT PAGES MOVES BETWEEN ITS PAGES (lib/sheetMotion usePageCrossing), on sheet-motion-fixture.html
-// `?pages`: a short list whose row steps on to a taller page, and that page's ‹ back. Each way the panel's
-// height passes through the heights between the two pages rather than jumping, the old page is drawn over
+// `?pages`: a short list whose row steps on to a taller page, and that page's ‹ back. Each way the sheet's top
+// passes through the heights between the two pages rather than jumping, the old page is drawn over
 // the new one (inert, hidden from assistive tech) while it fades, and both settle where a sheet opened on
-// that page would.
-test("a sheet that pages eases to the new page's height and crosses the old page out, both ways", { skip: !baseUrl, timeout: 60_000 }, async () => {
+// that page would. It gets there without animating anything that lays the page out.
+test("a sheet that pages slides to the new page's height and crosses the old page out, both ways", { skip: !baseUrl, timeout: 60_000 }, async () => {
   const { page, errors, close } = await openPage("?pages")
   try {
-    const height = () => page.$eval(SHEET, (el) => Math.round(el.getBoundingClientRect().height))
+    // How much of the sheet stands on the screen: it slides there, so its own box is not what is seen.
+    const height = () => page.$eval(SHEET, (el) => Math.round(innerHeight - el.getBoundingClientRect().top))
+    const reaches = () => page.$eval(SHEET, (el) => el.getBoundingClientRect().bottom >= innerHeight - 0.5)
+    // What the crossing animates. A height, or anything else that lays the page out, runs on the main thread every
+    // frame, and drew three to seven positions of this move on a slow iPhone (lib/sheetMotion slideSheet).
+    const animated = () => page.$eval(SHEET, (el) => [...new Set(el.getAnimations({ subtree: true }).filter((a) => !(a instanceof CSSAnimation) && !(a instanceof CSSTransition))
+      .flatMap((a) => (a.effect as KeyframeEffect).getKeyframes().flatMap((k) => Object.keys(k))))].filter((k) => !["offset", "computedOffset", "easing", "composite"].includes(k)).sort())
     const ghost = () => page.$eval(SHEET, (el) => {
       const g = el.querySelector("[data-page-leaving]")
       return g ? { hidden: g.getAttribute("aria-hidden"), inert: g.hasAttribute("inert") } : null
@@ -241,11 +274,13 @@ test("a sheet that pages eases to the new page's height and crosses the old page
       return Math.round(g.top - live.top)
     })
     const list = await height()
-    await page.tap("[data-fixture-step]")
-    await sleep(90)
-    const mid = await height()
-    assert.deepEqual(await ghost(), { hidden: "true", inert: true }, "the list is drawn, inert, while it leaves")
-    assert.equal(await over(), 0, "over the new page, where the list was in the panel")
+    let mid = 0
+    await midCrossing(page, () => page.tap("[data-fixture-step]"), async () => {
+      mid = await height()
+      assert.deepEqual(await animated(), ["opacity", "transform", "translate"], "the crossing moves on the compositor alone")
+      assert.deepEqual(await ghost(), { hidden: "true", inert: true }, "the list is drawn, inert, while it leaves")
+      assert.equal(await over(), 0, "over the new page, where the list was in the panel")
+    })
     await sleep(600)
     const detail = await height()
     assert.ok(detail > list + 200, `the project's page is taller (${list} → ${detail})`)
@@ -253,14 +288,17 @@ test("a sheet that pages eases to the new page's height and crosses the old page
     assert.equal(await ghost(), null, "the list's copy is gone once it has faded")
     assert.equal(await page.$$eval("[data-fixture-commit]", (rows) => rows.length), 7)
 
-    await page.tap("[data-sheet-back]")
-    await sleep(90)
-    const back = await height()
-    assert.ok(back < detail - 5 && back > list + 5, `back, mid-way the panel is between the pages (${detail} → ${back} → ${list})`)
-    assert.notEqual(await ghost(), null, "the project's page is drawn while it leaves")
-    assert.equal(await over(), 0, "over the list, where the project's page was")
+    await midCrossing(page, () => page.tap("[data-sheet-back]"), async () => {
+      const back = await height()
+      assert.deepEqual(await animated(), ["opacity", "transform", "translate"], "and so does the way back")
+      assert.equal(await reaches(), true, "a sinking sheet still reaches the bottom of the screen")
+      assert.ok(back < detail - 5 && back > list + 5, `back, mid-way the panel is between the pages (${detail} → ${back} → ${list})`)
+      assert.notEqual(await ghost(), null, "the project's page is drawn while it leaves")
+      assert.equal(await over(), 0, "over the list, where the project's page was")
+    })
     await sleep(600)
     assert.equal(await height(), list, "and the sheet settles at the list's own height")
+    assert.equal(await page.$eval(SHEET, (el) => (el as HTMLElement).style.paddingBottom), "", "with nothing of the slide left on it")
     assert.equal(await ghost(), null)
     assert.equal(await page.$$eval("[data-fixture-step]", (rows) => rows.length), 2, "only the live list takes taps")
     assert.deepEqual(errors, [])
@@ -268,6 +306,77 @@ test("a sheet that pages eases to the new page's height and crosses the old page
     await close()
   }
 })
+
+// `?pages=foot`: a button under both pages, as an approval's Allow is when the next request takes the sheet over.
+// The sheet slides and the button does not, so a finger on its way to it is never led off it, turned back
+// mid-way included. With no button under them, the empty strip there holds still too: the keyboard's height is
+// measured from it (lib/keyboardInset).
+for (const { what, query, held } of [
+  { what: "buttons hold", query: "?pages=foot", held: "[data-fixture-act]" },
+  { what: "keyboard strip, with no buttons over it, holds", query: "?pages", held: "[data-sheet-foot]" },
+]) test(`a paging sheet's ${what} still while the sheet slides between its pages`, { skip: !baseUrl, timeout: 60_000 }, async () => {
+  const { page, errors, close } = await openPage(query)
+  try {
+    // Each frame's held and sheet tops until `ms` have passed, from the tap on `selector`.
+    const watch = (selector: string, ms: number) => page.evaluate((sheet, held, selector, ms) => new Promise<{ held: number; sheet: number }[]>((resolve) => {
+      const out: { held: number; sheet: number }[] = []
+      const top = (s: string) => document.querySelector(s)!.getBoundingClientRect().top
+      const started = performance.now()
+      const tick = () => {
+        out.push({ held: top(held), sheet: top(sheet) })
+        if (performance.now() - started < ms) requestAnimationFrame(tick)
+        else resolve(out)
+      }
+      document.querySelector<HTMLElement>(selector)!.click()
+      requestAnimationFrame(tick)
+    }), SHEET, held, selector, ms)
+    const rest = await page.$eval(held, (el) => el.getBoundingClientRect().top)
+    for (const [selector, ms] of [["[data-fixture-step]", 500], ["[data-sheet-back]", 500], ["[data-fixture-step]", 120], ["[data-sheet-back]", 500]] as const) {
+      const frames = await watch(selector, ms)
+      assert.ok(new Set(frames.map((f) => Math.round(f.sheet))).size > 3, `the sheet slides after ${selector}`)
+      const strayed = Math.max(...frames.map((f) => Math.abs(f.held - rest)))
+      assert.ok(strayed < 1, `${held} stays where it was after ${selector} (${strayed.toFixed(1)}px off)`)
+    }
+    assert.deepEqual(errors, [])
+  } finally {
+    await close()
+  }
+})
+
+// Closed while it still slides down to a shorter page, the sheet keeps going down: the slide ends part-way
+// through the exit, and what it cleans up must not move the sheet.
+for (const wait of [60, 160, 235]) {
+  test(`a sheet closed ${wait}ms into the way back never rises again`, { skip: !baseUrl, timeout: 60_000 }, async () => {
+    const { page, errors, close } = await openPage("?pages=foot")
+    try {
+      await page.tap("[data-fixture-step]")
+      await sleep(600)
+      const tops = await page.evaluate((selector, wait) => new Promise<number[]>((resolve) => {
+        const tops: number[] = []
+        const sheet = document.querySelector<HTMLElement>(selector)!
+        document.querySelector<HTMLElement>("[data-sheet-back]")!.click()
+        const started = performance.now()
+        let closed = false
+        const tick = () => {
+          if (!closed && performance.now() - started >= wait) {
+            closed = true
+            document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+          }
+          if (!sheet.isConnected) return resolve(tops)
+          tops.push(sheet.getBoundingClientRect().top)
+          requestAnimationFrame(tick)
+        }
+        requestAnimationFrame(tick)
+      }), SHEET, wait)
+      const rise = Math.max(...tops.slice(1).map((top, i) => tops[i] - top))
+      assert.ok(rise < 1, `the sheet rose ${rise.toFixed(1)}px on its way out: ${tops.map(Math.round).join(" ")}`)
+      assert.ok(tops.at(-1)! > 800, `it left by the bottom (${tops.at(-1)})`)
+      assert.deepEqual(errors, [])
+    } finally {
+      await close()
+    }
+  })
+}
 
 // The desktop's paging dialog crosses its pages the same way, and its own height glide (ui/Dialog
 // useGlideHeight) measures only the live page: the old page's copy lying over it adds nothing, so the
@@ -293,20 +402,21 @@ test("a paging dialog crosses its pages and glides to the live page's height, no
     const list = await height()
     // Where the glide is headed, read while the copy is still on screen.
     const target = () => page.$eval(PANEL, (el) => Math.round(Number.parseFloat((el as HTMLElement).style.height)))
-    await page.click("[data-fixture-step]")
-    await sleep(60)
-    assert.equal(await ghost(), true, "the list is drawn while it leaves")
-    const heading = await target()
+    let heading = 0
+    await midCrossing(page, () => page.click("[data-fixture-step]"), async () => {
+      assert.equal(await ghost(), true, "the list is drawn while it leaves")
+      heading = await target()
+    })
     await sleep(600)
     assert.equal(await ghost(), false)
     const icons = await height()
     // Header 44 + six 44px rows: the copy of the one-row list would have added its own height on top.
     assert.equal(icons - list, 5 * 44, `the dialog grew by the five rows it gained (${list} → ${icons})`)
     assert.equal(heading, icons, "it glided straight there, never past it to make room for the copy")
-    await page.click("[data-dialog-back]")
-    await sleep(60)
-    assert.equal(await ghost(), true, "the icons are drawn while they leave")
-    assert.equal(await target(), list, "and straight back down")
+    await midCrossing(page, () => page.click("[data-dialog-back]"), async () => {
+      assert.equal(await ghost(), true, "the icons are drawn while they leave")
+      assert.equal(await target(), list, "and straight back down")
+    })
     await sleep(600)
     assert.equal(await height(), list, "and back at the list's height")
     assert.deepEqual(errors, [])
@@ -339,9 +449,8 @@ test("a dialog swapped for another grows out of it, the scrim never dipping", { 
       return { w: Math.round(r.width), h: Math.round(r.height), ghost: el.querySelector("[data-page-leaving]") !== null, scrim: getComputedStyle(document.querySelector(".dialog-scrim")!).opacity }
     })
     const list = await size()
-    await page.click("[data-fixture-step]")
-    await sleep(80)
-    const mid = await size()
+    let mid = list
+    await midCrossing(page, () => page.click("[data-fixture-step]"), async () => { mid = await size() })
     await sleep(600)
     const form = await size()
     assert.equal(form.w, 640)
@@ -353,9 +462,8 @@ test("a dialog swapped for another grows out of it, the scrim never dipping", { 
     assert.equal(form.ghost, false)
     assert.equal(await page.$$eval("[role=dialog]", (d) => d.length), 1, "one dialog, not two")
 
-    await page.click("[data-dialog-back]")
-    await sleep(80)
-    const back = await size()
+    let back = form
+    await midCrossing(page, () => page.click("[data-dialog-back]"), async () => { back = await size() })
     assert.ok(back.w < form.w - 5 && back.w > list.w + 5, `back, it shrinks through the sizes between (${form.w} → ${back.w} → ${list.w})`)
     await sleep(600)
     const end = await size()
@@ -371,16 +479,15 @@ test("a dialog swapped for another grows out of it, the scrim never dipping", { 
 test("a page turned back from before it has arrived leaves as faint as it was", { skip: !baseUrl, timeout: 60_000 }, async () => {
   const { page, errors, close } = await openPage("?pages")
   try {
-    await page.tap("[data-fixture-step]")
-    await sleep(30)
-    // Read in one frame with Back, so a loaded machine changes how far the page got, never what is asserted.
-    const { arriving, copies } = await page.$eval(SHEET, async (sheet) => {
+    let arriving = 0
+    let copies: number[] = []
+    await midCrossing(page, () => page.tap("[data-fixture-step]"), async () => ({ arriving, copies } = await page.$eval(SHEET, async (sheet) => {
       const arriving = Number(getComputedStyle(sheet.querySelector("[data-scroll-view]:not([data-page-leaving])")!).opacity)
       ;(sheet.querySelector("[data-sheet-back]") as HTMLElement).click()
       await new Promise(requestAnimationFrame)
       // The project's page is the copy holding its Back button; the list's own copy may still be fading beside it.
       return { arriving, copies: [...sheet.querySelectorAll("[data-page-leaving]:has([data-sheet-back])")].map((el) => Number(getComputedStyle(el).opacity)) }
-    })
+    })))
     assert.ok(arriving < 0.9, `the project's page is still arriving when Back is pressed (${arriving})`)
     assert.equal(copies.length, 1, "the project's page is drawn while it leaves")
     assert.ok(copies[0] <= arriving + 0.1, `the project's page leaves from where it was (${arriving} → ${copies[0]})`)
@@ -411,10 +518,97 @@ test("a swapped dialog's leaving copy keeps its scroll", { skip: !baseUrl, timeo
       return el.scrollTop
     })
     assert.ok(read > 200, `the list scrolls (${read})`)
+    let copy = 0
     // Clicked where it is, without scrolling it into view first.
-    await page.$eval("[data-fixture-step]", (el) => (el as HTMLElement).click())
-    const copy = await page.$eval("[role=dialog] [data-page-leaving] [data-dialog-body]", (el) => el.scrollTop)
+    await midCrossing(page, () => page.$eval("[data-fixture-step]", (el) => (el as HTMLElement).click()), async () => {
+      copy = await page.$eval("[role=dialog] [data-page-leaving] [data-dialog-body]", (el) => el.scrollTop)
+    })
     assert.equal(copy, read, "the copy is as far down as the list was")
+  } finally {
+    await context.close()
+  }
+})
+
+// THE KEYBOARD RISES WHILE THE SHEET IS STILL SLIDING to a shorter page: a thread's Rename, from the ⋯ sheet's
+// long list. The page, the keyboard's strip and the height the slide holds are together more than the sheet may
+// stand, and the strip, measured by its own bottom, read its overflow as more keyboard: the title and the field
+// were squeezed to nothing over a lone Save (2026-12-23). Headless Chrome has no keyboard, so this shortens the
+// visual viewport as one does. `misread` is iOS moving the page as the field takes focus: for a moment the
+// keyboard reads far too tall, and no event says when that is over.
+for (const { name, after, misread } of [
+  { name: "as the slide starts", after: 0, misread: false },
+  { name: "part-way down", after: 120, misread: false },
+  { name: "and is misread on the way up", after: 500, misread: true },
+]) {
+  test(`a page's field stays in view when the keyboard rises ${name}`, { skip: !baseUrl, timeout: 60_000 }, async () => {
+    const { page, errors, close } = await openPage("?rename")
+    try {
+      const frames = await page.evaluate(async (after, misread) => {
+        const visible = innerHeight - 330
+        let shown: number | null = null
+        const height = Object.getOwnPropertyDescriptor(VisualViewport.prototype, "height")!
+        Object.defineProperty(VisualViewport.prototype, "height", { configurable: true, get() { return shown ?? height.get!.call(this) } })
+        const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+        document.querySelector<HTMLElement>("[data-fixture-step]")!.click()
+        await wait(after)
+        shown = misread ? visible - 150 : visible
+        window.visualViewport!.dispatchEvent(new Event("resize"))
+        if (misread) {
+          await wait(150)
+          shown = visible
+        }
+        const out: { room: number; act: number }[] = []
+        const started = performance.now()
+        while (performance.now() - started < 900) {
+          await new Promise(requestAnimationFrame)
+          out.push({
+            room: document.querySelector("[data-scroll-view]")!.getBoundingClientRect().height,
+            act: visible - document.querySelector("[data-fixture-act]")!.getBoundingClientRect().bottom,
+          })
+        }
+        return out
+      }, after, misread)
+      const last = frames.at(-1)!
+      assert.ok(Math.abs(last.act - 14) <= 1, `the button ends on the keyboard, a gap above it: ${last.act}`)
+      assert.ok(last.room > 80, `the title and the field are shown: ${last.room}`)
+      // A wrong reading may show for the moment it is believed; the keyboard alone never squeezes the page.
+      if (!misread) assert.ok(Math.min(...frames.map((frame) => frame.room)) > 80, `never squeezed: ${frames.map((frame) => Math.round(frame.room)).join(" ")}`)
+      assert.deepEqual(errors, [])
+    } finally {
+      await close()
+    }
+  })
+}
+
+// A page framed on the phone keeps its focus to itself, so all Frizz sees is that the frame has it. A misreading
+// there was the last one: the bar stayed 150px above the keyboard, with no event to say the page had settled.
+test("a bar under a framed page lands on the keyboard after a misreading", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  if (!sharedBrowser) {
+    const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+    sharedBrowser = await launchHeadless({ protocolTimeout: 30_000 })
+  }
+  const context = await sharedBrowser.createBrowserContext()
+  const page = await context.newPage()
+  try {
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+    await page.goto(`${baseUrl}/sheet-motion-fixture.html?frame`, { waitUntil: "networkidle0" })
+    const field = await (await (await page.$("iframe"))!.contentFrame())!.waitForSelector("input")
+    await field!.focus()
+    assert.equal(await page.evaluate(() => document.activeElement?.tagName), "IFRAME")
+    // Past what the focus itself asked to be read again.
+    await sleep(1200)
+    const gap = await page.evaluate(async () => {
+      const visible = innerHeight - 330
+      let shown = visible - 150
+      Object.defineProperty(VisualViewport.prototype, "height", { configurable: true, get: () => shown })
+      const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+      window.visualViewport!.dispatchEvent(new Event("resize"))
+      await wait(150)
+      shown = visible
+      await wait(300)
+      return visible - document.querySelector("[data-fixture-act]")!.getBoundingClientRect().bottom
+    })
+    assert.ok(Math.abs(gap) <= 1, `the bar stands on the keyboard: ${gap}px above it`)
   } finally {
     await context.close()
   }
