@@ -586,15 +586,19 @@ export const detachedDaemonOutputName = (entry: string): string => entry.split("
 // IT was built with. The bundler is this source's own script, so it is the half that can put that right.
 test("the runtime bundler emits this source's daemons when an older launcher names only its own", () => {
   const out = mkdtempSync(join(tmpdir(), "frizz-artifacts-stale-caller-"));
-  // One this source still has as a module, and one it has deleted.
+  // One this source still has as a module, one it has deleted, and one it has moved here from elsewhere.
   const stale = ["packages/server/src/backend/claude-agent-broker.ts", "packages/server/src/deleted-daemon.ts"];
+  const moved = "packages/server/src/elsewhere/agent-host-daemon.ts";
   try {
-    execFileSync("nub", ["scripts/build-runtime.mjs", join(out, "index.js"), ...stale], {
+    execFileSync("nub", ["scripts/build-runtime.mjs", join(out, "index.js"), ...stale, moved], {
       cwd: resolve(import.meta.dirname, ".."),
       stdio: "pipe",
     });
     for (const entry of [...stale, ...DETACHED_DAEMON_ENTRIES])
       assert.ok(existsSync(join(out, detachedDaemonOutputName(entry))), `${entry} was emitted`);
+    const stub = /Nothing runs this file/;
+    assert.match(readFileSync(join(out, "deleted-daemon.js"), "utf8"), stub);
+    assert.doesNotMatch(readFileSync(join(out, "agent-host-daemon.js"), "utf8"), stub);
   } finally {
     rmSync(out, { recursive: true, force: true });
   }

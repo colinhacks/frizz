@@ -1,10 +1,10 @@
 // Invoked through Nub by artifacts.ts. Keeping the esbuild API in a tiny Node entry avoids asking
 // Nub to execute esbuild's platform binary as though it were JavaScript, while retaining Nub's
 // source-loader/runtime contract for the build itself.
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { existsSync, writeFileSync } from "node:fs";
 import { build } from "esbuild";
-import { DETACHED_DAEMON_ENTRIES } from "../packages/server/src/detached-daemons.ts";
+import { DETACHED_DAEMON_ENTRIES, detachedDaemonOutputName } from "../packages/server/src/detached-daemons.ts";
 import { RUNTIME_NATIVE_EXTERNALS } from "../src/runtime-native-externals.ts";
 
 const [output, ...callerEntries] = process.argv.slice(2);
@@ -35,8 +35,10 @@ await build({ ...shared, entryPoints: ["src/index.ts"], outfile: output });
 // one from before 2026-12-23 passes the list it was built with, so an update from it would leave out any
 // daemon added since. Its own entries are still built, because it checks that those landed. One
 // this source has since deleted is a stub: nothing here starts it, and a build error would refuse the update.
-for (const entry of new Set([...DETACHED_DAEMON_ENTRIES, ...callerEntries])) {
-  const outfile = join(dirname(output), basename(entry).replace(/\.ts$/, ".js"));
+// Keyed by the file each is emitted as, this source's last so they win: a daemon that only moved is not a stub.
+const emitted = new Map([...callerEntries, ...DETACHED_DAEMON_ENTRIES].map((entry) => [detachedDaemonOutputName(entry), entry]));
+for (const [name, entry] of emitted) {
+  const outfile = join(dirname(output), name);
   if (!DETACHED_DAEMON_ENTRIES.includes(entry) && !existsSync(entry)) {
     writeFileSync(outfile, `throw new Error("Nothing runs this file. It is here because an older Frizz launcher looks for it.")\n`);
     continue;
