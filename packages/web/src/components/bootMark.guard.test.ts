@@ -29,24 +29,26 @@ test("the boot mark asks the shell's own question for a phone, and draws no Friz
 test("a board's boot placeholders are PhoneBoardSkeleton's rows, between MobileBoard's bars", () => {
   assert.ok(html.includes(`const rows = ${JSON.stringify(PHONE_BOARD_SKELETON_ROWS)}`), "index.html's rows are PHONE_BOARD_SKELETON_ROWS")
   // The header's and the bar's measures are read from lib/phoneHeader.ts, the board's own.
-  assert.match(mobileBoard, /className="pointer-events-none fixed inset-x-0 overflow-hidden"\n\s*style=\{\{ top: listInset \? `calc\(\$\{UNDER_HEADER\} \+ \$\{listInset\}px\)` : UNDER_HEADER, bottom: `calc\(\$\{BAR_PX\}px \+ env\(safe-area-inset-bottom\)\)` \}\}\n\s*>\n\s*<PhoneBoardSkeleton rows=\{placeholderRows\} \/>/)
+  assert.match(mobileBoard, /className="pointer-events-none fixed inset-x-0 overflow-hidden"\n\s*style=\{\{ top: rowsInset \? `calc\(\$\{UNDER_HEADER\} \+ \$\{rowsInset\}px\)` : UNDER_HEADER, bottom: `calc\(\$\{BAR_PX\}px \+ env\(safe-area-inset-bottom\)\)` \}\}\n\s*>\n\s*<PhoneBoardSkeleton rows=\{placeholderRows\} \/>/)
   assert.match(mobileBoard, /const listInset = questionsPage \? QUESTIONS_PAGE_HEADER_PX : queueSwitch \? QUEUE_SWITCH_PX : 0/)
+  assert.match(mobileBoard, /const rowsInset = listInset \+ \(!questionsPage && \(tab === "queue" \|\| tab === "questions"\) \? SECTION_HEAD_PX : 0\)/)
   assert.ok(html.includes(`top: calc(" + (${HEADER_PX} + pageHeader) + "px + env(safe-area-inset-top)); bottom: calc(${BAR_PX}px + env(safe-area-inset-bottom))`))
-  // What both leave room for above the rows: the Questions page's header with the questions view switched off, and
-  // the Threads | Questions switch atop the Queue and the view with it on (MobileBoard QUESTIONS_PAGE_HEADER_PX,
-  // QUEUE_SWITCH_PX).
+  // What both leave room for above the rows: the head that opens the Queue, the Questions page's header with the
+  // questions view switched off, and the Threads | Questions switch over the head with it on (MobileBoard
+  // SECTION_HEAD_PX, QUESTIONS_PAGE_HEADER_PX, QUEUE_SWITCH_PX).
   const pageHeader = Number(mobileBoard.match(/const QUESTIONS_PAGE_HEADER_PX = (\d+)/)![1])
   const queueSwitch = Number(mobileBoard.match(/const QUEUE_SWITCH_PX = (\d+)/)![1])
+  const head = Number(mobileBoard.match(/const SECTION_HEAD_PX = (\d+)/)![1])
   const on = { "frizz.prefs.v1": JSON.stringify({ questionsRow: true }) }
   const under = (px: number) => `calc(${HEADER_PX + px}px + env(safe-area-inset-top))`
   const onRunning = memoryStorage()
   onRunning.setItem("frizz.phoneTab.lastList", JSON.stringify([["last", "running"]]))
   assert.equal(bootTop("/project/acme/questions", {}), under(pageHeader), "off, the questions address draws its rows under the page's header")
-  assert.equal(bootTop("/project/acme/questions", on), under(queueSwitch), "on, the view draws them under the switch")
-  assert.equal(bootTop("/project/acme", {}), under(0))
-  assert.equal(bootTop("/project/acme", on), under(queueSwitch), "on, the Queue draws them under the switch")
-  assert.equal(bootTop("/project/acme", on, onRunning), under(0), "another list has no switch")
-  assert.equal(bootTop("/project/questions", {}), under(0), "a project named questions is a board")
+  assert.equal(bootTop("/project/acme/questions", on), under(queueSwitch + head), "on, the view draws them under the switch and its head")
+  assert.equal(bootTop("/project/acme", {}), under(head), "the Queue draws them under its head")
+  assert.equal(bootTop("/project/acme", on), under(queueSwitch + head), "on, the Queue draws them under the switch and its head")
+  assert.equal(bootTop("/project/acme", on, onRunning), under(0), "another list has no switch and no head")
+  assert.equal(bootTop("/project/questions", {}), under(head), "a project named questions is a board")
   assert.equal(bootTop("/console/questions", {}), under(pageHeader))
 })
 

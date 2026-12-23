@@ -31,7 +31,7 @@ const DELTAS = 12
 const settle = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const COUNTED = [
-  "MobileBoard", "PhoneBoardHeader", "ShelfHead", "ThreadRows", "MobileThreadRow", "FarRow", "SwipeRow", "MobileThreadMark", "BarTab", "PhoneTabBadge",
+  "MobileBoard", "PhoneBoardHeader", "SectionHead", "ThreadRows", "MobileThreadRow", "FarRow", "SwipeRow", "MobileThreadMark", "BarTab", "PhoneTabBadge",
   "ConsoleSidebar", "ThreadRow", "RowSquare",
   "DoneMore", "StatusListView", "StatusListRow", "AppLink", "FeedItem", "FeedCard",
 ] as const
@@ -118,7 +118,7 @@ for (const scope of ["project", "console"] as const) {
       // Exact, not "at most": a scan that stopped seeing renders must fail here rather than pass the zeros.
       assert.equal(offList.MobileBoard, DELTAS, "the board reads every delta")
       assert.deepEqual(
-        { header: offList.PhoneBoardHeader, heads: offList.ShelfHead, list: offList.ThreadRows, rows: offList.MobileThreadRow, swipes: offList.SwipeRow, marks: offList.MobileThreadMark, tabs: offList.BarTab, badges: offList.PhoneTabBadge },
+        { header: offList.PhoneBoardHeader, heads: offList.SectionHead, list: offList.ThreadRows, rows: offList.MobileThreadRow, swipes: offList.SwipeRow, marks: offList.MobileThreadMark, tabs: offList.BarTab, badges: offList.PhoneTabBadge },
         { header: 0, heads: 0, list: 0, rows: 0, swipes: 0, marks: 0, tabs: 0, badges: 0 },
       )
 

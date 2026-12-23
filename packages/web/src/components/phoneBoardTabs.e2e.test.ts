@@ -12,6 +12,7 @@ import test from "node:test"
 //   · The ‹ wears no badge while another project has asks, which wait on the Projects page; it opens that page
 //     with this board checked, and the checked row goes Back to the board, on the tab it left.
 //   · The Pinned shelf folds, wears its asks while folded, and stays folded across a reload.
+//   · The Queue's head ends in its order: a tap flips the rows and moves neither the page nor the control.
 //   · The + opens the new-thread page.
 //
 // An isolated adhoc-stack with two projects. The board needs Queue rows of both kinds (asks and plain rests),
@@ -162,6 +163,44 @@ test("the phone board's four tabs, its ‹, its Pinned shelf and its +", { skip:
     assert.equal(await badge("queue"), queue.length + pinnedAsks, "the fold changes no count")
     await page.tap(queueHead)
     await page.waitForSelector('[data-mobile-row-list="queue"]')
+
+    // THE QUEUE'S HEAD ENDS IN ITS ORDER (2026-12-23): one tap flips the Queue, leaves the shelf in its pin order,
+    // and moves neither the page nor the control under the thumb, though every row the reader saw has moved.
+    const order = "[data-mobile-queue-order]"
+    const orderAt = () => page.$eval(order, (b) => ({ is: b.getAttribute("data-mobile-queue-order"), top: Math.round(b.getBoundingClientRect().top), right: Math.round(b.getBoundingClientRect().right), y: Math.round(scrollY) }))
+    const idsOf = async (list: string) => (await rows()).filter((r) => r.list === list).map((r) => r.id)
+    const flipped = (to: string) => page.waitForFunction((s, t) => document.querySelector(s)?.getAttribute("data-mobile-queue-order") === t, { timeout: 5_000 }, order, to)
+    const [oldest, shelf] = [await idsOf("queue"), await idsOf("pinned")]
+    // The head just under the page's header, on a short screen: the row being read is then the Queue's first, which
+    // the flip sends to the other end, and the reader pin would follow it there.
+    await page.setViewport({ width: 390, height: 520, isMobile: true, hasTouch: true })
+    const y = await page.evaluate((s) => {
+      window.scrollTo(0, document.querySelector(s)!.getBoundingClientRect().top - document.querySelector("[data-mobile-board-header]")!.getBoundingClientRect().bottom - 10)
+      return Math.round(scrollY)
+    }, order)
+    const before = await orderAt()
+    assert.ok(before.is === "fifo" && y > 60, `oldest first, the page scrolled ${y}px to the Queue's head; pin more threads if it cannot`)
+    await page.tap(order)
+    await flipped("lifo")
+    assert.deepEqual(await idsOf("queue"), [...oldest].reverse(), "one tap: newest first")
+    assert.deepEqual(await idsOf("pinned"), shelf, "the shelf keeps its pin order")
+    assert.deepEqual(await orderAt(), { ...before, is: "lifo" }, "the control and the page stay put")
+    await page.reload({ waitUntil: "networkidle2" })
+    await waitForTab("queue", "the reload")
+    await flipped("lifo")
+    await page.waitForSelector('[data-mobile-row-list="queue"]')
+    assert.deepEqual(await idsOf("queue"), [...oldest].reverse(), "kept across a reload")
+    // Its target reaches 6px past the band, over the row under it, and stops there.
+    const edge = await page.$eval(order, (b) => {
+      const box = b.getBoundingClientRect()
+      const at = (y: number) => document.elementFromPoint(box.left + box.width / 2, y)?.closest("[data-mobile-queue-order]") !== null
+      return { above: at(box.top - 5), below: at(box.bottom + 5), past: at(box.bottom + 8) }
+    })
+    assert.deepEqual(edge, { above: true, below: true, past: false }, "a 44px target on a 32px band")
+    await page.tap(order)
+    await flipped("fifo")
+    assert.deepEqual(await idsOf("queue"), oldest, "a second tap: oldest first again")
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
 
     // WITH PINNED THREADS INCLUDED IN QUEUE, the shelf wears no mark of its own, its waiting pins being Queue
     // rows too, and folding it leaves the reader where they are: until 2026-12-17 the reader pin found the

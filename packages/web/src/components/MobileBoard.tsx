@@ -13,8 +13,9 @@ import { useBoard, useBoardThreads, useChildThreads, useProjectDir } from "../ho
 import { childThreadState } from "../lib/childThreads.ts"
 import { ChildAttentionMark } from "./AttentionMark.tsx"
 import { prefs } from "../lib/prefs.ts"
+import { otherQueueOrder, QUEUE_ORDERS } from "../lib/queueOrder.ts"
 import { BAR_PX, BAR_SLOTS_PX, HEADER_PX, HEADER_ROW_PX, UNDER_HEADER } from "../lib/phoneHeader.ts"
-import { rowDimmed, sectionThreads, sessionIndicatorKind, shelfOnly, SPINNING_UP_TITLE } from "../groups.ts"
+import { rowDimmed, sectionThreads, sessionIndicatorKind, shelfOnly, SPINNING_UP_TITLE, type QueueDirection } from "../groups.ts"
 import { BoxSpinner } from "./BoxSpinner.tsx"
 import { dispatchMatchIds, unlandedDispatches, useConsolePendingDispatches, usePendingDispatches } from "../lib/pendingDispatch.ts"
 import { useNowMs } from "../lib/liveClock.ts"
@@ -138,7 +139,7 @@ import { useLabelFilter, useLabelFiltered } from "../lib/threadLabels.ts"
 //     asks wait on the Projects page's rows (maintainer 2026-12-03). It wore their
 //     sum in the accent, as the Projects tab had, until then.
 //   · PINNED IS A SHELF AT THE HEAD OF THE QUEUE, under a "Pinned" head that folds it, then a "Queue" head
-//     over the rest that folds the rest, since 2026-12-17 (ShelfHead). The folds are the rail's own, kept per
+//     over the rest that folds the rest, since 2026-12-17 (SectionHead). The folds are the rail's own, kept per
 //     board (lib/sidebarBands.ts); folded, a head wears the asks it hides in the accent, the shelf's only
 //     those with no Queue row. Pinned was the top of the Queue until 2026-11-19, unlabeled
 //     (maintainer),
@@ -158,6 +159,10 @@ import { useLabelFilter, useLabelFiltered } from "../lib/threadLabels.ts"
 // rather than standing over it. ITS ADDRESS IS THE VIEW'S, `/questions` under the board (lib/router.ts
 // QUESTIONS_PATH): the view is open exactly while the address says so, so a reload, a link from a desktop and
 // Back from a thread opened from a card all land on it.
+//
+// ADDED 2026-12-23: THE QUEUE'S ORDER IS ON THE QUEUE (maintainer), one tap at the end of its head (SectionHead,
+// QueueOrderButton), where only Settings had it. In the head rather than the header above it, because it arranges
+// this list and none of the bar's other three, and an icon there would take its room from the project's name.
 
 type Tab = "queue" | "questions" | "running" | "snoozed" | "done"
 // The tabs a board remembers and reopens on (below). Not the questions view: its address alone opens it (the header comment),
@@ -165,9 +170,12 @@ type Tab = "queue" | "questions" | "running" | "snoozed" | "done"
 const LISTS: readonly Tab[] = ["queue", "running", "snoozed", "done"]
 /** The Questions page's header (STATUS_LIST_HEADER_CLASS's `h-10`), which index.html's boot paint leaves room for. */
 const QUESTIONS_PAGE_HEADER_PX = 40
-/** The Threads | Questions switch atop the Queue: 10px above its 32px track, 6px below. index.html's boot paint
- *  leaves it the same room. */
-const QUEUE_SWITCH_PX = 48
+/** The Threads | Questions switch atop the Queue: 10px above its 32px track and 10px below, over the head's band.
+ *  index.html's boot paint leaves it the same room. */
+const QUEUE_SWITCH_PX = 52
+/** The head that opens the Queue tab whenever it draws a row (SectionHead's `h-8`): Pinned's, else the Queue's, and
+ *  under the switch the questions view's. index.html's boot paint leaves it the same room. */
+const SECTION_HEAD_PX = 32
 
 // THE OPEN TAB OUTLIVES THE BOARD'S REMOUNT, AND A RELOAD. A thread's full-screen page replaces the board,
 // and Back from it mounts a new one: without this it came back on the Queue whatever tab it had left. An
@@ -1055,10 +1063,14 @@ function EmptyBand({ label, inset }: { label: string; inset?: number }) {
 }
 
 /**
- * A HEAD OVER A PART OF THE QUEUE TAB, drawn only while the tab has a Pinned shelf: "Pinned", which folds the
- * shelf, then "Queue", which folds the rest (2026-12-17, as the rail's Queue band does). No counts: the bar's
+ * A HEAD OVER A PART OF THE QUEUE TAB: "Pinned", which folds the shelf, then "Queue" over the rest, which folds
+ * it too (2026-12-17, as the rail's Queue band does) and ends in the Queue's order. No counts: the bar's
  * Queue badge already counts the Queue, and a second number beside it would disagree with it by the pinned
  * asks. Folded, a head wears the asks it hides in the accent, the one thing that has to show through a fold.
+ *
+ * THE QUEUE'S HEAD STANDS WITHOUT A SHELF TOO, since 2026-12-23: it holds the order, which has one place whether or
+ * not a thread is pinned. It folds nothing there (no `onToggle`, so no chevron), because the tab is then the
+ * Queue alone. An empty Queue with no shelf draws no head: the aurora has the screen, with nothing to order.
  *
  * A FILLED BAND, THE CHEVRON FIRST (maintainer 2026-12-21, from a mockup of four). The chevron used to follow the
  * name at 4.75px of ink, turned down while its part was open, and "Pinned ⌄" is how a menu looks, so an open
@@ -1069,23 +1081,71 @@ function EmptyBand({ label, inset }: { label: string; inset?: number }) {
  * Not sticky: the shelf is a few rows, and a head stuck under the header would cover the row the reader is on.
  * Memoized, as the rows are: the board re-renders on every delta.
  */
-const ShelfHead = memo(function ShelfHead({ label, folded, asks, onToggle }: { label: string; folded: boolean; asks: number; onToggle: () => void }) {
+const SectionHead = memo(function SectionHead({ label, folded = false, asks = 0, onToggle, order, over = "rows" }: {
+  label: string
+  folded?: boolean
+  asks?: number
+  /** Folds its part. Without it the head is only the part's name. */
+  onToggle?: () => void
+  /** Whether the head ends in the queue's order, and whether there are rows for it to order. */
+  order?: "on" | "off"
+  /** What the name stands over: the rows' titles, or the questions view's cards, which start at the page's inset. */
+  over?: "rows" | "cards"
+}) {
+  const inside = (
+    <>
+      {over === "rows" ? (
+        <span className="flex w-[18px] shrink-0 justify-center">
+          {onToggle ? <ChevronRight size={15} strokeWidth={2.2} className={folded ? undefined : "rotate-90"} /> : null}
+        </span>
+      ) : null}
+      <span>{label}</span>
+      {folded && asks > 0 ? <CountBadge count={asks} size="tile" label={asksLabel(asks)} className="ml-auto" data-mobile-shelf-asks /> : null}
+    </>
+  )
+  const part = "flex h-full min-w-0 flex-1 items-center gap-3 px-4 text-left"
+  return (
+    // `z-[1]`: the order's target reaches past the band, over the edge of the row under it, which is drawn later.
+    <div data-mobile-section-band className="relative z-[1] flex h-8 items-center bg-hover-strong text-[13px] font-semibold leading-[18px] text-muted">
+      {onToggle ? (
+        <button type="button" data-mobile-section-header={label.toLowerCase()} aria-expanded={!folded} onClick={onToggle} className={`${part} active:opacity-70`}>
+          {inside}
+        </button>
+      ) : (
+        <div data-mobile-section-header={label.toLowerCase()} className={part}>{inside}</div>
+      )}
+      {order ? <QueueOrderButton disabled={order === "off"} /> : null}
+    </div>
+  )
+})
+
+/**
+ * THE QUEUE'S ORDER, ONE TAP (2026-12-23): it names the order on and switches to the other. The sidebar's chip for
+ * the same preference opens a menu (RailViewChips), and until this the phone's only way was Settings › Queue. There
+ * are two orders, so a menu or a sheet would be a second tap that chooses nothing.
+ *
+ * Its glyph ends on the rows' right edge, under which the rest times line up, and follows the words: a right-aligned
+ * control whose words change width moves its other end, and the glyph under the thumb stays put. MEASURED in sans at
+ * dsf 8, both orders, light and dark: the two glyphs share one ink box, 0.08px off the words' cap band, and the
+ * -0.375px puts its right edge on the rest times'. The band is 32px; the target is 44.
+ */
+function QueueOrderButton({ disabled = false }: { disabled?: boolean }) {
+  const order = useSnapshot(prefs).queueOrder
+  const { label, Icon } = QUEUE_ORDERS[order]
   return (
     <button
       type="button"
-      data-mobile-section-header={label.toLowerCase()}
-      aria-expanded={!folded}
-      onClick={onToggle}
-      className="flex h-8 w-full items-center gap-3 bg-hover-strong px-4 text-left text-[13px] font-semibold leading-[18px] text-muted active:opacity-70"
+      data-mobile-queue-order={order}
+      aria-label={`Queue order: ${label}. Switch to ${QUEUE_ORDERS[otherQueueOrder(order)].label}`}
+      disabled={disabled}
+      onClick={() => (prefs.queueOrder = otherQueueOrder(prefs.queueOrder))}
+      className="relative flex h-full shrink-0 items-center gap-1.5 pl-3 pr-4 text-[13px] font-medium leading-[18px] text-fg/80 before:absolute before:inset-x-0 before:-inset-y-1.5 before:content-[''] active:opacity-70 disabled:text-muted-50"
     >
-      <span className="flex w-[18px] shrink-0 justify-center">
-        <ChevronRight size={15} strokeWidth={2.2} className={folded ? undefined : "rotate-90"} />
-      </span>
       <span>{label}</span>
-      {folded && asks > 0 ? <CountBadge count={asks} size="tile" label={asksLabel(asks)} className="ml-auto" data-mobile-shelf-asks /> : null}
+      <Icon size={15} strokeWidth={2} aria-hidden className="-mr-[0.375px] shrink-0" />
     </button>
   )
-})
+}
 
 /** The Pinned and Queue heads' folds, one function each, so the memoized heads skip a board delta. */
 const togglePinnedFold = () => toggleBandFold("pinned")
@@ -1340,8 +1400,10 @@ export function MobileBoard() {
   // That page's header stands from the first frame too, the loading rows below it (index.html's boot paint leaves
   // each the same room), so nothing lands on a placeholder still fading out.
   const questionsPage = tab === "questions" && !questionsRow && !statusView
-  // What either stands above the list, which the loading rows and an empty state leave room for.
+  // What either stands above the list, which an empty state leaves room for, and the loading rows with it, under
+  // the head that opens the Queue tab (SectionHead) and the switched-to questions view.
   const listInset = questionsPage ? QUESTIONS_PAGE_HEADER_PX : queueSwitch ? QUEUE_SWITCH_PX : 0
+  const rowsInset = listInset + (!questionsPage && (tab === "queue" || tab === "questions") ? SECTION_HEAD_PX : 0)
 
   // Every list, cut from the rail's bands and put in its own order (lib/phoneLists.ts). Re-cut once a
   // minute rather than on every tick of the clock: only the order of Snoozed reads it, and a wake moves
@@ -1415,8 +1477,8 @@ export function MobileBoard() {
   const [pinnedShelfUp, setPinnedShelfUp] = useState(false)
   const onPinnedShownEmpty = useCallback((empty: boolean | null) => setPinnedShelfUp(empty === false), [])
   const shelfShown = onQueueTab && !!board && (lists.pinned.length > 0 || pinnedShelfUp)
-  // The Queue folds only under its head, which stands only beside a shelf: without one the tab IS the Queue,
-  // with nothing else to show, and a fold left on from a shelf since unpinned must not hide it.
+  // The Queue folds only beside a shelf: without one the tab IS the Queue, with nothing else to show, and a
+  // fold left on from a shelf since unpinned must not hide it (SectionHead).
   const queueFolded = shelfShown && folds.queue
   // The Done tab draws the Done threads down to the oldest the board is sure of: it holds only the newest
   // of them, and reads older pages as the tab is scrolled near its end (lib/doneHistory.ts, DoneMore).
@@ -1463,16 +1525,18 @@ export function MobileBoard() {
   }, [boardScope, tab, listLength])
   // Read once per list: the landing board writes its own length while the placeholder is still fading out.
   const placeholderRows = useMemo(() => readPhoneRows(scope, tab), [scope, tab])
-  const committedRowsRef = useRef<{ rows: readonly unknown[]; key: string } | null>(null)
+  const committedRowsRef = useRef<{ rows: readonly unknown[]; key: string; order: QueueDirection } | null>(null)
   const rowPinRef = useRef<ReaderPin | null>(null)
   const committedRows = committedRowsRef.current
-  if (committedRows && committedRows.key === listKey && rows && committedRows.rows !== shownRows) rowPinRef.current = captureReaderPin()
+  // A new order is the reader's own doing, not the list moving under them: holding the row they were on would
+  // scroll the page to wherever the flip sent it, off the head they just tapped (QueueOrderButton).
+  if (committedRows && committedRows.key === listKey && committedRows.order === queueOrder && rows && committedRows.rows !== shownRows) rowPinRef.current = captureReaderPin()
   useLayoutEffect(() => {
     const pin = rowPinRef.current
     rowPinRef.current = null
-    committedRowsRef.current = { rows: shownRows, key: listKey }
+    committedRowsRef.current = { rows: shownRows, key: listKey, order: queueOrder }
     if (pin) restoreReaderPin(pin)
-  }, [shownRows, listKey])
+  }, [shownRows, listKey, queueOrder])
   // Every list shares the window's offset, so each keeps its own: a new list opens at its top, and Back to
   // an entry puts the list it showed where the reader left it (lib/pageViewScroll). Per board, too: another
   // project's list is a different list.
@@ -1590,7 +1654,7 @@ export function MobileBoard() {
           />
         ) : null}
         {queueSwitch ? (
-          <div data-mobile-queue-switch className="px-4 pb-1.5 pt-2.5">
+          <div data-mobile-queue-switch className="px-4 py-2.5">
             <SegmentedControl
               label="Show"
               size="md"
@@ -1607,6 +1671,7 @@ export function MobileBoard() {
           <header className={STATUS_LIST_HEADER_CLASS} data-mobile-questions-page>
             <span className="font-medium">Questions</span>
             {board ? <span className="text-[11px] text-muted tabular-nums">{questionCount}</span> : <Bone className="h-2 w-3.5 rounded-full" />}
+            <span className="-mr-4 ml-auto flex h-8"><QueueOrderButton disabled={questionCount === 0} /></span>
           </header>
         ) : null}
         {statusView ? (
@@ -1617,16 +1682,16 @@ export function MobileBoard() {
           </div>
         ) : !board ? null : tab === "questions" ? (
           <>
+            {queueSwitch && questionCount > 0 ? <SectionHead label="Questions" order="on" over="cards" /> : null}
             <QuestionsFeed phone />
             {questionCount === 0 ? <EmptyBand inset={listInset} label={filtering ? filteredEmptyLine(labelFilter, "open questions") : "No open questions."} /> : null}
           </>
         ) : tab === "queue" ? (
           <>
             {shelfShown ? (
-              // 1px under it, or a folded shelf's band runs into the Queue's as one slab. 4px over it under the
-              // Threads | Questions switch, whose own 6px left the band closer to it than the header is (10px).
-              <section aria-label="Pinned" data-mobile-pinned-shelf={pinnedFolded ? "folded" : "open"} className={`mb-px ${queueSwitch ? "mt-1" : ""}`}>
-                <ShelfHead label="Pinned" folded={pinnedFolded} asks={shelfOnlyAsks} onToggle={togglePinnedFold} />
+              // 1px under it, or a folded shelf's band runs into the Queue's as one slab.
+              <section aria-label="Pinned" data-mobile-pinned-shelf={pinnedFolded ? "folded" : "open"} className="mb-px">
+                <SectionHead label="Pinned" folded={pinnedFolded} asks={shelfOnlyAsks} onToggle={togglePinnedFold} />
                 {/* Its own rows, in the rail's pin order, reading their rest time as the rail's Pinned band
                     does. Folded, not mounted: a fold is not every row leaving. */}
                 {pinnedFolded ? null : (
@@ -1634,8 +1699,8 @@ export function MobileBoard() {
                 )}
               </section>
             ) : null}
-            {shelfShown ? (
-              <ShelfHead label="Queue" folded={queueFolded} asks={queueAsks} onToggle={toggleQueueFold} />
+            {shelfShown || !listShownEmpty ? (
+              <SectionHead label="Queue" folded={queueFolded} asks={queueAsks} onToggle={shelfShown ? toggleQueueFold : undefined} order={listShownEmpty ? "off" : "on"} />
             ) : null}
             {/* Mounted while the list is empty too, so its last row can fold away rather than vanish. Keyed
                 by the list and the scope: another list, or another project's, is drawn as it is. Folded, not
@@ -1683,7 +1748,7 @@ export function MobileBoard() {
       <SkeletonExit
         show={boardLoading && parkedThread === null}
         className="pointer-events-none fixed inset-x-0 overflow-hidden"
-        style={{ top: listInset ? `calc(${UNDER_HEADER} + ${listInset}px)` : UNDER_HEADER, bottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))` }}
+        style={{ top: rowsInset ? `calc(${UNDER_HEADER} + ${rowsInset}px)` : UNDER_HEADER, bottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))` }}
       >
         <PhoneBoardSkeleton rows={placeholderRows} />
       </SkeletonExit>

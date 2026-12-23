@@ -1029,7 +1029,7 @@ a[href] {
   animation: board-arrive-rise 0.32s cubic-bezier(0.22, 1, 0.36, 1) backwards;
   animation-delay: calc(min(var(--row-i, 0), 7) * 35ms);
 }
-[data-board-arriving] [data-mobile-section-header],
+[data-board-arriving] [data-mobile-section-band],
 [data-board-arriving] [data-empty-band] {
   animation: board-arrive-fade 0.32s ease-out backwards;
 }

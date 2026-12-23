@@ -20,7 +20,7 @@ import { isConsolePath, projectSlug } from "./base-path.ts"
 //
 // localStorage, not the server's per-project Settings: this is how one browser draws its rail, like the
 // rest of lib/prefs.ts. The phone's board reads the Pinned and Queue folds too: its Queue tab's two heads
-// fold by them (MobileBoard ShelfHead, 2026-12-02 and 2026-12-17), so a phone keeps each board's shelf and
+// fold by them (MobileBoard SectionHead, 2026-12-02 and 2026-12-17), so a phone keeps each board's shelf and
 // queue folded or open as the rail does.
 
 export type FoldingBand = "pinned" | "queue" | "running" | "snoozed" | "inactive" | "external"

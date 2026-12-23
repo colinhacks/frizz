@@ -1,10 +1,11 @@
 import * as RadixDropdown from "@radix-ui/react-dropdown-menu"
 import { memo, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
-import { ArrowDownNarrowWide, ArrowDownWideNarrow, Check, ChevronDown, Folders, Rows3, Tag, X } from "lucide-react"
+import { Check, ChevronDown, Folders, Rows3, Tag, X } from "lucide-react"
 import type { BoardLabel } from "@frizz/shared"
 import type { QueueDirection } from "../groups.ts"
 import { prefs } from "../lib/prefs.ts"
+import { QUEUE_ORDERS } from "../lib/queueOrder.ts"
 import { setLabelFilter, toggleLabelFilter, useLabelStyle } from "../lib/threadLabels.ts"
 import { LABEL_ROW, LabelDotStack, LabelRowCheck, LabelRowDot } from "./ThreadLabels.tsx"
 import { setConsoleGroup, type ConsoleGroup } from "../lib/consoleBoard.ts"
@@ -47,10 +48,10 @@ interface Choice<V extends string> {
   icon: ReactNode
 }
 
-const ORDER_CHOICES: Choice<QueueDirection>[] = [
-  { value: "fifo", label: "Oldest first", icon: <ArrowDownNarrowWide size={13} aria-hidden /> },
-  { value: "lifo", label: "Newest first", icon: <ArrowDownWideNarrow size={13} aria-hidden /> },
-]
+const ORDER_CHOICES: Choice<QueueDirection>[] = (["fifo", "lifo"] as const).map((value) => {
+  const { label, Icon } = QUEUE_ORDERS[value]
+  return { value, label, icon: <Icon size={13} aria-hidden /> }
+})
 const GROUP_CHOICES: Choice<ConsoleGroup>[] = [
   { value: "status", label: "By status", icon: <Rows3 size={13} aria-hidden /> },
   { value: "project", label: "By project", icon: <Folders size={13} aria-hidden /> },
