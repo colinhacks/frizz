@@ -3,9 +3,9 @@ import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { delimiter, join } from "node:path"
 import { test } from "node:test"
-import { dropLaunchingSession, stopProcessesOf, writeSandboxRules } from "./lib/adhoc-worker-env.mjs"
+import { dropLaunchingSession, dropWorkerBins, stopProcessesOf, writeSandboxRules } from "./lib/adhoc-worker-env.mjs"
 
 test("a stack's workers never inherit the session that launched it", () => {
   const env = {
@@ -17,6 +17,18 @@ test("a stack's workers never inherit the session that launched it", () => {
   }
   dropLaunchingSession(env)
   assert.deepEqual(Object.keys(env).sort(), ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "PATH"])
+})
+
+test("a stack's workers never reach the installed Frizz's frizzctl, whatever folder it is linked under", () => {
+  const root = mkdtempSync(join(tmpdir(), "adhoc-bins-"))
+  try {
+    const bins = ["cc-worker", "worker", "tools"].map((name) => join(root, name, "bin"))
+    for (const bin of bins) mkdirSync(bin, { recursive: true })
+    for (const bin of bins.slice(0, 2)) writeFileSync(join(bin, "frizzctl.mjs"), "")
+    assert.equal(dropWorkerBins([...bins, "/nowhere/bin"].join(delimiter)), [bins[2], "/nowhere/bin"].join(delimiter))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test("a sandbox home carries the browser rule, and a file already there is left alone", () => {

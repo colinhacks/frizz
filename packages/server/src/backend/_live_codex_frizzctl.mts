@@ -386,7 +386,7 @@ try {
   const appServerEnv: Record<string, string> = { ...inheritWorkerEnvironment(process.env) }
   for (const key of Object.keys(appServerEnv)) if (key.startsWith("CODEX_")) delete appServerEnv[key]
   appServerEnv.CODEX_HOME = codexHome
-  appServerEnv.PATH = (appServerEnv.PATH ?? "").split(":").filter((entry) => !/cc-worker\/bin\/?$/.test(entry)).join(":")
+  appServerEnv.PATH = (appServerEnv.PATH ?? "").split(":").filter((entry) => !existsSync(join(entry, "frizzctl.mjs"))).join(":")
   const frizzKeys = Object.keys(appServerEnv).filter((key) => key.startsWith("FRIZZ_"))
   console.log(`app-server environment: FRIZZ_* variables ${JSON.stringify(frizzKeys)}; PATH has ${appServerEnv.PATH.split(":").length} entries, the command's directory among them: ${appServerEnv.PATH.split(":").includes(binDir)}`)
   if (frizzKeys.length || appServerEnv.PATH.split(":").includes(binDir)) throw new Error("the app-server environment is not the pre-update one this probe is about")

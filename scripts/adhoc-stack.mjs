@@ -29,7 +29,7 @@ import { dirname, join } from "node:path"
 import { frizzPaths, projectStateDir } from "../packages/server/src/frizz-paths.ts"
 import { adhocFrizzRoot } from "./lib/adhoc-frizz-root.mjs"
 import { guardAgents } from "./lib/adhoc-agent-guard.mjs"
-import { dropLaunchingSession, stopProcessesOf, writeSandboxRules } from "./lib/adhoc-worker-env.mjs"
+import { dropLaunchingSession, dropWorkerBins, stopProcessesOf, writeSandboxRules } from "./lib/adhoc-worker-env.mjs"
 import { adhocProjectRefusal } from "./lib/adhoc-project.mjs"
 
 const args = process.argv.slice(2)
@@ -188,13 +188,8 @@ if (!flag("reaper")) process.env.FRIZZ_ORPHAN_REAPER_OFF = "1"
 // on every one of the maintainer's live boards. Off by default for the same reason the reaper is; pass
 // --prime when what you are verifying is the priming (a sandbox HOME, where it costs nothing).
 if (!flag("prime")) process.env.FRIZZ_TENANT_PRIME_OFF = "1"
-// A worker's `frizzctl` is the first one on its PATH, and Claude Code APPENDS its plugin's `bin/` to the
-// PATH it inherited (measured 2026-11-03: the 27th entry of 27). A stack booted from inside a Frizz thread
-// inherits that thread's plugin bin, `…/Frizz/current/cc-worker/bin` — the INSTALLED release's — so a live
-// worker here ran the installed `frizzctl`, not this checkout's: it answered `frizzctl monitor` with "no
-// command" while the checkout had one. Drop every inherited worker-plugin bin, so the one Claude Code
-// appends for this stack's plugin is the only one.
-if (process.env.PATH) process.env.PATH = process.env.PATH.split(":").filter((dir) => !/[/\\]cc-worker[/\\]bin[/\\]?$/.test(dir)).join(":")
+// Nor an installed Frizz's `frizzctl`, which would answer in place of this checkout's.
+if (process.env.PATH) process.env.PATH = dropWorkerBins(process.env.PATH)
 // Nor does anything here inherit the session it was booted from, and a sandbox worker, which reads none of
 // this machine's instructions, is told not to start the installed Chrome (lib/adhoc-worker-env.mjs).
 dropLaunchingSession(process.env)

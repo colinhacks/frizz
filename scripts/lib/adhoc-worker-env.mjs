@@ -1,6 +1,6 @@
 // What a disposable stack must not hand its workers, and what it must tell them (scripts/adhoc-stack.mjs).
-import { mkdirSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { delimiter, dirname, join } from "node:path"
 import { pidsWithEnv } from "../test-guard/run-processes.mjs"
 
 // The launching Claude Code session's own variables: what names it, and the socket and token that reach
@@ -11,6 +11,16 @@ const LAUNCHING_SESSION = /^(CLAUDECODE|CLAUDE_PID|CLAUDE_CODE_(MESSAGING|SESSIO
 
 export function dropLaunchingSession(env) {
   for (const name of Object.keys(env)) if (LAUNCHING_SESSION.test(name)) delete env[name]
+}
+
+// A worker's `frizzctl` is the first one on its PATH, and Claude Code APPENDS its plugin's `bin/` to the
+// PATH it inherited (measured 2026-11-03: the 27th entry of 27). A stack booted from inside a Frizz thread
+// inherits that thread's plugin bin, the INSTALLED release's, so a live worker here ran the installed
+// `frizzctl`, not this checkout's: it answered `frizzctl monitor` with "no command" while the checkout had
+// one. Every inherited one goes, so the one Claude Code appends for this stack's plugin is the only one.
+// Told by what is in it: the folder the installed plugin is linked under has changed its name before.
+export function dropWorkerBins(path) {
+  return path.split(delimiter).filter((dir) => !existsSync(join(dir, "frizzctl.mjs"))).join(delimiter)
 }
 
 // A sandbox HOME has none of the machine's own instructions. An OpenCode worker in one, asked only for a

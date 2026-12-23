@@ -95,7 +95,9 @@ process.stdin.on("data", (chunk) => {
 process.stdin.on("end", () => process.exit(0))
 process.on("SIGTERM", () => process.exit(0))
 `)
-  // Both hook scripts log which generation's copy ran, and for which event.
+  // Both hook scripts log which generation's copy ran, and for which event; the guard's shell front
+  // hands every command on, where the real one stops at an ordinary one (bash-background.sh).
+  writeFileSync(join(dir, "hooks", "bash-background.sh"), 'exec node "${0%/*}/bash-background.mjs" "$@"\n')
   for (const name of ["scratchpad.mjs", "bash-background.mjs"]) {
     writeFileSync(join(dir, "hooks", name), `
 import { appendFileSync, readFileSync } from "node:fs"
@@ -109,7 +111,7 @@ appendFileSync(${JSON.stringify(hooksLog)}, JSON.stringify({ gen: ${JSON.stringi
 const generationOf = (path: string): string => (path.includes("generation-A") ? "A" : path.includes("generation-B") ? "B" : "?")
 
 // ---- the mock model ---------------------------------------------------------------------------------
-// One verb per user message: CALL_PROBE calls the MCP tool, SLOW_TURN holds the response open (a turn
+// One verb per user message: CALL_PROBE calls the MCP tool and then runs a command, SLOW_TURN holds the response open (a turn
 // that is still running), START_BG starts a background command, anything else just answers.
 const BG_SECONDS = 70_000 + (process.pid % 9_000) // unique, so `pgrep` can only ever find our own
 interface ResponsesBody { input?: Array<Record<string, any>>; tools?: Array<Record<string, any>>; reasoning?: { summary?: string } }
@@ -129,7 +131,8 @@ const mock = createServer((req, res) => {
     const input = body.input ?? []
     const at = input.findLastIndex((item) => /CALL_PROBE|SLOW_TURN|START_BG|PLAIN/.test(userText(item)))
     const text = at >= 0 ? userText(input[at]!) : ""
-    const called = input.slice(at + 1).some((item) => /function_call/.test(String(item.type ?? "")))
+    const calls = input.slice(at + 1).filter((item) => item.type === "function_call").length
+    const called = calls > 0
     const tools = (body.tools ?? []).flatMap((tool) => (Array.isArray(tool.tools) ? tool.tools.map((inner: Record<string, any>) => ({ ...inner, namespace: tool.name })) : [tool]))
     const call = (name: RegExp, args: Record<string, unknown>) => {
       const tool = tools.find((candidate) => name.test(String(candidate.name ?? "")))
@@ -137,6 +140,7 @@ const mock = createServer((req, res) => {
     }
     const say = (words: string) => ({ type: "message", role: "assistant", id: `msg_${index}`, content: [{ type: "output_text", text: words }] })
     const item = (!called && text.includes("CALL_PROBE") && call(/probe_ping/, {}))
+      || (calls === 1 && text.includes("CALL_PROBE") && call(/^exec_command$/, { cmd: "true" }))
       || (!called && text.includes("START_BG") && call(/^exec_command$/, { cmd: `sleep ${BG_SECONDS}`, yield_time_ms: 500 }))
       || say("done")
     stream(res, `resp_${index}`, item, !called && text.includes("SLOW_TURN") ? 12_000 : 0)
@@ -206,8 +210,8 @@ async function probe(bridge: CodexAppServerBridge, thread: Thread) {
   const ended = await turnEnded(bridge, thread)
   await sleep(400)
   const seen = requests.slice(from)
-  const output = JSON.stringify(seen.at(-1)?.input?.findLast((item) => /output/.test(String(item.type ?? ""))) ?? "")
-  const answered = output.match(/answered by (\S+?frizz-mcp\.mjs) pid (\d+)/)
+  const output = JSON.stringify(seen.at(-1)?.input?.filter((item) => /output/.test(String(item.type ?? ""))).slice(-2) ?? "")
+  const answered = [...output.matchAll(/answered by (\S+?frizz-mcp\.mjs) pid (\d+)/g)].at(-1)
   return {
     ended,
     mcp: answered ? generationOf(answered[1]!) : "none",
@@ -227,7 +231,7 @@ function check(label: string, ok: boolean, detail: unknown = ""): void {
 }
 const onGeneration = (g: Generation, reading: Awaited<ReturnType<typeof probe>>): boolean =>
   reading.mcp === g
-  && reading.hooks.includes(`gen${g}:UserPromptSubmit`) && reading.hooks.includes(`gen${g}:PostToolUse`)
+  && reading.hooks.includes(`gen${g}:PreToolUse`)
   && !reading.hooks.some((hook) => !hook.startsWith(`gen${g}:`))
   && reading.summary === "detailed"
 

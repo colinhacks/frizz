@@ -365,9 +365,11 @@ function handleUserMessage(message) {
     process.exit(17)
     return
   }
-  // A hook the host registered is asked as real claude asks it: the message's text is the hook's input.
+  // A hook the host registered is asked as real claude asks it: the message's text is the hook's input, and
+  // any other message asks about a command the rules refuse.
   if (scenario === "hooks") {
-    const input = JSON.parse(extractText(message.message?.content))
+    const text = extractText(message.message?.content)
+    const input = text.startsWith("{") ? JSON.parse(text) : { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "sleep 9 &" } }
     const entry = (hostHooks[input.hook_event_name] ?? []).find(({ matcher }) => !matcher || matcher === input.tool_name)
     if (!entry) { record({ kind: "hook-unanswered", event: input.hook_event_name }); emitResult("nobody asked"); return }
     send({ type: "control_request", request_id: `hook-${userInputCount}`, request: { subtype: "hook_callback", callback_id: entry.hookCallbackIds[0], input, tool_use_id: "toolu_1" } })

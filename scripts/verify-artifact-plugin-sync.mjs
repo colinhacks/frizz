@@ -49,10 +49,11 @@ const PROJECT_DIR = join(root, "project")
 for (const d of [join(home, ".frizz"), stateDir, PROJECT_DIR, join(root, "bin")]) mkdirSync(d, { recursive: true })
 execFileSync("git", ["init", "-q"], { cwd: PROJECT_DIR })
 writeFileSync(join(PROJECT_DIR, "README.md"), "# plugin sync fixture\n")
-const stablePath = join(home, ".frizz", "current", "cc-worker")
+const stablePath = join(home, ".frizz", "current", "worker")
 
 // The stand-in CLI names its scenario in its file name and writes `capture.jsonl` beside itself.
-const fakeClaude = join(root, "bin", "fake-claude--basic.mjs")
+// `hooks`: it asks its host about a command the worker's checks refuse, on every message.
+const fakeClaude = join(root, "bin", "fake-claude--hooks.mjs")
 copyFileSync(join(SOURCE, "packages/server/src/backend/claude-agent-sdk.fixtures/fake-claude-cli.mjs"), fakeClaude)
 chmodSync(fakeClaude, 0o700)
 const captured = () => {
@@ -164,6 +165,11 @@ try {
   check(pluginArg === stablePath, "the worker was launched against the STABLE path, not the generation's own directory", `--plugin-dir ${pluginArg}`)
   daemonPid = brokerRecord()?.daemonPid
   check(!!daemonPid && alive(daemonPid), "the bundled broker daemon is running", `daemonPid=${daemonPid}`)
+  // The rules reach the daemon by being bundled into it, not from the plugin beside it.
+  rows = await capturedWhen((r) => r.some((row) => row.kind === "host-response" && row.requestId === "hook-1"))
+  const verdict = rows.find((row) => row.kind === "host-response" && row.requestId === "hook-1")?.response?.response?.hookSpecificOutput
+  check(verdict?.permissionDecision === "deny" && /run_in_background:true/.test(verdict.permissionDecisionReason),
+    "and answers the checks around a command itself: an escaping background job is refused", JSON.stringify(verdict)?.slice(0, 120))
   await sleep(1_000) // let the first turn's result land before the server goes away
 
   // ---- the update: a server launched against the next generation takes over --------------------

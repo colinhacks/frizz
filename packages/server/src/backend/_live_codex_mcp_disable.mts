@@ -457,9 +457,9 @@ try {
   const env: Record<string, string> = { ...inheritWorkerEnvironment(process.env) }
   for (const key of Object.keys(env)) if (key.startsWith("CODEX_")) delete env[key]
   env.CODEX_HOME = codexHome
-  // No Frizz's `cc-worker/bin` on the process PATH (a probe run from inside a Frizz worker inherits the
+  // No Frizz's `frizzctl` on the process PATH (a probe run from inside a Frizz worker inherits the
   // installed one's), so a bare `frizzctl` can only come from the bag.
-  env.PATH = (env.PATH ?? "").split(":").filter((entry) => !/cc-worker\/bin\/?$/.test(entry)).join(":")
+  env.PATH = (env.PATH ?? "").split(":").filter((entry) => !existsSync(join(entry, "frizzctl.mjs"))).join(":")
   await listen(fakeFrizz, 0, "127.0.0.1")
   writeFileSync(join(stateDir, "server.lock"), JSON.stringify({ port: (fakeFrizz.address() as { port: number }).port }))
 
