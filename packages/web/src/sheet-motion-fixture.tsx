@@ -2,7 +2,7 @@ import { useRef, useState } from "react"
 import { flushSync } from "react-dom"
 import { createRoot } from "react-dom/client"
 import "./styles.css"
-import { MobileBottomSheet, SheetPageTitle } from "./components/MobileBottomSheet.tsx"
+import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_SOLID, SheetKeyboardFooter, SheetPageTitle } from "./components/MobileBottomSheet.tsx"
 import { SheetPresence } from "./lib/sheetMotion.tsx"
 import { Dialog } from "./components/ui/Dialog.tsx"
 
@@ -60,7 +60,8 @@ function Fixture() {
 }
 
 // `?pages`: a sheet that pages, as the push sheet does from its project list to a project: a short list
-// whose rows step on to a taller page, and that page's ‹ back. Driven by sheetMotion.e2e.test.ts.
+// whose rows step on to a taller page, and that page's ‹ back. `?pages=foot` gives both pages a button under them,
+// as an approval's sheet has. Driven by sheetMotion.e2e.test.ts.
 function PagesFixture() {
   const [open, setOpen] = useState(false)
   const [page, setPage] = useState<"list" | "detail">("list")
@@ -71,7 +72,11 @@ function PagesFixture() {
       </button>
       <SheetPresence>
         {open && (
-          <MobileBottomSheet title="Paging sheet" dataAttr="data-fixture-sheet" scrollKey={page} onRequestClose={() => setOpen(false)}>
+          <MobileBottomSheet title="Paging sheet" dataAttr="data-fixture-sheet" scrollKey={page} onRequestClose={() => setOpen(false)}
+            footer={new URLSearchParams(location.search).get("pages") === "foot" ? (
+              <SheetKeyboardFooter><button type="button" data-fixture-act className={`${SHEET_BUTTON} ${SHEET_BUTTON_SOLID} flex-1`}>Allow</button></SheetKeyboardFooter>
+            ) : undefined}
+          >
             {page === "list" ? (
               <>
                 {/* A spinner, as a push in flight draws: an animation that never ends, which the leaving copy keeps. */}

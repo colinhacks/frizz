@@ -71,7 +71,7 @@ export function MobileBottomSheet({
   useSheetDrag(page ? null : content, scrim, () => requestCloseRef.current())
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
   // The old page is taken before the scroll resets, so it leaves from where it was read.
-  usePageCrossing(scrollKey, { scroller: () => scroller, active: phase === "open", resize: content })
+  usePageCrossing(scrollKey, { scroller: () => scroller, active: phase === "open", sheet: content })
   const opensAtRef = useRef(opensAt)
   opensAtRef.current = opensAt
   useLayoutEffect(() => {
@@ -111,12 +111,15 @@ export function MobileBottomSheet({
           <div ref={setScroller} data-scroll-view={scrollKey} className={`min-h-0 flex-1 overflow-y-auto overscroll-contain ${page ? "bg-panel" : ""}`}>
             <FooterSlot.Provider value={footerSlot}>{children}</FooterSlot.Provider>
           </div>
-          {/* Reset, so a sheet opened from inside another's body draws its footer here, not in the outer slot. */}
-          <FooterSlot.Provider value={undefined}>{footer}</FooterSlot.Provider>
-          <div ref={setFooterSlot} className="contents" />
-          {/* The keyboard's strip, under the buttons (useSheetKeyboard). Its bottom is the sheet's, which the
-              keyboard does not move, so growing it never moves the edge it is measured from. */}
-          <div ref={keyboardRef} aria-hidden className="shrink-0" style={inset > 0 ? { height: `calc(${inset}px + var(--sheet-gap))` } : undefined} />
+          {/* What holds the bottom edge while the sheet slides between two pages' heights (lib/sheetMotion slideSheet). */}
+          <div data-sheet-foot="" className="shrink-0">
+            {/* Reset, so a sheet opened from inside another's body draws its footer here, not in the outer slot. */}
+            <FooterSlot.Provider value={undefined}>{footer}</FooterSlot.Provider>
+            <div ref={setFooterSlot} className="contents" />
+            {/* The keyboard's strip, under the buttons (useSheetKeyboard). Its bottom is the sheet's, which the
+                keyboard does not move, so growing it never moves the edge it is measured from. */}
+            <div ref={keyboardRef} aria-hidden style={inset > 0 ? { height: `calc(${inset}px + var(--sheet-gap))` } : undefined} />
+          </div>
         </RadixDialog.Content>
       </RadixDialog.Portal>
     </RadixDialog.Root>

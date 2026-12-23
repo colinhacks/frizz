@@ -222,14 +222,20 @@ test("a field tapped while the phone's new-thread page slides away keeps the foc
 })
 
 // A SHEET THAT PAGES MOVES BETWEEN ITS PAGES (lib/sheetMotion usePageCrossing), on sheet-motion-fixture.html
-// `?pages`: a short list whose row steps on to a taller page, and that page's ‹ back. Each way the panel's
-// height passes through the heights between the two pages rather than jumping, the old page is drawn over
+// `?pages`: a short list whose row steps on to a taller page, and that page's ‹ back. Each way the sheet's top
+// passes through the heights between the two pages rather than jumping, the old page is drawn over
 // the new one (inert, hidden from assistive tech) while it fades, and both settle where a sheet opened on
-// that page would.
-test("a sheet that pages eases to the new page's height and crosses the old page out, both ways", { skip: !baseUrl, timeout: 60_000 }, async () => {
+// that page would. It gets there without animating anything that lays the page out.
+test("a sheet that pages slides to the new page's height and crosses the old page out, both ways", { skip: !baseUrl, timeout: 60_000 }, async () => {
   const { page, errors, close } = await openPage("?pages")
   try {
-    const height = () => page.$eval(SHEET, (el) => Math.round(el.getBoundingClientRect().height))
+    // How much of the sheet stands on the screen: it slides there, so its own box is not what is seen.
+    const height = () => page.$eval(SHEET, (el) => Math.round(innerHeight - el.getBoundingClientRect().top))
+    const reaches = () => page.$eval(SHEET, (el) => el.getBoundingClientRect().bottom >= innerHeight - 0.5)
+    // What the crossing animates. A height, or anything else that lays the page out, runs on the main thread every
+    // frame, and drew three to seven positions of this move on a slow iPhone (lib/sheetMotion slideSheet).
+    const animated = () => page.$eval(SHEET, (el) => [...new Set(el.getAnimations({ subtree: true }).filter((a) => !(a instanceof CSSAnimation) && !(a instanceof CSSTransition))
+      .flatMap((a) => (a.effect as KeyframeEffect).getKeyframes().flatMap((k) => Object.keys(k))))].filter((k) => !["offset", "computedOffset", "easing", "composite"].includes(k)).sort())
     const ghost = () => page.$eval(SHEET, (el) => {
       const g = el.querySelector("[data-page-leaving]")
       return g ? { hidden: g.getAttribute("aria-hidden"), inert: g.hasAttribute("inert") } : null
@@ -244,6 +250,7 @@ test("a sheet that pages eases to the new page's height and crosses the old page
     await page.tap("[data-fixture-step]")
     await sleep(90)
     const mid = await height()
+    assert.deepEqual(await animated(), ["opacity", "transform", "translate"], "the crossing moves on the compositor alone")
     assert.deepEqual(await ghost(), { hidden: "true", inert: true }, "the list is drawn, inert, while it leaves")
     assert.equal(await over(), 0, "over the new page, where the list was in the panel")
     await sleep(600)
@@ -256,13 +263,48 @@ test("a sheet that pages eases to the new page's height and crosses the old page
     await page.tap("[data-sheet-back]")
     await sleep(90)
     const back = await height()
+    assert.deepEqual(await animated(), ["opacity", "transform", "translate"], "and so does the way back")
+    assert.equal(await reaches(), true, "a sinking sheet still reaches the bottom of the screen")
     assert.ok(back < detail - 5 && back > list + 5, `back, mid-way the panel is between the pages (${detail} → ${back} → ${list})`)
     assert.notEqual(await ghost(), null, "the project's page is drawn while it leaves")
     assert.equal(await over(), 0, "over the list, where the project's page was")
     await sleep(600)
     assert.equal(await height(), list, "and the sheet settles at the list's own height")
+    assert.equal(await page.$eval(SHEET, (el) => (el as HTMLElement).style.paddingBottom), "", "with nothing of the slide left on it")
     assert.equal(await ghost(), null)
     assert.equal(await page.$$eval("[data-fixture-step]", (rows) => rows.length), 2, "only the live list takes taps")
+    assert.deepEqual(errors, [])
+  } finally {
+    await close()
+  }
+})
+
+// `?pages=foot`: a button under both pages, as an approval's Allow is when the next request takes the sheet over.
+// The sheet slides and the button does not, so a finger on its way to it is never led off it, turned back
+// mid-way included.
+test("a paging sheet's buttons hold still while the sheet slides between its pages", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  const { page, errors, close } = await openPage("?pages=foot")
+  try {
+    // Each frame's button and sheet tops until `ms` have passed, from the tap on `selector`.
+    const watch = (selector: string, ms: number) => page.evaluate((sheet, selector, ms) => new Promise<{ act: number; sheet: number }[]>((resolve) => {
+      const out: { act: number; sheet: number }[] = []
+      const top = (s: string) => document.querySelector(s)!.getBoundingClientRect().top
+      const started = performance.now()
+      const tick = () => {
+        out.push({ act: top("[data-fixture-act]"), sheet: top(sheet) })
+        if (performance.now() - started < ms) requestAnimationFrame(tick)
+        else resolve(out)
+      }
+      document.querySelector<HTMLElement>(selector)!.click()
+      requestAnimationFrame(tick)
+    }), SHEET, selector, ms)
+    const rest = await page.$eval("[data-fixture-act]", (el) => el.getBoundingClientRect().top)
+    for (const [selector, ms] of [["[data-fixture-step]", 500], ["[data-sheet-back]", 500], ["[data-fixture-step]", 120], ["[data-sheet-back]", 500]] as const) {
+      const frames = await watch(selector, ms)
+      assert.ok(new Set(frames.map((f) => Math.round(f.sheet))).size > 3, `the sheet slides after ${selector}`)
+      const strayed = Math.max(...frames.map((f) => Math.abs(f.act - rest)))
+      assert.ok(strayed < 1, `the button stays where it was after ${selector} (${strayed.toFixed(1)}px off)`)
+    }
     assert.deepEqual(errors, [])
   } finally {
     await close()
