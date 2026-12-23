@@ -29,6 +29,23 @@
 import { readFileSync, readdirSync } from "node:fs"
 import { basename, dirname, join, resolve as resolvePath } from "node:path"
 
+/** @typedef {import("../../packages/web/src/api/contract.ts").Api} Api */
+/**
+ * WHAT A PROCEDURE ANSWERS, read off the contract the server's router is proved against
+ * (packages/server/src/rpc-contract.ts), so a formatter that reads a field the server does not send fails
+ * `nub run typecheck` (cc-worker/tsconfig.json). Type a formatter's payload with this, never `any` and
+ * never a shape written out by hand: `frizzctl projects` read `dir`, `open` and `needsYou`, none of which
+ * was ever sent, and printed `undefined` under every project (2026-12-22). Types alone, erased at run time.
+ * @template {keyof Api} P @typedef {Awaited<ReturnType<Api[P]>>} Result */
+/** That result in its envelope: null when the body was not JSON.
+ * @template {keyof Api} P @typedef {{ result: Result<P> } | null} Answer */
+/**
+ * The body or query a procedure takes. A value the worker typed freely (`--effort`, `--mode`) is cast to it:
+ * the server's schema is what refuses one it does not know, in its own words.
+ * @template {keyof Api} P @typedef {Parameters<Api[P]>[0]} Input */
+/** One thread as a listing row gives it, on the board or under its parent.
+ * @typedef {Result<"listThreads">["threads"][number]} ThreadRow */
+
 // Comfortably above a codex dispatch's bounded rollout-discovery wait (~15s) so a legitimate slow
 // dispatch is never aborted client-side (which would make the worker think it failed and retry,
 // double-spawning). The server completes regardless; this is only the client's patience.
@@ -1592,7 +1609,8 @@ const THREAD = {
     "human has typed past it (`standing: false` — still answerable, no longer what the thread waits on).\n" +
     "  its steps       the `steps:` it handed the human, each box as the human left it.\n" +
     "  the human       the last message the human typed to it, and when. Frizz's own wakes, a steer from " +
-    "another thread and a sub-agent's report are not the human, and are never quoted here.\n" +
+    "another thread and a sub-agent's report are not the human, and are never quoted here. Until the human types " +
+    "to a thread another thread started, this says who started it and with what prompt (`openedBy`).\n" +
     "  its sign-offs   every message it rested on for the human since then, oldest first (the newest 8 when " +
     "there are more), each in full up to 24,000 characters.\n\n" +
     "The same reading for every backend. Use it to inspect a thread's state, open questions, pending " +
@@ -2076,7 +2094,7 @@ const MANAGE = {
 
 const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD, PROJECTS, ARCHIVE, PIN, RENAME, SNOOZE, ANSWER, MANAGE, LABEL, WATCH_THREAD, SHARE, ASK_THREAD, REPLY, DECISIONS, SEARCH, INBOX, TODO]
 
-/** @type {Record<string, (args: Record<string, unknown>) => Promise<string>>} */
+/** @type {Record<string, (args: Record<string, unknown>) => Promise<string | Refused>>} */
 const HANDLERS = {
   [SPAWN_THREAD.name]: spawnThread,
   [SPAWN_CHILD.name]: spawnChild,
@@ -2223,13 +2241,13 @@ async function reply(args) {
 }
 
 /** The questions this thread owes other threads an answer to, as `activity` and a refused `done` print them.
- * @param {any[]} asks @returns {string} */
+ * @param {NonNullable<Result<"listOwnThreadActivity">["asks"]>} asks @returns {string} */
 function owedAskLines(asks) {
   return asks.map((a) => `  ${a.id}  from «${a.from?.title}» (${a.from?.slug}${a.from?.project ? ` on ${a.from.project}` : ""})${a.deferred ? ", told it is coming later" : ""}\n    ${String(a.question ?? "").replace(/\s+/g, " ").slice(0, 400)}`).join("\n")
 }
 
 /** What a refused `done` or `archive` says about them.
- * @param {any[]} asks @returns {string} */
+ * @param {NonNullable<Result<"listOwnThreadActivity">["asks"]>} asks @returns {string} */
 function owedAsksRefusal(asks) {
   return (
     `${asks.length} answer${asks.length === 1 ? "" : "s"} owed to another thread, which is waiting on ${asks.length === 1 ? "it" : "them"}:\n${owedAskLines(asks)}\n` +
@@ -2242,9 +2260,9 @@ async function inbox(args) {
   const id = typeof args.id === "string" ? args.id.trim() : undefined
   if (args.mark !== undefined && !id) throw new Error("Name one message: `frizzctl inbox <id> --mark used`")
   if (id && (args.all || args.before !== undefined)) throw new Error("--all and --before are for lists only")
-  const result = (await callRpc("ownInbox", {
+  const result = (await callRpc("ownInbox", /** @type {Input<"ownInbox">} */ ({
     slug: threadSlug(), id, mark: args.mark, all: args.all, before: args.before,
-  }))?.result
+  })))?.result
   if (!Array.isArray(result?.items)) throw new Error("Frizz returned no inbox")
   if (args.json === true) return JSON.stringify(result, null, 2)
   if (!result.items.length) return args.all ? "No messages on this page." : "No unmarked messages on this page. `frizzctl inbox --all` includes archived messages."
@@ -2362,7 +2380,7 @@ const oneLine = (s, max) => {
 }
 
 /** What the human said to one question: the picks, then the note, then each follow-up under it.
- * @param {any} answer @param {string} indent @returns {string[]} */
+ * @param {Result<"findDecisions">["decisions"][number]["answer"]} answer @param {string} indent @returns {string[]} */
 function answerLines(answer, indent) {
   const out = []
   if (answer.chosen?.length) out.push(`${indent}${answer.chosen.join("; ")}`)
@@ -2374,7 +2392,7 @@ function answerLines(answer, indent) {
   return out
 }
 
-/** @param {any} result @param {{ find: string, all: boolean, project: string, nowMs: number }} opts */
+/** @param {Result<"findDecisions">} result @param {{ find: string, all: boolean, project: string, nowMs: number }} opts */
 function decisionsReport(result, { find, all, project, nowMs }) {
   const where = all ? `on ${plural(result.projects, "project")}` : project ? `on project \`${project}\`` : "on this project"
   if (result.decisions.length === 0) {
@@ -2388,7 +2406,7 @@ function decisionsReport(result, { find, all, project, nowMs }) {
     ? `${capped ? `The best ${count}` : count} ${where} ${result.total === 1 ? "matches" : "match"} “${find}”${capped || result.total === 1 ? "" : ", best first"}:`
     : capped ? `The newest ${count} ${where}:` : `${count} ${where}, newest first:`
   const own = projectSegment()
-  const blocks = result.decisions.map((/** @type {any} */ d) => {
+  const blocks = result.decisions.map((d) => {
     const at = new Date(d.answeredAt)
     const date = Number.isNaN(at.getTime()) ? d.answeredAt : at.toLocaleDateString("en-CA")
     const ago = agoLabel(d.answeredAt, nowMs)
@@ -2399,7 +2417,7 @@ function decisionsReport(result, { find, all, project, nowMs }) {
     if (said.length) said[0] = `  A  ${said[0].trimStart()}`
     lines.push(...said)
     const chosen = new Set(d.answer.chosen ?? [])
-    const passed = d.options.filter((/** @type {any} */ o) => !chosen.has(o.label)).map((/** @type {any} */ o) => `${oneLine(o.label, 120)}${o.recommended ? " (recommended)" : ""}`)
+    const passed = d.options.filter((o) => !chosen.has(o.label)).map((o) => `${oneLine(o.label, 120)}${o.recommended ? " (recommended)" : ""}`)
     if (chosen.size && passed.length) lines.push(`     over: ${passed.join("; ")}`)
     return lines.join("\n")
   })
@@ -2445,7 +2463,7 @@ function markedSnippet(snippet) {
   return out + snippet.text.slice(at)
 }
 
-/** @param {any} result @param {{ query: string, all: boolean, project: string, nowMs: number }} opts */
+/** @param {Result<"searchTranscripts">} result @param {{ query: string, all: boolean, project: string, nowMs: number }} opts */
 function searchReport(result, { query, all, project, nowMs }) {
   const where = all ? `on ${plural(result.projects, "project")}` : project ? `on project \`${project}\`` : "on this project"
   const partial = result.state === "indexing" || result.state === "starting"
@@ -2459,7 +2477,7 @@ function searchReport(result, { query, all, project, nowMs }) {
   const count = capped ? `${result.hits.length} of ${result.total} threads` : plural(result.total, "thread")
   const heading = `${capped ? `The best ${count}` : count} ${where} ${result.total === 1 ? "has a message matching" : "have messages matching"} “${query}”${result.total === 1 ? "" : ", best first"}:`
   const own = projectSegment()
-  const blocks = result.hits.map((/** @type {any} */ h) => {
+  const blocks = result.hits.map((h) => {
     const at = h.at ? new Date(h.at) : undefined
     const date = at && !Number.isNaN(at.getTime()) ? at.toLocaleDateString("en-CA") : undefined
     const ago = h.at ? agoLabel(h.at, nowMs) : undefined
@@ -2492,7 +2510,7 @@ async function label(args) {
     // listing (its parent's row names it), and a thread on another board is on none of this one's.
     const target = raw
       ? (await callRpc("readThread", { slug, ...(project ? { project } : {}) }))?.result?.thread
-      : listing.threads.find((/** @type {any} */ t) => t.slug === slug)
+      : listing.threads.find((t) => t.slug === slug)
     const own = target?.labels?.length ? target.labels.join(", ") : "none"
     const board = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     const boardLines = board.length ? board.map(([name, n]) => `  ${name}  (${plural(n, "thread")})`).join("\n") : "  none yet"
@@ -2532,7 +2550,7 @@ function agoLabel(iso, nowMs) {
 
 const plural = (/** @type {number} */ n, /** @type {string} */ one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
-/** @param {any} t */
+/** @param {Pick<ThreadRow, "unconfirmedLimitResume" | "limitPause" | "limited">} t */
 function limitReading(t) {
   if (t.unconfirmedLimitResume) return "task notification after a usage limit; resume unconfirmed"
   const pause = t.limitPause
@@ -2545,7 +2563,7 @@ function limitReading(t) {
 }
 
 /** One thread's facts line: what it is doing or waiting on, and when it last moved.
- * @param {any} t @param {number} nowMs */
+ * @param {ThreadRow} t @param {number} nowMs */
 function threadFacts(t, nowMs) {
   const facts = []
   // A child thread reports to its parent, which the board draws it under.
@@ -2557,9 +2575,9 @@ function threadFacts(t, nowMs) {
   if (t.shells > 0) facts.push(`${plural(t.shells, "shell")} running`)
   // Its child threads have no row of their own (they report to it, not to the human), so they are named here.
   if (Array.isArray(t.children) && t.children.length) {
-    const busy = (/** @type {any} */ c) => c.runtime === "running" || c.runtime === "spawning"
+    const busy = (/** @type {NonNullable<ThreadRow["children"]>[number]} */ c) => c.runtime === "running" || c.runtime === "spawning"
     // A child held on the human is what queues its parent (it has no queue row of its own), so it says so.
-    facts.push(`child threads: ${t.children.map((/** @type {any} */ c) => {
+    facts.push(`child threads: ${t.children.map((c) => {
       const status = [limitReading(c) ?? (busy(c) ? "turn in flight" : ""), c.needsYou && "needs the human"].filter(Boolean).join(", ")
       return status ? `${c.slug} (${status})` : c.slug
     }).join(", ")}`)
@@ -2585,7 +2603,7 @@ function threadFacts(t, nowMs) {
 }
 
 /** The text readout: a count line, then one block per band, one thread per two or three lines.
- * @param {any} result @param {{ caller: string, all: boolean, nowMs: number }} opts */
+ * @param {Result<"listThreads">} result @param {{ caller: string, all: boolean, nowMs: number, label?: string }} opts */
 function threadsReport(result, { caller, all, nowMs, label = "" }) {
   const { counts } = result
   const open = counts.rested + counts.active + counts.snoozed
@@ -2596,9 +2614,9 @@ function threadsReport(result, { caller, all, nowMs, label = "" }) {
   if (result.threads.length === 0) return `${head}\n\nNothing to list.`
   const blocks = []
   for (const band of ["rested", "active", "snoozed", "done"]) {
-    const rows = result.threads.filter((/** @type {any} */ t) => t.band === band)
+    const rows = result.threads.filter((t) => t.band === band)
     if (!rows.length) continue
-    const lines = rows.map((/** @type {any} */ t) => {
+    const lines = rows.map((t) => {
       const mark = [t.slug === caller ? "this thread" : "", t.pinned ? "pinned" : ""].filter(Boolean).join(", ")
       const out = [`  ${t.slug}  ${t.title}${mark ? `  (${mark})` : ""}`]
       const facts = threadFacts(t, nowMs)
@@ -2607,7 +2625,7 @@ function threadsReport(result, { caller, all, nowMs, label = "" }) {
       if (t.lastLine) out.push(`    > ${t.lastLine.replace(/\s+/g, " ").slice(0, 160)}`)
       return out.join("\n")
     })
-    const heading = band === "active" && rows.some((/** @type {any} */ t) => t.unconfirmedLimitResume)
+    const heading = band === "active" && rows.some((t) => t.unconfirmedLimitResume)
       ? "Active — running or unconfirmed"
       : BAND_HEADINGS[/** @type {keyof typeof BAND_HEADINGS} */ (band)]
     blocks.push(`${heading}\n${lines.join("\n")}`)
@@ -2619,7 +2637,7 @@ function threadsReport(result, { caller, all, nowMs, label = "" }) {
 }
 
 /** The `--find` readout: the matches, best first, each with its project and band and the facts a listing row
- *  carries. @param {any} found @param {{ caller: string, nowMs: number }} opts */
+ *  carries. @param {Result<"findThreads">} found @param {{ caller: string, nowMs: number }} opts */
 function foundReport(found, { caller, nowMs }) {
   const boards = plural(found.projects, "project")
   if (found.matches.length === 0) {
@@ -2628,7 +2646,7 @@ function foundReport(found, { caller, nowMs }) {
   }
   const shown = found.total > found.matches.length ? `the best ${found.matches.length} of ${found.total} threads` : plural(found.total, "thread")
   const own = projectSegment()
-  const lines = found.matches.map((/** @type {any} */ t) => {
+  const lines = found.matches.map((t) => {
     const here = t.project.id === own
     const where = [here ? "this project" : `project \`${t.project.slug}\``, t.band, here && t.slug === caller ? "this thread" : "", t.pinned ? "pinned" : ""]
     const out = [`  ${t.slug}  ${t.title}  (${where.filter(Boolean).join(", ")})`]
@@ -2659,7 +2677,7 @@ async function thread(args) {
 const indented = (text, pad) => text.split("\n").map((l) => (l ? pad + l : l)).join("\n")
 
 /** One question's spec as text: the question, its options (recommended marked), their follow-ups, its context.
- * @param {any} q @param {string} pad @returns {string[]} */
+ * @param {Result<"readThread">["questions"][number]["spec"]} q @param {string} pad @returns {string[]} */
 function questionLines(q, pad) {
   const shape = q.secret ? "secret" : !(q.options ?? []).length ? "free text" : q.kind === "multi" ? "pick several" : "pick one"
   const flags = [shape, q.danger ? "danger" : ""].filter(Boolean).join(", ")
@@ -2678,7 +2696,7 @@ function questionLines(q, pad) {
 }
 
 /** The text reading: where it sits, what it holds, its cards and steps, the human's message, its sign-offs.
- * @param {any} r @param {number} nowMs */
+ * @param {Result<"readThread">} r @param {number} nowMs */
 function threadReport(r, nowMs) {
   const t = r.thread
   const ago = (/** @type {string|undefined} */ iso) => {
@@ -2723,18 +2741,18 @@ function threadReport(r, nowMs) {
 
   const reg = r.registrations
   const held = [
-    ...reg.subAgents.map((/** @type {any} */ a) => `  sub-agent ${a.id ?? "(no id)"}  ${a.label}  (since ${a.since})`),
-    ...reg.shells.map((/** @type {any} */ x) => `  shell ${x.id ?? "(no id)"}  ${x.label}  (since ${x.since})`),
-    ...reg.watches.map((/** @type {any} */ w) => `  ${w.kind} watch ${w.id}  ${w.target}`),
-    ...reg.children.map((/** @type {any} */ c) => `  child thread ${c.slug}  ${c.title}  (${limitReading(c) ?? c.runtime}${c.needsYou ? ", needs the human" : ""})`),
-    ...reg.links.map((/** @type {any} */ l) => `  link ${l.id}  ${l.label}: ${l.target}`),
+    ...reg.subAgents.map((a) => `  sub-agent ${a.id ?? "(no id)"}  ${a.label}  (since ${a.since})`),
+    ...reg.shells.map((x) => `  shell ${x.id ?? "(no id)"}  ${x.label}  (since ${x.since})`),
+    ...reg.watches.map((w) => `  ${w.kind} watch ${w.id}  ${w.target}`),
+    ...reg.children.map((c) => `  child thread ${c.slug}  ${c.title}  (${limitReading(c) ?? c.runtime}${c.needsYou ? ", needs the human" : ""})`),
+    ...reg.links.map((l) => `  link ${l.id}  ${l.label}: ${l.target}`),
   ]
   lines.push("", held.length ? `What it holds:\n${held.join("\n")}` : "It holds nothing: no sub-agents, shells, watches, child threads or links.")
 
   if (Array.isArray(r.interactions) && r.interactions.length) {
     lines.push("", `${plural(r.interactions.length, "pending permission prompt")}:`)
     for (const i of r.interactions) {
-      const decs = (i.decisions ?? []).map((/** @type {any} */ d) => `${d.id} (${d.semantic}: ${d.label})`).join(", ")
+      const decs = (i.decisions ?? []).map((d) => `${d.id} (${d.semantic}: ${d.label})`).join(", ")
       lines.push(`  ${i.id}  [${i.kind}] ${i.title}${i.message ? `\n    ${i.message}` : ""}${decs ? `\n    decisions: ${decs}` : ""}`)
     }
   }
@@ -2748,7 +2766,7 @@ function threadReport(r, nowMs) {
   } else lines.push("", "No open questions.")
 
   if (r.steps.length) {
-    const open = r.steps.filter((/** @type {any} */ s) => !s.done).length
+    const open = r.steps.filter((s) => !s.done).length
     lines.push("", `Steps handed to the human (${open} of ${r.steps.length} still open):`)
     for (const step of r.steps) {
       lines.push(`  [${step.done ? "x" : " "}] ${step.id ? `\`${step.id}\` ` : ""}${step.text}`)
@@ -2760,6 +2778,10 @@ function threadReport(r, nowMs) {
   if (r.lastHuman) {
     lines.push("", `The human last typed to it ${ago(r.lastHuman.at)}:`, indented(r.lastHuman.text, "  > "))
     if (r.lastHuman.cut) lines.push(`  [… ${r.lastHuman.cut} more characters]`)
+  } else if (r.openedBy) {
+    const by = `the thread \`${r.openedBy.slug}\`${r.openedBy.project ? ` on project \`${r.openedBy.project}\`` : ""}`
+    lines.push("", "The human has typed nothing to it.", "", `Started ${ago(r.openedBy.at)} by ${by}, with this prompt:`, indented(r.openedBy.text, "  > "))
+    if (r.openedBy.cut) lines.push(`  [… ${r.openedBy.cut} more characters]`)
   } else if (!r.transcriptUnavailable) lines.push("", "The human has typed nothing to it.")
 
   const since = r.lastHuman ? "since then" : "so far"
@@ -2777,20 +2799,20 @@ function threadReport(r, nowMs) {
   return lines.join("\n")
 }
 
-/** The armed board watches, as `watch-board` prints them after every action. @param {any} result */
+/** The armed board watches, as `watch-board` prints them after every action. @param {Pick<Result<"listOwnBoardWatches">, "watches"> | undefined} result */
 function armedBoardWatchList(result) {
   const watches = Array.isArray(result?.watches) ? result.watches : []
   if (!watches.length) return "No board watches are armed on this thread."
-  return `Armed board watches:\n${watches.map((/** @type {any} */ w) => `  ${w.id}  ${boardWatchWhere(w)}  (${boardWatchOptions(w)}, until ${w.expiresAt})`).join("\n")}`
+  return `Armed board watches:\n${watches.map((w) => `  ${w.id}  ${boardWatchWhere(w)}  (${boardWatchOptions(w)}, until ${w.expiresAt})`).join("\n")}`
 }
 
-/** Which board a watch reads, in words. @param {any} w */
+/** Which board a watch reads, in words. @param {Result<"listOwnBoardWatches">["watches"][number] | undefined} w */
 function boardWatchWhere(w) {
   const board = w?.all ? "every board" : `the ${w?.board?.slug ?? "?"} board`
   return w?.label ? `${board}, label ${w.label}` : board
 }
 
-/** A board watch's options, as one parenthetical. @param {any} w */
+/** A board watch's options, as one parenthetical. @param {Result<"listOwnBoardWatches">["watches"][number] | undefined} w */
 function boardWatchOptions(w) {
   const on = Array.isArray(w?.events) ? `on ${w.events.join(",")}, ` : ""
   const urgent = w?.urgentSettle && w.urgentSettle !== w.settle ? `, stuck ${w.urgentSettle}` : ""
@@ -2827,7 +2849,7 @@ async function watchBoard(args) {
     ...(settle ? { settle } : {}), ...(urgentSettle ? { urgentSettle } : {}), ...(label ? { label } : {}),
   }))?.result
   if (!result?.id) throw new Error(`addOwnBoardWatch returned no watch: ${JSON.stringify(result)?.slice(0, 300)}`)
-  const w = (result.watches ?? []).find((/** @type {any} */ x) => x.id === result.id)
+  const w = (result.watches ?? []).find((x) => x.id === result.id)
   const where = w ? boardWatchWhere(w) : "the board"
   const capped = result.clamped
     ? ` (${[
@@ -2848,20 +2870,20 @@ async function watchBoard(args) {
   )
 }
 
-/** The armed thread watches, as `watch-thread` prints them after every action. @param {any} result */
+/** The armed thread watches, as `watch-thread` prints them after every action. @param {Pick<Result<"listOwnThreadWatches">, "watches"> | undefined} result */
 function armedThreadWatchList(result) {
   const watches = Array.isArray(result?.watches) ? result.watches : []
   if (!watches.length) return "No thread watches are armed on this thread."
-  return `Armed thread watches:\n${watches.map((/** @type {any} */ w) => `  ${w.id}  ${threadWatchWhat(w)}  (${threadWatchOptions(w)}, until ${w.expiresAt})`).join("\n")}`
+  return `Armed thread watches:\n${watches.map((w) => `  ${w.id}  ${threadWatchWhat(w)}  (${threadWatchOptions(w)}, until ${w.expiresAt})`).join("\n")}`
 }
 
-/** The thread a watch follows, in words. @param {any} w */
+/** The thread a watch follows, in words. @param {Result<"listOwnThreadWatches">["watches"][number] | undefined} w */
 function threadWatchWhat(w) {
-  const t = w?.target ?? {}
-  return `«${t.title ?? t.slug}» (\`${t.slug}\`${t.own ? "" : ` on ${t.project?.slug}`})`
+  const t = w?.target
+  return `«${t?.title ?? t?.slug}» (\`${t?.slug}\`${t?.own ? "" : ` on ${t?.project?.slug}`})`
 }
 
-/** A thread watch's options, as one parenthetical. @param {any} w */
+/** A thread watch's options, as one parenthetical. @param {Result<"listOwnThreadWatches">["watches"][number] | undefined} w */
 function threadWatchOptions(w) {
   return `on ${(w?.events ?? []).join(",")}, settle ${w?.settle}${w?.once ? ", once" : ""}`
 }
@@ -2894,7 +2916,7 @@ async function watchThread(args) {
     slug, target, for: forRaw, ...(project ? { project } : {}), ...(on ? { on } : {}), ...(settle ? { settle } : {}), ...(once ? { once } : {}),
   }))?.result
   if (!result?.id) throw new Error(`addOwnThreadWatch returned no watch: ${JSON.stringify(result)?.slice(0, 300)}`)
-  const w = (result.watches ?? []).find((/** @type {any} */ x) => x.id === result.id)
+  const w = (result.watches ?? []).find((x) => x.id === result.id)
   const what = w ? threadWatchWhat(w) : `\`${target}\``
   const capped = result.clamped
     ? ` (${[result.clamped.for ? `\`--for ${result.clamped.for}\` was capped at 30d` : "", result.clamped.settle ? `\`--settle ${result.clamped.settle}\` was capped at 24h` : ""].filter(Boolean).join("; ")})`
@@ -2960,7 +2982,7 @@ async function todo(args) {
     const result = (await callRpc("removeOwnHumanTodos", { slug, items: [raw] }))?.result
     const taken = Array.isArray(result?.removed) ? result.removed : []
     const lines = [
-      taken.length === 0 ? "Nothing was taken off." : `Took off: ${taken.map((/** @type {any} */ t) => `«${t.text}»`).join(", ")}.`,
+      taken.length === 0 ? "Nothing was taken off." : `Took off: ${taken.map((t) => `«${t.text}»`).join(", ")}.`,
       ...(Array.isArray(result?.unknown) && result.unknown.length ? [`No step on the list matches ${result.unknown.map((/** @type {string} */ u) => `\`${u}\``).join(", ")}.`] : []),
     ]
     return `${lines.join(" ")}\n\n${todoListText(result?.todos)}`
@@ -2975,7 +2997,7 @@ async function todo(args) {
     ...(args.reopen === true ? { reopen: true } : {}),
   }))?.result
   const id = result?.added?.id ?? "(unknown)"
-  const now = (Array.isArray(result?.todos) ? result.todos : []).find((/** @type {any} */ t) => t?.id === id)
+  const now = (Array.isArray(result?.todos) ? result.todos : []).find((t) => t?.id === id)
   const head = {
     added: `Handed the human a new step (\`${id}\`). Once you rest, the thread waits in their queue for it until they reach it, so rest as you otherwise would and do not restate it in a fence.`,
     updated: `That step was already on the list: its body is updated, and nothing was handed over again.`,
@@ -3022,7 +3044,7 @@ async function share(args) {
     const shares = (await callRpc("listShares", {}))?.result?.shares ?? []
     if (!shares.length) return "No live share links."
     return "Live share links (the links themselves are not kept, only their ids):\n" +
-      shares.map((/** @type {any} */ s) => `  ${s.id}  ${s.path}  (until ${shareExpiry(s.expiresAt)}, about ${shareLeft(s.expiresAt - Date.now())} left)`).join("\n")
+      shares.map((s) => `  ${s.id}  ${s.path}  (until ${shareExpiry(s.expiresAt)}, about ${shareLeft(s.expiresAt - Date.now())} left)`).join("\n")
   }
   if (target === "revoke") {
     const id = typeof args.id === "string" ? args.id.trim() : ""
@@ -3044,7 +3066,7 @@ async function share(args) {
 }
 
 /** The registered checkouts, one per line, as `worktree list` and every other action answer.
- * @param {any} result @returns {string} */
+ * @param {Pick<Result<"listOwnWorktrees">, "worktrees"> | undefined} result @returns {string} */
 function worktreeList(result) {
   const worktrees = Array.isArray(result?.worktrees) ? result.worktrees : []
   if (worktrees.length === 0) return "No checkouts registered on this thread."
@@ -3076,7 +3098,7 @@ async function worktree(args) {
   // path was written from.
   const result = (await callRpc("addOwnWorktree", { slug, path: resolvePath(raw), ...(base ? { base } : {}) }))?.result
   const saved = result?.worktree
-  if (!saved?.id) throw new Error("Frizz did not return the registration")
+  if (!result || !saved?.id) throw new Error("Frizz did not return the registration")
   const measured = saved.base ? `measured from ${saved.base}` : "measured from the repository's default branch"
   const head = result.alreadyRegistered
     ? `Already registered as ${saved.id} (${measured}); the rail keeps showing its changes.`
@@ -3090,11 +3112,12 @@ async function mcp(args) {
   const action = typeof args.action === "string" ? args.action.trim().toLowerCase() : ""
   if (action !== "reload") throw new Error("the one action is `reload`: `frizzctl mcp reload`")
   const result = (await callRpc("mcpReload", { slug: threadSlug() }))?.result
+  if (!result) throw new Error("mcpReload returned no result")
   return mcpReloadReport(result)
 }
 
 /** What a reload changed, as the worker reads it. Exported for its test.
- * @param {any} result @returns {string} */
+ * @param {Result<"mcpReload">} result @returns {string} */
 function mcpReloadReport(result) {
   if (!result) throw new Error("Frizz did not answer the reload")
   if (!result.supported) return `${result.agent} has no MCP reload, so nothing was reloaded.`
@@ -3121,7 +3144,7 @@ function mcpReloadReport(result) {
     }
   }
   if (result.note) lines.push(result.note)
-  const signIn = (result.servers ?? []).filter((/** @type {any} */ server) => server.state === "needs-auth").map((/** @type {any} */ server) => server.name)
+  const signIn = (result.servers ?? []).filter((server) => server.state === "needs-auth").map((server) => server.name)
   if (signIn.length) lines.push(`Needs a sign-in: ${list(signIn)}. The human signs in from the plug menu beside the prompt box.`)
   if (result.backend === "codex") lines.push("Codex reloads every thread of this project at once.")
   const others = result.others
@@ -3176,7 +3199,7 @@ async function activity() {
   // reference fence names; a `qst_…` row `frizzctl ask` registered has no other. Since 2026-10-13 no
   // fence has to name them — `questions:` is still read for older contracts, and taught nowhere — so the
   // ready-to-paste fence below no longer carries them.
-  const questionId = (q) => String(q?.handle ?? q?.spec?.handle ?? q?.id ?? "")
+  const questionId = (/** @type {typeof questions[number]} */ q) => String(q?.handle ?? q?.spec?.handle ?? q?.id ?? "")
   const askedBlock = questions.length === 0 ? "" : (
     `\n\n${questions.length} question${questions.length === 1 ? "" : "s"} still owed an answer:\n\n` +
     questions.map((q) => `  question: ${questionId(q)}\n    ${String(q?.spec?.question ?? "").replace(/\s+/g, " ").slice(0, 160)}`).join("\n") +
@@ -3218,6 +3241,7 @@ async function activity() {
   // keys are PLURAL sequences, so an id printed on its own line is no longer something a worker can copy
   // into a fence — it has to see the shape. This command is where the contract sends a worker that has lost
   // an id, so printing the retired one-line-per-item form would teach the very grammar frizz refuses.
+  /** @type {Record<Result<"listOwnThreadActivity">["activity"][number]["kind"], string[]>} */
   const byKind = { shell: [], agent: [], timer: [], pr: [], issue: [], run: [], command: [], thread: [], board: [] }
   for (const i of items) if (byKind[i.kind] && i.id) byKind[i.kind].push(i.id)
   const block = Object.entries({ shells: byKind.shell, agents: byKind.agent, timers: byKind.timer, prs: byKind.pr, issues: byKind.issue, runs: byKind.run, commands: byKind.command, threads: byKind.thread, boards: byKind.board })
@@ -3252,19 +3276,21 @@ async function activity() {
  *
  * A lock with NO pid reads as alive: absence of evidence is not evidence of death, and discarding a
  * record written by an older or foreign publisher would turn a working server into "none found".
+ * @param {unknown} pid
  */
 function pidAlive(pid) {
   if (pid === undefined || pid === null) return true
-  if (!Number.isInteger(pid)) return true
+  if (typeof pid !== "number" || !Number.isInteger(pid)) return true
   try {
     process.kill(pid, 0)
     return true
   } catch (err) {
-    return err?.code === "EPERM"
+    return /** @type {NodeJS.ErrnoException} */ (err)?.code === "EPERM"
   }
 }
 
-/** A lock file's `{port, pid}`, or undefined if it is missing, malformed, or names a DEAD process. */
+/** A lock file's `{port, pid}`, or undefined if it is missing, malformed, or names a DEAD process.
+ * @param {string} path */
 function liveLock(path) {
   try {
     const parsed = JSON.parse(readFileSync(path, "utf8"))
@@ -3324,13 +3350,14 @@ function serverLockPort() {
     stateDir ? join(stateDir, "server.lock") : undefined,
   ].filter(Boolean)
   for (const path of candidates) {
-    const live = liveLock(path)
+    const live = path ? liveLock(path) : undefined
     if (live) return live.port
   }
   // Nothing we were told about is alive. One machine runs one frizz, so any project's live lock names
   // it — and addressing by project id (rpcPath) means a server that does not serve us answers 404
   // rather than acting on the wrong board.
   if (root) {
+    /** @type {string[]} */
     let entries = []
     try { entries = readdirSync(join(root, "projects")) } catch {}
     for (const entry of entries) {
@@ -3497,11 +3524,13 @@ function parseSpawnArgs(args, role) {
     wireEffort = ""
   }
 
-  /** @type {Record<string, unknown>} */
-  const body = { prompt, model, ...(wireEffort ? { effort: wireEffort } : {}) }
   const title = typeof args.title === "string" ? args.title.trim() : ""
-  if (title) body.title = title
-  if (backend) body.backend = backend
+  const body = /** @type {Omit<Input<"spawnChild">, "from">} */ ({
+    prompt, model,
+    ...(wireEffort ? { effort: wireEffort } : {}),
+    ...(title ? { title } : {}),
+    ...(backend ? { backend } : {}),
+  })
   return { body, title }
 }
 
@@ -3533,13 +3562,13 @@ async function spawnThread(args) {
   return spawnedReceipt(slug, typeof body.title === "string" ? body.title : slug, undefined)
 }
 
+/** The `spawn_child` handler. @param {Record<string, unknown>} args @returns {Promise<string | Refused>} */
 async function spawnChild(args) {
   const { body, title } = parseSpawnArgs(args, "child")
-  body.from = threadSlug()
   // The server writes the footer that tells the child it is one (shared childThreadFooter): only it can
   // name this thread by its board title.
-  const result = (await callRpc("spawnChild", body))?.result
-  if (result?.refused) return new Refused(`NO CHILD WAS STARTED: ${result.refused.replace(/\.$/, "")}.`)
+  const result = (await callRpc("spawnChild", { ...body, from: threadSlug() }))?.result
+  if (result && "refused" in result) return new Refused(`NO CHILD WAS STARTED: ${result.refused.replace(/\.$/, "")}.`)
   if (typeof result?.slug !== "string" || !result.slug) throw new Error(`spawnChild returned no slug: ${JSON.stringify(result)?.slice(0, 300)}`)
   return (
     `Started child thread \`${result.slug}\`. It works for you: when it rests with a handoff — done, needing ` +
@@ -3550,7 +3579,7 @@ async function spawnChild(args) {
   )
 }
 
-/** Format one ACP agent's probed model list (`acpAgentModels`). @param {any} data */
+/** Format one ACP agent's probed model list (`acpAgentModels`). @param {Result<"acpAgentModels"> | undefined} data */
 function formatAcpAgentModels(data) {
   const agentId = String(data?.agentId ?? "")
   const head = `ACP agent \`${agentId}\` (\`--backend acp --model acp:${agentId}@<model>\`)`
@@ -3559,8 +3588,8 @@ function formatAcpAgentModels(data) {
   if (list.length === 0) {
     return `${head}\n  (agent advertises no selectable models — spawn with \`--backend acp --model ${agentId}\` for its configured default)`
   }
-  const idPad = Math.max(18, ...list.map((/** @type {any} */ m) => String(m.id ?? "").length + 2))
-  const rows = list.map((/** @type {any} */ m) => {
+  const idPad = Math.max(18, ...list.map((m) => String(m.id ?? "").length + 2))
+  const rows = list.map((m) => {
     const name = m.name && m.name !== m.id ? String(m.name) : ""
     const def = data?.current && m.id === data.current ? "  [default]" : ""
     return `  ${String(m.id).padEnd(idPad)}${name}${def}`.trimEnd()
@@ -3568,7 +3597,7 @@ function formatAcpAgentModels(data) {
   return `${head}\n${rows.join("\n")}`
 }
 
-/** Format the OpenCode model list (`opencodeModels`). @param {any} data */
+/** Format the OpenCode model list (`opencodeModels`). @param {Result<"opencodeModels"> | undefined} data */
 function formatOpencodeModels(data) {
   const meta = data?.version ? `opencode ${data.version}` : ""
   const head = `OpenCode (\`--backend opencode\`${meta ? ` — ${meta}` : ""})`
@@ -3577,10 +3606,10 @@ function formatOpencodeModels(data) {
     return `${head}\n  unavailable: ${data?.error ?? "OpenCode is not installed"}`
   }
   if (list.length === 0) return `${head}\n  (no models listed — spawn with \`--backend opencode --model opencode:\` for its default)`
-  const slugs = list.map((/** @type {any} */ m) => `${m.providerID}/${m.id}`)
+  const slugs = list.map((m) => `${m.providerID}/${m.id}`)
   const idPad = Math.max(20, ...slugs.map((/** @type {string} */ s) => s.length + 2))
-  const namePad = Math.max(18, ...list.map((/** @type {any} */ m) => String(m.name ?? "").length + 2))
-  const rows = list.map((/** @type {any} */ m, /** @type {number} */ i) => {
+  const namePad = Math.max(18, ...list.map((m) => String(m.name ?? "").length + 2))
+  const rows = list.map((m, /** @type {number} */ i) => {
     const slug = slugs[i]
     const variants = Array.isArray(m.variants) && m.variants.length ? `variants: ${m.variants.join(", ")}` : ""
     const def = data?.defaultModel === `opencode:${slug}` ? "  [default]" : ""
@@ -3627,7 +3656,7 @@ async function models(args) {
   const sections = []
   if (want("claude")) {
     const list = Array.isArray(claude) ? claude : []
-    const rows = list.map((/** @type {any} */ m) => {
+    const rows = list.map((m) => {
       const efforts = m.alias === "haiku" ? "low, medium, high, xhigh, max" : "low, medium, high, xhigh, max, ultracode"
       const note = m.alias === "fable" ? "  (only when explicitly asked)" : ""
       return `  ${String(m.alias).padEnd(10)}${String(m.label ?? m.alias).padEnd(14)}efforts: ${efforts}${note}`
@@ -3636,8 +3665,8 @@ async function models(args) {
   }
   if (want("codex")) {
     const list = Array.isArray(codex) ? codex : []
-    const pad = Math.max(14, ...list.map((/** @type {any} */ m) => String(m.slug ?? "").length + 2))
-    const rows = list.map((/** @type {any} */ m) => {
+    const pad = Math.max(14, ...list.map((m) => String(m.slug ?? "").length + 2))
+    const rows = list.map((m) => {
       const efforts = Array.isArray(m.efforts) && m.efforts.length ? `efforts: ${m.efforts.join(", ")}${m.defaultEffort ? ` (default: ${m.defaultEffort})` : ""}` : ""
       return `  ${String(m.slug).padEnd(pad)}${String(m.displayName ?? m.slug).padEnd(20)}${efforts}`.trimEnd()
     })
@@ -3652,9 +3681,9 @@ async function models(args) {
     } else if (list.length === 0) {
       sections.push(`${head}\n  (no models listed)`)
     } else {
-      const idPad = Math.max(18, ...list.map((/** @type {any} */ m) => String(m.id ?? "").length + 2))
-      const namePad = Math.max(18, ...list.map((/** @type {any} */ m) => String(m.name ?? "").length + 2))
-      const rows = list.map((/** @type {any} */ m) => {
+      const idPad = Math.max(18, ...list.map((m) => String(m.id ?? "").length + 2))
+      const namePad = Math.max(18, ...list.map((m) => String(m.name ?? "").length + 2))
+      const rows = list.map((m) => {
         const levels = Array.isArray(m.efforts) && m.efforts.length
           ? `efforts: ${m.efforts.join(", ")}${m.defaultEffort ? ` (default: ${m.defaultEffort})` : ""}`
           : "no thinking levels (omit --effort)"
@@ -3666,7 +3695,7 @@ async function models(args) {
   }
   if (want("acp") || !only) {
     const agents = Array.isArray(acpAgents) ? acpAgents : []
-    const nativeOpencode = agents.find((/** @type {any} */ a) => a.id === "opencode" && a.native && a.available)
+    const nativeOpencode = agents.find((a) => a.id === "opencode" && a.native && a.available)
     if (!only) {
       sections.push(
         nativeOpencode
@@ -3674,12 +3703,12 @@ async function models(args) {
           : "OpenCode (`--backend opencode`)\n  not installed (or below native minimum version)",
       )
     }
-    const installed = agents.filter((/** @type {any} */ a) => a.available && !a.native)
-    const missing = agents.filter((/** @type {any} */ a) => !a.available)
+    const installed = agents.filter((a) => a.available && !a.native)
+    const missing = agents.filter((a) => !a.available)
     const lines = []
     if (installed.length) {
-      const idPad = Math.max(14, ...installed.map((/** @type {any} */ a) => `acp:${a.id}`.length + 2))
-      const labelPad = Math.max(18, ...installed.map((/** @type {any} */ a) => String(a.label ?? a.id).length + 2))
+      const idPad = Math.max(14, ...installed.map((a) => `acp:${a.id}`.length + 2))
+      const labelPad = Math.max(18, ...installed.map((a) => String(a.label ?? a.id).length + 2))
       for (const a of installed) {
         lines.push(`  ${`acp:${a.id}`.padEnd(idPad)}${String(a.label ?? a.id).padEnd(labelPad)}(${a.command}) — run \`frizzctl models acp:${a.id}\` for its models`)
       }
@@ -3690,7 +3719,7 @@ async function models(args) {
       lines.push("  acp:opencode  OpenCode            (runs natively under `--backend opencode`; `acp:opencode` also works over ACP)")
     }
     if (missing.length) {
-      lines.push(`  not on PATH: ${missing.map((/** @type {any} */ a) => `${a.id} (${a.command})`).join(", ")}`)
+      lines.push(`  not on PATH: ${missing.map((a) => `${a.id} (${a.command})`).join(", ")}`)
     }
     sections.push(`ACP agents (\`--backend acp\`)\n${lines.join("\n")}`)
   }
@@ -3744,12 +3773,14 @@ async function serverLockPortWaiting() {
   }
 }
 
+/** One write to Frizz's RPC surface, typed by the procedure it names.
+ * @template {keyof Api} P @param {P} procedure @param {Input<P>} body @returns {Promise<Answer<P>>} */
 async function callRpc(procedure, body) {
   return postRpc(await serverLockPortWaiting(), procedure, body)
 }
 
 /** GET a read-only Frizz query RPC procedure (`claudeModels`, `codexModels`, `antigravityModels`).
- * @param {string} procedure @param {unknown} [input] @returns {Promise<any>} */
+ * @template {keyof Api} P @param {P} procedure @param {Input<P>} [input] @returns {Promise<Answer<P>>} */
 async function queryRpc(procedure, input) {
   return getRpc(await serverLockPortWaiting(), procedure, input)
 }
@@ -3758,12 +3789,13 @@ async function queryRpc(procedure, input) {
  * @param {"claude" | "codex"} backend @param {unknown} model */
 export async function agentQuotaRefusal(backend, model) {
   const input = { from: threadSlug(), backend, model: typeof model === "string" ? model : undefined }
-  const { result } = await getRpc(serverLockPort(), "agentQuota", input, 1500)
+  const result = (await getRpc(serverLockPort(), "agentQuota", input, 1500))?.result
   return typeof result?.refused === "string" ? result.refused : undefined
 }
 
 /** One GET to Frizz's query RPC surface, sharing `postRpc`'s timeout and error translation.
- * @param {number} port @param {string} procedure @param {unknown} [input] @param {number} [timeoutMs] */
+ * @template {keyof Api} P @param {number} port @param {P} procedure @param {Input<P>} [input] @param {number} [timeoutMs]
+ * @returns {Promise<Answer<P>>} */
 async function getRpc(port, procedure, input, timeoutMs = DISPATCH_TIMEOUT_MS) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
@@ -3786,7 +3818,7 @@ async function getRpc(port, procedure, input, timeoutMs = DISPATCH_TIMEOUT_MS) {
 }
 
 /** One POST to Frizz's RPC surface, and the one place a request that went wrong is put into words.
- * @param {number} port @param {string} procedure @param {unknown} body */
+ * @template {keyof Api} P @param {number} port @param {P} procedure @param {Input<P>} body @returns {Promise<Answer<P>>} */
 async function postRpc(port, procedure, body) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), DISPATCH_TIMEOUT_MS)
@@ -3935,7 +3967,7 @@ class Refused {
  */
 function actionOf(tool, raw) {
   const action = typeof raw === "string" ? raw.trim() : ""
-  return /** @type {Record<string, any>} */ (CLI)[tool]?.alias?.[action.toLowerCase()] ?? action
+  return CLI[tool]?.alias?.[action.toLowerCase()] ?? action
 }
 
 /** A duration written with its unit, as whole seconds: `90s`, `10m`, `2h`, `3d`, the grammar `--for` and
@@ -3998,7 +4030,7 @@ function parseThreadTarget(rawTarget, rawProject) {
 }
 
 /** Call `controlThread` on our own project's router, which verifies our identity and routes locally or across projects.
- * @param {string | undefined} target @param {string} project @param {Record<string, unknown>} command */
+ * @param {string | undefined} target @param {string} project @param {Input<"controlThread">["command"]} command */
 async function callControl(target, project, command) {
   const body = {
     from: threadSlug(),
@@ -4013,13 +4045,13 @@ async function callControl(target, project, command) {
   return result
 }
 
-/** Format a CompletionHold refusal for `frizzctl archive <slug>`. @param {any} result @param {string} project */
+/** Format a CompletionHold refusal for `frizzctl archive <slug>`. @param {Result<"controlThread">} result @param {string} project */
 function formatArchiveHold(result, project) {
-  const hold = result.hold ?? {}
+  const hold = result.hold
   const reasons = []
-  if (hold.turnInFlight) reasons.push("a turn is currently running")
-  for (const a of hold.subAgents ?? []) reasons.push(`sub-agent running: ${a.label}`)
-  for (const s of hold.bgShells ?? []) reasons.push(`background shell running: ${s.label}`)
+  if (hold?.turnInFlight) reasons.push("a turn is currently running")
+  for (const a of hold?.subAgents ?? []) reasons.push(`sub-agent running: ${a.label}`)
+  for (const s of hold?.bgShells ?? []) reasons.push(`background shell running: ${s.label}`)
   const why = reasons.length ? `:\n${reasons.map((r) => `  - ${r}`).join("\n")}` : "."
   const projFlag = project ? ` --project ${project}` : ""
   return `NOT marked done — «${result.title}» (\`${result.slug}\`) still has active work${why}\n\nRe-run with \`frizzctl archive ${result.slug}${projFlag} --force\` to stop it and mark it done.`
@@ -4037,13 +4069,12 @@ async function projects(args) {
   if (args.json === true) return JSON.stringify({ projects: cards, counts }, null, 2)
   if (!cards.length) return "No projects registered in this Frizz."
   const own = projectSegment()
-  const lines = cards.map((/** @type {any} */ p) => {
+  const lines = cards.map((p) => {
+    // No counts is a project with no board open on this server (the contract's ProjectRailCounts).
     const c = counts[p.id]
     const where = p.id === own ? "  (this project)" : ""
-    const status = c
-      ? `${c.needsYou ?? 0} rested, ${c.running ?? 0} active`
-      : p.open ? "open" : "closed"
-    return `  ${p.slug}  ${p.name}${where} — ${status}\n    ${p.dir}`
+    const status = c ? `${c.queued} rested, ${c.running} active` : p.stale ? "its folder is gone" : "not open"
+    return `  ${p.slug}  ${p.name}${where} — ${status}\n    ${p.path}`
   })
   return `${plural(cards.length, "project")} on this Frizz:\n\n${lines.join("\n")}\n\nList a project's threads with \`frizzctl threads <slug>\`. \`--json\` prints raw JSON.`
 }
@@ -4057,6 +4088,7 @@ async function archive(args) {
     const result = await callControl(target, project, { action: "reopen" })
     return result.summary
   }
+  /** @type {Extract<Input<"controlThread">["command"], { action: "archive" }>} */
   const command = {
     action: "archive",
     ...(args.force === true ? { force: true } : {}),
@@ -4065,8 +4097,8 @@ async function archive(args) {
   const result = await callControl(target, project, command)
   if (!result.ok) {
     if (result.needsConfirmation) return new Refused(formatArchiveHold(result, result.project ?? project))
-    const questions = (result.blockingQuestions ?? []).map((/** @type {any} */ q) => ({ id: q.id, question: q.question }))
-    const watches = (result.blockingWatches ?? []).map((/** @type {any} */ w) => `  ${w.id}  ${w.what}`)
+    const questions = (result.blockingQuestions ?? []).map((q) => ({ id: q.id, question: q.question }))
+    const watches = (result.blockingWatches ?? []).map((w) => `  ${w.id}  ${w.what}`)
     const parts = ["NOT archived. This thread still holds work open."]
     if (questions.length) parts.push(doneOpenQuestionsRefusal(questions))
     if (result.blockingAsks?.length) parts.push(owedAsksRefusal(result.blockingAsks))
@@ -4168,11 +4200,11 @@ async function answer(args) {
     if (!ids.length) throw new Error("`--dismiss` needs `--question <id>` or `--ids '[\"<id>\"]'`")
     const result = await callControl(target, project, { action: "dismiss", ids })
     const remaining = Array.isArray(result.openQuestions) && result.openQuestions.length
-      ? `\n\nStill open on «${result.title}»:\n${result.openQuestions.map((/** @type {any} */ q) => `  ${q.handle ?? q.id}  ${q.question}`).join("\n")}`
+      ? `\n\nStill open on «${result.title}»:\n${result.openQuestions.map((q) => `  ${q.handle ?? q.id}  ${q.question}`).join("\n")}`
       : `\n\nNo open questions left on «${result.title}».`
     return `${result.summary}${remaining}`
   }
-  /** @type {any[]} */
+  /** @type {Extract<Input<"controlThread">["command"], { action: "answer" }>["answers"]} */
   let answers = []
   if (Array.isArray(args.answers)) {
     answers = args.answers
@@ -4196,7 +4228,7 @@ async function answer(args) {
     ...(args.danger === true ? { allowDanger: true } : {}),
   })
   const remaining = Array.isArray(result.openQuestions) && result.openQuestions.length
-    ? `\n\nStill open on «${result.title}»:\n${result.openQuestions.map((/** @type {any} */ q) => `  ${q.handle ?? q.id}  ${q.question}`).join("\n")}`
+    ? `\n\nStill open on «${result.title}»:\n${result.openQuestions.map((q) => `  ${q.handle ?? q.id}  ${q.question}`).join("\n")}`
     : `\n\nNo open questions left on «${result.title}».`
   return `${result.summary}${remaining}`
 }
@@ -4238,19 +4270,19 @@ async function manage(args) {
   if (action === "permission") {
     const mode = typeof args.mode === "string" ? args.mode.trim() : ""
     if (!mode) throw new Error("`mode` is required for `manage permission` (`plan`, `default`, `acceptEdits`, `auto`, or `bypassPermissions`)")
-    return (await callControl(target, project, { action: "permission", mode })).summary
+    return (await callControl(target, project, /** @type {Input<"controlThread">["command"]} */ ({ action: "permission", mode }))).summary
   }
   if (action === "approve" || action === "deny") {
     const id = typeof args.id === "string" ? args.id.trim() : ""
     if (!id) throw new Error(`\`id\` is required for \`manage ${action}\` — \`frizzctl thread <slug>\` lists pending interaction ids`)
     const decision = typeof args.decision === "string" && args.decision.trim() ? args.decision.trim() : undefined
     const values = action === "approve" && args.values && typeof args.values === "object" && !Array.isArray(args.values) ? args.values : undefined
-    return (await callControl(target, project, {
+    return (await callControl(target, project, /** @type {Input<"controlThread">["command"]} */ ({
       action,
       interactionId: id,
       ...(decision ? { decisionId: decision } : {}),
       ...(values ? { values } : {}),
-    })).summary
+    }))).summary
   }
   if (action === "stop_op") {
     const id = typeof args.id === "string" ? args.id.trim() : ""
@@ -4416,7 +4448,7 @@ function timerLine(t) {
   return `  ${t.id} — ${t.fireAt} — ${words.length > 72 ? `${words.slice(0, 72)}…` : words}`
 }
 
-/** @param {{ timers?: { id: string, fireAt: string, prompt: string, description?: string }[] }|null} payload */
+/** @param {Pick<Result<"listOwnThreadTimers">, "timers"> | undefined} payload */
 function armedList(payload) {
   const timers = payload?.timers ?? []
   if (!timers.length) return "No timers are armed on this thread."
@@ -4498,7 +4530,7 @@ async function timer(args) {
 
 
 /** How the armed PR-watcher set reads back, on every action, so a worker never needs a second call.
- * @param {{ watches?: Array<{id: string, target: string, github?: {checks: string, running: number, passed: number, failed: number, failing: string[], merge: string, state: string}}> }|undefined} result */
+ * @param {Pick<Result<"listOwnPrWatches">, "watches"> | undefined} result */
 function armedPrWatchList(result) {
   // Only the PULL REQUESTS: the registry holds issues too (`watch_issue`), and each command reads back its
   // own kind so a worker asking where its PRs stand is not told about an issue it registered elsewhere.
@@ -4523,7 +4555,7 @@ function armedPrWatchList(result) {
 }
 
 /** The issue twin of armedPrWatchList: the ISSUES watched on this thread, with each one's last-polled state.
- * @param {{ watches?: Array<{id: string, kind?: string, target: string, issue?: {state: string, stateReason?: string, title?: string, comments: number}}> }|undefined} result */
+ * @param {Pick<Result<"listOwnPrWatches">, "watches"> | undefined} result */
 function armedIssueWatchList(result) {
   const watches = (Array.isArray(result?.watches) ? result.watches : []).filter((w) => w.kind === "issue")
   if (!watches.length) return "No issues are watched on this thread — nothing will wake you."
@@ -4540,7 +4572,7 @@ function armedIssueWatchList(result) {
 }
 
 /** The run twin of armedPrWatchList: the WORKFLOW RUNS watched on this thread, with each one's last-polled state.
- * @param {{ watches?: Array<{id: string, kind?: string, target: string, workflow?: string, expiresAt?: string, run?: {status: string, conclusion?: string, workflow?: string, runNumber?: number, attempt?: number, jobs: number, done: number, failing: string[], held: string[]}}> }|undefined} result */
+ * @param {Pick<Result<"listOwnPrWatches">, "watches"> | undefined} result */
 function armedRunWatchList(result) {
   const watches = (Array.isArray(result?.watches) ? result.watches : []).filter((w) => w.kind === "run")
   if (!watches.length) return "No workflow runs are watched on this thread — nothing will wake you."
@@ -4560,7 +4592,8 @@ function armedRunWatchList(result) {
   return `Workflow runs watched on this thread now:\n${lines.join("\n")}`
 }
 
-/** The armed watches on this thread, as the read-back prints them. */
+/** The armed watches on this thread, as the read-back prints them.
+ * @param {Pick<Result<"addOwnWatch">, "watches"> | undefined} result */
 function armedWatchList(result) {
   const watches = Array.isArray(result?.watches) ? result.watches : []
   if (!watches.length) return "No watches are armed on this thread — nothing here is holding it out of the queue."
@@ -4713,7 +4746,7 @@ async function unask(args) {
     ? `Nothing was withdrawn: ${id} is a follow-up of ${root}, and a follow-up cannot be withdrawn on its own. ` +
       `The human is only asked it after picking the option it hangs on. To take the whole question back, ` +
       `follow-ups and all, run \`frizzctl unask ${root}\`.`
-    : settled[result?.state] ??
+    : settled[/** @type {keyof typeof settled} */ (result?.state)] ??
       `No OPEN question ${id} on this thread — it was already answered or dismissed, or the id is not one of yours.`
   return `${head}\n\n${openQuestionList(result)}`
 }
@@ -4742,7 +4775,7 @@ function withoutLeadingTitle(body) {
  * its first line, and the two ways out.
  *
  * A COPY, AND IT MUST STAY ONE. The same paragraph is sent by the server when a worker signs off with a
- * ```done FENCE over an open question (scheduler SOURCE 15), built by the function of this name in
+ * `done` FENCE over an open question (scheduler SOURCE 15), built by the function of this name in
  * `packages/shared/src/index.ts`. This file imports nothing but node, because it ships to a worker as
  * plain .mjs, so the words live in both places; `packages/server/src/question-done.test.ts` fails when
  * the two outputs differ. Change one, change the other.
@@ -4758,11 +4791,11 @@ function doneOpenQuestionsRefusal(questions) {
 
 /** The `done` handler: declare the effort finished, or report exactly what refuses to let it.
  *
- *  A `--title` is sent INSIDE the body, in the ```done fence's own grammar (`title: …`, `---`, then the
+ *  A `--title` is sent INSIDE the body, in the `done` fence's own grammar (`title: …`, `---`, then the
  *  ledger), rather than as a field of its own: the server stores one body and splits it with the same
  *  function that splits a fence, so a registered done and a fenced one can never head their cards two
  *  different ways (2026-10-13).
- * @param {Record<string, unknown>} args @returns {Promise<string>} */
+ * @param {Record<string, unknown>} args @returns {Promise<string | Refused>} */
 async function done(args) {
   const slug = threadSlug()
   let body = typeof args.body === "string" ? args.body.trim() : ""
@@ -4789,7 +4822,7 @@ async function done(args) {
   }
   // REFUSED, with everything that refuses it named by id, so the next move is a command and not a
   // guess. Reported as an ordinary result rather than thrown: this is a gate doing its job, not a fault.
-  const questions = (result?.blockingQuestions ?? []).map((q) => ({ id: q.handle ?? q.id, question: q.question }))
+  const questions = result?.blockingQuestions ?? []
   const watches = (result?.blockingWatches ?? []).map((w) => `  ${w.id}  ${w.what}`)
   const parts = ["NOT marked done. This thread still holds work open."]
   if (questions.length) parts.push(doneOpenQuestionsRefusal(questions))
@@ -4962,7 +4995,7 @@ async function watchRun(args) {
 }
 
 /** The monitors armed on this thread, as every `monitor` action reads them back.
- * @param {{ watches?: Array<{id: string, command: string, every: string, expiresAt: string, runs: number, lastRun?: {outcome: string, exitCode: number|null}}> }|undefined} result */
+ * @param {Pick<Result<"listOwnCommandWatches">, "watches"> | undefined} result */
 function armedCommandWatchList(result) {
   const watches = Array.isArray(result?.watches) ? result.watches : []
   if (!watches.length) return "No monitors are armed on this thread — none will wake you."
@@ -5151,10 +5184,14 @@ async function addPersistentWatch(slug, command, forValue, description) {
  *                flag, so a phrase needs no quotes (`frizzctl threads --find cache thread`).
  *   rest       — the last positional, which takes the bare words past it too, comma-joined, so a list
  *                needs no commas (`frizzctl label add bug ui`).
+ *   text       — a last positional that is free text: the bare words past it run on into it, space-joined
+ *                (`frizzctl search keychain dialog sandbox`).
+ *   alias      — other words an `action` is taken for (`remove` for `drop`).
  *   retired   — the text a retired command prints instead of running: its refusal, and its `--help`.
  *   examples   — real invocations, shown under the command's own help.
  *
  * `group` only orders the top-level listing.
+ * @type {Record<string, { group?: string, summary: string, positional?: string[], then?: Record<string, string[]>, wrap?: string, words?: string, rest?: string, text?: string, alias?: Record<string, string>, retired?: string, examples: string[] }>}
  */
 const CLI = {
   // RETIRED (2026-10-13): a question is a ```question fence. `retired` is the text the command prints in

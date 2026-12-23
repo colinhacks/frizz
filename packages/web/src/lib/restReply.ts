@@ -1,5 +1,5 @@
+import { sentByOthers } from "@frizz/shared"
 import type { ChatMessage } from "../hooks.ts"
-import { sentByOthers } from "./messagePresentation.ts"
 
 // THE SEND THAT ENDS A REST IS DRAWN WHERE IT IS GOING TO LAND.
 //

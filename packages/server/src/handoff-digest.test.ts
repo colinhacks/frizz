@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { wakeDeliveryToken, type TranscriptMessage } from "@frizz/shared"
+import { DISPATCH_TASK_BANNER_MARKER, spawnedThreadFooter, wakeDeliveryToken, type TranscriptMessage } from "@frizz/shared"
 import { buildHandoffDigest, readClaudeCompactionSummary } from "./handoff-digest.ts"
 import { acpUserRecordProjector, opencodeToolCards, projectClaudeTranscript, projectCodexTranscript } from "./transcript.ts"
 import { OpencodeSessionStream } from "./backend/opencode-bridge.ts"
@@ -68,6 +68,20 @@ test("the cap trims the oldest entries first and keeps the task", () => {
   assert.match(text, /step 59 /, "the newest step is kept")
   assert.doesNotMatch(text, /step 0 /, "the oldest step is the first to go")
   assert.match(text, new RegExp(`_\\(${omitted} earlier entries left out`))
+})
+
+test("a task another thread wrote is named as that thread's, and still survives the trim", () => {
+  const prompt = `Fix the resolver cache.${spawnedThreadFooter({ slug: "orchestrator", title: "Orchestrator" })}`
+  const messages = projectClaudeTranscript([
+    user("2026-12-06T10:00:00.000Z", `Your scratch directory is …\n${DISPATCH_TASK_BANNER_MARKER}${prompt}`),
+    ...Array.from({ length: 40 }, (_, i) => assistant("2026-12-06T10:01:00.000Z", `a${i}`, [{ type: "text", text: `Step ${i}. ${"x".repeat(400)}` }])),
+    user("2026-12-06T10:05:00.000Z", "Skip the docs."),
+  ].join("\n"))
+  const { text, omitted } = buildHandoffDigest({ source, messages, maxChars: 6000 })
+  assert.ok(omitted > 0)
+  assert.match(text, /\*\*Task from thread `orchestrator`\*\*[^\n]*\nFix the resolver cache\./)
+  assert.equal(text.match(/\*\*Human\*\*/g)?.length, 1)
+  assert.match(text, /\*\*Human\*\*[^\n]*\nSkip the docs\./)
 })
 
 test("Claude: the newest compaction summary is read off the raw record, and the digest starts after it", () => {

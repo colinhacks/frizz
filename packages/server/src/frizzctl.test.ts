@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url"
 // @ts-expect-error — the worker plugin is plain .mjs shipped loose beside the server; it has no types.
 import { CLI, TOOLS } from "../../../cc-worker/lib/frizz-tools.mjs"
 import { questionFenceBlocks } from "@frizz/shared"
+import type { Api } from "../../web/src/api/contract.ts"
 import { buildWorkerPrompt } from "./workerPrompt.ts"
 
 // Drives the REAL cc-worker/bin/frizzctl as a child process — its real argv, stdin, stdout and exit code
@@ -23,84 +24,89 @@ const FRIZZCTL = join(BIN, "frizzctl.mjs")
 interface Seen { url: string; body: any }
 interface Fake { port: number; seen: Seen[]; close(): void; stateDir: string }
 
-/** What a procedure answers when a test has nothing particular to say about it: the smallest result
- *  its handler accepts as success. A handler that reads a field this leaves out fails the examples test. */
+/** What a procedure answers when a test has nothing particular to say about it: the smallest result its
+ *  handler accepts as success. A handler that reads a field this leaves out fails the examples test.
+ *
+ *  TYPED BY THE SERVER'S OWN CONTRACT, so a canned answer the server would never send fails the type-check.
+ *  Untyped until 2026-12-22, `projectsList` answered `{ dir, open }` here, the two fields `frizzctl
+ *  projects` had made up, and the suite was green while the command printed `undefined` for every project. */
+const PLAUSIBLE: { [P in keyof Api]?: (body: any) => Awaited<ReturnType<Api[P]>> } = {
+  dispatch: () => ({ slug: "spawned-child", sessionId: "sid-spawned-child" }),
+  ownInbox: () => ({ items: [] }),
+  steerThread: (body) => ({ slug: body.to, title: "The other thread", delivery: "resting" }),
+  askThread: (body) => ({ id: "ask_ab12cd34ef56", slug: body.to, title: "The other thread", delivery: "running" }),
+  replyThreadAsk: (body) => ({ id: body.id, outcome: body.later ? "deferred" : "answered", slug: "asker", title: "The asker", stillOwed: [] }),
+  spawnThread: (body) => ({ slug: "spawned-child", sessionId: "sid-spawned-child", project: body.project }),
+  spawnChild: () => ({ slug: "spawned-child", sessionId: "sid-spawned-child" }),
+  upsertOwnLink: (body) => ({ link: { id: "lnk_1", kind: "link", label: body.label, target: body.target } }),
+  dropOwnLink: () => ({ dropped: true }),
+  addOwnHumanTodo: (body) => ({ todos: [{ id: "a1b2c3d4e5f60718", text: body.text, done: false, staged: false }], added: { id: "a1b2c3d4e5f60718", outcome: "added" } }),
+  removeOwnHumanTodos: () => ({ todos: [], removed: [] }),
+  listOwnHumanTodos: () => ({ todos: [] }),
+  shareFile: (body) => ({ id: "shr_000000000001", path: body.path, createdAt: Date.now(), expiresAt: Date.now() + body.ttlMs, url: `https://board.example/s/${"x".repeat(43)}` }),
+  listShares: () => ({ shares: [] }),
+  revokeShare: () => ({ revoked: true }),
+  addOwnWorktree: (body) => ({ worktree: { id: "wtr_1", path: body.path, ...(body.base ? { base: body.base } : {}) }, alreadyRegistered: false, worktrees: [{ id: "wtr_1", path: body.path }] }),
+  dropOwnWorktree: () => ({ dropped: true, worktrees: [] }),
+  listOwnWorktrees: () => ({ worktrees: [] }),
+  listThreads: () => ({ project: { slug: "frizz", id: "proj-1", name: "frizz" }, threads: [], counts: { rested: 0, active: 0, snoozed: 0, done: 0 } }),
+  findThreads: (body) => ({ query: body.query, matches: [], total: 0, projects: 1 }),
+  findDecisions: (body) => ({ ...(body.query ? { query: body.query } : {}), decisions: [], total: 0, projects: body.allProjects ? 3 : 1 }),
+  searchTranscripts: (body) => ({ state: "ready", hits: [], total: 0, projects: body.allProjects ? 3 : 1 }),
+  readThread: (body) => ({
+    project: { slug: body.project ?? "frizz", id: "proj-1", name: "frizz" },
+    thread: { slug: body.slug, title: "Fix the resolver", band: "rested", runtime: "turn-idle", questions: 1, subAgents: 0, shells: 0, watches: [] },
+    queue: { queued: true, card: true, plainReport: false },
+    registrations: { subAgents: [], shells: [], watches: [], children: [], links: [] },
+    questions: [{ id: "qst_1", handle: "merge-it", askedAt: "2026-12-07T11:00:00.000Z", standing: true, spec: { question: "Merge it?", kind: "question", options: [{ label: "Merge it", description: "CI is green", recommended: true }, { label: "Close it" }] } }],
+    steps: [], lastHuman: { at: "2026-12-07T10:00:00.000Z", text: "Fix the resolver." },
+    signOffs: [{ at: "2026-12-07T11:00:00.000Z", text: "**Needs you** — merge it?" }], signOffsOmitted: 0,
+  }),
+  controlThread: (body) => ({
+    ok: true,
+    slug: body.target ?? body.from ?? "the-caller",
+    title: "Fix the resolver",
+    ...(body.project ? { project: body.project } : {}),
+    ...(body.command?.action === "fork" ? { forkedSlug: "forked-thread" } : {}),
+    ...(body.command?.action === "answer" ? { answered: ["qst_1"], openQuestions: [] } : {}),
+    ...(body.command?.action === "dismiss" ? { dismissed: ["qst_1"], openQuestions: [] } : {}),
+    summary: `Executed ${body.command?.action ?? "action"} on ${body.target ?? body.from}.`,
+  }),
+  projectsList: () => [{ id: "proj-1", slug: "frizz", name: "frizz", path: "/code/frizz", lastOpenedAt: "2026-12-07T10:00:00.000Z", stale: false, iconStatus: "none" }],
+  projectsRailCounts: () => ({ "proj-1": { queued: 2, running: 1, asks: 1 } }),
+  addOwnBoardWatch: (body) => ({ id: "bdw_1", alreadyArmed: false, watches: [{ id: "bdw_1", board: { slug: body.project ?? "frizz", name: "frizz" }, settle: body.settle ?? "2m", createdAt: "2026-12-07T12:00:00.000Z", expiresAt: "2026-12-14T12:00:00.000Z" }] }),
+  dropOwnBoardWatch: () => ({ dropped: true, watches: [] }),
+  listOwnBoardWatches: () => ({ watches: [] }),
+  addOwnThreadWatch: (body) => ({ id: "thw_1", alreadyArmed: false, watches: [{ id: "thw_1", target: { slug: body.target, title: "Fix the resolver", project: { slug: body.project ?? "frizz", name: "frizz" }, own: !body.project }, events: (body.on ?? "queued,done,question,steps,stuck,human,archived").split(","), settle: body.settle ?? "0s", once: body.once === true, createdAt: "2026-12-10T12:00:00.000Z", expiresAt: "2026-12-11T12:00:00.000Z" }] }),
+  dropOwnThreadWatch: () => ({ dropped: true, watches: [] }),
+  listOwnThreadWatches: () => ({ watches: [] }),
+  setOwnThreadTitle: (body) => ({ accepted: true, title: body.title, lockedByHuman: false }),
+  editThreadLabels: (body) => ({ slug: body.slug, title: "Fix the resolver", labels: [...new Set([...(body.add ?? [])])].sort() }),
+  takeoverThread: (body) => ({ slug: body.source, title: "Fix the resolver", handoffPath: "/tmp/handoff.md", orientation: `You have taken over «Fix the resolver» (\`${body.source}\`).` }),
+  mcpReload: () => ({ backend: "claude", agent: "Claude Code", supported: true, thread: { added: [], removed: [], changed: [], unchanged: 0, errors: {}, unapproved: [] }, others: { reloaded: 0, stale: 0, failed: 0 }, servers: [] }),
+  ask: (body) => ({ registered: body.questions.map((q: any, i: number) => ({ id: `qst_${i}`, spec: q, ...(q.secret ? { secretPath: "/tmp/a dir/secret" } : {}) })), open: [] }),
+  unask: () => ({ withdrawn: true, open: [] }),
+  markOwnDone: () => ({ done: true, blockingQuestions: [], blockingWatches: [] }),
+  addOwnWatch: (body) => ({ id: "wch_1", kind: body.kind, target: body.target, alreadyArmed: false, watches: [] }),
+  dropOwnWatch: () => ({ dropped: true, watches: [] }),
+  addOwnPrWatch: (body) => ({ id: "prw_1", target: body.target, alreadyArmed: false, expiresAt: "2026-10-11T20:00:00.000Z", watches: [] }),
+  dropOwnPrWatch: () => ({ dropped: true, watches: [] }),
+  addOwnCommandWatch: () => ({ id: "cmw_1", alreadyArmed: false, passed: false, every: "5m", expiresAt: "2026-10-11T20:00:00.000Z", firstRun: { at: "2026-10-11T14:00:00.000Z", outcome: "exit", exitCode: 1, output: "" }, watches: [] }),
+  dropOwnCommandWatch: () => ({ dropped: true, watches: [] }),
+  listOwnCommandWatches: () => ({ watches: [] }),
+  setOwnThreadTimer: (body) => ({ id: "tmr_1", fireAt: "2026-10-11T20:00:00.000Z", prompt: body.prompt, timers: [] }),
+  cancelOwnThreadTimer: () => ({ cancelled: true, timers: [] }),
+  setOwnThreadRecurringPrompt: (body) => ({ replaced: null, recurringPrompt: body.prompt === null ? null : { prompt: body.prompt, stopHook: !!body.stopHook, heartbeat: !!body.heartbeat, postCompaction: !!body.postCompaction, armedAt: "2026-10-11T14:00:00.000Z" } }),
+  claudeModels: () => [{ alias: "opus", label: "Opus 5.5" }, { alias: "sonnet", label: "Sonnet 5.5" }, { alias: "haiku", label: "Haiku 4.5" }],
+  codexModels: () => [{ slug: "gpt-5.6-sol", displayName: "GPT-5.6 Sol", defaultEffort: "medium", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] }],
+  antigravityModels: () => ({ available: true, version: "1.5.16", tier: "Google AI Pro", defaultModel: "gemini-4-neon", models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "high" }, { id: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)", efforts: [] }] }),
+  acpAgents: () => [{ id: "opencode", label: "OpenCode", command: "opencode", available: true, native: true }, { id: "cursor", label: "Cursor agent", command: "cursor-agent", available: true }, { id: "gemini", label: "Gemini CLI", command: "gemini", available: false }],
+  acpAgentModels: () => ({ agentId: "cursor", current: "claude-4-sonnet", models: [{ id: "claude-4-sonnet", name: "Claude 4 Sonnet" }, { id: "gemini-2.5-pro", name: "Gemini 2.5 Pro" }], probedAt: "2026-11-24T10:00:00.000Z" }),
+  opencodeModels: () => ({ available: true, version: "2.1.0", defaultModel: "opencode:anthropic/claude-opus-4", models: [{ providerID: "anthropic", id: "claude-opus-4", name: "Claude Opus 4", variants: ["low", "high"] }, { providerID: "openai", id: "gpt-5", name: "GPT-5", variants: ["minimal", "high"] }] }),
+}
+
 function plausible(procedure: string, body: any): unknown {
-  switch (procedure) {
-    case "dispatch": return { slug: "spawned-child" }
-    case "ownInbox": return { items: [] }
-    case "steerThread": return { slug: body.to, title: "The other thread", delivery: "resting" }
-    case "askThread": return { id: "ask_ab12cd34ef56", slug: body.to, title: "The other thread", delivery: "running" }
-    case "replyThreadAsk": return { id: body.id, outcome: body.later ? "deferred" : "answered", slug: "asker", title: "The asker", stillOwed: [] }
-    case "spawnThread": return { slug: "spawned-child", sessionId: "sid-spawned-child", project: body.project }
-    case "spawnChild": return { slug: "spawned-child", sessionId: "sid-spawned-child" }
-    case "upsertOwnLink": return { link: { id: "lnk_1", kind: "url", label: body.label, target: body.target } }
-    case "dropOwnLink": return { dropped: true }
-    case "addOwnHumanTodo": return { todos: [{ id: "a1b2c3d4e5f60718", text: body.text, done: false, staged: false }], added: { id: "a1b2c3d4e5f60718", outcome: "added" } }
-    case "removeOwnHumanTodos": return { todos: [], removed: [] }
-    case "listOwnHumanTodos": return { todos: [] }
-    case "shareFile": return { id: "shr_000000000001", path: body.path, createdAt: Date.now(), expiresAt: Date.now() + body.ttlMs, url: `https://board.example/s/${"x".repeat(43)}` }
-    case "listShares": return { shares: [] }
-    case "revokeShare": return { revoked: true }
-    case "addOwnWorktree": return { worktree: { id: "wtr_1", path: body.path, ...(body.base ? { base: body.base } : {}) }, alreadyRegistered: false, worktrees: [{ id: "wtr_1", path: body.path }] }
-    case "dropOwnWorktree": return { dropped: true, worktrees: [] }
-    case "listOwnWorktrees": return { worktrees: [] }
-    case "listThreads": return { project: { slug: "frizz", id: "proj-1", name: "frizz" }, threads: [], counts: { rested: 0, active: 0, snoozed: 0, done: 0 } }
-    case "findThreads": return { query: body.query, matches: [], total: 0, projects: 1 }
-    case "findDecisions": return { ...(body.query ? { query: body.query } : {}), decisions: [], total: 0, projects: body.allProjects ? 3 : 1 }
-    case "searchTranscripts": return { state: "ready", hits: [], total: 0, projects: body.allProjects ? 3 : 1 }
-    case "readThread": return {
-      project: { slug: body.project ?? "frizz", id: "proj-1", name: "frizz" },
-      thread: { slug: body.slug, title: "Fix the resolver", band: "rested", runtime: "turn-idle", questions: 1, subAgents: 0, shells: 0, watches: [] },
-      queue: { queued: true, card: true, plainReport: false },
-      registrations: { subAgents: [], shells: [], watches: [], children: [], links: [] },
-      questions: [{ id: "qst_1", handle: "merge-it", askedAt: "2026-12-07T11:00:00.000Z", standing: true, spec: { question: "Merge it?", kind: "choice", options: [{ label: "Merge it", description: "CI is green", recommended: true }, { label: "Close it" }] } }],
-      steps: [], lastHuman: { at: "2026-12-07T10:00:00.000Z", text: "Fix the resolver." },
-      signOffs: [{ at: "2026-12-07T11:00:00.000Z", text: "**Needs you** — merge it?" }], signOffsOmitted: 0,
-    }
-    case "controlThread": return {
-      ok: true,
-      slug: body.target ?? body.from ?? "the-caller",
-      title: "Fix the resolver",
-      ...(body.project ? { project: body.project } : {}),
-      ...(body.command?.action === "fork" ? { forkedSlug: "forked-thread" } : {}),
-      ...(body.command?.action === "answer" ? { answered: ["qst_1"], openQuestions: [] } : {}),
-      ...(body.command?.action === "dismiss" ? { dismissed: ["qst_1"], openQuestions: [] } : {}),
-      summary: `Executed ${body.command?.action ?? "action"} on ${body.target ?? body.from}.`,
-    }
-    case "projectsList": return [{ id: "proj-1", slug: "frizz", name: "frizz", dir: "/code/frizz", open: true }]
-    case "projectsRailCounts": return { "proj-1": { needsYou: 2, running: 1 } }
-    case "addOwnBoardWatch": return { id: "bdw_1", alreadyArmed: false, watches: [{ id: "bdw_1", board: { slug: body.project ?? "frizz", name: "frizz" }, settle: body.settle ?? "2m", createdAt: "2026-12-07T12:00:00.000Z", expiresAt: "2026-12-14T12:00:00.000Z" }] }
-    case "dropOwnBoardWatch": return { dropped: true, watches: [] }
-    case "listOwnBoardWatches": return { watches: [] }
-    case "addOwnThreadWatch": return { id: "thw_1", alreadyArmed: false, watches: [{ id: "thw_1", target: { slug: body.target, title: "Fix the resolver", project: { slug: body.project ?? "frizz", name: "frizz" }, own: !body.project }, events: (body.on ?? "queued,done,question,steps,stuck,human,archived").split(","), settle: body.settle ?? "0s", once: body.once === true, createdAt: "2026-12-10T12:00:00.000Z", expiresAt: "2026-12-11T12:00:00.000Z" }] }
-    case "dropOwnThreadWatch": return { dropped: true, watches: [] }
-    case "listOwnThreadWatches": return { watches: [] }
-    case "setOwnThreadTitle": return { accepted: true, title: body.title }
-    case "editThreadLabels": return { slug: body.slug, title: "Fix the resolver", labels: [...new Set([...(body.add ?? [])])].sort() }
-    case "takeoverThread": return { slug: body.source, title: "Fix the resolver", handoffPath: "/tmp/handoff.md", orientation: `You have taken over «Fix the resolver» (\`${body.source}\`).` }
-    case "mcpReload": return { backend: "claude", agent: "Claude Code", supported: true, thread: { added: [], removed: [], changed: [], unchanged: 0, errors: {}, unapproved: [] }, others: { reloaded: 0, stale: 0, failed: 0 }, servers: [] }
-    case "ask": return { registered: body.questions.map((q: any, i: number) => ({ id: `qst_${i}`, spec: q, ...(q.secret ? { secretPath: "/tmp/a dir/secret" } : {}) })) }
-    case "unask": return { withdrawn: true }
-    case "markOwnDone": return { done: true }
-    case "addOwnWatch": return { id: "wch_1", kind: body.kind, target: body.target, expiresAt: "2026-10-11T20:00:00.000Z" }
-    case "dropOwnWatch": return { dropped: true }
-    case "addOwnPrWatch": return { id: "prw_1", target: body.target }
-    case "dropOwnPrWatch": return { dropped: true }
-    case "addOwnCommandWatch": return { id: "cmw_1", alreadyArmed: false, passed: false, every: "5m", expiresAt: "2026-10-11T20:00:00.000Z", firstRun: { at: "2026-10-11T14:00:00.000Z", outcome: "exit", exitCode: 1, output: "" }, watches: [] }
-    case "dropOwnCommandWatch": return { dropped: true, watches: [] }
-    case "listOwnCommandWatches": return { watches: [] }
-    case "setOwnThreadTimer": return { id: "tmr_1", fireAt: "2026-10-11T20:00:00.000Z", prompt: body.prompt, timers: [] }
-    case "cancelOwnThreadTimer": return { cancelled: true, timers: [] }
-    case "setOwnThreadRecurringPrompt": return { recurringPrompt: body.action === "stop" ? null : { prompt: body.prompt, stopHook: !!body.stopHook, postCompaction: !!body.postCompaction } }
-    case "claudeModels": return [{ alias: "opus", label: "Opus 5.5" }, { alias: "sonnet", label: "Sonnet 5.5" }, { alias: "haiku", label: "Haiku 4.5" }]
-    case "codexModels": return [{ slug: "gpt-5.6-sol", displayName: "GPT-5.6 Sol", defaultEffort: "medium", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] }]
-    case "antigravityModels": return { available: true, version: "1.5.16", tier: "Google AI Pro", defaultModel: "gemini-4-neon", models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "high" }, { id: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)", efforts: [] }] }
-    case "acpAgents": return [{ id: "opencode", label: "OpenCode", command: "opencode", available: true, native: true }, { id: "cursor", label: "Cursor agent", command: "cursor-agent", available: true }, { id: "gemini", label: "Gemini CLI", command: "gemini", available: false }]
-    case "acpAgentModels": return { agentId: "cursor", current: "claude-4-sonnet", models: [{ id: "claude-4-sonnet", name: "Claude 4 Sonnet" }, { id: "gemini-2.5-pro", name: "Gemini 2.5 Pro" }], probedAt: "2026-11-24T10:00:00.000Z" }
-    case "opencodeModels": return { available: true, version: "2.1.0", defaultModel: "opencode:anthropic/claude-opus-4", models: [{ providerID: "anthropic", id: "claude-opus-4", name: "Claude Opus 4", variants: ["low", "high"] }, { providerID: "openai", id: "gpt-5", name: "GPT-5", variants: ["minimal", "high"] }] }
-    default: return {}
-  }
+  return PLAUSIBLE[procedure as keyof Api]?.(body) ?? {}
 }
 
 /** `error` answers the RPC's failure envelope (`{ error }`) in place of a result; `silent` never answers. */

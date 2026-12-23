@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises"
+import { sentByOthers } from "@frizz/shared"
 import { redactToolPayload } from "../credential-redaction.ts"
 import { acpUserRecordProjector } from "../transcript.ts"
 import { createAcpLineProjector, parseAcpRecord } from "./acp-transcript.ts"
@@ -35,7 +36,7 @@ function handoffContext(lines: string[], retiredWork?: readonly string[]): strin
   }
   const entries: string[] = []
   for (const m of out) {
-    if (m.kind || m.wake || m.queued || m.agentInstruction || m.peerFrom || m.sessionPeer) continue
+    if (m.kind || m.queued || sentByOthers(m)) continue
     const text = redactToolPayload((m.displayText ?? m.text).trim())
     if (!text) continue
     const limit = entries.length ? 8_000 : 4_000

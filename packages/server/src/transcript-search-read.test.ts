@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import zlib from "node:zlib"
 import { test } from "node:test"
-import type { TranscriptMessage } from "@frizz/shared"
+import { DISPATCH_TASK_BANNER_MARKER, formatThreadMessage, spawnedThreadFooter, type TranscriptMessage } from "@frizz/shared"
 import { readSearchableRows, searchableRows } from "./transcript-search-read.ts"
 
 const message = (m: Partial<TranscriptMessage> & Pick<TranscriptMessage, "role" | "text">): TranscriptMessage => ({ tools: [], parts: [], ...m })
@@ -24,6 +24,17 @@ test("only what a person or an agent wrote is searchable, as the board shows it"
     { sourceId: "claude:a:1", role: "human", at: "2026-12-17T00:00:00.000Z", text: "Fix the resolver cache" },
     { sourceId: "claude:a:2", role: "agent", text: "Reading the resolver." },
   ])
+})
+
+test("what another agent sent in is an agent's words, not the human's", () => {
+  const from = { slug: "orchestrator", title: "Orchestrator" }
+  const prompt = `Fix the resolver cache${spawnedThreadFooter(from)}`
+  const rows = searchableRows([
+    message({ role: "user", text: `Your scratch directory is …\n${DISPATCH_TASK_BANNER_MARKER}${prompt}`, displayText: prompt }),
+    message({ role: "user", text: formatThreadMessage(from, "Use the normalized id."), displayText: "Use the normalized id.", sessionPeer: { name: "Orchestrator" } }),
+    message({ role: "user", text: "Skip the docs." }),
+  ])
+  assert.deepEqual(rows.map((r) => r.role), ["agent", "agent", "human"])
 })
 
 test("a Claude transcript is read through its fold: the prompt and the prose, not the tool calls or their output", async () => {
