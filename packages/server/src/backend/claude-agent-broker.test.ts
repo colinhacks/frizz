@@ -79,7 +79,7 @@ function clientWith(socketPath: string): { client: ClaudeBrokerClient; cap: Capt
   }
 }
 
-function startBroker(scenario: string, extra: Partial<Parameters<typeof runClaudeBroker>[0]> = {}): { socketPath: string; close: () => Promise<void>; dir: string } {
+function startBroker(scenario: string, extra: Partial<Parameters<typeof runClaudeBroker>[0]> = {}, options: Parameters<typeof runClaudeBroker>[1] = {}): { socketPath: string; close: () => Promise<void>; dir: string } {
   const dir = mkdtempSync(join(tmpdir(), "cbroker-"))
   const exe = join(dir, `fake-claude--${scenario}.mjs`)
   copyFileSync(fakeCli, exe); chmodSync(exe, 0o700)
@@ -88,7 +88,7 @@ function startBroker(scenario: string, extra: Partial<Parameters<typeof runClaud
   // directory to notice a plugin closure that moved (claude-plugin-sync.ts), and a skill some live
   // session installs in the real one mid-test would put a reload request into a control sequence a test
   // here counts. HOME stays real — the stand-in CLI is started through whatever `node` PATH resolves.
-  const broker = runClaudeBroker({ socketPath, cwd: dir, sessionId: randomUUID(), executablePath: exe, permissionMode: "default", env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", CLAUDE_CONFIG_DIR: join(dir, "claude-config") }, ...extra })
+  const broker = runClaudeBroker({ socketPath, cwd: dir, sessionId: randomUUID(), executablePath: exe, permissionMode: "default", env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", CLAUDE_CONFIG_DIR: join(dir, "claude-config") }, ...extra }, options)
   return { socketPath, close: async () => { await broker.close(); rmSync(dir, { recursive: true, force: true }) }, dir }
 }
 
@@ -335,6 +335,38 @@ test("a pending permission is re-delivered to a client that reconnects (the brok
     c2.client.answerPermission(perm2.requestId, { behavior: "allow" })
     const result = await c2.waitEvent((e) => e.kind === "result")
     assert.equal(result.kind, "result", "the session continued after reconnect")
+    c2.client.close()
+  } finally { await b.close() }
+})
+
+// What a daemon says it is holding decides whether its thread may be put to sleep after minutes or only
+// after an hour (thread-hibernation.ts), so a server that has just started must hear it too.
+test("the daemon says what is live in its session: at attach, as the task set changes, and to the next client", { timeout: 15_000 }, async () => {
+  const running: string[] = []
+  const b = startBroker("background-work", {}, { lazyMcpHost: { port: 0, mount: () => ({}), release: async () => {}, running: () => running, close: async () => {} } })
+  const until = async (what: string, ready: () => boolean) => {
+    const deadline = Date.now() + 5_000
+    while (!ready()) { if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 20)) }
+  }
+  try {
+    const c1 = clientWith(b.socketPath)
+    assert.equal(c1.client.liveWork(), undefined, "nothing is known before the daemon has spoken")
+    await until("the first reading", () => c1.client.liveWork() !== undefined)
+    assert.deepEqual(c1.client.liveWork(), { tasks: [], mcpServers: [] }, "a session that has just started runs nothing")
+
+    running.push("browser") // started by a tool call during the turn, reported when the turn ends
+    c1.client.sendInput({ id: randomUUID(), text: "start a workflow" })
+    const held = { tasks: [{ taskId: "wf-1", taskType: "local_workflow" }, { taskId: "watch-1", taskType: "watcher", ambient: true }], mcpServers: ["browser"] }
+    await until("the workflow", () => c1.client.liveWork()?.tasks.length === 2)
+    assert.deepEqual(c1.client.liveWork(), held)
+    c1.client.close()
+    assert.equal(c1.client.liveWork(), undefined, "a closed client knows nothing")
+
+    const c2 = clientWith(b.socketPath)
+    await until("the reading a new server starts from", () => c2.client.liveWork() !== undefined)
+    assert.deepEqual(c2.client.liveWork(), held)
+    c2.client.sendInput({ id: randomUUID(), text: "and now?" })
+    await until("the workflow to end", () => c2.client.liveWork()?.tasks.length === 0)
     c2.client.close()
   } finally { await b.close() }
 })

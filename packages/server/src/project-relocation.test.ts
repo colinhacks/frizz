@@ -43,6 +43,7 @@ function board(daemons: { sessionId: string; createdAt: string; slug: string; te
     rows: () => daemons.map((d) => row(d.slug, d.sessionId)),
     telemetry: (slug) => daemons.find((d) => d.slug === slug)?.telemetry,
     pendingInteractions: () => 0,
+    runtimeHold: () => undefined,
     retire: (input) => {
       retired.push(input)
       const at = live.findIndex((d) => d.sessionId === input.sessionId)

@@ -443,7 +443,23 @@ export interface ClaudeTaskEvent {
    * for this payload rather than pairing start/stop edges, so a missed bookend cannot wedge a stale
    * "running" row. Per-process: nothing is emitted at startup.
    */
-  tasks?: Array<{ taskId: string; taskType?: string; description?: string }>
+  tasks?: Array<{ taskId: string; taskType?: string; description?: string; ambient?: boolean }>
+}
+
+/**
+ * What a running session holds that ending its process would lose, and a resumed transcript would not
+ * bring back: the daemon's own account, sent when a runtime attaches, whenever its task set changes and
+ * at the end of every turn. It is what lets a thread hibernate minutes after it rests instead of an hour
+ * (thread-hibernation.ts): the transcript shows a thread's shells and sub-agents, and it does not show a
+ * Workflow run, a watcher, or an MCP server that has been started.
+ */
+export interface ClaudeLiveWork {
+  /** Claude Code's own list of live background tasks (`background_tasks_changed`). `ambient` marks one
+   *  it calls standing machinery rather than work, such as a watcher. */
+  tasks: Array<{ taskId: string; taskType?: string; ambient?: boolean }>
+  /** The project's stdio MCP servers whose real process is running, by name. One holds whatever the
+   *  thread built up in it (a browser's open page, a database session), which its restart loses. */
+  mcpServers: string[]
 }
 
 export interface ClaudeOtherEvent {

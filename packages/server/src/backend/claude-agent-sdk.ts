@@ -1770,6 +1770,7 @@ export function mapTask(raw: Record<string, unknown>, phase: ClaudeTaskEvent["ph
         taskId: safeText(item.task_id, `task.tasks[${index}].task_id`, 512),
         taskType: optionalText(item.task_type, `task.tasks[${index}].task_type`, 512),
         description: optionalText(item.description, `task.tasks[${index}].description`, 4 * 1024),
+        ...(item.ambient === true ? { ambient: true } : {}),
       }
     }))
   return {

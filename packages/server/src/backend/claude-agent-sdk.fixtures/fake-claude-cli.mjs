@@ -388,6 +388,15 @@ function handleUserMessage(message) {
     send(permissionRequest)
     return
   }
+  // The first turn leaves a Workflow run and a watcher behind, and the next one finds both gone.
+  if (scenario === "background-work") {
+    const tasks = userInputCount === 1
+      ? [{ task_id: "wf-1", task_type: "local_workflow", description: "audit the docs" }, { task_id: "watch-1", task_type: "watcher", description: "live updates", ambient: true }]
+      : []
+    send({ type: "system", subtype: "background_tasks_changed", tasks, session_id: sessionId, uuid: `40000000-0000-4000-8000-0000000001${String(userInputCount).padStart(2, "0")}` })
+    emitResult("background")
+    return
+  }
   // What the real CLI does when a PermissionRequest hook settles a request it has also asked the host
   // about: it cancels the host's copy and carries on. `fast` cancels well inside the broker's hold,
   // `late` well after it.
