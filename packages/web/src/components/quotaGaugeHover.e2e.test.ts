@@ -168,6 +168,35 @@ test("account countdowns fit side by side on desktop and beside two aligned mete
     assert.ok(panel.width > 384, "even the second provider's accounts widen the panel")
     assert.equal(await page.$$eval('[data-usage-provider="codex"] [data-quota-window-row] [data-quota-reset]', (rows) => rows.length), 2)
 
+    // Whatever a cell holds, it ends where its column's heading does: a reading, a dash, "No limit", a word.
+    for (const state of ["accounts", "weeklyaccounts"]) {
+      // Its own profile: the card opens on the last reading the browser kept, which here is the other state's.
+      const fresh = await (await browser.createBrowserContext()).newPage()
+      await fresh.setViewport({ width: 1200, height: 800 })
+      await fresh.goto(`${baseUrl}/status-row-fixture.html?state=${state}`)
+      await fresh.waitForSelector("[data-quota-gauge]")
+      await fresh.hover("[data-quota-gauge]")
+      await fresh.waitForSelector("[data-helper-account]")
+      const table = await fresh.$eval("[data-helper-accounts]", (list) => {
+        // The last text node alone: a countdown's visually hidden "resets in" overflows its clipped box.
+        const inkRight = (el: Element) => {
+          let text: Node = el
+          while (text.lastChild) text = text.lastChild
+          const range = document.createRange()
+          range.selectNodeContents(text)
+          return Math.round(range.getBoundingClientRect().right * 10) / 10
+        }
+        const rights = (selector: string) => [...new Set([...list.querySelectorAll(selector)].map(inkRight))]
+        return {
+          columns: [...list.querySelectorAll<HTMLElement>("[data-helper-column]")].map((c) => rights(`[data-helper-column="${c.dataset.helperColumn}"], [data-helper-cell="${c.dataset.helperColumn}"]`)),
+          words: [...list.querySelectorAll("[data-helper-word]")].map(inkRight),
+        }
+      })
+      assert.equal(table.columns.length, state === "accounts" ? 2 : 1)
+      for (const edges of table.columns) assert.equal(edges.length, 1, `${state}: one right edge per column, got ${edges.join(", ")}`)
+      for (const word of table.words) assert.equal(word, table.columns.at(-1)![0], `${state}: a word ends on the last column's edge`)
+    }
+
     for (const width of [600, 390, 320]) {
       await page.setViewport({ width, height: 844, isMobile: true, hasTouch: true })
       await page.goto(`${fixture}&view=settings&width=${width - 32}`)

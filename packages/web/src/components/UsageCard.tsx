@@ -55,7 +55,7 @@ const PHONE: Scale = {
   sub: "text-[13px] leading-[17px]",
   plan: "h-[20px] px-2 pb-0.5 text-[11px] [&>span]:translate-y-[0.038em]",
   row: "text-[13.5px] leading-[18px]",
-  grid: "grid-cols-[minmax(52px,max-content)_minmax(40px,1fr)_40px_max-content] gap-y-2.5",
+  grid: "text-[13.5px] grid-cols-[minmax(52px,max-content)_minmax(40px,1fr)_40px_minmax(5em,max-content)] gap-y-2.5",
   gap: "gap-2.5",
   note: "text-[12.5px] leading-[17px]",
   more: "px-[14px] py-3 text-[14px] leading-[19px]",
@@ -69,7 +69,7 @@ const DESKTOP: Scale = {
   sub: "text-[10.5px] leading-[15px]",
   plan: "h-[17px] px-1.5 pb-0.5 text-[10px]",
   row: "text-[11px] leading-[15px]",
-  grid: "grid-cols-[minmax(44px,max-content)_minmax(40px,1fr)_34px_max-content] gap-y-1.5",
+  grid: "text-[11px] grid-cols-[minmax(44px,max-content)_minmax(40px,1fr)_34px_minmax(5em,max-content)] gap-y-1.5",
   gap: "gap-1.5",
   note: "text-[11px] leading-[15px]",
   more: "px-3 py-2 text-[11px] leading-[15px]",
@@ -304,12 +304,16 @@ function LimitsBlock({ provider, phone, quota, checkedAt, signedIn, email, inact
   )
 }
 
-// What an account the helper cannot hand over to says instead of a percentage.
-const ACCOUNT_STATE_WORDS: Record<Exclude<HelperAccount["state"], "ok">, string> = {
-  spent: "Spent",
-  reserved: "Reserved",
-  "needs-login": "Needs sign-in",
-  error: "Unreadable",
+/**
+ * What a row says when there is no reading to draw: the account cannot be read, or the helper reports it spent and
+ * sends no window. A reading always wins, because what is left is a fact about the account and `state` is the
+ * helper's opinion of it. `reserved` (a helper keeping its last few percent back) is that helper's business, so the
+ * card never says it: the row reads 5% like any other (maintainer 2026-12-22).
+ */
+function accountWord(account: HelperAccount, read: boolean): string | undefined {
+  if (account.state === "needs-login") return "Needs sign-in"
+  if (account.state === "error") return "Unreadable"
+  return account.state === "spent" && !read ? "Spent" : undefined
 }
 
 /** The columns the account list reads every account on, in this order. */
@@ -362,75 +366,71 @@ function AccountsBlock({ list, family, scale }: { list: AccountList; family: str
   // no cap on a span reports that column too: "no limit" is a reading.
   const reported = ACCOUNT_COLUMNS.filter((c) => read.some((cells) => cells[c.span]) || list.accounts.some((a) => a.unlimited?.includes(c.span)))
   const columns = reported.length > 0 ? reported : ACCOUNT_COLUMNS
-  // The address takes the spare width. Each window shares TWO tracks across accounts so the numbers
-  // line up on the % and the countdowns start together, even with a mix of 0%, 100% and missing resets.
-  // The phone grid belongs to each account instead: both meters share the same start and end.
-  const grid = columns.length === 1
-    ? "grid-cols-[minmax(0,1fr)_max-content_max-content_1.5em]"
-    : "grid-cols-[minmax(0,1fr)_repeat(2,max-content_max-content)_1.5em] @max-[24rem]/accounts:grid-cols-[repeat(2,max-content_max-content_minmax(max-content,1fr))] @max-[19rem]/accounts:grid-cols-[repeat(2,max-content_minmax(0,1fr))]"
+  // ONE RIGHT EDGE PER COLUMN. The address takes the spare width; each window is two tracks shared by every
+  // account, the percentage and its countdown, each set flush right, and the heading, a dash and a word end on the
+  // countdown's edge. Until 2026-12-22 the heading and the words started where "100%" did while the numbers were
+  // flush right and the countdowns flush left, so one Weekly column had four left edges and a ragged right one.
+  const grid = phone
+    ? "grid-cols-[47px_minmax(0,1fr)_max-content_minmax(5em,max-content)]"
+    : columns.length === 1
+      ? "grid-cols-[minmax(0,1fr)_max-content_minmax(5em,max-content)_2em]"
+      : "grid-cols-[minmax(0,1fr)_repeat(2,max-content_minmax(5em,max-content))_2em]"
   return (
-    <div data-helper-accounts={list.helper} className={!phone && columns.length === 2 ? "@container/accounts" : undefined}>
-      <div className={`whitespace-nowrap tabular-nums ${phone ? scale.note : `grid ${grid} ${scale.row}`}`}>
-        {!phone && (
-          <div className="col-span-full mb-1 grid grid-cols-subgrid items-baseline font-medium text-muted @max-[24rem]/accounts:hidden">
-            <span>Accounts</span>
-            {columns.map((c) => <span key={c.span} data-helper-column={c.span} className="col-span-2 pl-3">{c.label}</span>)}
-          </div>
-        )}
-        <ul className={`m-0 list-none p-0 ${phone ? "divide-y divide-border" : "col-span-full grid grid-cols-subgrid gap-y-1 @max-[24rem]/accounts:gap-y-3"}`}>
-          {list.accounts.map((account, i) => {
-            const active = account.id === list.active
-            const cells = read[i]!
-            const binding = gaugeWindow(Object.values(cells), family)
-            // A spent account shows its numbers when they say which window ran out, the one at 0% in red, so it
-            // reads whether it is back in hours or at the week's reset. With no such reading, the helper's word.
-            const numbers = account.state === "ok" || (account.state === "spent" && Object.values(cells).some((w) => remainingPercent(w) === 0))
-            return (
-              <li
-                key={account.id}
-                data-helper-account={account.id}
-                aria-current={active || undefined}
-                className={`grid items-baseline ${phone
-                  ? "grid-cols-[47px_minmax(0,1fr)_max-content_max-content] gap-y-1 py-[11px] first:pt-0 last:pb-0"
-                  : "col-span-full grid-cols-subgrid gap-y-0.5 @max-[19rem]/accounts:gap-y-0"}`}
-              >
-                {/* An address spanning the readings must not widen their max-content tracks. */}
-                <span
-                  className={`min-w-0 truncate select-text ${phone
-                    ? `col-span-full row-start-1 mb-0.5 [contain:inline-size] text-fg ${scale.row} ${active ? "pr-5 font-medium" : ""}`
-                    : `@max-[24rem]/accounts:col-span-full @max-[24rem]/accounts:row-start-1 @max-[24rem]/accounts:[contain:inline-size] ${active ? "text-fg @max-[24rem]/accounts:pr-5" : "text-muted"}`}`}
-                  title={account.detail ? `${account.label} — ${account.detail}` : account.label}
-                >{account.label}</span>
-                {numbers
-                  ? columns.map((c) => (
-                    <Fragment key={c.span}>
-                      <span className={phone ? "text-muted" : "sr-only text-muted @max-[24rem]/accounts:not-sr-only @max-[19rem]/accounts:col-span-2 @max-[19rem]/accounts:row-start-2 @max-[19rem]/accounts:text-[12.5px]"}>{c.label}</span>
-                      <AccountCell column={c} window={cells[c.span]} binding={binding} account={account} now={now} phone={phone} />
-                    </Fragment>
-                  ))
-                  : (
-                    <span className={phone ? "col-span-full" : "col-[2/-2] pl-3 @max-[24rem]/accounts:col-span-full @max-[24rem]/accounts:pl-0"}>
-                      <span className={account.state === "needs-login" || account.state === "error" ? "text-danger" : "text-muted"}>{ACCOUNT_STATE_WORDS[account.state as Exclude<HelperAccount["state"], "ok">]}</span>
-                    </span>
-                  )}
-                {/* The desktop check's ink sits 0.02em above its box's center. At 13.5px the same
-                    offset sat 0.5px below the address's cap band (sans, 6×). */}
-                <span className={`col-start-[-2] row-start-1 justify-self-end text-fg/70 ${phone ? `${scale.row} translate-y-[calc(0.485em_-_0.5cap)]` : "translate-y-[calc(0.52em_-_0.5cap)]"}`} title={active ? "In use" : undefined}>
-                  {active && (
-                    <>
-                      <Check aria-hidden size="1em" className="block" />
-                      <span className="sr-only">In use</span>
-                    </>
-                  )}
-                </span>
-              </li>
-            )
-          })}
-        </ul>
-      </div>
+    <div data-helper-accounts={list.helper} data-account-columns={columns.length} className={`grid whitespace-nowrap tabular-nums ${grid} ${phone ? scale.note : scale.row}`}>
+      {!phone && (
+        <div className="col-span-full mb-1 grid grid-cols-subgrid items-baseline font-medium text-muted">
+          <span>Accounts</span>
+          {columns.map((c) => <span key={c.span} data-helper-column={c.span} className={`col-span-2 text-right ${CELL_INSET}`}>{c.label}</span>)}
+        </div>
+      )}
+      <ul className={`col-span-full m-0 grid list-none grid-cols-subgrid p-0 ${phone ? "divide-y divide-border" : "gap-y-1"}`}>
+        {list.accounts.map((account, i) => {
+          const active = account.id === list.active
+          const cells = read[i]!
+          const binding = gaugeWindow(Object.values(cells), family)
+          const word = accountWord(account, Object.keys(cells).length > 0)
+          return (
+            <li
+              key={account.id}
+              data-helper-account={account.id}
+              aria-current={active || undefined}
+              className={`col-span-full grid grid-cols-subgrid items-baseline ${phone ? "gap-y-1 py-[11px] first:pt-0 last:pb-0" : ""}`}
+            >
+              {/* An address spanning the phone's readings must not widen their max-content tracks. */}
+              <span
+                className={`min-w-0 truncate select-text ${phone
+                  ? `col-span-full row-start-1 mb-0.5 [contain:inline-size] text-fg ${scale.row} ${active ? "pr-5 font-medium" : ""}`
+                  : active ? "text-fg" : "text-muted"}`}
+                title={account.detail ? `${account.label} — ${account.detail}` : account.label}
+              >{account.label}</span>
+              {word
+                ? <span data-helper-word="" className={`${phone ? "col-span-full" : `col-[2/-2] text-right ${CELL_INSET}`} ${account.state === "spent" ? "text-muted" : "text-danger"}`}>{word}</span>
+                : columns.map((c) => (
+                  <Fragment key={c.span}>
+                    <span className={phone ? "text-muted" : "sr-only"}>{c.label}</span>
+                    <AccountCell column={c} window={cells[c.span]} binding={binding} account={account} now={now} phone={phone} />
+                  </Fragment>
+                ))}
+              {/* The desktop check's ink sits 0.02em above its box's center. At 13.5px the same
+                  offset sat 0.5px below the address's cap band (sans, 6×). */}
+              <span className={`col-start-[-2] row-start-1 justify-self-end text-fg/70 ${phone ? `${scale.row} translate-y-[calc(0.485em_-_0.5cap)]` : "translate-y-[calc(0.52em_-_0.5cap)]"}`} title={active ? "In use" : undefined}>
+                {active && (
+                  <>
+                    <Check aria-hidden size="1em" className="block" />
+                    <span className="sr-only">In use</span>
+                  </>
+                )}
+              </span>
+            </li>
+          )
+        })}
+      </ul>
     </div>
   )
 }
+
+/** The space before each of the desktop table's windows. */
+const CELL_INSET = "pl-6"
 
 function AccountCell({ column, window: w, binding, account, now, phone }: {
   column: (typeof ACCOUNT_COLUMNS)[number]
@@ -440,7 +440,7 @@ function AccountCell({ column, window: w, binding, account, now, phone }: {
   now: number
   phone: boolean
 }) {
-  const cell = phone ? "col-span-3 text-right" : "col-span-2 pl-3 @max-[24rem]/accounts:pl-1.5 @max-[19rem]/accounts:pl-0"
+  const cell = `text-right ${phone ? "col-span-3" : `col-span-2 ${CELL_INSET}`}`
   // An explicit no-cap reading is different from a missing reading. A real window wins over either.
   if (!w) {
     const unlimited = account.unlimited?.includes(column.span)
@@ -458,19 +458,21 @@ function AccountCell({ column, window: w, binding, account, now, phone }: {
     <span
       data-helper-cell={column.span}
       data-binding={w === binding || undefined}
-      className={`${cell} grid grid-cols-subgrid items-baseline font-medium ${phone ? "" : `text-right ${tone}`}`}
+      className={`${cell} grid grid-cols-subgrid items-baseline font-medium ${phone ? "" : tone}`}
       title={`${w.label}: ${pct}% left${reset ? `, resets ${reset}` : ""}`}
     >
-      {phone ? <WindowMeter window={w} account={account.id} variant="account" /> : <>{pct}%</>}
+      {phone ? <WindowMeter window={w} account={account.id} variant="account" /> : <span>{pct}%</span>}
       <WindowReset window={w} now={now} />
     </span>
   )
 }
 
+/** The countdown ends its row, on one right edge whatever its length. The tracks holding it are at least as wide as
+ *  the longest reading ("23h 59m"), so the numbers beside it line up from one provider's block to the next too. */
 function WindowReset({ window: w, now }: { window: QuotaWindow; now: number }) {
   const until = resetIn(w, now)
   if (!until) return null
-  return <span data-quota-reset="" className="pl-1 whitespace-nowrap text-left font-normal tabular-nums text-muted"><span className="sr-only"> resets in </span>({until})</span>
+  return <span data-quota-reset="" className="pl-1.5 whitespace-nowrap text-right font-normal tabular-nums text-muted"><span className="sr-only"> resets in </span>{until}</span>
 }
 
 function WindowRow({ window: w, account, current, emphasized, inactive, scale }: {
@@ -597,7 +599,7 @@ function Placeholder({ rows, bar = true, note = false, scale }: { rows: number; 
           <span className="rounded bg-border text-transparent">Weekly</span>
           <span className="mx-2 block h-1 rounded-full bg-border" />
           <span className="rounded bg-border text-right text-transparent">00%</span>
-          <span className="ml-1 rounded bg-border text-right text-transparent">(0d 00h)</span>
+          <span className="justify-self-end rounded bg-border text-transparent">0d 00h</span>
         </div>
       ))}
       {note && <div aria-hidden className={`col-span-4 ${scale.note}`}>{"\u00a0"}</div>}

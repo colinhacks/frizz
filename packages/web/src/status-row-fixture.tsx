@@ -29,6 +29,9 @@ import "./styles.css"
 //                       its weekly and one on its 5h, one spent with no reading, one bound by a low weekly,
 //                       one with no 5h reading, one whose plan has no 5h limit, one that needs a sign-in, and an
 //                       address long enough to truncate
+//   ?state=weeklyaccounts
+//                     — an account helper whose accounts report a weekly window and no 5h one: the list has one
+//                       column. The helper keeps two of them back at 5%. Codex keeps its single account's bars below it
 //   ?view=settings    — the phone Settings Usage group (the same card, at the phone scale) in place of the row
 //   ?providers=all    — the board has run a thread on every provider the usage card knows, so it draws all four
 //                       blocks: Claude, Codex, Antigravity and OpenCode
@@ -93,6 +96,26 @@ const quota =
               { id: "h", label: "team@example.com", state: "ok", unlimited: ["5h"], windows: windows(0, 30, undefined, 2, 3.6).slice(1) },
               { id: "g", label: "paused@example.com", state: "spent", windows: [] },
               { id: "d", label: "old@example.com", state: "needs-login", detail: "refresh token rejected", windows: [] },
+            ],
+          },
+        },
+        codex: { status: "ok", planType: "pro", windows: windows(41, 29) },
+      }
+    : state === "weeklyaccounts"
+    ? {
+        claude: {
+          status: "ok", planType: "max", windows: windows(0, 82, undefined, 2, 5.25).slice(1),
+          helperAccounts: {
+            helper: "accounts-helper",
+            active: "a",
+            accounts: [
+              { id: "a", label: "work@example.com", state: "ok", windows: windows(0, 82, undefined, 2, 5.25).slice(1) },
+              { id: "b", label: "personal@example.com", state: "ok", windows: windows(0, 0, undefined, 2, 6.88).slice(1) },
+              { id: "c", label: "burst@example.com", state: "spent", windows: windows(0, 100, undefined, 2, 0.802).slice(1) },
+              { id: "d", label: "build-team@example.org", state: "spent", windows: windows(0, 100, undefined, 2, 1.6).slice(1) },
+              { id: "e", label: "test@example.com", state: "spent", windows: windows(0, 100, undefined, 2, 0.031).slice(1) },
+              { id: "f", label: "archive@example.org", state: "reserved", windows: windows(0, 95, undefined, 2, 3.9).slice(1) },
+              { id: "g", label: "ops@example.com", state: "reserved", windows: windows(0, 95, undefined, 2, 4.95).slice(1) },
             ],
           },
         },

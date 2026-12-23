@@ -127,7 +127,7 @@ test("accountCells reads the 5h and weekly windows, folding in a per-model weekl
   assert.equal(accountCells(spanned, "fable").weekly?.key, "weekly-fable", "and a Fable box the Fable cap")
 })
 
-test("the desktop account list shows 5h and weekly side by side, the window that binds each in full fg", () => {
+test("the desktop account list shows 5h and weekly side by side, and a reading whatever state the helper gives", () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(["dispatchPreferencesGet"], { backend: "claude", claude: { model: "opus" }, codex: {} })
   client.setQueryData(["authStatus"], { claude: "authed", codex: "signed-out", emails: { claude: "c@example.com" } })
@@ -140,10 +140,12 @@ test("the desktop account list shows 5h and weekly side by side, the window that
         helper: "accounts-helper",
         active: "c",
         accounts: [
-          // Spent on its weekly: the numbers say which window ran out, so they replace the word.
+          // A helper's `spent` or `reserved` never replaces a reading.
           { id: "a", label: "a@example.com", state: "spent", windows: win(0, 100) },
           // Spent with no reading that says so: the helper's word, across both columns.
           { id: "b", label: "b@example.com", state: "spent", windows: [] },
+          { id: "f", label: "f@example.com", state: "reserved", windows: win(10, 95) },
+          { id: "g", label: "g@example.com", state: "reserved", windows: [] },
           // Weekly at 18% and below the 5h: the weekly binds this one.
           { id: "c", label: "c@example.com", state: "ok", windows: win(8, 82) },
           { id: "d", label: "d@example.com", state: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 40 }] },
@@ -165,13 +167,17 @@ test("the desktop account list shows 5h and weekly side by side, the window that
   }
   assert.match(html, /data-helper-column="5h"[^>]*>5h</)
   assert.match(html, /data-helper-column="weekly"[^>]*>Weekly</)
-  assert.match(cell("a", "weekly"), /text-danger[^>]*>0%/, "a spent weekly reads 0% in red")
+  assert.match(cell("a", "weekly"), /text-danger[^>]*><span>0%/, "a spent weekly reads 0% in red")
   assert.match(cell("a", "5h"), />100%/)
   assert.doesNotMatch(row("a"), />Spent</)
   assert.match(row("b"), />Spent</)
-  assert.match(cell("c", "weekly"), /data-binding="true"[^>]*text-attention[^>]*>18%/, "the low weekly binds and warns")
-  assert.match(cell("c", "5h"), /class="[^"]*text-muted[^"]*"[^>]*>92%/, "the 5h it outlasts is muted")
-  assert.match(cell("d", "5h"), /data-binding="true"[^>]*text-fg[ "][^>]*>60%/)
+  assert.match(cell("f", "weekly"), /text-danger[^>]*><span>5%/, "a helper keeping its last 5% back still reads 5%")
+  assert.match(cell("f", "5h"), />90%/)
+  assert.doesNotMatch(row("f") + row("g"), /reserved/i, "and the card never says so")
+  assert.match(cell("g", "weekly"), />—$/)
+  assert.match(cell("c", "weekly"), /data-binding="true"[^>]*text-attention[^>]*><span>18%/, "the low weekly binds and warns")
+  assert.match(cell("c", "5h"), /class="[^"]*text-muted[^"]*"[^>]*><span>92%/, "the 5h it outlasts is muted")
+  assert.match(cell("d", "5h"), /data-binding="true"[^>]*text-fg[ "][^>]*><span>60%/)
   assert.match(cell("d", "weekly"), />—$/, "a window the account does not report is a dash")
   assert.match(cell("e", "weekly"), />10%$/, "with no prompt box, the default model's cap scopes Weekly")
 })
@@ -240,13 +246,13 @@ test("each remaining percentage counts down its own window, regardless of which 
     const start = html.indexOf(`data-helper-account="${id}"`)
     const row = html.slice(start, html.indexOf("</li>", start))
     return row.split("data-helper-cell=").slice(1).map((cell) =>
-      Array.from(cell.matchAll(/>(\d+%|\([^<>]*\))</g), (match) => match[1]).join(" "))
+      Array.from(cell.matchAll(/>(\d+%)<| resets in <\/span>([^<>]+)</g), (match) => match[1] ?? match[2]).join(" "))
   }
   assert.doesNotMatch(html, /data-helper-column="resets"/)
-  assert.deepEqual(readings("a"), ["40% (3h)", "0% (1d 5h)"])
-  assert.deepEqual(readings("b"), ["90% (2h)", "20% (4d)"])
+  assert.deepEqual(readings("a"), ["40% 3h", "0% 1d 5h"])
+  assert.deepEqual(readings("b"), ["90% 2h", "20% 4d"])
   assert.deepEqual(readings("c"), ["", ""])
-  assert.deepEqual(readings("d"), ["50% (45m)", "80% (2d)"], "the tighter model cap supplies both numbers")
+  assert.deepEqual(readings("d"), ["50% 45m", "80% 2d"], "the tighter model cap supplies both numbers")
   assert.deepEqual(readings("e"), ["50%", "60%"], "no countdown for a missing or expired reset")
 })
 

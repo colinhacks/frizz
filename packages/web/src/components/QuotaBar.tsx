@@ -278,9 +278,13 @@ export function QuotaGauge({ placement = "row" }: { placement?: GaugePlacement }
         // Hover opened it, so focus stays where the operator left it: pulling focus into the panel would steal
         // the caret from the prompt box the pointer merely passed over.
         onOpenAutoFocus={(event) => event.preventDefault()}
-        // Any provider can bring an account list, not just the one the dial reads. Give addresses room
-        // beside both countdowns, up to the space Radix found on this side of the anchor.
-        className="w-80 has-[[data-helper-accounts]]:w-[32rem] max-w-[var(--radix-popover-content-available-width)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-0 text-fg [&>*+*]:border-t [&>*+*]:border-border"
+        // Any provider can bring an account list, not just the one the dial reads. Give addresses room beside
+        // the countdowns, up to the space Radix found on this side of the anchor: a list with one window needs
+        // less of it, and at the two-window width left a wide gap between each address and its number. The second
+        // selector names both attributes so it outranks the first when one panel holds both kinds of list.
+        // NO SCROLLBAR, as on the app's other small panels: the lane reserved for one stopped every divider 8px
+        // short of the right border and left 20px beside the plan pill to the left edge's 12.
+        className="w-80 has-[[data-helper-accounts]]:w-96 has-[[data-helper-accounts][data-account-columns='2']]:w-[32rem] max-w-[var(--radix-popover-content-available-width)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto scrollbar-none p-0 text-fg [&>*+*]:border-t [&>*+*]:border-border"
       >
         <UsageCard phone={false} lead={backend} activeModel={model} reading={window?.key} rechecking={rechecking && backend ? backend : undefined} />
       </PopoverContent>
