@@ -66,7 +66,7 @@ const decideDefault = (over: Partial<HibernationCandidate>) =>
   hibernationVerdict(candidate(over), { nowMs: NOW, idleMs: HIBERNATE_IDLE_MS, settledIdleMs: HIBERNATE_SETTLED_IDLE_MS })
 
 // THE MEMORY A RESTING THREAD HOLDS COMES BACK IN MINUTES. If this rule goes back to one threshold, a
-// board of 60 loaded threads holds about 4 GB more (measured 2026-12-22).
+// board of 60 loaded threads holds about 3 GB more (measured 2026-12-22).
 test("a thread whose process holds nothing but its conversation sleeps after five minutes", () => {
   assert.equal(HIBERNATE_SETTLED_IDLE_MS, 5 * 60_000)
   assert.deepEqual(decideDefault({ ...restingFor(4), settled: () => true }), { hibernate: false, blockedBy: "not-idle-long-enough" })

@@ -22,23 +22,24 @@ By threads loaded, each on its own. They overlap: a sleeping thread has no daemo
 
 | reduction | 30 | 60 | 100 | cost |
 |---|---:|---:|---:|---|
-| **Sleep after 5 minutes, not an hour** | 1.9 GB | 3.7 GB | 6.2 GB | a wake: 1.4–3.4s to the first request at a load of 250, 5–11s at 530, against 0.3–1.4s warm; Antigravity about 3s |
+| **Sleep after 5 minutes, not an hour** | 1.5 GB | 2.9 GB | 4.9 GB | a wake: 1.4–3.4s to the first request at a load of 250, 5–11s at 530, against 0.3–1.4s warm; Antigravity about 3s |
 | **No file-system monitors** | 0.3 GB | 0.6 GB | 0.9 GB | none to Frizz; hooks of the operator's own lose Claude Code's list of files a Bash command changed, unless they ask for it |
 | **Smaller daemons** | 0.2 GB | 0.4 GB | 0.6 GB | none measured |
+| One `agy` for a project's Antigravity threads | 0.8 GB | 1.6 GB | 2.6 GB | shared fate; not built, below |
 | One broker for many Claude threads | 0.8 GB | 1.6 GB | 2.7 GB | shared fate; not built, below |
 
-The first three landed on 2026-12-22.
+The first three landed on 2026-12-22. On that board they come to about 5 GB of the 18.6 GB the agent processes held.
 
-How long to wait before sleeping, on the same board. The wakes are a week of that machine's messages replayed against each rest, counting only those the hour did not already make cold:
+How long to wait before sleeping, on the same board. The wakes are a week of that machine's messages replayed against each rest, counting only those the hour did not already make cold. A rested thread with a dev server or any other process of its own under it is left out, because the rule leaves it alone (nine more threads, 2.2 GB, at five minutes):
 
 | rest | memory given back | wakes added a day | after a person's own message |
 |---|---:|---:|---:|
-| 2m | 6.1 GB | not counted | not counted |
-| **5m** | **5.6 GB** | 362 | 14 |
-| 10m | 4.4 GB | 180 | 9 |
-| 15m | 4.2 GB | 119 | 7 |
-| 30m | 2.6 GB | 49 | 3 |
-| 60m (before) | 1.3 GB | 0 | 0 (25 were cold already) |
+| 2m | 4.7 GB | not counted | not counted |
+| **5m** | **4.1 GB** | 362 | 14 |
+| 10m | 2.7 GB | 180 | 9 |
+| 15m | 2.6 GB | 119 | 7 |
+| 30m | 0.9 GB | 49 | 3 |
+| 60m (before) | 0.1 GB | 0 | 0 (25 were cold already) |
 
 A wake costs about 0.8s of CPU, so 362 more a day is five minutes of one core.
 
@@ -57,8 +58,12 @@ A wake costs about 0.8s of CPU, so 362 more a day is five minutes of one core.
 - Sleeping on memory pressure: this machine reads `warn` all day, so it would be the five-minute rule with a harder name.
 - `--lite-mode` for the daemons: 3 MB below the semi-space flag, for an interpreter with no JIT under every relayed line.
 
+## One `agy` for a project's Antigravity threads
+
+`agy acp` takes many sessions on one connection, and each one after the first is nearly free: 87 MB with none open, 154 with one, 171 with four, 196 with eight (fresh sessions; a used one adds about 50 MB). Frizz starts one process a thread. Sharing one per project, as Codex already does with its app-server, would give back about 0.4, 0.8 and 1.3 GB at 30, 60 and 100 threads on top of sleeping. In its way: `frizzctl` knows its caller by an environment variable of the process, so a shared one would have to name the thread some other way; bypass is a launch flag, so it needs a process of its own; and two turns at once in one process has not been tried.
+
 ## One broker for many Claude threads
 
 One Node process holding eight real Agent SDK sessions is 56 MB, against about 40 MB for each of eight processes. What the separate processes protect: a turn outlives a server restart, which one shared detached process would keep, and a crash takes one thread, which it would not. In 9,215 broker starts since 2026-10-10 no broker recorded a crash while running; 9 failed to start, and about 38 left no exit record (reboots and kills). A shared one would also have to be replaced under live threads at every update, where separate ones are replaced as each thread sleeps.
 
-Sleeping took most of what it would save: with the changes above it gives back about 0.4, 0.9 and 1.5 GB at 30, 60 and 100 threads.
+Sleeping and the smaller daemon took part of what it would save: with the changes above it gives back about 0.5, 1.1 and 1.8 GB at 30, 60 and 100 threads.

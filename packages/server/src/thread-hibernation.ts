@@ -92,7 +92,7 @@ export function hibernatingBackendOf(row: Pick<SessionRow, "backend" | "claude_r
 /** How long a thread rests before its process goes when something may still be open in it (the header). */
 export const HIBERNATE_IDLE_MS = 60 * 60_000
 /** How long when its process is known to hold nothing but the conversation. Below this the extra wakes
- *  climb faster than the memory falls: at two minutes the same machine saves 0.5 GB more. */
+ *  climb faster than the memory falls: at two minutes the same machine saves 0.6 GB more. */
 export const HIBERNATE_SETTLED_IDLE_MS = 5 * 60_000
 /** How often the sweep looks. Cheap — an in-memory pass over rows frizz already holds. */
 export const HIBERNATE_SWEEP_INTERVAL_MS = 60_000
