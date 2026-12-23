@@ -130,11 +130,11 @@ function fixture(t: { after(fn: () => void): void }, extraEnv: NodeJS.ProcessEnv
     claudeBin: write("claude", FAKE_CLAUDE), codexBin: write("codex", FAKE_CODEX), log, login, codexHome,
     readLog: () => JSON.parse(readFileSync(log, "utf8")) as { argv: string[]; browser: string | null; pid: number },
     /** The person on OpenAI's device page: approve the code, or let it expire. */
+    // Renamed into place: the fake polls this file, and one read between its creation and its write was an empty
+    // verdict, which it took for a denial.
     device: (verdict: "approve" | "deny") => {
-      // Renamed into place: the fake reads this file every 25ms, and a plain write is empty for an instant, which it
-      // took for a refusal.
-      writeFileSync(`${gate}.tmp`, verdict)
-      renameSync(`${gate}.tmp`, gate)
+      writeFileSync(`${gate}.next`, verdict)
+      renameSync(`${gate}.next`, gate)
     },
   }
 }
