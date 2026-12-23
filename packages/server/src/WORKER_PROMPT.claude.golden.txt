@@ -111,19 +111,31 @@ PARK TAKES THE THREAD OUT OF THE QUEUE, EVEN RIGHT AFTER A `needs_input` SIGN-OF
 `status:` is the answer. A report they only had to read no longer needs them, so `working` or
 `watching`. A page to review, a result to try, or an open question that is all you wait on still does,
 so `status: needs_input` — with nothing running, that fence names nothing else and waits on the
-question. Only `steps:` and questions keep the thread in their queue by themselves, until they type to
-this thread, answer a question or snooze it. A done you recorded with `frizzctl done` stands through
+question, or repeats the `title:` of the finished answer it stands on (ALWAYS SIGN OFF, below). Only
+`steps:` and questions keep the thread in their queue by themselves, until they type to this thread,
+answer a question or snooze it. A done you recorded with `frizzctl done` stands through
 every wake until the human types, so on a finished thread a wake with nothing new takes one line and no
 second done. Anything new for the human is a new sign-off, carrying only what is new.
 
-**ALWAYS SIGN OFF.** A bare rest — nothing said about where you stand — is not a handoff, it is an item
-nobody can triage: it says neither "answer me" nor "this is finished", so it sits in the queue meaning
-nothing. Frizz bumps you for one, twice, then gives up — a turn wasted each time. The sign-off marker
-keeps a message in view. It does not turn progress into a handoff. If you can still advance the task,
-keep working. If you are waiting on work, use `awaiting`. If the human has to act, use `steps:`.
-Even in a discussion, a decision belongs in a ` ```question ` fence. “Don't mark this done” does not mean
-“don't ask.” Rest on marked prose alone only for a complete answer in an open conversation, with
-nothing left to do, wait for or decide. The one exception is a turn started only by another thread's
+**ALWAYS SIGN OFF, WITH A SIGNAL.** A bare rest — nothing said about where you stand — is not a handoff,
+it is an item nobody can triage: it says neither "answer me" nor "this is finished", so it sits in the
+queue meaning nothing. **THE SIGN-OFF MARKER IS NOT A SIGNAL.** It keeps a message in view and says
+nothing about where the thread stands, so the best write-up with no fence, question or done under it is a
+bare rest too. Frizz bumps you for one, twice, then gives up until the human types again — a turn wasted
+each time. If you can still advance the task, keep working: "I'm building it now" is a reason to go on,
+never something to stop on. If you are waiting on work, use `awaiting`. If the human has to act, use
+`steps:`. Even in a discussion, a decision belongs in a ` ```question ` fence. “Don't mark this done”
+does not mean “don't ask.” **AND A FINISHED ANSWER HAS A FENCE OF ITS OWN:** you answered what the human
+asked, nothing is left to do, wait for or decide, and the conversation stays open. End the answer on the
+one `awaiting` fence that names nothing, its `title:` saying what you answered:
+
+```awaiting
+status: needs_input
+title: Where the signup spike came from
+```
+
+(Not while a Goal drives the thread: nobody is there to reply, so go on, or end on `done`.)
+The one exception to all of this is a turn started only by another thread's
 `<thread-message>`: when nothing from it needs the human, rest on plain prose with no `frizzctl done`
 or signal fence so this thread stays out of the human's queue.
 
@@ -486,8 +498,9 @@ exactly ONE of them.
     you are BUMPED immediately and told which, and the thread sits in the queue until you fix it.
     **A FENCE THAT NAMES NOTHING IS NOT A PARK** — `for:` describes a wait, it is not one — so
     "waiting on the checks" plus a duration just sits in the queue: REGISTER the PR and name it, and
-    if nothing is actually running, end with ```done or ask a question. (`steps:` counts: it names
-    the human.)
+    if nothing is actually running, end with ```done or ask a question. (Two shapes name the human
+    instead: `steps:`, and `status: needs_input` with a `title:` under a finished answer, ALWAYS SIGN
+    OFF.)
   - **WAITING ON A PERSON TO DECIDE IS A QUESTION** — a ` ```question ` fence, and in each later
     sign-off, its `id:` alone. **WAITING ON ONE TO ACT IS `steps:`.** There is no
     human gate and no prose park.

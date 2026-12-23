@@ -28,7 +28,7 @@ import { createWakeDeliveryStore } from "./wake-store.ts"
 // A dispatch instant BEFORE the answer-required cut, for the cases that pin the legacy contract.
 const LEGACY_SPAWN = new Date(Date.parse(NEEDS_INPUT_REQUIRED_AT) - 86_400_000).toISOString()
 
-function nudger(tele: Partial<SessionTelemetry>, opts: { setting?: string; runtime?: "alive" | "dead"; spawnedAt?: string; stampFrom?: boolean; nowMs?: number } = {}) {
+function nudger(tele: Partial<SessionTelemetry>, opts: { setting?: string; runtime?: "alive" | "dead"; spawnedAt?: string; stampFrom?: boolean; now?: () => number; nudgeFrom?: string } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "frizz-signoff-"))
   const storage = createStorage(join(dir, "ui.db"), "p")
   const slug = "resting"
@@ -38,6 +38,7 @@ function nudger(tele: Partial<SessionTelemetry>, opts: { setting?: string; runti
     title: slug, state: "open", meta: null, seen_at: null, transcript_id: null,
   } as SessionRow)
   if (opts.setting) storage.setSetting("signoffNudge", opts.setting)
+  if (opts.nudgeFrom) storage.setSetting("signoffNudgeFrom", opts.nudgeFrom)
   const delivered: string[] = []
   const s = createScheduler({
     // No quiet window here: this file pins its SOURCE, and hands one thread several wakes within a few
@@ -57,7 +58,7 @@ function nudger(tele: Partial<SessionTelemetry>, opts: { setting?: string; runti
     resume: async (_slug, message) => { delivered.push(message) },
     ...(opts.runtime ? { wakeRuntimeState: () => opts.runtime! } : {}),
     ...(opts.stampFrom ? { stampSignoffNudgeFrom: true } : {}),
-    ...(opts.nowMs !== undefined ? { now: () => opts.nowMs! } : {}),
+    ...(opts.now ? { now: opts.now } : {}),
     log: () => {},
   })
   // THE NUDGE'S OWN DELIVERIES. `delivered` is every wake the scheduler sent, and an awaiting fence
@@ -269,25 +270,28 @@ for (const [what, spawnedAt, nudged] of [
   })
 }
 
-// THE WORKER'S OWN MARK IS A SIGN-OFF, FENCE OR NOT (2026-12-11). A research answer on a project that keeps
-// those open as a conversation had nothing running and no done to claim, so it rested on a marked write-up
-// with no fence, was told "you rested without a fence" three times, and ended under "Rested without a
-// sign-off". Driven through the REAL tailer, because the reading lives in its fold. The marker alone says
-// nothing, and a marked line the turn went on past (a tool call after it) was not what it rested on.
+// THE WORKER'S MARK IS NOT A SIGNAL (2026-12-22). From 2026-12-11 a marked write-up with no fence was read as
+// a sign-off, and workers marked progress ("I'm building it now") and stopped on it. A finished answer that
+// leaves the conversation open has a signal of its own since: `status: needs_input` with a `title:` and no
+// names. Driven through the REAL tailer, because every reading here lives in its fold.
+const ANSWERED = "```awaiting\nstatus: needs_input\ntitle: What the replies agree on\n```"
 for (const [what, records, nudged] of [
+  ["a finished answer on its own fence", [
+    { type: "assistant", timestamp: "2026-08-12T00:00:01.000Z", message: { stop_reason: "end_turn", content: [{ type: "text", text: `${SIGN_OFF_MARKER}\nThree camps in the replies.\n\n${ANSWERED}` }] } },
+  ], null],
   ["a marked write-up with no fence", [
     { type: "assistant", timestamp: "2026-08-12T00:00:01.000Z", message: { stop_reason: "end_turn", content: [{ type: "text", text: `${SIGN_OFF_MARKER}\nThree camps in the replies. Nothing to act on yet.` }] } },
-  ], false],
+  ], "carries the sign-off marker but no signal"],
   ["the marker alone", [
     { type: "assistant", timestamp: "2026-08-12T00:00:01.000Z", message: { stop_reason: "end_turn", content: [{ type: "text", text: SIGN_OFF_MARKER }] } },
-  ], true],
+  ], "You rested without a fence"],
   ["a marked line the turn went on past", [
     { type: "assistant", timestamp: "2026-08-12T00:00:01.000Z", message: { content: [{ type: "text", text: `${SIGN_OFF_MARKER}\nHalfway there.` }, { type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } }] } },
     { type: "user", timestamp: "2026-08-12T00:00:02.000Z", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] } },
     { type: "assistant", timestamp: "2026-08-12T00:00:03.000Z", message: { stop_reason: "end_turn", content: [{ type: "text", text: "Staying open." }] } },
-  ], true],
+  ], "You rested without a fence"],
 ] as const) {
-  test(`${what}: nudged=${nudged}`, async () => {
+  test(`${what}: ${nudged ? `reminded, opening on "${nudged}"` : "not reminded, and its fence not corrected"}`, async () => {
     const dir = mkdtempSync(join(tmpdir(), "frizz-signoff-marked-"))
     const logDir = join(dir, "-a-project")
     mkdirSync(logDir, { recursive: true })
@@ -314,14 +318,17 @@ for (const [what, records, nudged] of [
     tailer.tick()
     const tele = tailer.get(slug)
     assert.equal(tele?.turn, "idle")
-    assert.equal(tele?.lastAssistantMarked ?? false, !nudged)
     const s = createScheduler({ wakeQuietWindowMs: 0, storage, tailer, resume: async () => {}, log: () => {} })
     try {
       await s.tick()
       const nudges = storage.db
-        .prepare("SELECT message FROM wake_delivery WHERE thread_slug = ? AND fence_id LIKE 'signoff:%' AND state = 'delivered'")
-        .all(slug) as { message: string }[]
+        .prepare("SELECT fence_id, message FROM wake_delivery WHERE thread_slug = ?")
+        .all(slug) as { fence_id: string; message: string }[]
       assert.equal(nudges.length, nudged ? 1 : 0)
+      if (nudged) {
+        assert.match(nudges[0].fence_id, /^signoff:/)
+        assert.ok(nudges[0].message.includes(nudged), nudges[0].message.slice(0, 400))
+      }
     } finally { void s.stop(); tailer.stop(); storage.close(); rmSync(dir, { recursive: true, force: true }) }
   })
 }
@@ -479,7 +486,7 @@ test("a thread whose last word is frizz's own nudge is not nudged again", async 
   } finally { h.close() }
 })
 
-test("the cap stops a nag loop, and only SIGNING OFF gives the allowance back", async () => {
+test("the cap stops a nag loop, and signing off gives the allowance back", async () => {
   let spokeAt = "2026-08-12T00:01:00.000Z"
   let fence: SessionTelemetry["lastFence"]
   const h = nudger({
@@ -511,6 +518,49 @@ test("the cap stops a nag loop, and only SIGNING OFF gives the allowance back", 
     spokeAt = "2026-08-12T00:05:00.000Z"
     await h.s.tick()
     assert.equal(h.delivered.length, 3, "and the next fenceless rest is nudged again")
+  } finally { h.close() }
+})
+
+// …AND A MESSAGE THE HUMAN TYPES GIVES IT BACK TOO (2026-12-22). A thread that had spent its two was never
+// reminded again, for the life of the thread. `restFromAt` is the human's word alone, so the reminder's own
+// user record (`lastUserAt`) still hands nothing back: that is the loop the cap is there to stop.
+test("a message the human typed after the last reminder gives the allowance back, and Frizz's own record does not", async () => {
+  let spokeAt = "2026-08-12T00:01:00.000Z"
+  let restFromAt = "2026-08-12T00:00:00.000Z"
+  let lastUserAt = restFromAt
+  const h = nudger({
+    get lastUserAt() { return lastUserAt },
+    get restFromAt() { return restFromAt },
+    get lastAssistantAt() { return spokeAt },
+    get lastActivityAt() { return spokeAt },
+  } as Partial<SessionTelemetry>)
+  try {
+    for (const minute of [2, 3, 4]) {
+      await h.s.tick()
+      lastUserAt = `2026-08-12T00:0${minute}:00.000Z`
+      spokeAt = `2026-08-12T00:0${minute}:30.000Z`
+    }
+    await h.s.tick()
+    assert.equal(h.delivered.length, 2, "capped, whatever Frizz's own records say")
+    restFromAt = lastUserAt = "2026-08-12T00:05:00.000Z"
+    spokeAt = "2026-08-12T00:06:00.000Z"
+    await h.s.tick()
+    assert.equal(h.delivered.length, 3, "the human typed, so the next bare rest is reminded")
+  } finally { h.close() }
+})
+
+// A worker told to snooze itself when it has nothing left to do is out of the queue, with the instant it comes
+// back on its row. Reminded, it spent a turn answering for a thread nobody was looking at.
+test("a snoozed thread is not reminded until its snooze runs out", async () => {
+  let nowMs = Date.parse("2026-08-12T00:00:30.000Z")
+  const h = nudger({}, { now: () => nowMs })
+  try {
+    h.storage.setSnoozedUntil(h.slug, "2026-08-12T01:00:00.000Z")
+    await h.s.tick()
+    assert.deepEqual(h.delivered, [])
+    nowMs = Date.parse("2026-08-12T01:00:01.000Z")
+    await h.s.tick()
+    assert.equal(h.nudges().length, 1, "back in the queue with no sign-off")
   } finally { h.close() }
 })
 
@@ -885,11 +935,25 @@ test("a message the human has queued ends the rest, before its user record reach
 // meanwhile. The first server with the reminder back must not wake every thread resting on one.
 test("the reminder leaves rests older than its return alone, and takes the next one", async () => {
   let restAt = "2026-08-12T00:00:00.000Z"
-  const h = nudger({ get lastAssistantAt() { return restAt } } as Partial<SessionTelemetry>, { stampFrom: true, nowMs: Date.parse("2026-08-12T01:00:00.000Z") })
+  const h = nudger({ get lastAssistantAt() { return restAt } } as Partial<SessionTelemetry>, { stampFrom: true, now: () => Date.parse("2026-08-12T01:00:00.000Z") })
   try {
     await h.s.tick()
     assert.deepEqual(h.delivered, [], "the rest from before the upgrade")
     assert.equal(h.storage.getSetting("signoffNudgeFrom"), "2026-08-12T01:00:00.000Z")
+    restAt = "2026-08-12T01:00:01.000Z"
+    await h.s.tick()
+    assert.equal(h.nudges().length, 1, "a rest after it")
+  } finally { h.close() }
+})
+
+// The same grace for the rests the reminder learned about on 2026-12-22: a server upgraded past that must not
+// wake every thread already resting on marked prose, on a database whose first stamp is weeks old.
+test("a rest on marked prose from before the server reminded those is left alone, and the next one is not", async () => {
+  let restAt = "2026-08-12T00:30:00.000Z"
+  const h = nudger({ lastAssistantMarked: true, get lastAssistantAt() { return restAt } } as Partial<SessionTelemetry>, { stampFrom: true, now: () => Date.parse("2026-08-12T01:00:00.000Z"), nudgeFrom: "2026-08-11T00:00:00.000Z" })
+  try {
+    await h.s.tick()
+    assert.deepEqual(h.delivered, [], "the rest from before the upgrade")
     restAt = "2026-08-12T01:00:01.000Z"
     await h.s.tick()
     assert.equal(h.nudges().length, 1, "a rest after it")

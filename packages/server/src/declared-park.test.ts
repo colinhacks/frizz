@@ -512,11 +512,36 @@ test("a nameless fence with nothing running is told it is not awaiting at all", 
     assert.match(msg, /You have NOTHING running right now/)
     // The question fence is retired (2026-09-11); a registered question is the other way out.
     assert.match(msg, /this thread is not awaiting\./)
-    // …and the three ways out, a marked write-up with no fence among them (2026-12-11).
-    assert.match(msg, /End with ```done, ask the human in a\s+```question fence/)
-    assert.match(msg, /rest on that write-up with no fence, opened with `<!-- frizz:sign-off -->`/)
+    // …and the ways out, the finished answer's own fence among them (2026-12-22).
+    assert.match(msg, /End with ```done, or ask the human in a\s+```question fence/)
+    assert.match(msg, /status: needs_input\ntitle: /)
   } finally { h.close() }
 })
+
+// THE ONE FENCE THAT MAY NAME NOTHING (2026-12-22): a finished answer in a conversation the human keeps open.
+// Refused, it left the worker no signal to write, so the sign-off reminder was loosened around it instead.
+for (const [what, hints, opts, corrected] of [
+  ["a titled needs_input naming nothing is the human's to answer", [{ kind: "status", value: "needs_input" }, { kind: "title", value: "Where the spike came from" }], {}, null],
+  ["…and so is one that says it in the body", [{ kind: "status", value: "needs_input" }], { body: "The spike came from the launch post." }, null],
+  ["…and its `for:` wakes nobody, since nothing is running to re-check", [{ kind: "status", value: "needs_input" }, { kind: "title", value: "Where the spike came from" }, { kind: "for", value: "30s" }], { restedAt: new Date(Date.now() - 600_000).toISOString() }, null],
+  ["one that says nothing at all draws no card, so it is corrected", [{ kind: "status", value: "needs_input" }], {}, /^park:nameless:/],
+  ["a quiet answer naming nothing is still not a wait", [{ kind: "status", value: "watching" }, { kind: "title", value: "Waiting on the merge" }, { kind: "for", value: "1d" }], {}, /^park:nameless:/],
+  ["a retired key in the body is still named as one", [{ kind: "status", value: "needs_input" }], { body: "pr-watch: acme/app#42" }, /^park:retired:/],
+  ["under a rest Goal it would stop a thread told to keep going", [{ kind: "status", value: "needs_input" }, { kind: "title", value: "Where the spike came from" }], { goal: true }, /^park:nameless:/],
+] as const) {
+  test(what, async () => {
+    const { goal, ...rest } = { goal: false, body: "", ...opts }
+    const h = parkHarness([...hints] as FenceView["hints"], { ...rest, spawnedAt: new Date(Date.parse(NEEDS_INPUT_REQUIRED_AT) + 60_000).toISOString() })
+    try {
+      if (goal) h.storage.setRecurringPromptBySlug("parked", { prompt: "Keep going", stopHook: true, heartbeat: false, postCompaction: false, intervalMs: null, armedAt: new Date().toISOString() })
+      await h.s.tick()
+      const rows = h.queued()
+      assert.equal(rows.length, corrected ? 1 : 0, JSON.stringify(rows.map((r) => r.fence_id)))
+      if (corrected) assert.match(rows[0].fence_id, corrected)
+      if (goal) assert.doesNotMatch(rows[0].message, /ONE FENCE NAMES NOTHING/, "never taught where it is refused")
+    } finally { h.close() }
+  })
+}
 
 // THE CORRECTION IS CAPPED, because a correction only helps a worker that can act on it.
 //

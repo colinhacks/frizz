@@ -232,7 +232,7 @@ test("the contract teaches steps: as the wait on a human's act, and routes to it
     assert.match(c, /it always puts the thread in their queue/)
     assert.match(c, /anything else they need to tell you — a step that failed, the account they used — comes as that note or a message of their own/)
     assert.doesNotMatch(c, /Couldn't do it/)
-    assert.match(c, /\(`steps:` counts: it names the human\.\)/)
+    assert.match(c, /\(Two shapes name the human instead: `steps:`, and `status: needs_input` with a `title:` under a finished answer/)
     // Every step is clickable and complete (maintainer 2026-10-08): links to the pages it names, taught
     // by a bad/good pair, and the example fence itself carries a link.
     assert.match(c, /EVERY STEP IS CLICKABLE AND COMPLETE — A STEP THAT MAKES THE HUMAN GO LOOKING IS A BROKEN STEP/)
@@ -351,6 +351,7 @@ test("only a bypass Antigravity contract teaches monitors, gated on the mode alo
 // reminder alone and every test stayed green, since each copy was pinned only to itself. Each rule here is
 // checked in both, so a change to one copy fails until the other agrees.
 const WHERE_A_REST_GOES = [
+  "status: needs_input title: ",
   "even in a discussion, a decision belongs in a ` ```question ` fence",
   "routine progress while your own sub-agents or shells keep working",
   "in the transcript without queuing the thread",
