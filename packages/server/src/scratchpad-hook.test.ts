@@ -117,10 +117,42 @@ test("a fresh startup does not pay for the listing — only the context-losing s
   writeScratch(dir, "real notes here\n", "plan.md")
   const startup = additionalContext(runHook(dir, ["--mode=session-start"], { session_id: SID, source: "startup" }))
   assert.doesNotMatch(startup, /plan\.md/, "a brand-new session has lost nothing to re-orient on")
-  for (const source of ["compact", "resume", "clear"]) {
+  for (const source of ["compact", "clear"]) {
     const ctx = additionalContext(runHook(dir, ["--mode=session-start"], { session_id: SID, source }))
     assert.match(ctx, /plan\.md/, `${source} has lost context and must be told what it left itself`)
   }
+})
+
+// Frizz resumes a Claude thread many times a day, whenever one that gave its process back is spoken to
+// again, and the whole conversation comes back with it. Each hook that speaks then says something false and
+// leaves it in the conversation for good. A fork is a resume of ANOTHER thread's conversation, which names
+// that thread's directory, so it is still told its own.
+test("a resume whose conversation already carries the orientation is silent, and a fork's is not", () => {
+  const dir = newProject()
+  writeScratch(dir, "the approach and why\n", "plan.md")
+  const seedHook = join(here, "../../../cc-worker/hooks/session-seed.mjs")
+  const pad = (event: Record<string, unknown>) => runHook(dir, ["--mode=session-start"], { session_id: SID, ...event })
+  const seed = (event: Record<string, unknown>) => execFileSync("node", [seedHook], {
+    input: JSON.stringify({ session_id: SID, ...event }),
+    encoding: "utf8",
+    env: { ...process.env, CLAUDE_PROJECT_DIR: dir, FRIZZ_THREAD: "some-thread" },
+  })
+  const transcript = (name: string, oriented: string) => {
+    const path = join(dir, name)
+    writeFileSync(path, JSON.stringify({ type: "attachment", attachment: { type: "hook_additional_context", content: [`\`.frizz/threads/${oriented}/\` is yours`] } }) + "\n")
+    return path
+  }
+  const own = transcript("own.jsonl", SID)
+  const forked = transcript("forked.jsonl", "11111111-0000-4000-8000-000000000000")
+  for (const hook of [pad, seed]) {
+    assert.equal(hook({ source: "resume", transcript_path: own }), "")
+    for (const transcript_path of [forked, join(dir, "missing.jsonl"), undefined]) {
+      assert.match(additionalContext(hook({ source: "resume", transcript_path })), new RegExp(SID), String(transcript_path))
+    }
+    assert.match(additionalContext(hook({ source: "compact", transcript_path: own })), /Context was just compacted/)
+  }
+  // Even the thread that must be told its directory is not told its context has gone.
+  assert.doesNotMatch(additionalContext(pad({ source: "resume", transcript_path: forked })), /Context was just/)
 })
 
 // Claude Code opens EVERY compaction summary with the fixed sentence "This session is being continued
@@ -144,7 +176,7 @@ test("a compaction re-ground contradicts the summary's 'ran out of context' prea
   }
 })
 
-test("only a COMPACT start answers the preamble — a resume never saw one", () => {
+test("only a COMPACT start answers the preamble", () => {
   const dir = newProject()
   writeScratch(dir, "the approach and why\n", "plan.md")
   for (const source of ["resume", "clear"]) {
@@ -513,8 +545,8 @@ test("the codex hook config is built unconditionally, and carries what codex req
 // A Codex thread is resumed from its rollout with its whole conversation, and Frizz resumes one
 // routinely: its first message after every Frizz restart, and again when a newer Frizz hands it new
 // hooks. Those hooks ride every resume since 2026-10-11, so SessionStart(resume) now FIRES there — and
-// "Context was just lost" would be false every time. The Codex registration carries the flag; Claude's
-// does not, because a Claude resume is a cold start of the process.
+// "Context was just lost" would be false every time. The Codex registration says so with a flag; Claude's
+// reads it off the transcript, because a Claude fork resumes another thread's conversation.
 test("a Codex resume is silent, because it lost nothing — and only a resume is", () => {
   const dir = newProject()
   writeScratch(dir, "the approach and why\n", "plan.md")
@@ -523,8 +555,6 @@ test("a Codex resume is silent, because it lost nothing — and only a resume is
   // A compaction did lose the conversation, on Codex as anywhere; a fresh start is still oriented.
   assert.match(additionalContext(runHook(dir, codex, { session_id: SID, source: "compact" })), /Context was just compacted/)
   assert.match(additionalContext(runHook(dir, codex, { session_id: SID, source: "startup" })), /⟦scratch directory⟧/)
-  // Without the flag — Claude's registration — a resume keeps its re-orientation.
-  assert.match(additionalContext(runHook(dir, ["--mode=session-start"], { session_id: SID, source: "resume" })), /Context was just lost/)
 })
 
 // Claude Code fixes CLAUDE_PROJECT_DIR when a session starts, so after Frizz renames the project's

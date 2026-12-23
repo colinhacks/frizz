@@ -7,7 +7,7 @@
 // env FRIZZ_THREAD (and a `THREAD:` line in the first prompt). There are NO thread files, no
 // frontmatter, no status field — a worker SIGNALS through its final message (fences), and anything that
 // must outlive its context window is an arrangement it makes for itself. This hook injects, on every
-// session start (startup/resume/clear/compact):
+// session start (startup/clear/compact, and a resume whose conversation does not carry it already):
 //   1. `core` — a runtime POINTER, not a copy of the contract: the full worker contract lives ONCE in
 //      the system prompt (workerPrompt.ts) the server injects at spawn. This carries only what a
 //      static system prompt can't: the runtime scratch-directory PATH, and a one-line pointer.
@@ -28,8 +28,9 @@ import { delimiter, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { setSessionOverride, currentSessionId } from '../scripts/frizz/config.mjs';
 import { isHomeDirectory, scratchDirLabel } from '../lib/project-frizz-dir.mjs';
+import { resumedWhole } from '../lib/whole-resume.mjs';
 
-/** @type {{ agent_id?: unknown, agentId?: unknown, source?: string, session_id?: string }} */
+/** @type {{ agent_id?: unknown, agentId?: unknown, source?: string, session_id?: string, transcript_path?: unknown }} */
 let input = {};
 try {
   input = JSON.parse(readFileSync(0, 'utf8'));
@@ -59,6 +60,8 @@ try {
   /* best-effort — a failed sentinel write just leaves cc at its dormant default */
 }
 const scratch = scratchDirLabel(dir, sid ?? '<session-id>') ?? 'the scratch directory named in your prompt';
+// Everything below is already in a resumed conversation.
+if (resumedWhole(input, scratch)) process.exit(0);
 
 // A RUNTIME pointer, NOT a copy of the contract. The full worker contract (signal fences,
 // scratch-directory rules, sub-agent rules, the question handback, the stop criterion) lives ONCE in
@@ -88,7 +91,7 @@ const grounding =
 // a release can raise a Touch ID sheet, and a SessionStart hook must not put one on the maintainer's screen.
 // The whole gate is wrapped so it can NEVER throw into SessionStart, and it fails CLOSED — no gh
 // binary, a stall past the timeout, an unreadable PATH entry, or any other error → that tier is absent
-// (guidance missing, not stale/wrong). It re-evaluates on every start/resume/clear/compact, so a later
+// (guidance missing, not stale/wrong). It re-evaluates on every start/clear/compact, so a later
 // `gh auth login` or `gh auth logout` changes the block at the next turn boundary.
 const ghReadOnly =
   '• READ-ONLY BOUNDARY: never comment, label, assign, close, review, approve, or merge — no mutation of any kind — UNLESS the human explicitly asks in this session. Default to producing your findings/review as your final message, not as a GitHub post.\n';
