@@ -272,33 +272,43 @@ for (const [surface, query, column] of [
 
 // TWO FOLDS OPENED IN ONE COMMIT slide the rows under them once (ui/Fold). Every fold moving in a transcript hears of
 // each row the virtualizer moves, and when both slid it the rows started twice as far off and overshot (155px of
-// room, 289px of travel, review of colinhacks/frizz#344).
-test("two folds opened at once slide the rows below them to their place, never past it", { skip: !baseUrl, timeout: 60_000 }, async () => {
+// room, 289px of travel, review of colinhacks/frizz#344). In a pane short enough that the transcript scrolls to keep
+// its tail, that scroll is one move too, for the rows above the folds as well: each fold covering it threw them down
+// first (37px).
+for (const height of [800, 500]) test(`two folds opened at once, then shut, slide every row to its place, never past it, in a pane ${height}px tall`, { skip: !baseUrl, timeout: 60_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
   try {
     const page = await browser.newPage()
-    await page.setViewport({ width: 1100, height: 800 })
+    await page.setViewport({ width: 1100, height })
     await page.goto(`${baseUrl}/tool-batch-spacing-fixture.html`, { waitUntil: "networkidle0" })
     await page.waitForSelector("[data-transcript-row-key]")
-    const rows = await page.evaluate(() => new Promise<number[][]>((resolve) => {
-      const folds = [...document.querySelectorAll<HTMLElement>("[data-virtualized-transcript] [aria-expanded='false'][aria-controls]")]
-        .filter((el) => document.getElementById(el.getAttribute("aria-controls")!)?.hidden).slice(0, 2)
-      const below = [...document.querySelectorAll("[data-transcript-row-key]")]
-        .filter((row) => folds[1].compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING)
-      const tops: number[][] = below.map((row) => [row.getBoundingClientRect().top])
-      for (const el of folds) el.click()
-      const started = performance.now()
-      const tick = () => {
-        below.forEach((row, i) => tops[i].push(row.getBoundingClientRect().top))
-        if (performance.now() - started < 500) requestAnimationFrame(tick)
-        else resolve(tops)
+    for (const way of ["open", "shut"]) {
+      const { rows, scrolled } = await page.evaluate(() => new Promise<{ rows: number[][]; scrolled: number }>((resolve) => {
+        const marked = [...document.querySelectorAll<HTMLElement>("[data-pressed-fold]")]
+        const folds = marked.length ? marked : [...document.querySelectorAll<HTMLElement>("[data-virtualized-transcript] [aria-expanded='false'][aria-controls]")]
+          .filter((el) => document.getElementById(el.getAttribute("aria-controls")!)?.hidden).slice(0, 2)
+        for (const el of folds) el.dataset.pressedFold = ""
+        const all = [...document.querySelectorAll("[data-transcript-row-key]")]
+        let scroller = all[0].parentElement!
+        while (!/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement!
+        const scrollTop = scroller.scrollTop
+        const tops: number[][] = all.map((row) => [row.getBoundingClientRect().top])
+        for (const el of folds) el.click()
+        const started = performance.now()
+        const tick = () => {
+          all.forEach((row, i) => { if (row.isConnected) tops[i].push(row.getBoundingClientRect().top) })
+          if (performance.now() - started < 500) requestAnimationFrame(tick)
+          else resolve({ rows: tops, scrolled: scroller.scrollTop - scrollTop })
+        }
+        requestAnimationFrame(tick)
+      }))
+      assert.ok(rows.some((tops) => Math.abs(tops.at(-1)! - tops[0]) > 50), "the bodies moved rows")
+      assert.equal(Math.abs(scrolled) > 20, height === 500, `the transcript scrolled by ${scrolled}px`)
+      for (const tops of rows) {
+        const [low, high] = [Math.min(tops[0], tops.at(-1)!), Math.max(tops[0], tops.at(-1)!)]
+        assert.ok(Math.min(...tops) >= low - 1.5 && Math.max(...tops) <= high + 1.5, `a row left its way ${way}: ${tops.map(Math.round).join(" ")}`)
       }
-      requestAnimationFrame(tick)
-    }))
-    assert.ok(rows.length > 0 && rows.every((tops) => tops.at(-1)! - tops[0] > 50), "both bodies opened over rows below them")
-    for (const tops of rows) {
-      assert.ok(Math.min(...tops) >= tops[0] - 1.5 && Math.max(...tops) <= tops.at(-1)! + 1.5, `a row left its way: ${tops.map(Math.round).join(" ")}`)
     }
   } finally {
     await browser.close()

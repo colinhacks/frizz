@@ -44,7 +44,7 @@ const LEAVE = { duration: 180, easing: "cubic-bezier(0.4, 0, 0.2, 1)" }
 const clip = (hidden: number) => `inset(-1000px -1000px ${(hidden * 100).toFixed(3)}% -1000px)`
 
 type Place = { el: Element; top: number }
-type Snapshot = { places: Place[]; page: Place | null; frame: number; scrollTop: number; atTail: boolean; height: number; hidden: number }
+type Snapshot = { places: Place[]; page: Place | null; frame: number; scrollTop: number; covered: number; atTail: boolean; height: number; hidden: number }
 
 const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches
 
@@ -75,6 +75,11 @@ const sliding = new WeakMap<Element, Animation>()
 // moves, and only the last slides it: two slides for one move would double it, and the last has the clock that has
 // just begun.
 const moving = new WeakMap<Element, Element[]>()
+// How much of each transcript's scrolling its folds have covered, all told. Two at the tail both see one scroll, and
+// each covers only what the others have not: their bodies' heights can add up to more than the transcript scrolled.
+const covered = new WeakMap<Element, number>()
+const coveredIn = (transcript: Element | null) => (transcript && covered.get(transcript)) ?? 0
+const transcriptOf = (el: Element) => el.closest<HTMLElement>("[data-virtualized-transcript]")
 
 const rowOf = (el: Element) => el.closest("[data-transcript-row-key]")
 const heightOf = (style: string | null) => /(?:^|;)\s*height:\s*([^;]+)/.exec(style ?? "")?.[1]
@@ -116,6 +121,7 @@ export function Fold({ open, id, timing: clock, children }: {
       page: page && { el: page, top: drawnTop(page, scroller) },
       frame: scroller?.clientHeight ?? innerHeight,
       scrollTop: scroller?.scrollTop ?? 0,
+      covered: coveredIn(transcriptOf(fold)),
       atTail: !!scroller && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 30,
       height: fold.getBoundingClientRect().height,
       hidden,
@@ -220,7 +226,7 @@ export function Fold({ open, id, timing: clock, children }: {
     // The transcript's rows below this one, moved by the virtualizer once it has measured the new height, and the
     // scroll the transcript makes to follow its tail. Both arrive a frame or two after this; until the reveal
     // ends, each move is slid from where it was.
-    const transcript = fold.closest<HTMLElement>("[data-virtualized-transcript]")
+    const transcript = transcriptOf(fold)
     const watch = transcript && new MutationObserver((records) => {
       for (const record of records) {
         const row = record.target as HTMLElement
@@ -247,6 +253,7 @@ export function Fold({ open, id, timing: clock, children }: {
     // reader was at the tail, and no more than the height the body added or took away. A correction the
     // transcript makes for anything else (a row above measured) is its own, and is drawn as it lands.
     let scrollTop = before.scrollTop
+    let coveredThen = before.covered
     let owed = transcript && before.atTail ? fold.getBoundingClientRect().height - before.height : 0
     let reader = false
     const readerMoved = () => { reader = true }
@@ -267,11 +274,14 @@ export function Fold({ open, id, timing: clock, children }: {
     const onScroll = () => {
       fitRoom()
       if (!scroller || !transcript || reader) return
-      const moved = scroller.scrollTop - scrollTop
+      const moved = scroller.scrollTop - scrollTop - (coveredIn(transcript) - coveredThen)
       scrollTop = scroller.scrollTop
+      coveredThen = coveredIn(transcript)
       const take = owed > 0 ? Math.min(Math.max(moved, 0), owed) : Math.max(Math.min(moved, 0), owed)
       if (Math.abs(take) < 0.5) return
       owed -= take
+      coveredThen += take
+      covered.set(transcript, coveredThen)
       for (const row of transcript.children) slide(row, take)
     }
     scroller?.addEventListener("scroll", onScroll, { passive: true })
