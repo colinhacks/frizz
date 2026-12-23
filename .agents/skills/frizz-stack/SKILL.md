@@ -106,7 +106,7 @@ The traps, each of which costs a full boot cycle to rediscover:
   `AUTH_REQUIRED:claude` on purpose. Given one, its next token save puts a keychain dialog on the
   maintainer's screen (§ A real Claude worker).
 - **`startServer({port: 0})` does not give you an ephemeral port** — pick a real high port.
-- **A dispatched worker is a DETACHED daemon.** It survives the stack it was born in and keeps burning
+- **A dispatched worker is DETACHED**, in the agent host. It survives the stack it was born in and keeps burning
   quota. `ps -Ao pid,command | grep <your temp HOME>` → `kill <pid>` each, then re-check none survive.
 
 ---
@@ -190,8 +190,8 @@ hides the credential even though it is user-scoped).
 
 **A raw Chromium raises the same dialog.** A process in a sandbox HOME that starts a Chromium without `--use-mock-keychain` — it was the real `/Applications/Google Chrome.app`, which no agent starts at all any more (AGENTS.md § Agents never launch the maintainer's real Chrome) — makes Chrome store its "Chrome Safe Storage" key, macOS finds no default keychain under that HOME, and the system shows *"Keychain Not Found — A keychain cannot be found to store "Chrome.""* for every Chrome start. Headless `--screenshot` Chrome also often hangs at exit on its own, so a worker kills and restarts it, and every restart opens another dialog (2026-10-03: two harness runs, 13 SecurityAgent processes). Chrome that puppeteer launches is immune, because puppeteer passes `--use-mock-keychain --password-store=basic`. So a worker's browser comes from `launchHeadless()` (`scripts/lib/headless-browser.mjs`), every raw headless-shell command a sandbox worker runs carries `--use-mock-keychain`, and when your prompt asks a worker for a browser, the launcher or the flag goes in the prompt you hand it. The sandbox HOME itself stays WITHOUT a keychain: the maintainer declined linking the real `~/Library/Keychains` in (2026-10-03), and an empty keychain there is worse, because Claude Code deletes the real `~/.claude/.credentials.json` after its first token write into one. `log show --last 3h --style compact --predicate 'process == "SecurityAgent"'` tells you whether a dialog fired.
 
-Clean up after yourself: kill the stack by exact PID, kill the leftover `claude` broker processes (find
-them by the checkout's `packages/server/src/backend/claude-agent-broker.ts` in `ps`), then
+Clean up after yourself: kill the stack by exact PID, kill the leftover agent host by exact PID (find
+it by the checkout's `packages/server/src/backend/agent-host-daemon.ts` in `ps`; its agents end with it), then
 `rm -rf <throwaway-repo> ~/.claude/projects/<cwd-slug>`. An isolated root went with the stack; on a
 `"shared"` one, also `rm -rf ~/.frizz/projects/<id>`, and do NOT write settings through the stack:
 `~/.frizz/ui.db` settings there are global and shared with the real boards.
@@ -264,9 +264,10 @@ open until the verifier releases it, and a restart of the stack by pid.
   later: `delivered` when its 60s confirmation window closes, or `superseded` once the worker's reply moves
   the rest it was bound to (a correction, a reminder). Assert a delivery on the worker's transcript, never
   on `wake_delivery.state`.
-- **The daemon's command line names the checkout, not the sandbox HOME**:
-  `ps -Ao pid,command | grep '<checkout>/packages/server/src/backend/claude-agent-broker.ts'`, kill each
-  by pid, and check again.
+- **The agent host's command line names the checkout, not the sandbox HOME**:
+  `ps -Ao pid,command | grep '<checkout>/packages/server/src/backend/agent-host-daemon.ts'`, kill each
+  by pid, and check again. There is one per server process of the checkout, holding every Claude, ACP and
+  Antigravity thread that server started, so check it is your stack's (its start time) before you end it.
 
 
 ---

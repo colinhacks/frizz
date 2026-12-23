@@ -24,19 +24,18 @@
 // Scenarios:
 //   1. two concurrent follow-ups to a hibernated thread, with the event loop stalled past the loser's
 //      self-collection (the incident, end to end), then a third follow-up ("GO!!").
-//   2. two daemons forked for one session directly (bypassing the bridge — a second server, or any
-//      future caller that forks without the bridge's single-flight): the loser's teardown must not
-//      take the survivor's socket with it.
+//   2. one session started twice at once (bypassing the bridge — a second server, or any future caller that
+//      forks without the bridge's single-flight): the agent host ends one run before it starts the other.
 //   3. a live daemon whose socket file vanished (a $TMPDIR cleaner, a sweep): a follow-up must reject
 //      rather than report success, and the daemon must stop squatting on the record so the next one
 //      cold-resumes.
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync } from "node:fs"
+import { chmodSync, copyFileSync, mkdtempSync, readFileSync, rmSync, unlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { randomUUID } from "node:crypto"
 import { fileURLToPath } from "node:url"
 import { createClaudeAgentBrokerBridge } from "../packages/server/src/backend/claude-agent-broker-bridge.ts"
-import { claudeBrokerRecordPath, claudeBrokerSocketPath, forkBroker, readBrokerRecord } from "../packages/server/src/backend/claude-broker-host.ts"
+import { claudeBrokerRecordPath, forkBroker, readBrokerRecord } from "../packages/server/src/backend/claude-broker-host.ts"
 import { connectClaudeBroker } from "../packages/server/src/backend/claude-broker-client.ts"
 import { claudeBrokerDiagnosticLogPath } from "../packages/server/src/backend/claude-broker-diagnostics.ts"
 
@@ -136,39 +135,26 @@ async function scenarioConcurrentResume() {
 }
 
 // ---------------------------------------------------------------------------------------------------
-async function scenarioTwoDaemons() {
-  console.log("\n# 2. two daemons forked for one session: the loser must not delete the survivor's socket")
+async function scenarioTwoStarts() {
+  console.log("\n# 2. one session started twice at once: one claude is left on the conversation, and it is reachable")
   const box = sandbox("s2")
   const sessionId = randomUUID()
   const opts = { stateDir: box.dir, cwd: box.dir, sessionId, executablePath: box.exe, env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" }, resume: false }
-  // Staggered like production (the two `started` lines were 287ms apart): simultaneous binds race to
-  // EADDRINUSE instead, which is a different — and self-limiting — outcome.
-  const pA = settle(forkBroker(opts))
-  stallEventLoop(300)
-  const pB = settle(forkBroker(opts))
-  // Hold the loop so both daemons publish before either poll runs — the second overwrites the first's
-  // record and steals its socket path, which is exactly the production ordering.
-  stallEventLoop(3_000)
-  await Promise.all([pA, pB])
+  const started = await Promise.all([settle(forkBroker(opts)), settle(forkBroker(opts))])
+  log(`starts: ${JSON.stringify(started)}`)
   const survivor = track(box.dir, sessionId)
-  const starts = box.diagnostics(sessionId).filter((r) => r.diagnostic?.phase === "started")
-  for (const s of starts) owned.add(s.daemonPid)
-  ok(starts.length === 2 && !!survivor, `precondition: two daemons started, one holds the record (${starts.length} started)`)
-  const loser = starts.find((s) => s.daemonPid !== survivor?.daemonPid)
-  log(`survivor ${survivor?.daemonPid}, loser ${loser?.daemonPid}; waiting for the loser to self-collect (~60s)`)
-  // Early exit on the loser dying; fail fast if the survivor dies instead.
-  await waitFor(() => !loser || !alive(loser.daemonPid) || !alive(survivor.daemonPid), 80_000, "the loser to self-collect")
-  log(`exits: ${JSON.stringify(box.diagnostics(sessionId).filter((r) => r.exit).map((r) => [r.daemonPid, r.exit.reason]))}`)
-  ok(!!loser && !alive(loser.daemonPid), "the loser self-collected")
-  ok(!!survivor && alive(survivor.daemonPid), "the survivor is still running")
-  const socketPath = claudeBrokerSocketPath(box.dir, sessionId)
-  ok(existsSync(socketPath), "the survivor's socket file still exists after the loser's teardown")
-  // Reachability, end to end: an input sent on the path must reach the survivor's claude.
-  const client = connectClaudeBroker(socketPath, {}, { connectDeadlineMs: 5_000 })
+  ok(!!survivor, "a session holds the record")
+  await waitFor(() => box.startups() >= 2, 10_000, "both starts to reach a claude")
+  const pids = new Set(box.diagnostics(sessionId).filter((r) => r.diagnostic?.phase === "started").map((r) => r.daemonPid))
+  for (const pid of pids) owned.add(pid)
+  const live = [...pids].filter(alive)
+  ok(live.length === 1 && live[0] === survivor?.daemonPid, `one claude is alive, the recorded one (${live.length} of ${pids.size})`)
+  if (!survivor) return box
+  const client = connectClaudeBroker(survivor.socketPath, {}, { connectDeadlineMs: 5_000 })
   const id = randomUUID()
   try { client.sendInput({ id, text: "are you reachable?" }) } catch {}
   await waitFor(() => box.inputs().has(id), 8_000, "the probe input to reach the survivor's claude")
-  ok(box.inputs().has(id), "an input sent to the socket path reaches the survivor's claude")
+  ok(box.inputs().has(id), "an input sent to the recorded socket reaches it")
   client.close()
   return box
 }
@@ -186,7 +172,7 @@ async function scenarioSocketLost() {
     await waitFor(() => box.startups() >= 1, 10_000, "the dispatch's claude")
     // Detach (a frizz restart), then the socket file disappears under the idle daemon.
     bridge.close()
-    unlinkSync(claudeBrokerSocketPath(box.dir, sessionId))
+    unlinkSync(daemon.socketPath)
     const bridge2 = createClaudeAgentBrokerBridge({ stateDir: box.dir, executablePath: box.exe, env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" } })
     try {
       const lost = input("sent into a daemon nobody can reach")
@@ -219,7 +205,7 @@ const boxes = []
 const only = process.argv[2]
 try {
   if (!only || only === "1") boxes.push(await scenarioConcurrentResume())
-  if (!only || only === "2") boxes.push(await scenarioTwoDaemons())
+  if (!only || only === "2") boxes.push(await scenarioTwoStarts())
   if (!only || only === "3") boxes.push(await scenarioSocketLost())
 } catch (error) {
   ok(false, `harness threw: ${error instanceof Error ? error.stack : String(error)}`)

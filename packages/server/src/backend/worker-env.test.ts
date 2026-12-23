@@ -7,7 +7,7 @@ import { inheritWorkerEnvironment, isFrizzInternalEnvKey } from "./worker-env.ts
 // the day someone adds it, without anyone remembering to update anything.
 test("isFrizzInternalEnvKey denies frizz's control plane by prefix and nothing else", () => {
   for (const key of [
-    "FRIZZ_CLAUDE_BROKER",           // a daemon's entire config as JSON
+    "FRIZZ_AGENT_HOST",              // a daemon's entire config as JSON
     "FRIZZ_CODEX_APP_SERVER_DAEMON", // the codex twin of it
     "FRIZZ_LAUNCH_OWNER_TOKEN",      // which server owns which project
     "FRIZZ_SERVER_LOCK",
@@ -37,7 +37,7 @@ test("inheritWorkerEnvironment copies everything but frizz's own, and drops unde
     HTTPS_PROXY: "http://proxy.test:8080",
     SSH_AUTH_SOCK: "/tmp/agent.sock",
     GITHUB_TOKEN: "gh-token",
-    FRIZZ_CLAUDE_BROKER: '{"socketPath":"/tmp/s"}',
+    FRIZZ_AGENT_HOST: '{"socketPath":"/tmp/s"}',
     FRIZZ_THREAD: "some-other-thread",
     UNSET: undefined,
   }

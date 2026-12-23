@@ -29,6 +29,7 @@ import { codexLimitFault } from "./backend/codex-usage-limit.ts"
 import { opencodeLimitFault } from "./backend/opencode-usage-limit.ts"
 import { claudeBrokerDiagnosticLogPath } from "./backend/claude-broker-diagnostics.ts"
 import { claudeBrokerRecordPath, readBrokerRecord } from "./backend/claude-broker-host.ts"
+import { sessionAlive } from "./backend/daemon-identity.ts"
 import { parseDeliveryLedger, correlateDeliveryRecord, ageDeliveries, serializeDeliveryLedger, isPromptDeliveryAttachment, ledgerAwaitsTranscript, heldReleaseAt, type DeliveryLedgerItem } from "./delivery-ledger.ts"
 import { createCodexSubAgentTracker, type CodexSubAgentTracker } from "./codex-subagents.ts"
 import { createAntigravitySubAgentTracker, stripAntigravityModelEffort, type AntigravitySubAgentTracker } from "./antigravity-subagents.ts"
@@ -4427,15 +4428,7 @@ export function defaultBrokerDaemonAlive(project: Project, now: () => number): (
       // torn read clear a LIVE thread's background shells — and a test writing `{ not json` caught this
       // implementation doing precisely that.
       if (!record) alive = existsSync(path)
-      else if (typeof record.daemonPid !== "number") alive = true
-      else {
-        try {
-          process.kill(record.daemonPid, 0)
-        } catch (error) {
-          // EPERM ⇒ the pid exists and is not ours to signal. Only ESRCH is "gone".
-          alive = (error as NodeJS.ErrnoException).code === "EPERM"
-        }
-      }
+      else alive = typeof record.daemonPid !== "number" || sessionAlive(record)
     } catch {
       alive = true // unreadable state ⇒ never claim a death we cannot see
     }

@@ -30,7 +30,11 @@
 // 5) found the Claude side still signalling the daemon alone — `claude.exe` observed only the EOF on
 // its stdin pipe once the OS closed the dead daemon's handles, and Claude Code finishes the current
 // turn before it exits on EOF.
+//
+// ONE THREAD'S TREE, NEVER THE AGENT HOST'S. The pid handed in is a record's `daemonPid`, which for a session in
+// the agent host is its agent (daemon-identity.ts). `taskkill /T` on the host would end every thread at once.
 import { spawnSync } from "node:child_process"
+import { daemonMayBeSignalled, sessionAlive } from "./daemon-identity.ts"
 
 export interface EndDaemonTreeDeps {
   platform?: NodeJS.Platform
@@ -55,4 +59,12 @@ export function endDaemonTree(pid: number, signal: NodeJS.Signals, deps: EndDaem
   // connect, or a session the board believes is gone — is the wedge this whole stop path exists to
   // break.
   if (killed.error || killed.status !== 0) { try { kill(pid, signal) } catch {} }
+}
+
+/** End an agent whose host died under it, given the record that has just been found stale. Its pipes are
+ *  closed and nobody will ever speak to it again, but Claude Code finishes the turn it is on before it reads
+ *  that, and the thread's next message starts a second one on the same conversation. */
+export function endAgentWithoutHost(record: { daemonPid: number; hostPid?: number; createdAt?: string; processStart?: string }): void {
+  if (record.hostPid === undefined || !sessionAlive({ daemonPid: record.daemonPid })) return
+  if (daemonMayBeSignalled({ pid: record.daemonPid, createdAt: record.createdAt, processStart: record.processStart })) endDaemonTree(record.daemonPid, "SIGTERM")
 }

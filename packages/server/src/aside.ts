@@ -17,7 +17,7 @@
 // only what is unfinished: a restart loses those, and the router reports them as lost.
 import { query as sdkQuery } from "@frizz/claude-agent-sdk-runtime"
 import { questionFenceBlocks, signalFenceBlocks, type AsideStatus } from "@frizz/shared"
-import { launchPrefixedClaudeSpawn, sanitizeProviderChildEnvironment } from "./backend/claude-agent-sdk.ts"
+import { claudeSpawn, sanitizeProviderChildEnvironment } from "./backend/claude-agent-sdk.ts"
 import { inheritWorkerEnvironment } from "./backend/worker-env.ts"
 
 /** The tools an aside may use: reading the checkout, never changing it or anything else. */
@@ -155,7 +155,7 @@ export function createAsideRunner({ query = sdkQuery, limits = ASIDE_LIMITS, tim
           cwd: options.cwd,
           env: sanitizeProviderChildEnvironment(inheritWorkerEnvironment()),
           pathToClaudeCodeExecutable: options.executable,
-          ...(options.launchPrefix?.length ? { spawnClaudeCodeProcess: launchPrefixedClaudeSpawn(options.launchPrefix, () => {}) } : {}),
+          ...(options.launchPrefix?.length ? { spawnClaudeCodeProcess: claudeSpawn(options.launchPrefix, () => {}) } : {}),
           resume: options.transcriptId,
           forkSession: true,
           resumeSessionAt: options.at,

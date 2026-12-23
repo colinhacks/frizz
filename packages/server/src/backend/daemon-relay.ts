@@ -38,9 +38,17 @@ export interface RelayOptions {
    *  the stream has a hole where it was (codex, ACP). `oldest`: a reattaching runtime would rather have
    *  the recent story whole than the whole story cut short (Claude). Both count it in `dropped()`. */
   evict: "newest" | "oldest"
+  /** What every relay in the process may hold between them while nothing is attached to it. */
+  budget?: RelayBudget
   /** The attached runtime let go, or was let go, and nothing is attached now. */
   onDetach?: () => void
 }
+
+/** The bytes many relays in one process hold together, and their limit. A relay that has nothing attached and
+ *  goes past it gives up its own lines, the way its `evict` says; an attached one is not held to it, as it is
+ *  not held to its own caps. */
+export interface RelayBudget { held: number; readonly max: number }
+export function createRelayBudget(max: number): RelayBudget { return { held: 0, max } }
 
 export interface Relay {
   /** The attached runtime's socket, or null while none is attached. */
@@ -59,6 +67,8 @@ export interface Relay {
    *  order and ahead of any live line. A runtime still attached is replaced, not closed: whether to
    *  close it is the daemon's call. */
   attach(sock: Socket, before: readonly string[], after?: (flushed: readonly string[]) => readonly string[]): void
+  /** The session is over: forget what waits, so it stops counting against the process's `budget`. */
+  close(): void
   /** Let go of the attached runtime without closing it, counting `lost` lines it will never see (a
    *  frame too long to relay). Returns it, for the daemon to close. */
   detach(lost?: number): Socket | null
@@ -79,8 +89,11 @@ export function createRelay(options: RelayOptions): Relay {
   let head = 0
   let queuedBytes = 0
   let dropped = 0
+  let over = false
 
+  const budget = options.budget ?? createRelayBudget(Number.POSITIVE_INFINITY)
   const size = (line: string): number => Buffer.byteLength(line) + 1
+  const hold = (bytes: number): void => { queuedBytes += bytes; budget.held += bytes }
   const waiting = (): number => queue.length - head
   /** Hand a line to the attached socket if it has room. False leaves the line with the caller. */
   const write = (line: string): boolean => {
@@ -98,7 +111,7 @@ export function createRelay(options: RelayOptions): Relay {
     if (!waiting() || !sock?.writable) return
     sock.cork()
     try {
-      while (head < queue.length && write(queue[head].line)) queuedBytes -= size(queue[head++].line)
+      while (head < queue.length && write(queue[head].line)) hold(-size(queue[head++].line))
     } finally {
       sock.uncork()
     }
@@ -106,13 +119,13 @@ export function createRelay(options: RelayOptions): Relay {
   }
   const enqueue = (line: string, live: boolean): void => {
     queue.push({ line, live })
-    queuedBytes += size(line)
+    hold(size(line))
   }
-  const overCap = (): boolean => waiting() > options.maxLines || queuedBytes > options.maxBytes
+  const overCap = (): boolean => waiting() > options.maxLines || queuedBytes > options.maxBytes || (budget.held > budget.max && waiting() > 0)
   /** Hold the queue to its caps, giving up lines the way this daemon chose. */
   const trim = (): void => {
     while (overCap()) {
-      queuedBytes -= size(options.evict === "newest" ? queue.pop()!.line : queue[head++].line)
+      hold(-size(options.evict === "newest" ? queue.pop()!.line : queue[head++].line))
       dropped++
     }
     compact()
@@ -124,7 +137,7 @@ export function createRelay(options: RelayOptions): Relay {
     if (!any) return
     queue = queue.slice(head).filter((entry) => !entry.live)
     head = 0
-    queuedBytes = queue.reduce((bytes, entry) => bytes + size(entry.line), 0)
+    hold(queue.reduce((bytes, entry) => bytes + size(entry.line), 0) - queuedBytes)
   }
   const release = (): void => {
     client = null
@@ -136,13 +149,14 @@ export function createRelay(options: RelayOptions): Relay {
   return {
     attached: () => client,
     send(line) {
+      if (over) return "dropped"
       if (!waiting() && write(line)) return "delivered"
       if (client) {
         enqueue(line, false)
         return "queued"
       }
       const bytes = size(line)
-      if (options.evict === "newest" ? waiting() >= options.maxLines || queuedBytes + bytes > options.maxBytes : bytes > options.maxBytes) {
+      if (options.evict === "newest" ? waiting() >= options.maxLines || queuedBytes + bytes > options.maxBytes || budget.held + bytes > budget.max : bytes > options.maxBytes) {
         dropped++
         return "dropped"
       }
@@ -170,6 +184,13 @@ export function createRelay(options: RelayOptions): Relay {
       sock.on("end", letGo)
       sock.on("close", letGo)
       sock.on("error", letGo)
+    },
+    close() {
+      over = true
+      client = null
+      queue = []
+      head = 0
+      hold(-queuedBytes)
     },
     detach(lost = 0) {
       dropped += lost

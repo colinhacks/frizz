@@ -79,19 +79,19 @@ function compare(before: Body, after: Body): string {
   return `${((100 * size(a.slice(0, i))) / size(a)).toFixed(0)}% repeats, then block ${i} differs:\n      was ${JSON.stringify(a[i]!.slice(Math.max(0, at - 60), at + 120))}\n      now ${JSON.stringify((b[i] ?? "(absent)").slice(Math.max(0, at - 60), at + 120))}`
 }
 
-// Where the wake's seconds go: the CPU the daemon and `claude` used until the request left.
-function cpu(sessionId: string): string {
-  const rows = execFileSync("ps", ["-axEww", "-o", "pid=,ppid=,time=,command="], { encoding: "utf8", maxBuffer: 1 << 28 }).split("\n").map((l) => l.trim().split(/\s+/))
-  const broker = rows.find((r) => r.includes("--enable-source-maps") ? false : r.join(" ").includes(stateDir) && r.join(" ").includes(sessionId) && r[3]!.endsWith("node"))
-  const child = rows.find((r) => r[1] === broker?.[0])
-  return `daemon ${broker?.[2]}, claude ${child?.[2]}`
+// Where the wake's seconds go: the CPU the agent host and `claude` used until the request left.
+interface Pids { host: number; claude: number }
+function cpu(pids: Pids): string {
+  const rows = execFileSync("ps", ["-axo", "pid=,time="], { encoding: "utf8", maxBuffer: 1 << 28 }).split("\n").map((l) => l.trim().split(/\s+/))
+  const of = (pid: number) => rows.find((r) => r[0] === String(pid))?.[1]
+  return `host ${of(pids.host)}, claude ${of(pids.claude)}`
 }
-function footprints(daemon: number): string {
+function footprints(pids: Pids): string {
   const rows = execFileSync("ps", ["-axo", "pid=,ppid=,command="], { encoding: "utf8", maxBuffer: 1 << 28 }).split("\n").map((l) => l.trim().split(/\s+/))
   const of = (pid: string) => /Footprint: ([\d.]+ \w+)/.exec(execFileSync("/usr/bin/footprint", ["-p", pid], { encoding: "utf8" }))?.[1]
-  const claude = rows.find((r) => r[1] === String(daemon))?.[0]
+  const claude = rows.find((r) => r[0] === String(pids.claude))?.[0]
   const under = (pid: string): string[] => rows.filter((r) => r[1] === pid).flatMap((r) => [r.slice(2).join(" ").includes("fsmonitor--daemon") ? "fsmonitor" : r[2]!.split("/").at(-1)!, ...under(r[0]!)])
-  return `daemon ${of(String(daemon))}, claude ${claude ? of(claude) : "gone"}; under claude: ${claude ? under(claude).join(" ") || "nothing" : "-"}`
+  return `host ${of(String(pids.host))}, claude ${claude ? of(claude) : "gone"}; under claude: ${claude ? under(claude).join(" ") || "nothing" : "-"}`
 }
 const base0 = Object.fromEntries(["PATH", "HOME", "USER", "LANG", "SHELL", "TMPDIR"].filter((k) => process.env[k]).map((k) => [k, process.env[k]!]))
 // FRIZZ_PROBE_ENV="A=1,B=2" reaches `claude`, to measure one of its own switches.
@@ -100,7 +100,7 @@ let running: string | undefined
 async function start(sessionId: string, resume: boolean, append = contract) {
   const t0 = Date.now()
   const record = await forkBroker({
-    stateDir, cwd, sessionId, ...(process.env.FRIZZ_PROBE_BROKER ? { daemonEntry: process.env.FRIZZ_PROBE_BROKER } : {}), executablePath: claudeBin, env: base0, permissionMode: "bypassPermissions", model: MODEL, effort: "high", resume, pluginDir, appendSystemPrompt: append,
+    stateDir, cwd, sessionId, ...(process.env.FRIZZ_PROBE_HOST ? { host: { entry: process.env.FRIZZ_PROBE_HOST } } : {}), executablePath: claudeBin, env: base0, permissionMode: "bypassPermissions", model: MODEL, effort: "high", resume, pluginDir, appendSystemPrompt: append,
     workerEnv: { ...extraEnv, ANTHROPIC_BASE_URL: base, ANTHROPIC_API_KEY: "sk-ant-mock", FRIZZ_THREAD: "wake-probe" },
   })
   const ready = Date.now() - t0
@@ -116,7 +116,7 @@ async function start(sessionId: string, resume: boolean, append = contract) {
     while (results < want) { if (Date.now() - sent > 25_000) throw new Error("no result within 25s"); await new Promise((r) => setTimeout(r, 10)) }
     return { request: seen.slice(from).at(-1)!, toRequest: (seen[from]?.at ?? Number.NaN) - sent, requestAt: seen[from]?.at ?? Number.NaN }
   }
-  return { t0, ready, send, pid: record.daemonPid, stop: async () => { client.close(); killBroker(stateDir, sessionId, "hibernate"); await new Promise((r) => setTimeout(r, 1500)) } }
+  return { t0, ready, send, pids: { host: record.hostPid!, claude: record.daemonPid }, stop: async () => { client.close(); killBroker(stateDir, sessionId, "hibernate"); await new Promise((r) => setTimeout(r, 1500)) } }
 }
 
 try {
@@ -129,10 +129,10 @@ try {
     for (let i = 0; i < 2; i++) {
       const s = await start(sessionId, true)
       const r = await s.send("Reply with ok.")
-      const used = cpu(sessionId)
+      const used = cpu(s.pids)
       const warm = await s.send("Again.")
       console.log(`${mb.toFixed(1)} MB transcript: daemon ready ${s.ready} ms, API request ${r.requestAt - s.t0} ms after the wake (${blocks(r.request.body).join("").length} chars sent); a warm send reaches the API in ${warm.toRequest} ms; CPU by then: ${used}`)
-      if (process.env.FRIZZ_PROBE_FOOTPRINT) { await new Promise((r) => setTimeout(r, 8000)); console.log(`at rest: ${footprints(s.pid)}; CPU ${cpu(sessionId)}`); break }
+      if (process.env.FRIZZ_PROBE_FOOTPRINT) { await new Promise((r) => setTimeout(r, 8000)); console.log(`at rest: ${footprints(s.pids)}; CPU ${cpu(s.pids)}`); break }
       await s.stop()
     }
   } else if (process.env.FRIZZ_PROBE_FOOTPRINT) {
@@ -142,7 +142,7 @@ try {
     await s.send("Reply with ok.")
     await s.send("Again.")
     await new Promise((r) => setTimeout(r, 10_000))
-    console.log(`at rest: ${footprints(s.pid)}`)
+    console.log(`at rest: ${footprints(s.pids)}`)
   } else {
     const sessionId = randomUUID()
     const s = await start(sessionId, false)

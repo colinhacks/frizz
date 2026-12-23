@@ -11,8 +11,7 @@ import { fileURLToPath } from "node:url"
 // until the Mac restarted, 23 of them on the maintainer's Mac, 9 in projects that had never run a Codex
 // thread. So a new detached spawn fails this test until it is listed here with the thing that ends it.
 const DETACHED: Record<string, string> = {
-  "backend/claude-broker-host.ts": "one thread's broker: hibernated once it rests with nothing running (thread-hibernation.ts), ended when the thread stops",
-  "backend/acp-host.ts": "one thread's ACP agent: Antigravity's hibernates; any other agent's ends when its thread stops (stopThreadRuntime)",
+  "backend/agent-host.ts": "the one process that runs the Frizz side of every Claude, Antigravity and ACP thread: exits by itself ten minutes after its last thread ends. A thread's own agent hibernates once it rests with nothing running (thread-hibernation.ts) and ends when the thread stops",
   "backend/codex-app-server-native.ts": "the project's Codex app-server: started only for a thread's work, stopped after the idle hour (CodexAppServerBridge.retireIfIdle) and with the project",
   "backend/codex-app-server-host.ts": "the same app-server on Windows, behind Frizz's daemon",
   "backend/opencode-service.ts": "the person's own OpenCode service, one per machine and shared with their other OpenCode clients; never Frizz's to stop",

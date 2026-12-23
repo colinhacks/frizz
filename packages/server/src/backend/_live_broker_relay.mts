@@ -3,28 +3,24 @@
 // Proves the parts the raw PoC skipped, with the SDK's typed payloads:
 //   1. a permission request relays over the socket as a typed ClaudePermissionRequest; deny reaches the model
 //   2. a PENDING permission survives frizz dying + a fresh reconnect (re-delivered), then the session continues
-// The broker runs DETACHED so "frizz" (this harness's socket) can drop and a new socket can reconnect.
+// The session runs in the detached agent host, so "frizz" (this harness's socket) can drop and a new socket
+// can reconnect.
 import net from "node:net"
-import { spawn } from "node:child_process"
 import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
+import { join } from "node:path"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
+import { forkBroker, killBroker } from "./claude-broker-host.ts"
 
-const here = dirname(fileURLToPath(import.meta.url))
 const claudeBin = execFileSync("which", ["claude"], { encoding: "utf8" }).trim()
 const cwd = mkdtempSync(join(tmpdir(), "cb-repo-")); execFileSync("git", ["init", "-q", cwd])
-const socketPath = join(tmpdir(), `cb${process.pid}.sock`)
+const stateDir = mkdtempSync(join(tmpdir(), "cb-state-"))
 const sessionId = randomUUID()
 let failures = 0
 const ok = (label: string, cond: boolean, detail = "") => { if (!cond) failures++; console.log(`${cond ? "PASS" : "FAIL"}  ${label}${detail ? ` — ${detail}` : ""}`) }
 
-const config = { socketPath, cwd, sessionId, executablePath: claudeBin, permissionMode: "default", env: process.env }
-const broker = spawn(process.execPath, ["--experimental-strip-types", join(here, "claude-agent-broker.ts")], {
-  cwd: join(here, "..", "..", ".."), env: { ...process.env, FRIZZ_CLAUDE_BROKER: JSON.stringify(config) }, stdio: ["ignore", "inherit", "inherit"], detached: true,
-})
+const { socketPath } = await forkBroker({ stateDir, cwd, sessionId, executablePath: claudeBin, permissionMode: "default", env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", USER: process.env.USER ?? "" } })
 
 interface Client { send: (o: unknown) => void; input: (text: string) => void; answer: (requestId: string, decision: unknown) => void; waitFor: (pred: (f: any) => boolean, ms?: number) => Promise<any>; close: () => void }
 function connect(): Promise<Client> {
@@ -57,7 +53,6 @@ function connect(): Promise<Client> {
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 try {
-  await wait(2_500) // let the broker bind + the SDK session init
   const denyPath = join(cwd, "deny.txt"); const allowPath = join(cwd, "allow.txt")
 
   // ---- 1. Typed permission round-trip over the socket: DENY reaches the model --------------------
@@ -89,9 +84,8 @@ try {
 } catch (err) {
   failures++; console.log(`\nERROR: ${err instanceof Error ? err.message : String(err)}`)
 } finally {
-  try { process.kill(-broker.pid!, "SIGKILL") } catch {}
-  try { broker.kill("SIGKILL") } catch {}
-  rmSync(cwd, { recursive: true, force: true }); rmSync(socketPath, { force: true })
+  killBroker(stateDir, sessionId)
+  for (const dir of [cwd, stateDir]) rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
   console.log(failures === 0 ? "\nALL CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`)
   process.exit(failures === 0 ? 0 : 1)
 }

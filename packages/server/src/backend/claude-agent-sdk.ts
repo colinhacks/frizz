@@ -184,9 +184,17 @@ export interface ClaudeQueryStartOptions {
   // used before the broker became a real worker transport).
   settingSources?: Array<"user" | "project" | "local">
   // The operator's LAUNCH PREFIX (Settings.launchPrefix.claude, already split into words): the CLI is
-  // started as `<prefix…> <claude> <args…>` instead of `<claude> <args…>`. Empty or absent ⇒ the SDK's
-  // own spawn, untouched. See launchPrefixedClaudeSpawn.
+  // started as `<prefix…> <claude> <args…>` instead of `<claude> <args…>`. Empty or absent ⇒ the SDK's own
+  // command as it stands. See claudeSpawn.
   launchPrefix?: readonly string[]
+  // The CLI's own process, as it starts and as it ends. Observational, like onDiagnostic.
+  onProcess?: ClaudeProcessObserver
+}
+
+/** With a launch prefix, the process is the prefix's: the one this module started. */
+export interface ClaudeProcessObserver {
+  spawned?: (pid: number) => void
+  exited?: (code: number | null, signal: NodeJS.Signals | null) => void
 }
 
 export interface ClaudeQueryHandle extends AsyncIterable<ClaudeQueryEvent> {
@@ -449,6 +457,7 @@ class RealClaudeQueryHandle implements ClaudeQueryHandle {
   private readonly input: ClaudeInputQueue
   private readonly diagnostic?: (event: ClaudeDiagnostic) => void
   private readonly rateLimit?: (info: unknown) => void
+  private readonly lastWords?: () => Promise<string>
   private readonly lifecycleAbort: AbortController
   // id → the main-thread turn count at the moment it was sent. A Map rather than a Set plus a
   // parallel order array because insertion order IS send order, which is all the oldest-first
@@ -467,7 +476,10 @@ class RealClaudeQueryHandle implements ClaudeQueryHandle {
     redactor: (value: unknown) => { message: string; truncated: boolean },
     diagnostic?: (event: ClaudeDiagnostic) => void,
     rateLimit?: (info: unknown) => void,
+    /** What the CLI wrote to stderr before it exited; empty while it runs. */
+    lastWords?: () => Promise<string>,
   ) {
+    this.lastWords = lastWords
     this.sdkQuery = sdkQuery
     this.input = input
     this.sessionId = sessionId
@@ -1026,7 +1038,7 @@ class RealClaudeQueryHandle implements ClaudeQueryHandle {
       this.output.end()
       this.diagnostic?.({ kind: "lifecycle", phase: "closed" })
     } catch (rawError) {
-      const normalized = this.protocolError(rawError)
+      const normalized = this.protocolError(await this.withLastWords(rawError))
       this.rejectReady(normalized)
       this.closed = true
       this.lifecycleAbort.abort()
@@ -1041,6 +1053,13 @@ class RealClaudeQueryHandle implements ClaudeQueryHandle {
         this.sdkQuery.close()
       }
     }
+  }
+
+  /** An exit says why on stderr ("No conversation found with session ID …"), and the SDK's error for a process
+   *  it did not spawn itself carries only the code. */
+  private async withLastWords(rawError: unknown): Promise<unknown> {
+    const said = rawError instanceof Error && !(rawError instanceof ClaudeAgentSdkProtocolError) ? await this.lastWords?.() : undefined
+    return said ? new Error(`${(rawError as Error).message}. stderr: ${said}`) : rawError
   }
 
   private protocolError(rawError: unknown): Error {
@@ -1230,13 +1249,21 @@ function startClaudeQuery(executablePath: string, options: ClaudeQueryStartOptio
     ? writeMcpConfigFile(sessionId, options.mcpServers)
     : undefined
   const launchPrefix = validateLaunchPrefix(options.launchPrefix)
-  // ONE stderr reader, whichever process writes it: the SDK calls it for a CLI it spawned itself, and
-  // a launch-prefixed spawn feeds it the wrapper's stderr (which is the CLI's too, unless the wrapper
-  // swallows it). Same redaction either way.
+  let stderrTail = ""
   const onStderr = (data: string): void => {
     const redacted = redact(data)
+    stderrTail = (stderrTail + redacted.message).slice(-STDERR_TAIL)
     diagnostic?.({ kind: "stderr", ...redacted })
   }
+  // Settles once the CLI has exited and its stderr has been read; undefined while it runs.
+  let drained: Promise<void> | undefined
+  const spawnClaude = claudeSpawn(launchPrefix, onStderr, {
+    spawned: options.onProcess?.spawned,
+    exited: (code, signal, stderrRead) => {
+      drained = stderrRead
+      options.onProcess?.exited?.(code, signal)
+    },
+  })
 
   const raw = query({
     prompt: input,
@@ -1303,11 +1330,12 @@ function startClaudeQuery(executablePath: string, options: ClaudeQueryStartOptio
       // to `completed` after the parent's turn had already been aborted.
       perTaskStopAffordance: true,
       stderr: onStderr,
-      ...(launchPrefix.length > 0 ? { spawnClaudeCodeProcess: launchPrefixedClaudeSpawn(launchPrefix, onStderr) } : {}),
+      spawnClaudeCodeProcess: spawnClaude,
     },
   })
 
-  const handle = new RealClaudeQueryHandle(raw, input, sessionId, lifecycleAbort, redact, diagnostic, rateLimit)
+  const lastWords = async (): Promise<string> => { if (!drained) return ""; await drained; return stderrTail.trim() }
+  const handle = new RealClaudeQueryHandle(raw, input, sessionId, lifecycleAbort, redact, diagnostic, rateLimit, lastWords)
   // The CLI has parsed its argv by the time it reports `init`; it keeps the servers in memory from there.
   if (mcpConfigFile) {
     const drop = () => { try { rmSync(mcpConfigFile, { force: true }) } catch {} }
@@ -2234,8 +2262,14 @@ function guardObserverCallback(callback: ((value: unknown) => void) | undefined)
   }
 }
 
-// The SDK's own spawn (`spawnLocalProcess` in the bundled sdk.mjs, 0.3.316) with the operator's launch
-// prefix in front of it: same stdio, same cwd, env and abort signal, same hidden console on Windows.
+// How long a CLI that has exited is given to have its last stderr read, as the SDK's own spawn does.
+const STDERR_DRAIN_MS = 200
+const STDERR_TAIL = 2_048
+
+// The SDK's own spawn (`spawnLocalProcess` in the bundled sdk.mjs, 0.3.316): same stdio, same cwd, env and
+// abort signal, same hidden console on Windows. It is ours for two things the SDK's keeps to itself: the
+// PID, which is what a thread's record names now that many threads share the process that starts them
+// (agent-host-daemon.ts), and the operator's launch prefix, which goes in front of the command.
 // The SDK reads only stdin, stdout and the exit; it cannot see the stderr of a process it did not
 // spawn, so this one reads it and hands it to the reader the SDK would have called.
 //
@@ -2245,12 +2279,16 @@ function guardObserverCallback(callback: ((value: unknown) => void) | undefined)
 // its whole protocol over those two pipes. Stopping follows the SDK's own order — stdin closes first,
 // then the abort signal reaches the WRAPPER — so a wrapper that does not forward signals still loses
 // its child at the stdin EOF, which is what ends a Claude Code reading the stream-json protocol.
-export function launchPrefixedClaudeSpawn(prefix: readonly string[], onStderr: (text: string) => void): (options: SdkSpawnOptions) => SdkSpawnedProcess {
-  // applyLaunchPrefix (@frizz/shared), spelled out: this module runs inside the broker daemon, which is
-  // bundled on its own and imports nothing from the shared package's runtime.
-  const [command, ...prefixArgs] = prefix
+export function claudeSpawn(prefix: readonly string[], onStderr: (text: string) => void, observer: {
+  spawned?: (pid: number) => void
+  /** `stderrRead` settles once everything it wrote to stderr has been handed over. */
+  exited?: (code: number | null, signal: NodeJS.Signals | null, stderrRead: Promise<void>) => void
+} = {}): (options: SdkSpawnOptions) => SdkSpawnedProcess {
   return (options) => {
-    const child = spawn(command!, [...prefixArgs, options.command, ...options.args], {
+    // applyLaunchPrefix (@frizz/shared), spelled out: this module runs inside the agent host, which is
+    // bundled on its own and imports nothing from the shared package's runtime.
+    const [command, ...args] = [...prefix, options.command, ...options.args]
+    const child = spawn(command!, args, {
       cwd: options.cwd,
       env: options.env,
       signal: options.signal,
@@ -2263,10 +2301,15 @@ export function launchPrefixedClaudeSpawn(prefix: readonly string[], onStderr: (
       if (text) onStderr(text)
     })
     child.stderr.on("error", () => { /* the exit, not a stderr read, is what reports a dead process */ })
+    if (child.pid !== undefined) observer.spawned?.(child.pid)
+    const closed = new Promise<void>((resolve) => { child.stderr.once("close", () => resolve()) })
+    child.once("exit", (code, signal) => {
+      observer.exited?.(code, signal, Promise.race([closed, new Promise<void>((resolve) => { setTimeout(resolve, STDERR_DRAIN_MS) })]))
+    })
     // The SDK words a failed spawn as a failure of the CLAUDE executable, which with a prefix it may
     // well not be. The bridge checks the prefix's command before forking (launchPrefixArgv); this line
     // is for whatever that check could not see, so the diagnostic log still names the real program.
-    child.on("error", (error) => onStderr(`launch prefix: \`${command}\` could not be started: ${error.message}\n`))
+    if (prefix.length > 0) child.on("error", (error) => onStderr(`launch prefix: \`${command}\` could not be started: ${error.message}\n`))
     return child
   }
 }

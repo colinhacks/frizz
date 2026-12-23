@@ -29,6 +29,13 @@
 // daemon's own socket, because a wrong `not-ours` on that path would fork a second daemon onto a session
 // that still has one.
 //
+// A THREAD'S PID IS ITS AGENT'S, NEVER THE AGENT HOST'S. Since 2026-12-22 the Claude and ACP sessions of every
+// thread run in one process (agent-host-daemon.ts). Their records name the agent that session started (its
+// `claude`, its `agy`) as `daemonPid`, so everything here and in daemon-tree.ts still judges and signals one
+// thread, and name the shared process apart, as `hostPid`, which nothing signals. The agent is what a stop has
+// to end, and the host is what has to be there for anyone to be served, so a record is live only while both
+// run (`sessionAlive`).
+//
 // No import here has a side effect, on purpose: the daemons load this file, and process-generation.ts
 // spawns `ps` (PowerShell on Windows, a quarter of a second) the moment it is imported.
 import { execFileSync } from "node:child_process"
@@ -88,6 +95,12 @@ function linuxExactStart(pid: number | "self"): string | undefined {
   } catch {
     return undefined
   }
+}
+
+/** Whether the session a record names is still running and still served: its own process and, where it runs in
+ *  the agent host, that one too. "Alive" is the pid answering, which a recycled pid also does. */
+export function sessionAlive(record: { daemonPid: number; hostPid?: number }): boolean {
+  return pidAlive(record.daemonPid) && (record.hostPid === undefined || pidAlive(record.hostPid))
 }
 
 /** What a daemon writes into its own record as `processStart`. Undefined where no exact marker is free

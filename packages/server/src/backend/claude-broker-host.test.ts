@@ -1,10 +1,12 @@
 import assert from "node:assert/strict"
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from "node:fs"
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, utimesSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import { test } from "node:test"
+import { fileURLToPath } from "node:url"
 import { spawnSync } from "node:child_process"
-import { brokerLivenessSnapshot, claudeBrokerRecordPath, forkBroker, killBroker, liveBrokerRecord, resolveClaudeExecutableAbsolute } from "./claude-broker-host.ts"
+import { claudeBrokerDiagnosticLogPath } from "./claude-broker-diagnostics.ts"
+import { brokerLivenessSnapshot, claudeBrokerRecordPath, forkBroker, killBroker, liveBrokerRecord, readBrokerRecord, resolveClaudeExecutableAbsolute } from "./claude-broker-host.ts"
 
 // The npm `.cmd` stub, verbatim from a real `npm i -g @anthropic-ai/claude-code` on Windows Server
 // 2022 (claude 2.1.220). Its whole job is to call the native exe that ships inside the package.
@@ -102,112 +104,103 @@ test("an unresolvable name fails loudly rather than handing the SDK a bare name"
   }
 })
 
-// --- forkBroker: a daemon that dies before its record is a NAMED failure, not a 30s timeout -----------
+// --- forkBroker: a session that never starts is a NAMED failure, not a 30s timeout --------------------
 //
 // 2026-09-10: the pinned Claude binary directory had been swept under the running server, so every new
-// daemon died in under a second with "Claude executable is not executable" — written to its own
+// session died in under a second with "Claude executable is not executable" — written to its own
 // diagnostics log — and the operator saw only "did not become ready" after the full deadline.
 
-/** A scratch daemon entry. The script reads FRIZZ_CLAUDE_BROKER like the real one and does `body`. */
-function scratchDaemon(dir: string, name: string, body: string): string {
-  const entry = join(dir, `${name}.mjs`)
-  writeFileSync(entry, [
-    'import { appendFileSync, writeFileSync } from "node:fs"',
-    "const config = JSON.parse(process.env.FRIZZ_CLAUDE_BROKER)",
-    body,
-    "",
-  ].join("\n"))
-  return entry
+const SESSION = "11111111-2222-4333-8444-555555555555"
+const FAKE_CLAUDE = fileURLToPath(new URL("./claude-agent-sdk.fixtures/fake-claude-cli.mjs", import.meta.url))
+
+function forkOptions(dir: string, executablePath: string, host?: { entry: string }) {
+  return { stateDir: dir, cwd: dir, sessionId: SESSION, executablePath, env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" }, ...(host ? { host } : {}) }
 }
 
-function forkOptions(dir: string, daemonEntry: string) {
-  return { stateDir: dir, cwd: dir, sessionId: "11111111-2222-4333-8444-555555555555", executablePath: process.execPath, env: {}, daemonEntry, timeoutMs: 30_000 }
+/** The stand-in CLI, under a name that picks its scenario. */
+function fakeClaude(dir: string, scenario = "basic"): string {
+  const path = join(dir, `fake-claude--${scenario}.mjs`)
+  copyFileSync(FAKE_CLAUDE, path)
+  chmodSync(path, 0o700)
+  return path
 }
 
-test("forkBroker: a daemon that dies with an exit record rejects at once and quotes the cause", async () => {
+test("forkBroker: a session that cannot start rejects at once and quotes the cause", async () => {
   const dir = mkdtempSync(join(tmpdir(), "frizz-broker-fork-"))
   try {
-    const entry = scratchDaemon(dir, "dies", [
-      'appendFileSync(config.diagnosticLogPath, JSON.stringify({ at: new Date().toISOString(), daemonPid: process.pid, generation: config.generation, exit: { reason: "uncaught-exception", detail: "Claude executable is not executable" } }) + "\\n")',
-      "process.exit(1)",
-    ].join("\n"))
     const started = Date.now()
-    await assert.rejects(forkBroker(forkOptions(dir, entry)), (error: Error) => {
+    await assert.rejects(forkBroker(forkOptions(dir, join(dir, "swept-away", "claude"))), (error: Error) => {
       assert.match(error.message, /exited before it became ready/u)
-      assert.match(error.message, /exit code 1/u)
       assert.match(error.message, /Claude executable is not executable/u)
       return true
     })
-    assert.ok(Date.now() - started < 5_000, "rejected on the exit event, not at the 30s deadline")
+    assert.ok(Date.now() - started < 15_000, "rejected on the failure, not at the 30s deadline")
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 })
 
-test("forkBroker: a daemon that exits without writing anything still fails fast, and says the record is missing", async () => {
+test("forkBroker: a launch prefix that cannot be run fails the start, and says which command", { skip: process.platform === "win32" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "frizz-broker-fork-"))
   try {
-    const entry = scratchDaemon(dir, "silent", "process.exit(0)")
+    await assert.rejects(forkBroker({ ...forkOptions(dir, fakeClaude(dir)), launchPrefix: () => [join(dir, "no-such-wrapper")] }), /exited before it became ready/u)
+    assert.match(readFileSync(claudeBrokerDiagnosticLogPath(dir, SESSION), "utf8"), /no-such-wrapper/u)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("forkBroker: an agent host that exits without a word still fails fast", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-broker-fork-"))
+  try {
+    const entry = join(dir, "silent.mjs")
+    writeFileSync(entry, "process.exit(0)\n")
     const started = Date.now()
-    await assert.rejects(forkBroker(forkOptions(dir, entry)), (error: Error) => {
-      assert.match(error.message, /exited before it became ready \(exit code 0\)/u)
-      assert.match(error.message, /left no exit record/u)
-      return true
-    })
-    assert.ok(Date.now() - started < 5_000)
+    await assert.rejects(forkBroker(forkOptions(dir, fakeClaude(dir), { entry })), /the agent host exited before it became ready \(exit code 0\)/u)
+    assert.ok(Date.now() - started < 15_000)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 })
 
-test("forkBroker: control — a daemon that publishes its record and stays up resolves", async () => {
+test("forkBroker: the record names the thread's own process, and the one that hosts it apart", async () => {
   const dir = mkdtempSync(join(tmpdir(), "frizz-broker-fork-"))
-  let daemonPid: number | undefined
   try {
-    const entry = scratchDaemon(dir, "lives", [
-      "writeFileSync(config.recordPath, JSON.stringify({ daemonPid: process.pid, socketPath: config.socketPath, sessionId: config.sessionId, generation: config.generation, createdAt: new Date().toISOString() }))",
-      "setInterval(() => {}, 1000)",
-    ].join("\n"))
-    const record = await forkBroker(forkOptions(dir, entry))
-    daemonPid = record.daemonPid
+    const record = await forkBroker(forkOptions(dir, fakeClaude(dir)))
+    assert.deepEqual(readBrokerRecord(claudeBrokerRecordPath(dir, SESSION)), record, "what it resolved with is what is on disk")
+    assert.ok(record.hostPid && record.hostPid !== record.daemonPid)
     assert.equal(record.generation.length, 36)
-    assert.ok(daemonPid > 0)
   } finally {
-    if (daemonPid) { try { process.kill(daemonPid, "SIGKILL") } catch {} }
+    killBroker(dir, SESSION)
     rmSync(dir, { recursive: true, force: true })
   }
 })
 
-// --- forkBroker: a live daemon's ChildProcess must not keep the fork's options alive -----------------------
+// --- forkBroker: a live session must not keep the fork's options alive ---------------------------------
 //
-// The `exit` listener lives on the ChildProcess, which lives as long as the detached daemon does. When
-// its closure reached `options`, every live worker kept its whole system prompt (~160 KB) on the
-// server's heap for the life of the thread: 5 MB across 32 daemons (heap snapshot, 2026-11-09).
+// When a closure left on the daemon's ChildProcess reached `options`, every live worker kept its whole system
+// prompt (~160 KB) on the server's heap for the life of the thread: 5 MB across 32 daemons (heap snapshot,
+// 2026-11-09).
 
-test("forkBroker: once the daemon is up, nothing the fork left behind holds its options", async () => {
+test("forkBroker: once the session is up, nothing the fork left behind holds its options", async () => {
   const v8 = await import("node:v8")
   const vm = await import("node:vm")
   v8.setFlagsFromString("--expose-gc")
   const gc = vm.runInNewContext("gc") as () => void
   const dir = mkdtempSync(join(tmpdir(), "frizz-broker-fork-"))
-  let daemonPid: number | undefined
   try {
-    const entry = scratchDaemon(dir, "lives", [
-      "writeFileSync(config.recordPath, JSON.stringify({ daemonPid: process.pid, socketPath: config.socketPath, sessionId: config.sessionId, generation: config.generation, createdAt: new Date().toISOString() }))",
-      "setInterval(() => {}, 1000)",
-    ].join("\n"))
-    let options: ReturnType<typeof forkOptions> & { appendSystemPrompt?: string } | undefined = { ...forkOptions(dir, entry), appendSystemPrompt: "a worker contract ".repeat(64) }
+    let options: ReturnType<typeof forkOptions> & { appendSystemPrompt?: string } | undefined = { ...forkOptions(dir, fakeClaude(dir)), appendSystemPrompt: "a worker contract ".repeat(64) }
     const held = new WeakRef(options)
-    daemonPid = (await forkBroker(options)).daemonPid
+    await forkBroker(options)
     options = undefined
     // A WeakRef target survives until the job that created the ref ends, so collect on a later turn.
     for (let i = 0; i < 5 && held.deref(); i++) {
       await new Promise((resolve) => setTimeout(resolve, 10))
       gc()
     }
-    assert.equal(held.deref(), undefined, "the live daemon's ChildProcess still reaches the fork options")
+    assert.equal(held.deref(), undefined, "the live session still reaches the fork options")
   } finally {
-    if (daemonPid) { try { process.kill(daemonPid, "SIGKILL") } catch {} }
+    killBroker(dir, SESSION)
     rmSync(dir, { recursive: true, force: true })
   }
 })

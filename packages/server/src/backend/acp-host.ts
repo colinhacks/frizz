@@ -12,16 +12,15 @@
 // cached `initialize` result, the ACP session id already open, and every request the previous client
 // left outstanding (the `session/prompt` that IS the turn). `adopt()` re-owns one of those under an id
 // the new connection chose. See acp-daemon.ts for the wire.
-import { spawn } from "node:child_process"
 import { createConnection } from "node:net"
 import { createHash, randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync } from "node:fs"
+import { mkdirSync, readFileSync, readdirSync, unlinkSync } from "node:fs"
 import { join } from "node:path"
 import { PassThrough, Writable, type Readable } from "node:stream"
 import { StringDecoder } from "node:string_decoder"
-import { detachedDaemonArgv, resolveDetachedDaemonEntry } from "../detached-daemons.ts"
-import { daemonMayBeSignalled, type DaemonIdentityDeps } from "./daemon-identity.ts"
-import { endDaemonTree } from "./daemon-tree.ts"
+import { startHostedSession, type AgentHostOptions } from "./agent-host.ts"
+import { daemonMayBeSignalled, sessionAlive, type DaemonIdentityDeps } from "./daemon-identity.ts"
+import { endAgentWithoutHost, endDaemonTree } from "./daemon-tree.ts"
 import { frizzIpcPath } from "./ipc-path.ts"
 import { spawnAcpChild, type AcpProcess, type AcpSpawn, type AcpSpawnOptions } from "./acp-rpc.ts"
 import { log as frizzLog } from "../logging.ts"
@@ -32,7 +31,10 @@ export interface AcpDaemonRecord {
   /** Identity of the agent PROCESS. Unchanged across a frizz restart; new only when the agent itself
    *  died and a fresh daemon replaced it. */
   generation: string
+  /** The process that is this thread: its agent. Before 2026-12-22 the thread's own daemon, over the agent. */
   daemonPid: number
+  /** The agent host the session runs in, which many threads share (BrokerRecord.hostPid). */
+  hostPid?: number
   childPid: number
   socketPath: string
   createdAt: string
@@ -74,8 +76,8 @@ export interface AcpHostOptions extends AcpSpawnOptions {
   stateDir: string
   threadSlug: string
   sessionId: string
-  /** Test seam: override the forked daemon entry. */
-  daemonEntry?: string
+  /** How the agent host is started (tests). */
+  host?: AgentHostOptions
   /** Test seams for the daemon's own clocks. */
   reachabilityCheckMs?: number
   idleExitMs?: number
@@ -85,8 +87,6 @@ export interface AcpHostOptions extends AcpSpawnOptions {
 /** Resolves an attachment to a live agent, forking a daemon only when there is not one already. */
 export type AcpHost = (options: AcpHostOptions) => Promise<AcpAttachment>
 
-const daemonEntry = (): string => resolveDetachedDaemonEntry(import.meta.url, "acp-daemon")
-
 function daemonDir(stateDir: string): string { return join(stateDir, "acp-daemon") }
 
 export function acpDaemonRecordPath(stateDir: string, sessionId: string): string {
@@ -94,9 +94,10 @@ export function acpDaemonRecordPath(stateDir: string, sessionId: string): string
 }
 
 /** Unix domain sockets have a hard ~104-byte path limit on macOS/BSD, so hash the identity into a
- *  short name (same trick as the session broker and the codex daemon). */
-export function acpDaemonSocketPath(stateDir: string, sessionId: string): string {
-  const key = createHash("sha256").update(stateDir).update("\0").update(sessionId).digest("hex").slice(0, 16)
+ *  short name (same trick as the session broker and the codex daemon). Each run of a session has its own
+ *  (claudeBrokerSocketPath says why). */
+export function acpDaemonSocketPath(stateDir: string, sessionId: string, generation: string): string {
+  const key = createHash("sha256").update(stateDir).update("\0").update(sessionId).update("\0").update(generation).digest("hex").slice(0, 16)
   return frizzIpcPath(`frizz-acp-${key}`)
 }
 
@@ -118,6 +119,7 @@ export function readAcpDaemonRecord(stateDir: string, sessionId: string): AcpDae
       sessionId,
       generation: value.generation,
       daemonPid: value.daemonPid,
+      ...(typeof value.hostPid === "number" ? { hostPid: value.hostPid } : {}),
       childPid: typeof value.childPid === "number" ? value.childPid : 0,
       socketPath: value.socketPath,
       createdAt: value.createdAt ?? "",
@@ -135,7 +137,8 @@ export function readAcpDaemonRecord(stateDir: string, sessionId: string): AcpDae
 export function liveAcpDaemonRecord(stateDir: string, sessionId: string): AcpDaemonRecord | null {
   const record = readAcpDaemonRecord(stateDir, sessionId)
   if (!record) return null
-  if (pidAlive(record.daemonPid)) return record
+  if (sessionAlive(record)) return record
+  endAgentWithoutHost(record)
   try { unlinkSync(acpDaemonRecordPath(stateDir, sessionId)) } catch {}
   return null
 }
@@ -180,44 +183,19 @@ export async function stopAcpDaemon(stateDir: string, sessionId: string, timeout
   }
 }
 
-function forkDaemon(options: AcpHostOptions): Promise<AcpDaemonRecord> {
+async function forkDaemon(options: AcpHostOptions): Promise<AcpDaemonRecord> {
   const { stateDir, sessionId } = options
   mkdirSync(daemonDir(stateDir), { recursive: true })
-  const record = acpDaemonRecordPath(stateDir, sessionId)
-  try { unlinkSync(record) } catch {}
-  const socketPath = acpDaemonSocketPath(stateDir, sessionId)
+  const recordPath = acpDaemonRecordPath(stateDir, sessionId)
   const generation = randomUUID()
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(options.env)) if (value !== undefined) env[key] = value
-  const payload = JSON.stringify({
-    threadSlug: options.threadSlug, sessionId, socketPath, recordPath: record,
+  return await startHostedSession({ kind: "acp", config: {
+    threadSlug: options.threadSlug, sessionId, socketPath: acpDaemonSocketPath(stateDir, sessionId, generation), recordPath,
     command: options.command, args: [...options.args], cwd: options.cwd, env, generation,
     ...(options.reachabilityCheckMs === undefined ? {} : { reachabilityCheckMs: options.reachabilityCheckMs }),
     ...(options.idleExitMs === undefined ? {} : { idleExitMs: options.idleExitMs }),
-  })
-  const child = spawn(process.execPath, detachedDaemonArgv(options.daemonEntry ?? daemonEntry()), {
-    cwd: options.cwd,
-    // The daemon's OWN environment only needs the handoff; the agent's environment travels in the
-    // payload and is applied by the daemon, keeping the audited env allowlist authoritative.
-    env: { ...process.env, FRIZZ_ACP_DAEMON: payload },
-    detached: true,
-    stdio: "ignore",
-    windowsHide: true,
-  })
-  child.unref()
-
-  const deadline = Date.now() + (options.timeoutMs ?? 30_000)
-  return new Promise<AcpDaemonRecord>((resolve, reject) => {
-    const poll = (): void => {
-      const found = readAcpDaemonRecord(stateDir, sessionId)
-      if (found && pidAlive(found.daemonPid)) return resolve(found)
-      if (!pidAlive(child.pid ?? -1) && !found) return reject(new Error("acp daemon exited before it became ready"))
-      if (Date.now() > deadline) return reject(new Error("acp daemon did not become ready"))
-      setTimeout(poll, 50)
-    }
-    child.once("error", reject)
-    poll()
-  })
+  } }, { timeoutMs: options.timeoutMs, ...options.host }) as AcpDaemonRecord
 }
 
 function parseHello(line: string): AcpDaemonHello {
@@ -349,16 +327,12 @@ export const daemonAcpHost: AcpHost = async (options) => {
       try { unlinkSync(acpDaemonRecordPath(stateDir, sessionId)) } catch {}
     }
   }
-  if (process.platform !== "win32") {
-    const stale = acpDaemonSocketPath(stateDir, sessionId)
-    if (existsSync(stale) && !liveAcpDaemonRecord(stateDir, sessionId)) { try { unlinkSync(stale) } catch {} }
-  }
   try {
     const record = await forkDaemon(options)
     const attached = await attach(record, timeoutMs)
     return { ...attached, reattached: false, generation: record.generation, daemonPid: record.daemonPid, launchArgs: options.args }
   } catch (error) {
-    // LAST RESORT, and deliberately not a hard failure: the daemon buys restart survival, and a daemon
+    // LAST RESORT, and deliberately not a hard failure: the agent host buys restart survival, and one
     // that cannot start must cost that property, never the ACP thread itself.
     frizzLog.error("acp", `acp daemon unavailable (${(error as Error).message}); running ${options.command} as a plain child — its turns will NOT survive a frizz restart`)
     return directAcpHost(spawnAcpChild)(options)

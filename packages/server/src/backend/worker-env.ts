@@ -28,7 +28,7 @@
 //
 // ── WHAT IS STILL DENIED, AND WHY ──────────────────────────────────────────────────────────────
 // Frizz's OWN variables, by the `FRIZZ_` prefix. These are control plane, not developer environment:
-//   · FRIZZ_CLAUDE_BROKER / FRIZZ_CODEX_APP_SERVER_DAEMON carry a daemon's entire config as JSON,
+//   · FRIZZ_AGENT_HOST / FRIZZ_CODEX_APP_SERVER_DAEMON carry a daemon's entire config as JSON,
 //     including socket paths and the record path it publishes to.
 //   · FRIZZ_LAUNCH_OWNER_TOKEN, FRIZZ_SERVER_LOCK and the FRIZZ_LAUNCH_* set are the launch identity that
 //     decides which server owns which project.
