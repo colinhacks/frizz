@@ -3586,6 +3586,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   const signOffFaultRests = new Map<string, string>()
   function evalSignOffCompleteness(nowMs: number): void {
     signOffFaultRests.clear()
+    // Read once for the whole pass: this asks it of every resting thread, and nothing below writes one.
+    const questions = deps.storage.threadQuestionsBySlug()
     for (const row of deps.storage.allSessions()) {
       if (row.state === "archived" || row.archived === 1) continue
       const tele = deps.tailer.get(row.slug)
@@ -3596,7 +3598,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (tele.lastUserAt && Date.parse(tele.lastUserAt) >= Date.parse(spokeAt)) continue
       if (tele.authFault || tele.apiFault || tele.limitFault) continue
       if (questionFencesLive(row.spawned_at) || autonomousGoalOf(row) !== undefined || childOfRow(deps.storage, row)) continue
-      const rows = deps.storage.listThreadQuestions(row.slug)
+      const rows = questions.get(row.slug) ?? []
       if (answersInFlight(rows, answersReceivedAt(tele), false) !== undefined) continue
       const faults = readSignOffFaults({
         restAt: spokeAt,

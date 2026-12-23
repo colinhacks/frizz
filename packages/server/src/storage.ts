@@ -937,12 +937,13 @@ function sortedIndex(rows: readonly SessionRow[], slug: string): number {
   return lo
 }
 
-function groupBySlug<Row extends { thread_slug: string }>(rows: Row[]): Map<string, Row[]> {
+function groupBySlug<Row extends { thread_slug: string }>(rows: Row[], slugOf: (row: Row) => string = (row) => row.thread_slug): Map<string, Row[]> {
   const bySlug = new Map<string, Row[]>()
   for (const row of rows) {
-    const bucket = bySlug.get(row.thread_slug)
+    const slug = slugOf(row)
+    const bucket = bySlug.get(slug)
     if (bucket) bucket.push(row)
-    else bySlug.set(row.thread_slug, [row])
+    else bySlug.set(slug, [row])
   }
   return bySlug
 }
@@ -4365,15 +4366,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     recordThreadSteer: (steer) => { recordThreadSteerStmt.run(steer) },
     recordThreadSteerReply: (reply) => recordThreadSteerReplyStmt.run(reply).changes > 0,
     listThreadSteers: (slug) => threadSteersStmt.all(slug),
-    threadSteersBySlug: () => {
-      const out = new Map<string, ThreadSteerRow[]>()
-      for (const row of allThreadSteersStmt.all()) {
-        const list = out.get(row.thread_slug)
-        if (list) list.push(row)
-        else out.set(row.thread_slug, [row])
-      }
-      return out
-    },
+    threadSteersBySlug: () => registryBySlug("thread_steer", () => groupBySlug(allThreadSteersStmt.all()), sameRows),
     openThreadAsk: (ask) => {
       openThreadAskStmt.run(ask)
       return getThreadAskStmt.get(ask.id)!
@@ -4383,15 +4376,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     openOwedAsks: () => allOwedAsksStmt.all(),
     listAsksOut: (slug) => asksOutStmt.all(slug),
     listSettledAsksOut: (slug) => settledAsksOutStmt.all(slug),
-    asksOutBySlug: () => {
-      const out = new Map<string, ThreadAskRow[]>()
-      for (const row of allAsksOutStmt.all()) {
-        const list = out.get(row.from_slug)
-        if (list) list.push(row)
-        else out.set(row.from_slug, [row])
-      }
-      return out
-    },
+    asksOutBySlug: () => registryBySlug("thread_ask", () => groupBySlug(allAsksOutStmt.all(), (row) => row.from_slug), sameRows),
     deliverThreadAsk: (id, atMs) => void deliverThreadAskStmt.run(atMs, id),
     settleThreadAsk: (id, state, settledAtMs) => settleThreadAskStmt.run(state, settledAtMs, id).changes === 1,
     deferThreadAsk: (id, atMs) => deferThreadAskStmt.run(atMs, id).changes === 1,

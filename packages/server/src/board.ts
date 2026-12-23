@@ -2424,6 +2424,14 @@ export function codexEffectiveTelemetry(
   return resolveCodexLiveTelemetry(rawTele, codexLive).tele
 }
 
+/** Every thread another one CONTINUED (`frizzctl takeover`), from one pass over the registry. A per-thread
+ *  query here scanned the whole session table once for every archived thread that ended on a usage limit. */
+function continuedSlugs(rows: readonly SessionRow[]): ReadonlySet<string> {
+  const out = new Set<string>()
+  for (const row of rows) if (row.continued_from_slug) out.add(row.continued_from_slug)
+  return out
+}
+
 /** Derive a child's `{ crashed, exited }` state outside `sessionThreadView` (for `evalParkIntegrity`
  *  and `frizzctl activity` fallback), using the same stall, lost-work, and boot-failure rules. */
 export function deriveChildStopState(
@@ -2457,6 +2465,8 @@ function sessionThreadView(
   // This thread's timers, watchers, watches, questions and completion — read once per build by the
   // caller for the whole project and looked up by slug here. See ThreadRegistries above for why.
   registries: ThreadRegistries,
+  // Every thread another one took over (continuedSlugs), read off the build's rows the same way.
+  continued: ReadonlySet<string>,
   // Every watched PR's checks/mergeability as the poller last saw it, read once per build by the caller.
   // It decides a QUEUE RULE (checks still running → the active rail, not the queue) as well as what the
   // card renders, so both read the same book — a card stating check state the board could not see is
@@ -2652,9 +2662,8 @@ function sessionThreadView(
   const state = effectiveSessionState(row, registeredLegacyTerminal)
   const archived = state === "archived"
   // A thread another one CONTINUED (`frizzctl takeover`) draws no limit card at all: its "Continue now"
-  // would start it again beside the thread doing its work. Asked only of an archived row with a limit
-  // fault standing, so the board's rebuild pays the lookup for almost no row.
-  const continuedElsewhere = archived && tele?.limitFault !== undefined && storage.threadContinuations(row.slug).into.length > 0
+  // would start it again beside the thread doing its work.
+  const continuedElsewhere = archived && tele?.limitFault !== undefined && continued.has(row.slug)
   const stop = resolveLimitPause(row, tele, nowMs, archived, continuedElsewhere)
   // Only the timed pause card affects queueing. A Codex stop keeps its provider-authored card.
   const limitPause = tele?.limitFault?.codex ? undefined : stop
@@ -3443,6 +3452,7 @@ export function createBoard(
     const queuePinnedThreads = deps.queuePinnedThreads?.()
     // CHILD THREADS: every parent's children, once per build, for the `threads:` park check below.
     const children = childrenByParent(rows)
+    const continued = continuedSlugs(rows)
     // …and every thread's steers still waiting on a reply, which the same line may name (awaitedThreads).
     const steers = storage.threadSteersBySlug()
     // …and every thread's armed thread watches (`frizzctl watch-thread`), which the same line may name too.
@@ -3510,6 +3520,7 @@ export function createBoard(
         codexTurnLiveness,
         brokerAlive,
         registries,
+        continued,
         github,
         issueBook,
         catalogue,

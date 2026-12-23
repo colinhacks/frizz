@@ -4375,15 +4375,42 @@ export function defaultLogDir(project: Project): string {
 // Reads the worker's PermissionRequest marker from the per-project stateDir. Telemetry-grade: a missing
 // stateDir (narrow test fixtures), an absent/half-written/corrupt file all degrade to undefined — the
 // thread simply reports no permission block that tick. Never throws.
+//
+// READ AGAIN ONLY WHEN THE FILE MOVED. Every Claude thread mid-turn asks this every second, and most have
+// no marker or one that has sat there since their last prompt, so opening and parsing it each time was 4%
+// of the server's main thread (2026-12-23). The stamp is taken BEFORE the read: a marker rewritten in
+// between is kept under the older stamp, and the next look reads it again. A read that failed is not kept.
 function defaultReadPermMarker(project: Project): (slug: string) => PermMarker | undefined {
   if (!project.stateDir) return () => undefined
+  const known = new Map<string, { stamp: string; marker: PermMarker | undefined }>()
   return (slug) => {
     try {
-      const parsed = JSON.parse(readFileSync(permMarkerPath(project, slug), "utf8"))
-      return isPermMarker(parsed) ? parsed : undefined
+      const path = permMarkerPath(project, slug)
+      const stat = statSync(path, { throwIfNoEntry: false })
+      if (!stat) {
+        known.delete(slug)
+        return undefined
+      }
+      const stamp = `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`
+      const before = known.get(slug)
+      if (before?.stamp === stamp) return before.marker
+      const parsed = JSON.parse(readFileSync(path, "utf8"))
+      const marker = isPermMarker(parsed) ? parsed : undefined
+      known.set(slug, { stamp, marker })
+      return marker
     } catch {
       return undefined
     }
+  }
+}
+
+// A transcript's size, or undefined when it is not there (or cannot be read). `throwIfNoEntry: false`
+// because a missing file is an ordinary answer here, and an error object is most of what one costs.
+function transcriptSize(path: string): number | undefined {
+  try {
+    return statSync(path, { throwIfNoEntry: false })?.size
+  } catch {
+    return undefined
   }
 }
 
@@ -4652,6 +4679,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     const runtime = deps.runtimeTasks(row.session_id)
     if (runtime.length === 0) return
     reviveRestarted(state, runtime)
+    if (state.subAgents.size === 0) return // only finished children: nothing for a task to report on
     // Index both ways up front: a handful of live entries against up to a few hundred remembered tasks.
     const byToolUse = new Map<string, ClaudeRuntimeTask>()
     const byTaskId = new Map<string, ClaudeRuntimeTask>()
@@ -5029,8 +5057,11 @@ export function createTailer(deps: TailerDeps): Tailer {
   // The row's `id` is the `processId` itself. Unlike a Claude shell (whose id is the launch tool_use id
   // and whose task id is looked up separately), codex has exactly one handle and it is the one the kill
   // needs, so there is nothing to correlate and no window where the row exists without it.
-  function codexBgShellViews(state: TailState): BgShellView[] {
-    if (!deps.codexBackgroundExecs || state.foreign || state.paneDead) return []
+  //
+  // Asked of a CODEX row only, the one backend that can hold one (CodexAppServer.backgroundExecs): every
+  // other row paid the bridge's lookup several times a tick for as long as any exec was live anywhere.
+  function codexBgShellViews(state: TailState, row: SessionRow | undefined): BgShellView[] {
+    if (!deps.codexBackgroundExecs || row?.backend !== "codex" || state.foreign || state.paneDead) return []
     const execs = deps.codexBackgroundExecs(state.slug, state.sessionId)
     return execs.map((exec) => ({
       label: unwrapShellCommand(exec.command) ?? "Background command",
@@ -5062,12 +5093,12 @@ export function createTailer(deps: TailerDeps): Tailer {
   // the child runs — the exact granularity the operator wants to see move. `summary` is folded in too
   // (it changes rarely). Raw TOKEN counts are deliberately NOT here: they can advance on every progress
   // event without the rendered line changing meaningfully, and pushing a board delta for that is churn.
-  function derivedSignature(state: TailState, nowMs: number): string {
+  function derivedSignature(state: TailState, row: SessionRow | undefined, nowMs: number): string {
     const agents = subAgentViews(state, nowMs).map((v) => `A:${v.label}|${v.state}|${v.startedAt}|${activityMinute(v.lastActivityAt)}|${v.activity ?? ""}|${v.activityDetail ?? ""}|${v.toolUses ?? ""}|${v.summary ?? ""}`).join("")
     // Codex's shells join the key on the same terms: they come off a live stream rather than the fold,
     // so an exec starting or ending changes NOTHING on disk and would otherwise wait for the next
     // reconcile to reach the board.
-    const shells = [...bgShellViews(state), ...codexBgShellViews(state)].map((v) => `S:${v.label}|${v.state}|${v.startedAt}|${activityMinute(v.lastActivityAt)}`).join("")
+    const shells = [...bgShellViews(state), ...codexBgShellViews(state, row)].map((v) => `S:${v.label}|${v.state}|${v.startedAt}|${activityMinute(v.lastActivityAt)}`).join("")
     const ask = state.pendingAsk ? `Q:${state.pendingAsk.id}:${state.pendingAsk.questions.length}` : ""
     return `${agents}\n${shells}\n${ask}`
   }
@@ -5919,10 +5950,10 @@ export function createTailer(deps: TailerDeps): Tailer {
     const key = `foreign:${state.slug}`
     if (!state.primed) {
       const primeOffset = state.offset
-      consume(state, backend)
+      consume(state, backend, transcriptSize(state.path))
       if (state.offset !== primeOffset) transcriptDirty.push(state.slug)
       state.turn = computeTurn(state, nowMs)
-      state.subAgentsSig = derivedSignature(state, nowMs)
+      state.subAgentsSig = derivedSignature(state, undefined, nowMs)
       state.primed = true
       // Foreign maintainer terminals are the LARGEST transcripts on the board (a day of a human's own
       // Claude session) and there are up to FOREIGN_MAX of them, so they are worth caching for exactly
@@ -5937,7 +5968,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     const prevEffort = state.effort
     const prevPermissionMode = state.permissionMode
     const prevOffset = state.offset
-    consume(state, backend)
+    consume(state, backend, transcriptSize(state.path))
     if (state.offset !== prevOffset) {
       transcriptDirty.push(state.slug)
       cacheDirty.add(key)
@@ -5948,7 +5979,7 @@ export function createTailer(deps: TailerDeps): Tailer {
       state.turn = nextTurn // foreign: a turn transition NEVER notifies or writes storage
       dirty = true
     }
-    const sig = derivedSignature(state, nowMs)
+    const sig = derivedSignature(state, undefined, nowMs)
     if (sig !== state.subAgentsSig) {
       state.subAgentsSig = sig
       dirty = true
@@ -6302,11 +6333,8 @@ export function createTailer(deps: TailerDeps): Tailer {
   // Has the transcript been written to since? Gone or unreadable is not a move: the state it was let go
   // with would not have read anything either (consume).
   function transcriptMoved(stub: DormantStub): boolean {
-    try {
-      return statSync(stub.path).size !== stub.offset
-    } catch {
-      return false
-    }
+    const size = transcriptSize(stub.path)
+    return size !== undefined && size !== stub.offset
   }
 
   // The state as it was let go, back in `states`; undefined when `row` names another conversation now,
@@ -6509,13 +6537,9 @@ export function createTailer(deps: TailerDeps): Tailer {
   // → re-read from 0), and a trailing partial line (buffered until its newline arrives).
   // `onLine` (optional) sees each complete appended line AFTER the fold — the delivery-ledger
   // correlation seam for registered Claude rows; unset everywhere else (zero cost).
-  function consume(state: TailState, backend: TailBackend, onLine?: (line: string) => void): void {
-    let size: number
-    try {
-      size = statSync(state.path).size
-    } catch {
-      return // file not written yet (agent still booting) or transiently unreadable
-    }
+  // `size` is the transcript's, as the caller just read it (transcriptSize).
+  function consume(state: TailState, backend: TailBackend, size: number | undefined, onLine?: (line: string) => void): void {
+    if (size === undefined) return // file not written yet (agent still booting) or transiently unreadable
     if (size < state.offset) {
       // truncated/rotated — restart the derivation from the top of the new file. A REGISTERED row never
       // gets here: the tick gives it a fresh state first (replacedInPlace), because everything derived
@@ -6612,13 +6636,9 @@ export function createTailer(deps: TailerDeps): Tailer {
   // replayed the new file over the old thread's state with `primed` still true: the old sub-agents and
   // first message stayed, and the replay announced a turn ending that was history. No provider rewrites
   // a transcript in place today; a restore from a backup or a sync tool can.
-  function replacedInPlace(state: TailState): boolean {
-    if (state.offset <= 0) return false
-    try {
-      return statSync(state.path).size < state.offset
-    } catch {
-      return false // gone or unreadable is resolveTranscript's question, not this one
-    }
+  function replacedInPlace(state: TailState, size: number | undefined): boolean {
+    // Gone or unreadable is resolveTranscript's question, not this one.
+    return state.offset > 0 && size !== undefined && size < state.offset
   }
 
   // Every OTHER row's pinned + discovered id — the exclude set so discovery never steals a transcript
@@ -6713,19 +6733,14 @@ export function createTailer(deps: TailerDeps): Tailer {
   }
 
   // READ-SIDE TRANSCRIPT DISCOVERY for a registered row whose bound file hasn't produced bytes yet.
-  // Byte-identical for the healthy path: a file that is still where we bound it is one stat and out,
-  // and a within-grace missing file is left to the ordinary spinning-up spinner. ONLY a past-grace
-  // missing file engages discovery (throttled); on a hit it re-links + caches the drifted transcript
-  // and replays it silently (primed=false → the next prime adopts it with no notify), on a miss it
-  // flags the row no-transcript (a boot failure) so the board shows a degraded state, not an eternal
-  // spinner.
-  function resolveTranscript(state: TailState, row: SessionRow, nowMs: number): boolean {
-    // A BOUND state (offset > 0) is a no-op for as long as its file is still THERE — one `existsSync`
-    // per bound row per tick. That is a REAL added syscall, not one `consume` was going to make anyway:
-    // `consume` does stat unconditionally, but its ENOENT and its no-new-bytes both leave through the
-    // same silent return, so it cannot tell the caller which it saw. Measured at ~1.4µs, so the board
-    // this was found on (464 rows) spends ~0.7ms of each 1000ms tick asking. That is the price of the
-    // recovery below and it is worth paying, because a relocation announces itself no other way.
+  // Byte-identical for the healthy path: a file that is still where we bound it is out at once (`size` is
+  // the tick's one look at it), and a within-grace missing file is left to the ordinary spinning-up
+  // spinner. ONLY a past-grace missing file engages discovery (throttled); on a hit it re-links + caches
+  // the drifted transcript and replays it silently (primed=false → the next prime adopts it with no
+  // notify), on a miss it flags the row no-transcript (a boot failure) so the board shows a degraded
+  // state, not an eternal spinner.
+  function resolveTranscript(state: TailState, row: SessionRow, nowMs: number, size: number | undefined): boolean {
+    // A BOUND state (offset > 0) is a no-op for as long as its file is still THERE.
     // What must not be a no-op is the file having
     // VANISHED: a worker that changes its cwd (EnterWorktree, and any other move of the checkout under
     // a live session) makes Claude Code re-bucket the session transcript into the log dir for the NEW
@@ -6741,7 +6756,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     // recovery below — written for precisely this "the checkout moved" case — reachable only for a
     // session that had NEVER bound a file.
     if (state.offset > 0) {
-      if (existsSync(state.path)) {
+      if (size !== undefined) {
         // A HEALTHY BOUND ROW OWES NO THROTTLE. `nextDiscoverMs`/`discoverMisses` are the memory of a
         // sweep that came up empty, and a row reading its own file is the evidence that memory is
         // spent. Nothing else retires them: the unbound path clears the COUNTER on a bind and leaves
@@ -6807,14 +6822,8 @@ export function createTailer(deps: TailerDeps): Tailer {
     }
     // Presence alone isn't enough: a worker that creates `<id>.jsonl` then crashes before writing a
     // single record leaves a permanent 0-byte file. Treat empty-or-missing alike so a touched-but-never-
-    // written transcript can't silently defeat the crash-net (found in review). A stat failure → size 0.
-    let size = 0
-    try {
-      size = statSync(state.path).size
-    } catch {
-      size = 0
-    }
-    if (size > 0) {
+    // written transcript can't silently defeat the crash-net (found in review).
+    if (size !== undefined && size > 0) {
       // Real content present (or just appeared) — clear any prior degraded state and let consume bind it.
       // The retry DEADLINE goes with the counter: leaving it armed is what made a swept-in row ignore
       // its next relocation for up to the backoff ceiling (see the bound branch above).
@@ -6916,7 +6925,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     // booting, whose first bytes are due at any moment.
     if (state.offset === 0 && !state.noTranscript) return false
     if (row.delivery_ledger && parseDeliveryLedger(row.delivery_ledger).some((d) => d.state === "sending" || d.state === "pending" || d.state === "enqueued" || d.state === "unconfirmed")) return false
-    return codexBgShellViews(state).length === 0
+    return codexBgShellViews(state, row).length === 0
   }
 
   // DORMANT: settled, and frizz has stopped it and filed it away. Its process is gone and stamped
@@ -7077,7 +7086,12 @@ export function createTailer(deps: TailerDeps): Tailer {
       // (registeredStateIsCurrent), and the scheduler's own seams read that as "unknown", never as idle.
       // A transcript replaced in place by a shorter one starts over on a fresh state: the same silent
       // re-adoption a relocated file gets, and it waits its turn in the prime budget like any other.
-      if (state && replacedInPlace(state)) {
+      //
+      // ONE LOOK AT THE FILE PER TICK. Whether it was replaced, whether it is still there and whether it
+      // grew are three questions about one size, and each used to stat for itself: 6% of the server's main
+      // thread (2026-12-23). It is taken again only where the state is bound to a different file.
+      let size = state && transcriptSize(state.path)
+      if (state && replacedInPlace(state, size)) {
         states.delete(row.slug)
         state = undefined
       }
@@ -7119,6 +7133,7 @@ export function createTailer(deps: TailerDeps): Tailer {
           state.pendingShells?.delete(id)
         }
         states.set(row.slug, state)
+        size = transcriptSize(state.path)
       }
       // Everything below may change what `get` derives for this state, so its memo is due a check
       // (telemetryMemo). Re-validated as soon as the loop ends, so the cost lands in the tick that did
@@ -7134,10 +7149,12 @@ export function createTailer(deps: TailerDeps): Tailer {
       // would wrongly flag noTranscript (a codex discovery-miss is a separate follow-up). An ACP row's
       // file is deterministic too (frizz writes it), so it takes the same exemption.
       const prevNoTranscript = state.noTranscript
-      if (row.backend !== "codex" && row.backend !== "acp" && row.backend !== "opencode" && row.backend !== "antigravity" && !resolveTranscript(state, row, nowMs)) {
+      const looked = state.path
+      if (row.backend !== "codex" && row.backend !== "acp" && row.backend !== "opencode" && row.backend !== "antigravity" && !resolveTranscript(state, row, nowMs, size)) {
         unsettled = true // a discovered transcript lost its claim; the next tick decides again
         continue
       }
+      if (state.path !== looked) size = transcriptSize(state.path)
 
       // First sighting of a session (fresh dispatch OR restored after a server restart): read the
       // whole transcript to date and adopt its state as the baseline WITHOUT firing turn-done /
@@ -7161,7 +7178,7 @@ export function createTailer(deps: TailerDeps): Tailer {
         primedRows++
         const primeOffset = state.offset
         const primeLedger = ledgerFold(row, nowMs, state)
-        consume(state, backend, chainOnLine(chainOnLine(chainOnLine(primeLedger.onLine, codexSubAgentOnLine(row, state)), opencodeSubAgentOnLine(row, state)), antigravitySubAgentOnLine(row, state)))
+        consume(state, backend, size, chainOnLine(chainOnLine(chainOnLine(primeLedger.onLine, codexSubAgentOnLine(row, state)), opencodeSubAgentOnLine(row, state)), antigravitySubAgentOnLine(row, state)))
         state.codexSubAgents?.poll(nowMs)
         state.antigravitySubAgents?.poll(nowMs)
         const primedLedger = primeLedger.finish()
@@ -7185,7 +7202,7 @@ export function createTailer(deps: TailerDeps): Tailer {
         state.paneDead = paneDeadForRow(row)
         applyRuntimeTasks(row, state, nowMs)
         applyRuntimeContextWindow(row, state)
-        state.subAgentsSig = derivedSignature(state, nowMs)
+        state.subAgentsSig = derivedSignature(state, row, nowMs)
         state.primed = true
         // Cache what this prime derived, unless it came from the cache and consumed nothing — in which
         // case the stored entry is already byte-accurate and rewriting it is pure work.
@@ -7239,7 +7256,7 @@ export function createTailer(deps: TailerDeps): Tailer {
       const rowLedger = row.delivery_ledger ?? null
       const ledgerDrifted = rowLedger !== (state.deliveryLedgerSeen ?? null) // a router write with no JSONL advance
       const ledger = ledgerFold(row, nowMs, state)
-      consume(state, backend, chainOnLine(chainOnLine(chainOnLine(chainOnLine(chainOnLine(ledger.onLine, codexSubAgentOnLine(row, state)), opencodeSubAgentOnLine(row, state)), antigravitySubAgentOnLine(row, state)), crossSessionOnLine), hookFailureOnLine(row)))
+      consume(state, backend, size, chainOnLine(chainOnLine(chainOnLine(chainOnLine(chainOnLine(ledger.onLine, codexSubAgentOnLine(row, state)), opencodeSubAgentOnLine(row, state)), antigravitySubAgentOnLine(row, state)), crossSessionOnLine), hookFailureOnLine(row)))
       // Child rollouts advance on their OWN clock, so poll every tick — not only when the parent
       // appended. This is what flips a finished codex/antigravity child out of the live set (and, once
       // every child is done, releases the thread from Active into the queue).
@@ -7356,7 +7373,7 @@ export function createTailer(deps: TailerDeps): Tailer {
 
       // live background ops + pending ask: a dispatch/completion/launch changes the set, a running→stale
       // flip is purely time-based (no new record), and an ask appears/clears — recompute every tick.
-      const sig = derivedSignature(state, nowMs)
+      const sig = derivedSignature(state, row, nowMs)
       if (sig !== state.subAgentsSig) {
         state.subAgentsSig = sig
         dirty = true
@@ -7780,7 +7797,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     // thread has no row and reads as legacy, which is what `questionFencesLive` does with unknown.
     const pendingQuestion = s.lastAssistantHasQuestion && questionFencesLive(row?.spawned_at)
     const nowMs = now()
-    return { turn: s.turn, permPrompt: s.permPrompt, permPolicy: s.permPolicy, permDenies: s.permDenies, model: s.model, effort: s.effort, profileAt: s.profileAt, profileRevision: s.profileRevision, permissionMode: s.permissionMode, permissionModeAt: s.permissionModeAt, permissionModeRevision: s.permissionModeRevision, lastActivityAt: s.lastActivityAt, wakeTokens: s.wakeTokens, lastAssistantAt: s.lastAssistantAt, lastAssistant: s.lastAssistant, lastAssistantLine: s.lastAssistantLine, liveTool: newestLiveTool(s), aiTitle: s.aiTitle, customTitle: s.customTitle, customTitleRevision: s.customTitleRevision, subAgents: subAgentViews(s, nowMs, sidecarDirOnGrain(s, row)), droppedReports: [...s.queuedReports.values()], bgShells: [...bgShellViews(s), ...codexBgShellViews(s)], retiredShells: retiredShellViews(s), retiredSubAgents: retiredSubAgentViews(s), questionSightings: s.questionSightings, pendingAsk: s.pendingAsk, pendingQuestion, lastAssistantAllDone: s.lastAssistantAllDone, lastAssistantFenceAlone: s.lastAssistantFenceAlone, lastNewsRestAt: s.lastNewsRestAt, lastAssistantMarked: s.lastAssistantMarked, lastAssistantFencesOnly: s.lastAssistantFencesOnly, lastUserAt: s.lastUserAt, lastMidTurnDeliveryAt: s.lastMidTurnDeliveryAt, peerTurn: s.peerTurn, restFromAt: heldTypedAt(s, row), restFromSpawner: s.restFromSpawner, handoffAt: s.handoffAt, stepsDoneAt: s.stepsDoneAt, humanSteps: humanStepsOf(s), humanStepsAt: humanStepsAtOf(s), questionCorrectedAt: s.questionCorrectedAt, repairAskedAt: s.repairAskedAt, lastUserText: s.lastUserText, firstUserText: s.firstUserText, lastFence: s.lastFence, strayFence: s.strayFence, unclosedFence: s.unclosedFence, noTranscript: s.noTranscript, authFault: s.authFault, apiFault: s.apiFault, providerError: s.providerError, limitFault: s.limitFault, unconfirmedLimitResume: s.unconfirmedLimitResume, networkBlock: s.networkBlock, contextTokens: s.contextTokens, contextWindow: s.contextWindow, lastCompactionAt: s.lastCompactionAt }
+    return { turn: s.turn, permPrompt: s.permPrompt, permPolicy: s.permPolicy, permDenies: s.permDenies, model: s.model, effort: s.effort, profileAt: s.profileAt, profileRevision: s.profileRevision, permissionMode: s.permissionMode, permissionModeAt: s.permissionModeAt, permissionModeRevision: s.permissionModeRevision, lastActivityAt: s.lastActivityAt, wakeTokens: s.wakeTokens, lastAssistantAt: s.lastAssistantAt, lastAssistant: s.lastAssistant, lastAssistantLine: s.lastAssistantLine, liveTool: newestLiveTool(s), aiTitle: s.aiTitle, customTitle: s.customTitle, customTitleRevision: s.customTitleRevision, subAgents: subAgentViews(s, nowMs, sidecarDirOnGrain(s, row)), droppedReports: [...s.queuedReports.values()], bgShells: [...bgShellViews(s), ...codexBgShellViews(s, row)], retiredShells: retiredShellViews(s), retiredSubAgents: retiredSubAgentViews(s), questionSightings: s.questionSightings, pendingAsk: s.pendingAsk, pendingQuestion, lastAssistantAllDone: s.lastAssistantAllDone, lastAssistantFenceAlone: s.lastAssistantFenceAlone, lastNewsRestAt: s.lastNewsRestAt, lastAssistantMarked: s.lastAssistantMarked, lastAssistantFencesOnly: s.lastAssistantFencesOnly, lastUserAt: s.lastUserAt, lastMidTurnDeliveryAt: s.lastMidTurnDeliveryAt, peerTurn: s.peerTurn, restFromAt: heldTypedAt(s, row), restFromSpawner: s.restFromSpawner, handoffAt: s.handoffAt, stepsDoneAt: s.stepsDoneAt, humanSteps: humanStepsOf(s), humanStepsAt: humanStepsAtOf(s), questionCorrectedAt: s.questionCorrectedAt, repairAskedAt: s.repairAskedAt, lastUserText: s.lastUserText, firstUserText: s.firstUserText, lastFence: s.lastFence, strayFence: s.strayFence, unclosedFence: s.unclosedFence, noTranscript: s.noTranscript, authFault: s.authFault, apiFault: s.apiFault, providerError: s.providerError, limitFault: s.limitFault, unconfirmedLimitResume: s.unconfirmedLimitResume, networkBlock: s.networkBlock, contextTokens: s.contextTokens, contextWindow: s.contextWindow, lastCompactionAt: s.lastCompactionAt }
   }
 
   // ---- telemetryMemo: the SAME object while nothing about the thread changed ---------------------------
@@ -7836,7 +7853,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     const copy = memo.copy as Pick<SessionTelemetry, "subAgents" | "bgShells">
     if (!jsonEqual(copy.subAgents, subAgentViews(s, now(), sidecarDirOnGrain(s, row)))) return false
     const shells = bgShellViews(s)
-    const codexShells = codexBgShellViews(s)
+    const codexShells = codexBgShellViews(s, row)
     return jsonEqual(copy.bgShells, codexShells.length === 0 ? shells : [...shells, ...codexShells])
   }
 

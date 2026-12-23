@@ -3442,6 +3442,7 @@ export class CodexAppServerBridge {
   // board and the tailer ask comes through it — and compiling the SELECT cost about three times what
   // running it does.
   private bindingForScopeStatement: ReturnType<ProjectScope["prepare"]> | undefined
+  private codexThreadIdStatement: ReturnType<ProjectScope["prepare"]> | undefined
 
   private bindingForScope(threadSlug: string, sessionId: string): BindingRow | undefined {
     this.bindingForScopeStatement ??= this.scope.prepare<BindingRow>(`
@@ -4297,9 +4298,13 @@ export class CodexAppServerBridge {
     // board with no codex shell on it at all (2026-10-11, a live profile of a 64-thread server: 14% of
     // the tailer's time).
     if (this.liveExecs.size === 0) return []
-    const binding = this.bindingForScope(threadSlug, sessionId)
-    if (!binding) return []
-    const byProcess = this.liveExecs.get(binding.codex_thread_id)
+    // With one live SOMEWHERE, this is asked of every codex thread several times a second, so it reads the
+    // one column it needs rather than the whole binding, checked field by field.
+    this.codexThreadIdStatement ??= this.scope.prepare<{ codex_thread_id: string }>(`
+      SELECT codex_thread_id FROM codex_app_server_session WHERE project_id = @project_id AND thread_slug = ? AND frizz_session_id = ?
+    `)
+    const bound = this.codexThreadIdStatement.get(threadSlug, sessionId) as { codex_thread_id: string } | undefined
+    const byProcess = bound && this.liveExecs.get(bound.codex_thread_id)
     return byProcess ? [...byProcess.values()] : []
   }
 

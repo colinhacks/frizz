@@ -52,6 +52,8 @@ export const TRACKED_REGISTRY_TABLES = [
   "thread_human_steps",
   "board_watch",
   "thread_status_watch",
+  "thread_steer",
+  "thread_ask",
 ] as const
 export type TrackedRegistryTable = (typeof TRACKED_REGISTRY_TABLES)[number]
 

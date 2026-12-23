@@ -964,6 +964,29 @@ test("registry reads: the same map until ITS table is written; untouched buckets
   assert.equal(s.threadQuestionsBySlug(), questions, "another registry's write leaves this one alone")
 })
 
+// The board calls every one of these on every build, so one that re-reads its table each time makes a
+// project's whole history a cost of every change to it: `threadSteersBySlug` did, unnoticed, until
+// 2026-12-23. Found by name, so a read added later is held to it too.
+test("registry reads: every whole-project read by slug keeps its map while nothing is written", () => {
+  const s = store()
+  const reads = Object.keys(s).filter((name) => name.endsWith("BySlug") && (s as unknown as Record<string, () => unknown>)[name].length === 0) as (keyof typeof s)[]
+  assert.ok(reads.length >= 13, `precondition: the reads are found (${reads.join(", ")})`)
+  const read = (name: keyof typeof s) => (s[name] as () => unknown)()
+  for (const name of reads) assert.equal(read(name), read(name), `${name} read its table again`)
+})
+
+test("registry reads: a steer and a question between threads each reach the next read", () => {
+  const s = store()
+  assert.equal(s.threadSteersBySlug().size, 0)
+  s.recordThreadSteer({ slug: "one", toProject: "p", toSlug: "two", sentAtMs: 1 })
+  assert.deepEqual(s.threadSteersBySlug().get("one"), s.listThreadSteers("one"))
+  assert.equal(s.threadSteersBySlug().get("one")?.length, 1)
+  const before = s.threadSteersBySlug().get("one")
+  s.recordThreadSteer({ slug: "three", toProject: "p", toSlug: "two", sentAtMs: 2 })
+  assert.equal(s.threadSteersBySlug().get("one"), before, "an untouched slug's entry is the same object")
+  assert.equal(s.threadSteersBySlug().get("three")?.length, 1)
+})
+
 test("forgetSession: DELETEs the row and returns it; the slug is gone", () => {
   const s = store()
   s.upsertSession(row({ slug: "phantom", session_id: "sid-1" }))

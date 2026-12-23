@@ -174,16 +174,28 @@ export function classifyLimitRecord(rec: LimitRecordLike, text: string | undefin
 // Node has no "build a Date from Y/M/D H:M in zone Z" primitive, so invert Intl: format a guess in the
 // target zone, measure how far the formatted wall clock is from the wall clock we want, and correct.
 // Two passes settle a DST boundary (the first correction can land on the other side of a transition).
+//
+// ONE FORMATTER PER ZONE. Building one costs far more than using it, and the board resolves the reset of
+// every thread that ended on a usage limit, archived ones included, on every build.
+const zoneFormatters = new Map<string, Intl.DateTimeFormat>()
+function zoneFormatter(timeZone: string): Intl.DateTimeFormat {
+  let formatter = zoneFormatters.get(timeZone)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hour12: false,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    })
+    zoneFormatters.set(timeZone, formatter)
+  }
+  return formatter
+}
 function zonedPartsAt(instantMs: number, timeZone: string): { y: number; mo: number; d: number; h: number; mi: number } {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    hour12: false,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).formatToParts(new Date(instantMs))
+  const parts = zoneFormatter(timeZone).formatToParts(new Date(instantMs))
   const get = (type: string) => parseInt(parts.find((p) => p.type === type)?.value ?? "", 10)
   // Intl renders midnight as hour 24 under hour12:false in some ICU versions — normalize it.
   const h = get("hour")
