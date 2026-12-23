@@ -171,7 +171,7 @@ export function keepMovedFocus(event: Event): void {
 
 // ── A layer's pages ─────────────────────────────────────────────────────────────────────────────────
 
-/** A layer moving from one page to the next: the new page settles, and a sheet's height eases, this long. */
+/** A layer moving from one page to the next: the new page settles, and a sheet slides to its height, this long. */
 export const PAGE_CROSS_MS = 320
 /** The page that leaves fades a little sooner than the new one settles, so the two are never both legible. */
 export const PAGE_CROSS_OUT_MS = 140
@@ -199,6 +199,7 @@ interface Outgoing {
   scrollTop: number
   /** Where the old page sat in the box holding it, which keeps its place in that box as the layer resizes. */
   at: { left: number; top: number; width: number; height: number }
+  /** How much of the sheet stood on the screen, for a layer passed as `sheet`. */
   height: number | undefined
   direction: "back" | "forward"
   /** How visible the old page was: one still fading in when the layer turned back leaves from there. */
@@ -212,7 +213,8 @@ interface Outgoing {
  * and the changelog's list and release pages. The old page vanished as the new one appeared, and a bottom
  * sheet jumped to the new page's height. Now the old page fades out over the new one, the new one fades in,
  * each drifting a few pixels the way the layer went (on to a page it has not shown from the right, back to
- * one it has from the left), and a layer passed as `resize` eases from the old page's height to the new.
+ * one it has from the left), and a bottom sheet passed as `sheet` slides from the old page's height to the new
+ * (slideSheet).
  *
  * `pageKey` names the page, the same `scrollKey` that starts each page at its top. `scroller` finds the
  * page's scroller, the box that is crossed: the old page is gone from the DOM by the time an effect runs, so
@@ -237,10 +239,10 @@ function placeIn(el: HTMLElement): { left: number; top: number; width: number; h
   return { left: rect.left - (holder?.left ?? 0), top: rect.top - (holder?.top ?? 0), width: rect.width, height: rect.height }
 }
 
-export function usePageCrossing(pageKey: string, { scroller, active, resize = null, push = false, root = pageKey }: {
+export function usePageCrossing(pageKey: string, { scroller, active, sheet = null, push = false, root = pageKey }: {
   scroller: () => HTMLElement | null
   active: boolean
-  resize?: HTMLElement | null
+  sheet?: HTMLElement | null
   push?: boolean
   root?: string
 }): void {
@@ -258,7 +260,7 @@ export function usePageCrossing(pageKey: string, { scroller, active, resize = nu
       const ghost = from.cloneNode(true) as HTMLElement
       ghost.removeAttribute("data-scroll-view")
       for (const el of ghost.querySelectorAll("[id]")) el.removeAttribute("id")
-      outgoing.current = { page: shown, ghost, scrollTop: from.scrollTop, at: placeIn(from), height: resize?.getBoundingClientRect().height, direction: step.direction, opacity: Number.parseFloat(getComputedStyle(from).opacity) || 0 }
+      outgoing.current = { page: shown, ghost, scrollTop: from.scrollTop, at: placeIn(from), height: sheet ? standingHeight(sheet) : undefined, direction: step.direction, opacity: Number.parseFloat(getComputedStyle(from).opacity) || 0 }
     }
   }
   if (shown !== pageKey) setShown(pageKey)
@@ -279,11 +281,11 @@ export function usePageCrossing(pageKey: string, { scroller, active, resize = nu
         if (last.page === pageKey) resume = { left: placeIn(last.ghost).left, opacity: Number.parseFloat(getComputedStyle(last.ghost).opacity) || 0 }
         last.ghost.remove()
       }
-      for (const a of last.animations) a.cancel()
+      stopCrossing(last)
       running.current = null
     }
     try {
-      running.current = { page: out.page, ...cross(out, to, resize, push, resume) }
+      running.current = { page: out.page, ...cross(out, to, sheet, push, resume) }
     } catch (error) {
       // Motion is never worth a broken layer: the new page is already in place, so drop the copy and stop.
       out.ghost.remove()
@@ -292,7 +294,7 @@ export function usePageCrossing(pageKey: string, { scroller, active, resize = nu
   }, [shown])
   useEffect(() => () => {
     running.current?.ghost.remove()
-    for (const a of running.current?.animations ?? []) a.cancel()
+    if (running.current) stopCrossing(running.current)
   }, [])
 }
 
@@ -301,10 +303,17 @@ interface Crossing {
   page: string
   ghost: HTMLElement
   animations: Animation[]
+  /** Takes back what a sheet's slide wrote on it (slideSheet). */
+  settle?: () => void
+}
+
+function stopCrossing(crossing: Crossing): void {
+  for (const a of crossing.animations) a.cancel()
+  crossing.settle?.()
 }
 
 /** Lays the old page's copy over `to` and starts the crossing (usePageCrossing). */
-function cross(out: Outgoing, to: HTMLElement, resize: HTMLElement | null, push: boolean, resume: { left: number; opacity: number } | null): { ghost: HTMLElement; animations: Animation[] } {
+function cross(out: Outgoing, to: HTMLElement, sheet: HTMLElement | null, push: boolean, resume: { left: number; opacity: number } | null): Omit<Crossing, "page"> {
   const holderEl = to.parentElement!
   const { ghost, scrollTop, at, height, direction, opacity } = out
   const reduced = prefersReducedMotion()
@@ -338,14 +347,117 @@ function cross(out: Outgoing, to: HTMLElement, resize: HTMLElement | null, push:
     to.animate([{ transform: `translateX(${shift}px)` }, { transform: "translateX(0)" }], { duration: PAGE_CROSS_MS, easing: SHEET_EASE }),
     to.animate([{ opacity: 0 }, { opacity: 1 }], { duration: PAGE_CROSS_MS - PAGE_CROSS_FADE_DELAY_MS, delay: PAGE_CROSS_FADE_DELAY_MS, easing: "ease-out", fill: "backwards" }),
   ]
-  const end = resize?.getBoundingClientRect().height
-  if (resize && !reduced && height !== undefined && end !== undefined && Math.abs(end - height) > 1) {
-    animations.push(resize.animate([{ height: `${height}px` }, { height: `${end}px` }], { duration: PAGE_CROSS_MS, easing: SHEET_EASE }))
-  }
+  const slide = sheet && !reduced && height !== undefined ? slideSheet(sheet, to, height) : null
+  if (slide) animations.push(...slide.animations)
   // The copy fades from as visible as its page was, and goes once it has: a later crossing leaves it to.
   const fade = ghost.animate([{ opacity, transform: "translateX(0)" }, { opacity: 0, transform: `translateX(${-shift}px)` }], { duration: PAGE_CROSS_OUT_MS, easing: "ease-out", fill: "forwards" })
   void fade.finished.then(() => ghost.remove(), () => ghost.remove())
-  return { ghost, animations }
+  return { ghost, animations, settle: slide?.settle }
+}
+
+/** The sheets sliding to a new height, and what ends each slide (slideSheet). */
+const sliding = new WeakMap<HTMLElement, () => void>()
+
+/** Put a sheet that is still sliding to a page's height (slideSheet) where that page has it, now. */
+export function endSheetSlide(sheet: HTMLElement): void {
+  sliding.get(sheet)?.()
+}
+
+/** How much of a bottom sheet stands on the screen: its box, less how far a slide still holds it down. */
+function standingHeight(sheet: HTMLElement): number {
+  const held = Number.parseFloat(getComputedStyle(sheet).translate.split(" ")[1] ?? "") || 0
+  return sheet.getBoundingClientRect().height - held
+}
+
+/**
+ * A bottom sheet's way from `from`, how tall it stood, to the height its new page has given it.
+ *
+ * NOTHING RUNS PER FRAME, as in ui/Fold. The sheet's height itself was eased until 2026-12-23, and every frame of
+ * that is a layout and a repaint of the sheet: with iOS Safari held to a phone's slower cores it drew three to
+ * seven positions of the move, about 118ms apart, while the sheet's own rise and fall stayed smooth. Now the
+ * sheet is laid out once and slides on `translate`, which the compositor moves. It hangs from the bottom of the
+ * screen, so a slide and a change of height look the same:
+ *
+ *   - a taller page's sheet starts down by the difference and comes up;
+ *   - a shorter page's sheet keeps the height it had, slides down by the difference, and the room that kept it,
+ *     all of it off the screen by then, goes with the slide. The room is padding INSIDE the scroller, which clips
+ *     what it holds: under it, the list ended at its new height at once, over rows still sliding up into it.
+ *
+ * `translate` and not `transform`, which is the sheet's own rise, exit and swipe: any of them can start before
+ * this ends, and the two add up.
+ *
+ * WHAT IS UNDER THE PAGE HOLDS STILL (`data-sheet-foot`): the sheet's buttons and the keyboard's strip, which sit
+ * on the bottom edge before and after. They slide the opposite way on the same clock, so a finger on its way to
+ * Allow or Continue finds the button where it was. They pass over the page as it slides, so they carry the
+ * sheet's color with them, down to the edge. A page with no buttons holds the empty strip still all the same:
+ * the keyboard's height is measured from it (lib/keyboardInset), and one sliding with the sheet read as a
+ * keyboard 315px tall before there was any.
+ */
+function slideSheet(sheet: HTMLElement, scroller: HTMLElement, from: number, clock: SlideClock = { duration: PAGE_CROSS_MS, easing: SHEET_EASE }): { animations: Animation[]; settle: () => void } | null {
+  const change = sheet.getBoundingClientRect().height - from
+  if (Math.abs(change) <= 1) return null
+  const foot = sheet.querySelector<HTMLElement>(":scope > [data-sheet-foot]")
+  if (change < 0) scroller.style.paddingBottom = `${Number.parseFloat(getComputedStyle(scroller).paddingBottom) - change}px`
+  if (foot) {
+    const color = backgroundBehind(foot)
+    foot.style.backgroundColor = color
+    foot.style.boxShadow = `0 ${foot.offsetHeight}px 0 ${color}`
+  }
+  const settle = () => {
+    sliding.delete(sheet)
+    scroller.style.paddingBottom = ""
+    if (!foot) return
+    foot.style.backgroundColor = ""
+    foot.style.boxShadow = ""
+  }
+  // Held at its end until `settle` runs beside the cancel, in one task: the padding and the slide it was for go in
+  // the same frame.
+  const timing: KeyframeAnimationOptions = { ...clock, fill: "forwards" }
+  const [start, end] = change > 0 ? [change, 0] : [0, -change]
+  const animations = [sheet.animate([{ translate: `0 ${start}px` }, { translate: `0 ${end}px` }], timing)]
+  if (foot) animations.push(foot.animate([{ translate: `0 ${-start}px` }, { translate: `0 ${-end}px` }], timing))
+  const finish = () => {
+    for (const a of animations) a.cancel()
+    settle()
+  }
+  sliding.set(sheet, finish)
+  void animations[0].finished.then(() => {
+    // A sheet already on its way out keeps both until it is gone: it leaves by its own height (`translateY(100%)`),
+    // so losing the padding part-way down pulled it back up the screen.
+    if (sheet.dataset.sheetPhase === "leaving") return
+    finish()
+  }, () => {})
+  return { animations, settle }
+}
+
+export interface SlideClock { duration: number; easing: string }
+
+/**
+ * A bottom sheet whose own content opens and shuts (ui/Fold), sliding to its new height as `key` changes, on the
+ * folds' clock. `scroller` is the list in it. A sheet that pages gets the same slide from `usePageCrossing`.
+ */
+export function useSheetSlide(sheet: HTMLElement | null, scroller: HTMLElement | null, key: string, clock: SlideClock): void {
+  const [shown, setShown] = useState(key)
+  const from = useRef<number | undefined>(undefined)
+  const running = useRef<ReturnType<typeof slideSheet>>(null)
+  const stop = () => {
+    for (const a of running.current?.animations ?? []) a.cancel()
+    running.current?.settle()
+    running.current = null
+  }
+  // Read while the DOM still holds what the sheet showed.
+  if (shown !== key) {
+    from.current = sheet ? standingHeight(sheet) : undefined
+    setShown(key)
+  }
+  useLayoutEffect(() => {
+    const was = from.current
+    from.current = undefined
+    if (!sheet || !scroller || was === undefined || typeof sheet.animate !== "function") return
+    stop()
+    if (!prefersReducedMotion()) running.current = slideSheet(sheet, scroller, was, clock)
+  }, [shown])
+  useEffect(() => stop, [])
 }
 
 /** The page on top slides between its place and the right edge, over the one beneath, which rests a quarter back.

@@ -2,8 +2,9 @@ import { useRef, useState } from "react"
 import { flushSync } from "react-dom"
 import { createRoot } from "react-dom/client"
 import "./styles.css"
-import { MobileBottomSheet, SheetPageTitle } from "./components/MobileBottomSheet.tsx"
+import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_SOLID, SheetKeyboardFooter, SheetPageTitle } from "./components/MobileBottomSheet.tsx"
 import { SheetPresence } from "./lib/sheetMotion.tsx"
+import { focusInTap } from "./lib/focusInTap.ts"
 import { Dialog } from "./components/ui/Dialog.tsx"
 
 // One phone bottom sheet with its real motion (lib/sheetMotion.tsx): it rises, leaves inside
@@ -60,7 +61,8 @@ function Fixture() {
 }
 
 // `?pages`: a sheet that pages, as the push sheet does from its project list to a project: a short list
-// whose rows step on to a taller page, and that page's ‹ back. Driven by sheetMotion.e2e.test.ts.
+// whose rows step on to a taller page, and that page's ‹ back. `?pages=foot` gives both pages a button under them,
+// as an approval's sheet has. Driven by sheetMotion.e2e.test.ts.
 function PagesFixture() {
   const [open, setOpen] = useState(false)
   const [page, setPage] = useState<"list" | "detail">("list")
@@ -71,7 +73,11 @@ function PagesFixture() {
       </button>
       <SheetPresence>
         {open && (
-          <MobileBottomSheet title="Paging sheet" dataAttr="data-fixture-sheet" scrollKey={page} onRequestClose={() => setOpen(false)}>
+          <MobileBottomSheet title="Paging sheet" dataAttr="data-fixture-sheet" scrollKey={page} onRequestClose={() => setOpen(false)}
+            footer={new URLSearchParams(location.search).get("pages") === "foot" ? (
+              <SheetKeyboardFooter><button type="button" data-fixture-act className={`${SHEET_BUTTON} ${SHEET_BUTTON_SOLID} flex-1`}>Allow</button></SheetKeyboardFooter>
+            ) : undefined}
+          >
             {page === "list" ? (
               <>
                 {/* A spinner, as a push in flight draws: an animation that never ends, which the leaving copy keeps. */}
@@ -93,6 +99,41 @@ function PagesFixture() {
                     Commit {i + 1}
                   </div>
                 ))}
+              </>
+            )}
+          </MobileBottomSheet>
+        )}
+      </SheetPresence>
+    </div>
+  )
+}
+
+// `?rename`: the thread's ⋯ sheet and its Rename (MobileThreadActionsSheet): a long list whose row steps to a
+// short page, a field focused in the tap with Save pinned under it. Driven by sheetMotion.e2e.test.ts.
+function RenameFixture() {
+  const [open, setOpen] = useState(false)
+  const [page, setPage] = useState<"list" | "rename">("list")
+  const field = useRef<HTMLInputElement>(null)
+  return (
+    <div className="min-h-screen bg-bg p-4 text-fg">
+      <button type="button" data-open-sheet className="rounded border border-border-strong px-3 py-2" onClick={() => setOpen(true)}>
+        Open
+      </button>
+      <SheetPresence>
+        {open && (
+          <MobileBottomSheet title="Renaming sheet" dataAttr="data-fixture-sheet" scrollKey={page} onRequestClose={() => setOpen(false)}
+            footer={page === "rename" ? <SheetKeyboardFooter><button type="button" data-fixture-act className={`${SHEET_BUTTON} ${SHEET_BUTTON_SOLID} flex-1`}>Save</button></SheetKeyboardFooter> : undefined}
+          >
+            {page === "list" ? Array.from({ length: 9 }, (_, i) => (
+              <button type="button" key={i} data-fixture-step className="block h-[52px] w-full px-[18px] text-left" onClick={() => focusInTap(() => field.current, { commit: () => setPage("rename"), select: true })}>
+                Rename {i + 1}
+              </button>
+            )) : (
+              <>
+                <SheetPageTitle back={() => setPage("list")}>Rename</SheetPageTitle>
+                <div className="px-[18px]">
+                  <input ref={field} data-fixture-field aria-label="Thread title" defaultValue="Acme" className="h-11 w-full rounded-lg border border-border bg-bg px-3 text-[16px]" />
+                </div>
               </>
             )}
           </MobileBottomSheet>
@@ -181,4 +222,4 @@ function SwapForm({ close, back }: { close: () => void; back: () => void }) {
 }
 
 const mode = new URLSearchParams(location.search)
-createRoot(document.getElementById("root")!).render(mode.has("pages") ? <PagesFixture /> : mode.has("dialog") ? <DialogPagesFixture /> : mode.has("swap") ? <DialogSwapFixture /> : <Fixture />)
+createRoot(document.getElementById("root")!).render(mode.has("pages") ? <PagesFixture /> : mode.has("rename") ? <RenameFixture /> : mode.has("dialog") ? <DialogPagesFixture /> : mode.has("swap") ? <DialogSwapFixture /> : <Fixture />)

@@ -28,6 +28,10 @@ import { useEffect, useLayoutEffect, useState, type RefObject } from "react"
 // smallest phone keyboard is well over 150px).
 export const KEYBOARD_MIN_PX = 60
 
+// How long the bar's box is read again, frame by frame, after the last sign that anything moved (useKeyboardInset):
+// past the slowest keyboard rise recorded, 0.44s on a slowed iPhone (2026-12-23).
+const SETTLE_MS = 1000
+
 export interface ViewportReading {
   // Bottom edge of the pinned box, in layout-viewport (client) coordinates.
   pinnedBottom: number
@@ -48,14 +52,17 @@ export function keyboardInsetFrom({ pinnedBottom, visual }: ViewportReading): nu
  * ancestors. A panel that slides in (lib/sheetMotion.tsx) is measured on its first frame, when the
  * phone's new-thread page still sits a whole screen below the viewport, and its raw bottom read as a
  * keyboard 844px tall: the spacer took the page's height and the prompt was squeezed to nothing, with
- * no later event to measure it again. Translations are all this app moves a panel by; a scale or a
- * rotation would still be read as drawn.
+ * no later event to measure it again. Both spellings of a translate are taken off: `transform`, and the
+ * `translate` a sheet slides between two pages on. Translations are all this app moves a panel by; a scale
+ * or a rotation would still be read as drawn.
  */
 export function restingBottom(el: Element): number {
   let bottom = el.getBoundingClientRect().bottom
   for (let e: Element | null = el; e; e = e.parentElement) {
-    const transform = getComputedStyle(e).transform
+    const { transform, translate } = getComputedStyle(e)
     if (transform && transform !== "none") bottom -= new DOMMatrixReadOnly(transform).m42
+    // Computed as "none", "<x>" or "<x> <y>", in px for the lengths a slide is written in.
+    if (translate && translate !== "none") bottom -= Number.parseFloat(translate.split(" ")[1] ?? "") || 0
   }
   return bottom
 }
@@ -153,8 +160,10 @@ export function useUndoKeyboardPan(ref: RefObject<HTMLElement | null>, enabled: 
 
 /**
  * The keyboard's inset over `ref`'s box. `ref` must be an element whose BOTTOM is pinned to the bottom
- * of the fixed panel (the bar's own wrapper, with the spacer inside it) — so growing the spacer never
- * moves the edge it measures, and the reading cannot feed back on itself.
+ * of the fixed panel, whatever is in it: the panel itself, or a wrapper that always fits it. Growing the
+ * spacer then never moves the edge it measures, and the reading cannot feed back on itself. The spacer
+ * itself will not do: in a panel that has run out of room it is pushed out past the panel's bottom, reads
+ * that as more keyboard, and grows again (MobileBottomSheet, until 2026-12-23).
  */
 export function useKeyboardInset(ref: RefObject<HTMLElement | null>, enabled: boolean): number {
   const [inset, setInset] = useState(0)
@@ -164,60 +173,59 @@ export function useKeyboardInset(ref: RefObject<HTMLElement | null>, enabled: bo
       return
     }
     let frame = 0
-    let live = true
-    const measure = () => {
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => {
-        const el = ref.current
-        if (!el) return
+    let until = 0
+    const read = () => {
+      const el = ref.current
+      if (el) {
         const vv = window.visualViewport
         setInset(keyboardInsetFrom({
           pinnedBottom: restingBottom(el),
           visual: vv ? { offsetTop: vv.offsetTop, height: vv.height, scale: vv.scale } : null,
         }))
-        // A READING TAKEN MID-MOTION IS READ AGAIN when the motion ends. The box is measured where it is
-        // painted, so a panel sliding in is read wherever the slide has got to: a phone sheet enters at
-        // translate-y-full, and a field that took focus as it mounted (the comment sheet's box) was read
-        // with the sheet's bottom a whole sheet below the visible band, which padded its buttons with
-        // 209px of empty space that nothing re-read (2026-12-01). So whatever is moving the box or any
-        // box around it (a transition or a keyframe animation, finished or cancelled) is waited out.
-        const moving = typeof document.getAnimations === "function"
-          ? document.getAnimations().filter((animation) => {
-            const target = animation.effect instanceof KeyframeEffect ? animation.effect.target : null
-            return animation.playState === "running" && target instanceof Element && target.contains(el)
-          })
-          : []
-        if (moving.length > 0) {
-          void Promise.allSettled(moving.map((animation) => animation.finished)).then(() => {
-            if (live) measure()
-          })
-        }
-      })
+      }
+      frame = performance.now() < until ? requestAnimationFrame(read) : 0
+    }
+    // ONE READING IS NEVER THE LAST WORD: it is read again on every frame until nothing has moved for SETTLE_MS.
+    // A reading can be wrong for as long as the page is in motion, and no event says when it stops being so. A
+    // sheet was read part-way up its slide and its buttons padded with 209px of empty space that nothing re-read
+    // (2026-12-01). While a field takes the focus over a scrolled list, iOS pans the page by hundreds of pixels
+    // and back, and for a frame the box and the visual viewport are read from either side of the jump
+    // (2026-12-23). The same inset again renders nothing. With no field focused and none just left there is no
+    // keyboard to follow, so a bar nobody is typing in is read once.
+    const settle = () => {
+      until = performance.now() + SETTLE_MS
+      frame ||= requestAnimationFrame(read)
+    }
+    const measure = () => {
+      if (document.activeElement?.matches("textarea, input, [contenteditable='true']")) settle()
+      else frame ||= requestAnimationFrame(read)
     }
     measure()
     const vv = window.visualViewport
     vv?.addEventListener("resize", measure)
     vv?.addEventListener("scroll", measure)
     window.addEventListener("resize", measure)
+    // The pan, and useUndoKeyboardPan putting the page back.
+    window.addEventListener("scroll", measure)
     // The keyboard opens on focus and closes on blur, and on iOS the viewport events for it can trail
-    // the focus change by a frame or two; re-reading on both costs nothing.
-    window.addEventListener("focusin", measure)
-    window.addEventListener("focusout", measure)
+    // the focus change by a frame or two.
+    window.addEventListener("focusin", settle)
+    window.addEventListener("focusout", settle)
     // And no event at all says that the panel has settled: over a scrolled page whose toolbar is shrunken, iOS
     // lays every fixed box out a toolbar's height short as the keyboard rises, and at full height again a
     // frame after its last viewport event. Read in between, the bar sat 40px down, under Safari's address pill
     // (2026-12-22). So the boxes the bar is pinned in are watched themselves.
     const boxes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure)
-    for (let e = ref.current?.parentElement; e && e !== document.body; e = e.parentElement) boxes?.observe(e)
+    for (let e: HTMLElement | null = ref.current; e && e !== document.body; e = e.parentElement) boxes?.observe(e)
     return () => {
-      live = false
       cancelAnimationFrame(frame)
       boxes?.disconnect()
       vv?.removeEventListener("resize", measure)
       vv?.removeEventListener("scroll", measure)
       window.removeEventListener("resize", measure)
-      window.removeEventListener("focusin", measure)
-      window.removeEventListener("focusout", measure)
+      window.removeEventListener("scroll", measure)
+      window.removeEventListener("focusin", settle)
+      window.removeEventListener("focusout", settle)
     }
   }, [ref, enabled])
   return enabled ? inset : 0
