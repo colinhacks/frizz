@@ -136,7 +136,6 @@ export interface ClaudeQueryStartOptions {
   permissionMode?: ClaudePermissionMode
   env?: Readonly<Record<string, string | undefined>>
   canUseTool?: ClaudeCanUseTool
-  waitForReserve?: (signal: AbortSignal) => Promise<void>
   onElicitation?: ClaudeOnElicitation
   onDiagnostic?: (event: ClaudeDiagnostic) => void
   // The `rate_limit_info` of every `rate_limit_event` the stream carries, handed over raw: the
@@ -1228,17 +1227,6 @@ function startClaudeQuery(executablePath: string, options: ClaudeQueryStartOptio
     diagnostic?.({ kind: "stderr", ...redacted })
   }
 
-  // Never interrupt a writer. The CLI waits here before a prompt or agent
-  // starts, and after ALL tools in a parallel batch have returned. The SDK
-  // timeout is in seconds; a hold can last until the next weekly reset.
-  const waitForReserve = options.waitForReserve
-  const checkpoint = {
-    timeout: 8 * 24 * 60 * 60,
-    hooks: [async (_input: unknown, _id: string | undefined, { signal }: { signal: AbortSignal }) => {
-      await waitForReserve?.(AbortSignal.any([signal, lifecycleAbort.signal]))
-      return {}
-    }],
-  }
   const raw = query({
     prompt: input,
     options: {
@@ -1249,7 +1237,6 @@ function startClaudeQuery(executablePath: string, options: ClaudeQueryStartOptio
       ...(permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
       ...sessionOptions(options.session, sessionId),
       canUseTool,
-      ...(waitForReserve ? { hooks: { UserPromptSubmit: [checkpoint], SubagentStart: [checkpoint], PostToolBatch: [checkpoint] } } : {}),
       onElicitation,
       // EVERY scope by default — see ClaudeQueryStartOptions.settingSources. `[]` was correct while this
       // was a standalone foundation nothing dispatched through; once the broker became the DEFAULT

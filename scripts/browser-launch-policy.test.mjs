@@ -1,9 +1,11 @@
 import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
+import { once } from "node:events"
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { isInstalledChrome, launchHeadless } from "./lib/headless-browser.mjs"
+import { endOnClose, isInstalledChrome, launchHeadless } from "./lib/headless-browser.mjs"
 
 // Agents automate ONE browser here: puppeteer's chrome-headless-shell, through
 // `scripts/lib/headless-browser.mjs`. This pins that as a SHAPE, because the rule had been broken by
@@ -45,10 +47,19 @@ test("only the shared launcher holds puppeteer itself", () => {
   assert.deepEqual(offenders(value, [HELPER, MCP_WRAPPER, "scripts/ink-gaps.mjs"]), [], `launch through launchHeadless() from ${HELPER} instead`)
 })
 
-test("the launcher takes one of this Mac's browser slots before it launches, and bounds the close", () => {
-  // What the slots and the bounded close do is tested in browser-slots.test.mjs. This is that every launch goes through both.
-  const launcher = read(HELPER).split("export async function launchHeadless")[1]
-  assert.match(launcher, /await takeBrowserSlot\(\)[^]*puppeteer\.launch\([^]*once\("exit", slot\.release\)[^]*endOnClose\(/)
+test("close() ends a browser that was asked to close and never exits", { skip: process.platform === "win32", timeout: 30_000 }, async () => {
+  // Puppeteer's close(): ask, then wait for the process with no limit. This one ignores being asked.
+  const child = spawn("/bin/sleep", ["600"], { detached: true, stdio: "ignore" })
+  const exited = once(child, "exit")
+  const browser = { process: () => child, close: async () => { await exited } }
+  endOnClose(browser, 100)
+  try {
+    await browser.close()
+    assert.equal(child.signalCode, "SIGKILL")
+  } finally {
+    child.kill("SIGKILL")
+  }
+  assert.match(read(HELPER).split("export async function launchHeadless")[1], /\bendOnClose\(browser/)
 })
 
 test("no second automation library arrives without the launcher's decisions", () => {

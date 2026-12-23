@@ -62,38 +62,6 @@ function fixture(answers: Record<string, unknown>) {
 const FAULT = { window: "weekly" as const, at: "2026-12-02T10:00:00.000Z" }
 const AFTER_FAULT = Date.parse(FAULT.at) + 1_000
 
-test("the reserve waits for the active Claude account, not a percentage or a prospective switch", async () => {
-  let now = AFTER_FAULT
-  const answers = (state: string, usedPercent: number, key = "weekly", resetsAt?: number) => ({
-    describe: DESCRIBE,
-    "accounts:claude": { active: "b", accounts: [ACCOUNTS.accounts[0],
-      { id: "b", label: "work", state, windows: [{ key, label: key, usedPercent, resetsAt }] }] },
-  })
-  const f = fixture(answers("ok", 89.99))
-  const helper = createAccountHelper({ readConfig: () => f.config, now: () => now, log: () => {} })
-  try {
-    assert.equal(await helper.claudeReserve(), "clear")
-    f.set(answers("reserved", 90, "weekly", now / 1000 + 180))
-    now += 61_000
-    assert.equal((await helper.accounts("claude"))?.accounts[1]?.state, "ok")
-    assert.deepEqual(await Promise.all([helper.claudeReserve(), helper.claudeReserve()]), ["held", "held"])
-    assert.equal(f.requests().filter((r) => r.op === "accounts").length, 2)
-    for (const [next, expected] of [
-      [{ describe: DESCRIBE, "accounts:claude": "fail" }, "held"],
-      [{ describe: DESCRIBE, "accounts:claude": "fail" }, "clear"],
-      [answers("reserved", 97, "weekly", now / 1000), "clear"],
-      [answers("spent", 100, "5h"), "clear"],
-      [answers("spent", 100), "held"],
-      [answers("ok", 0), "clear"],
-      [{ describe: DESCRIBE, "accounts:claude": "fail" }, "unknown"],
-    ] as const) {
-      f.set(next)
-      now += 61_000
-      assert.equal(await helper.claudeReserve(), expected)
-    }
-  } finally { f.done() }
-})
-
 test("the runner sends one JSON request and reads one JSON answer, and refuses what is not one", async () => {
   const f = fixture({ describe: DESCRIBE, "accounts:claude": "fail", "accounts:codex": "garbage" })
   try {

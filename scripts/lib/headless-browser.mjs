@@ -1,6 +1,6 @@
 // THE ONE PLACE THIS REPO LAUNCHES A BROWSER TO AUTOMATE. Every script and every e2e test calls
 // `launchHeadless()`; nothing else calls `puppeteer.launch`, and `scripts/browser-launch-policy.test.mjs`
-// fails the suite if something does. Five decisions live here so that no call site can get them wrong.
+// fails the suite if something does. Four decisions live here so that no call site can get them wrong.
 //
 // 1. THE BROWSER IS PUPPETEER'S `chrome-headless-shell`, NEVER THE INSTALLED GOOGLE CHROME.
 //    An agent must not run the maintainer's real browser binary, on any profile (AGENTS.md § Agents
@@ -33,11 +33,7 @@
 //    (207, 34, 46). Pinning it makes a result independent of the machine that produced it. Pass
 //    `colorScheme: "light"` for the other, or emulate per page with `page.emulateMediaFeatures`.
 //
-// 4. ONLY SO MANY RUN AT ONCE ON THIS MAC, across every project, because each busy one goes ahead of all
-//    the ordinary work on it. The launch waits for a slot and says on stderr what it is waiting for;
-//    lib/browser-slots.mjs has the number, the measurements behind it and why it cannot deadlock.
-//
-// 5. `close()` ENDS THE BROWSER. Puppeteer asks it to close and then waits for its process to exit, with
+// 4. `close()` ENDS THE BROWSER. Puppeteer asks it to close and then waits for its process to exit, with
 //    no limit, and on a busy Mac the headless shell often does not: its children are gone within half a
 //    second and the empty process stays. Measured 2026-12-22, 8 closes of 8 took over six seconds, and
 //    in ten minutes of everyone's browsers the stuck ones lasted up to 157s and were a quarter of all
@@ -56,7 +52,6 @@
 // Puppeteer itself passes `--use-mock-keychain` (AGENTS.md § Never put a macOS keychain dialog on the
 // maintainer's screen), a fresh temp profile per launch, and tears the profile down on close.
 import puppeteer from "puppeteer"
-import { takeBrowserSlot } from "./browser-slots.mjs"
 
 const BASE_ARGS = ["--no-sandbox", "--force-color-profile=srgb"]
 // Blink's PreferredColorScheme enum: 0 is dark, 1 is light. `--force-dark-mode` does nothing to the shell.
@@ -99,26 +94,13 @@ export function endOnClose(browser, graceMs) {
   }
 }
 
-// A browser test waits for its slot HERE, as the file loads, and keeps it until the file ends. No test has
-// started then, so the wait is not charged to a test's own timeout.
-if (/\.e2e\.test\.ts$/.test(process.argv[1] ?? "") && Object.keys(process.env).some((name) => /^FRIZZ_\w*_E2E_URL$/.test(name))) await takeBrowserSlot()
-
 /** @param {Omit<import("puppeteer").LaunchOptions, "executablePath" | "channel" | "headless"> & { colorScheme?: "dark" | "light" }} [options] */
 export async function launchHeadless({ args = [], colorScheme = "dark", ...options } = {}) {
   for (const [key, why] of Object.entries(REFUSED)) {
     if (key in options) throw new Error(`launchHeadless: \`${key}\` is not accepted — ${why}. See scripts/lib/headless-browser.mjs.`)
   }
   if (!(colorScheme in COLOR_SCHEME_ARG)) throw new Error(`launchHeadless: colorScheme must be "dark" or "light", not ${JSON.stringify(colorScheme)}`)
-  const slot = await takeBrowserSlot()
-  let browser
-  try {
-    browser = await puppeteer.launch({ ...options, headless: "shell", args: [...BASE_ARGS, COLOR_SCHEME_ARG[colorScheme], ...args] })
-  } catch (error) {
-    slot.release()
-    throw error
-  }
-  slot.heldBy(browser.process().pid)
-  browser.process().once("exit", slot.release)
+  const browser = await puppeteer.launch({ ...options, headless: "shell", args: [...BASE_ARGS, COLOR_SCHEME_ARG[colorScheme], ...args] })
   endOnClose(browser, options.userDataDir || args.some((arg) => arg.startsWith("--user-data-dir")) ? KEPT_PROFILE_GRACE_MS : CLOSE_GRACE_MS)
   const executable = browser.process().spawnfile
   if (isInstalledChrome(executable)) {
