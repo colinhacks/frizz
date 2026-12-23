@@ -29,5 +29,5 @@ export const SETTINGS_DESCRIPTION = {
   questionsRow: "Every open question in one list, from a row atop the sidebar or a switch atop a phone's Queue",
   threadLabels: "Label threads and filter by label",
   transcriptSearch: "Search finds threads by what was said in them, not only by their titles",
-  pageComments: "Comment on the pages and reports agents link, and edit the text they mark",
+  interactivePages: "A page an agent links follows its rewrites, and can take your comments and edits",
 } as const

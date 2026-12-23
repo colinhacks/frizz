@@ -7,7 +7,8 @@ import test from "node:test"
 // linked page opens in a tab of its own, takes a comment on a passage and one on an element, and its feedback
 // boxes are filled in; the worker rewrites the file and all of it is still there; the thread's prompt box
 // counts it; and Send on the page carries the lot, read back from the WORKER's own transcript. All of it is
-// opt-in (Settings.pageComments): off, the same link is the plain file, and a report takes no comments.
+// opt-in (Settings.interactivePages): off, the same link is the plain file, and a report takes no comments. On,
+// a page takes comments only where it asked for them.
 //
 // Real server, real broker, real delivery; the worker is the scripted one, so nothing signs in:
 //   nub scripts/adhoc-stack.mjs --port=<port> --project=<a throwaway git repo> --claude-bin=$PWD/scripts/scripted-claude.mjs
@@ -61,8 +62,8 @@ test("comments and feedback boxes on a linked page survive its rewrite and reach
   const projectSlug = await idle()
   const threadUrl = `${baseUrl}/project/${projectSlug}?thread=${slug}`
 
-  const setPageComments = async (pageComments: boolean) => api.mutate("settingsSet", { ...await api.query("settingsGet") as object, pageComments })
-  assert.notEqual((await api.query("settingsGet") as { pageComments?: boolean }).pageComments, true, "off until someone turns it on")
+  const setInteractivePages = async (interactivePages: boolean) => api.mutate("settingsSet", { ...await api.query("settingsGet") as object, interactivePages })
+  assert.notEqual((await api.query("settingsGet") as { interactivePages?: boolean }).interactivePages, true, "off until someone turns it on")
 
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
@@ -80,7 +81,7 @@ test("comments and feedback boxes on a linked page survive its rewrite and reach
     await thread.goto(threadUrl, { waitUntil: "networkidle2" })
     const bare = await thread.waitForSelector(`[data-thread-surface="${slug}"] a[href*="options.html"]`, { visible: true, timeout: 30_000 })
     assert.match((await bare!.evaluate((a) => a.getAttribute("href")))!, /\/local-file\?/)
-    await setPageComments(true)
+    await setInteractivePages(true)
 
     // 1. THE LINK in the agent's message opens the page in a tab of its own, under the thread's address.
     await thread.goto(threadUrl, { waitUntil: "networkidle2" })
@@ -343,13 +344,57 @@ test("comments and feedback boxes on a linked page survive its rewrite and reach
     if (shots) await phone.screenshot({ path: `${shots}/phone-list.png` })
     assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth), 390, "nothing runs off the phone's edge")
 
-    // 11. A PAGE THAT ASKED FOR NO COMMENTS has nothing around it.
-    const quiet = join(dir, "demo.html")
-    writeFileSync(quiet, pageHtml().replace("<title>", '<meta name="frizz-comments" content="off"><title>'))
+    // 11. A PAGE THAT ASKED FOR NOTHING takes no comment and has nothing around it, on a phone nothing but the way
+    // back. The tag in its head asks, and so does a box its own script draws once it has loaded.
+    const addressOf = (name: string, head = "", script = "") => {
+      const other = join(dir, name)
+      writeFileSync(other, `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">${head}<title>${name}</title></head><body><p id="a">Nothing to say about this one.</p><script>${script}</script></body></html>`)
+      return tab.url().replace(/path=[^&#]*.*$/, `path=${encodeURIComponent(other)}`)
+    }
+    const openHere = async (url: string) => {
+      await tab.goto(url, { waitUntil: "networkidle2" })
+      const inner = await framed()
+      await tab.waitForFunction((name) => document.title === name, { timeout: 5000 }, decodeURIComponent(url).split("/").at(-1)!)
+      return inner
+    }
+    // Selected, then ⌘I: a comment where the page takes one, the page's own key where it does not.
+    const askToComment = async (inner: Frame) => {
+      await inner.evaluate(() => {
+        addEventListener("keydown", (e) => { if (e.key === "i") document.body.dataset.key = String(e.defaultPrevented) })
+        focus()
+        getSelection()!.selectAllChildren(document.querySelector("#a")!)
+      })
+      await tab.keyboard.down("Meta")
+      await tab.keyboard.press("i")
+      await tab.keyboard.up("Meta")
+      await inner.waitForFunction(() => document.body.dataset.key !== undefined, { timeout: 5000 })
+      return inner.evaluate(() => document.body.dataset.key === "true")
+    }
     await tab.bringToFront()
-    await tab.goto(tab.url().replace(encodeURIComponent(file), encodeURIComponent(quiet)), { waitUntil: "networkidle2" })
-    await framed()
-    await tab.waitForSelector("[data-page-bar]", { hidden: true, timeout: 5000 })
+    const quiet = addressOf("demo.html")
+    const still = await openHere(quiet)
+    assert.equal(await tab.$("[data-page-bar]"), null, "no bar under a page that asked for nothing")
+    assert.equal(await askToComment(still), false, "its keys are its own")
+    await new Promise((r) => setTimeout(r, 300))
+    assert.equal(await tab.$("[data-comment-editor], [data-comment-selection]"), null, "and a passage selected on it offers no comment")
+    await shot("asked-nothing")
+    for (const url of [
+      addressOf("tag.html", '<meta name="frizz-comments" content="on">'),
+      addressOf("late.html", "", "setTimeout(() => document.body.insertAdjacentHTML('beforeend', '<textarea data-feedback=\"notes\"></textarea>'), 400)"),
+    ]) {
+      const inner = await openHere(url)
+      await tab.waitForSelector("[data-page-bar] [data-page-send]", { visible: true, timeout: 5000 })
+      assert.equal(await askToComment(inner), true)
+      await tab.waitForSelector("[data-comment-editor] textarea", { visible: true, timeout: 5000 })
+    }
+
+    await phone.bringToFront()
+    await phone.goto(quiet, { waitUntil: "networkidle2" })
+    await phone.waitForFunction(() => document.title === "demo.html", { timeout: 5000 })
+    await phone.waitForSelector("[data-page-bar] a span", { visible: true, timeout: 5000 })
+    assert.equal(await phone.$("[data-page-bar] button, [data-page-bar] textarea"), null, "a phone keeps the way back, and only that")
+    assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth), 390)
+    if (shots) await phone.screenshot({ path: `${shots}/phone-asked-nothing.png` })
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

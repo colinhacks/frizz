@@ -6500,14 +6500,15 @@ export const Settings = z.object({
    */
   transcriptSearch: z.boolean().optional(),
   /**
-   * COMMENTS ON PAGES, opt-in to start with (maintainer, 2026-12-22). On, an HTML page an agent links opens in
-   * Frizz's frame (web PageFeedbackPage), where the human comments on it and edits what the agent marked, a
-   * Markdown file in a reader takes comments too, and the worker contract says so. Off (the default), a page
-   * opens bare in a tab, a reader takes none, and no worker hears of it. A comment already written stays.
+   * INTERACTIVE PAGES, opt-in to start with (maintainer, 2026-12-22). On, an HTML page an agent links opens in
+   * Frizz's frame (web PageFeedbackPage) and follows its rewrites, and one the agent asked for comments on takes
+   * them, with edits to what it marked. A Markdown file in a reader takes comments too, and the worker contract
+   * says all of it. Off (the default), a page opens bare in a tab, a reader takes none, and no worker hears of
+   * it. A comment already written stays.
    *
    * Machine-level, like `threadLabels`: one switch for every browser and phone.
    */
-  pageComments: z.boolean().optional(),
+  interactivePages: z.boolean().optional(),
   /** Also list waiting pins in Queue, on every project and device. */
   queuePinnedThreads: z.boolean().optional(),
   // There is no `font` key any more. The interface rendered in one of two type families as a machine
