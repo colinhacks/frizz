@@ -43,7 +43,8 @@ function devRenderScanScript(): Plugin {
 // Dev is served same-origin through the server's Vite middleware, so no proxy.
 export default defineConfig({
   plugins: [react(), tailwindcss(), devRenderScanScript()],
-  build: { outDir: "dist", emptyOutDir: true },
+  // Two pages: the app, and the tiny one a long-hidden tab waits on (src/lib/parking.ts).
+  build: { outDir: "dist", emptyOutDir: true, rollupOptions: { input: { index: "index.html", parked: "parked.html" } } },
   // Vite pre-bundles the npm packages it finds by crawling the HTML files on disk, and the render scan's
   // script is added to the page by the plugin above, so that crawl never sees react-scan. On a cold
   // dependency cache the first page served found it late, re-bundled, and RELOADED every open page: a

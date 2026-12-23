@@ -193,6 +193,21 @@ export const DOCUMENT_ISOLATION_HEADERS = {
   "referrer-policy": "no-referrer",
 } as const
 
+/** The page a long-hidden tab waits on (packages/web/src/lib/parking.ts). */
+export const PARKED_PAGE = "parked.html"
+
+/**
+ * The parked page's headers: the isolation every document has, plus the one that makes it cross-origin
+ * isolated. A browser may not run an isolated page in the process of one that is not, so a tab that goes from
+ * the board to this page gets a new process and the board's exits. That is the whole point of the page: the
+ * same page without this header kept the board's process, and its 85 to 110 MB, for as long as it was watched
+ * (Chrome for Testing 158, 2026-12-22). A browser ignores it on a plain-HTTP LAN board.
+ */
+export const PARKED_PAGE_HEADERS = {
+  ...DOCUMENT_ISOLATION_HEADERS,
+  "cross-origin-embedder-policy": "require-corp",
+} as const
+
 /**
  * Reduce a request target or redirect path to a guaranteed same-origin relative path.
  * Rejects protocol-relative (`//host`), backslash-relative (`/\host`), absolute URLs, and ASCII controls.
@@ -220,9 +235,8 @@ export function safeSameOriginTarget(raw: string): string {
  * each attempt is a `securitypolicyviolation` the browser reports instead.
  *
  * Scripts and nothing else, on purpose. The built app loads one module graph from `/assets`, writes no
- * inline script but index.html's own (the theme bootstrap, the boot watchdog and the phone's boot mark),
- * calls no `eval` and starts no worker, so this
- * costs it nothing. Styles, images, frames and connections are left as they were: Mermaid and the
+ * inline script but index.html's own (the theme bootstrap, the boot watchdog and the phone's boot mark)
+ * and parked.html's one, calls no `eval` and starts no worker, so this costs it nothing. Styles, images, frames and connections are left as they were: Mermaid and the
  * highlighter write inline styles, and how a browser matches a WebSocket against `'self'` has differed
  * between them. Not sent by the Vite dev server, whose own inline scripts change with every edit.
  */

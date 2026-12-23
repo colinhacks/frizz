@@ -36,7 +36,7 @@ import { releaseTitle, useChangelogNav } from "../lib/changelogNav.ts"
 
 export type NotifPerm = "default" | "granted" | "denied" | "unsupported"
 // A PHONE'S BROWSER CANNOT SHOW THESE, whatever `Notification.permission` says. Frizz raises a notification
-// from the page itself (`new Notification`, api/board-stream.ts) once the page is hidden. Chrome for Android
+// from the page itself (`new Notification`, lib/notifications.ts) once the page is hidden. Chrome for Android
 // refuses that constructor (it throws: a notification there comes from a service worker, and Frizz has
 // none), and iOS suspends a hidden page before the event that would raise one reaches it. Until 2026-11-19
 // a phone's Settings offered the switch and "Allow notifications", took the permission, and nothing ever

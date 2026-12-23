@@ -77,6 +77,7 @@ const NEEDS_REAL_STACK = [
   "packages/web/src/components/usageCard.e2e.test.ts",
   "packages/web/src/components/threadSurfaceFileDrop.e2e.test.ts",
   "packages/web/src/components/pageFrame.e2e.test.ts",
+  "packages/web/src/components/parkedTab.e2e.test.ts",
   "packages/web/src/components/pinnedBandReorder.e2e.test.ts",
   "packages/web/src/components/consolePinnedBand.e2e.test.ts",
   "packages/web/src/components/queueOneAtATime.e2e.test.ts",

@@ -1,0 +1,85 @@
+<!doctype html>
+<!-- WHERE A LONG-HIDDEN TAB WAITS (src/lib/parking.ts has why). It keeps the tab's address, title and icon and
+     nothing else, and loads the board again the moment somebody looks. Served cross-origin isolated, so it
+     never shares a process with a board (server/local-origin.ts PARKED_PAGE_HEADERS). `data-frizz-parked` is
+     how lib/parking.ts tells this page from the board a server without it answers with. -->
+<html lang="en" data-frizz-parked>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Frizz</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=6" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=6" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png?v=6" />
+    <meta name="theme-color" content="#0d0e10" />
+    <meta name="color-scheme" content="dark light" />
+    <style>
+      html, body { background: #0d0e10; color: #e6e7ea; }
+      html[data-theme="light"], html[data-theme="light"] body { background: #f7f7f7; color: #1a1b1e; }
+      [data-parked-notice] { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; font: 15px/1.5 system-ui, -apple-system, sans-serif; }
+      [data-parked-notice][hidden] { display: none; }
+      [data-parked-notice] p { margin: 0 0 12px; text-wrap: balance; }
+      [data-parked-notice] button { font: inherit; font-size: 14px; padding: 6px 14px; border-radius: 6px; border: 1px solid; background: none; color: inherit; }
+    </style>
+    <!-- The way back is here rather than in the module below, so it works even if that never loads. -->
+    <script>
+      ;(() => {
+        const read = (storage, key) => { try { return window[storage].getItem(key) } catch { return null } }
+        const kept = read("localStorage", "frizz-theme")
+        const theme = kept === "dark" || kept === "light" ? kept : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"
+        document.documentElement.dataset.theme = theme
+        document.documentElement.style.colorScheme = theme
+        let canvas = theme === "dark" ? "#0d0e10" : "#f7f7f7"
+        try {
+          const preset = JSON.parse(read("localStorage", "frizz-theme-preset-css"))
+          if (preset && preset.id === read("localStorage", "frizz-theme-preset") && preset.canvas?.[theme]) canvas = preset.canvas[theme]
+        } catch {}
+        document.documentElement.style.background = canvas
+        document.querySelector('meta[name="theme-color"]').setAttribute("content", canvas)
+
+        let tab = null
+        try { tab = JSON.parse(read("sessionStorage", "frizz-parked")) } catch {}
+        // Opened by hand, with nothing parked: the projects.
+        if (!tab) return location.replace("/")
+        // The address is the board's again from here on, so a copied link, a duplicated tab, a restored
+        // session and a tab Chrome unloads all open the board itself.
+        history.replaceState(tab.state, "", tab.url)
+        document.title = tab.title
+        if (tab.icon) for (const link of document.querySelectorAll('link[rel="icon"]')) link.href = tab.icon
+
+        const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+        const answers = () => fetch("/parked.html", { method: "HEAD", cache: "no-store" }).then(() => true, () => false)
+        let going = false
+        /** Load the board, unless the server is plainly not there: then say so, and go as soon as it is. */
+        const back = async () => {
+          if (going || document.visibilityState !== "visible") return
+          going = true
+          const notice = document.querySelector("[data-parked-notice]")
+          // A server that is down refuses at once. One that is only slow is not worth waiting for here.
+          let up = await Promise.race([answers(), wait(300).then(() => true)])
+          while (!up) {
+            if (notice) notice.hidden = false
+            await wait(2000)
+            up = document.visibilityState === "visible" && (await answers())
+          }
+          try { sessionStorage.setItem("frizz-moved-itself", String(Date.now())) } catch {}
+          location.reload()
+        }
+        window.frizzReturn = back
+        // Here and not an onclick: the built page's script policy runs no inline handler.
+        addEventListener("DOMContentLoaded", () => document.querySelector("[data-parked-notice] button").addEventListener("click", () => location.reload()))
+        document.addEventListener("visibilitychange", back)
+        addEventListener("pageshow", back)
+      })()
+    </script>
+  </head>
+  <body>
+    <div data-parked-notice hidden>
+      <div>
+        <p>Frizz isn’t answering. This page tries again on its own.</p>
+        <button type="button">Try again</button>
+      </div>
+    </div>
+    <script type="module" src="/src/parked.ts"></script>
+  </body>
+</html>

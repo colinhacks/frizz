@@ -24,3 +24,4 @@
 @source not "./**/*.test.ts";
 @source not "./**/*.test.tsx";
 @source not "../*-fixture.html";
+@source not "../parked.html";

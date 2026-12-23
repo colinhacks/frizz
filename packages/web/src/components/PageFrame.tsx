@@ -35,6 +35,7 @@ import {
 import { RestartOverlay } from "./RestartOverlay.tsx"
 import type { BootView } from "@frizz/shared"
 import { navigate } from "../lib/navigation.ts"
+import { switchNotifications } from "../lib/notifications.ts"
 
 // THE FRAME BOTH PAGE SHELLS STAND IN: what a tab does about the SERVER it is talking to, whichever
 // page it is showing. The app has two shells — the board (App.tsx, the Console included) and the
@@ -286,5 +287,7 @@ function useNotificationsMirror(): void {
   const settings = useQuery({ queryKey: ["settingsGet"], queryFn: () => rpc.settingsGet() })
   useEffect(() => {
     store.notificationsEnabled = settings.data?.notifications ?? false
+    // And onto this browser's storage, for its parked tabs, which read no settings (src/parked.ts).
+    if (settings.data) switchNotifications(settings.data.notifications)
   }, [settings.data?.notifications])
 }

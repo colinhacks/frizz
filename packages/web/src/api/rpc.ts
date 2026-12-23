@@ -258,6 +258,13 @@ const unanswered = (type: ProcType, opts?: RpcCallOpts) => (error: unknown): nev
   throw markUnreachable(type === "mutation" ? new Error(LOST_ANSWER_MESSAGE, { cause: error }) : error)
 }
 
+let writing = 0
+
+/** Writes sent and not yet answered, which a reload would cut off (lib/parking.ts). */
+export function writesInFlight(): number {
+  return writing
+}
+
 async function call(name: string, type: ProcType, rawInput?: unknown, opts?: RpcCallOpts, project?: string, fixedBase?: string): Promise<unknown> {
   // The old child may remain healthy while its durable owner is building a replacement. Do not let
   // a mutation race that handoff; local draft state remains editable and every query stays available.
@@ -278,13 +285,14 @@ async function call(name: string, type: ProcType, rawInput?: unknown, opts?: Rpc
     noteServerBootId(res.headers.get("x-frizz-boot")) // notice a server restart on any RPC roundtrip
     return finish(await parseRpcResponse(res, name).catch(unanswered(type, opts)))
   }
+  writing++
   const res = await fetch(`${base}/rpc/${name}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input ?? {}),
     signal: opts?.signal,
     ...(opts?.keepalive ? { keepalive: true } : {}),
-  }).catch(unanswered(type, opts))
+  }).catch(unanswered(type, opts)).finally(() => { writing-- })
   noteServerBootId(res.headers.get("x-frizz-boot"))
   // The answer can be cut off after its headers too, and the body read then fails the same way.
   return finish(await parseRpcResponse(res, name).catch(unanswered(type, opts)))

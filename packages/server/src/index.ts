@@ -49,6 +49,8 @@ import { CALLER_HEADER } from "./audit.ts"
 import {
   documentScriptPolicy,
   DOCUMENT_ISOLATION_HEADERS,
+  PARKED_PAGE,
+  PARKED_PAGE_HEADERS,
   isTrustedLocalHttpRequest,
   isTrustedLocalWebSocketRequest,
   missingOriginAllowed,
@@ -786,7 +788,7 @@ export function serveStatic(distDir: string, req: IncomingMessage, res: ServerRe
       vary: "Accept-Encoding",
       // Before the 304 below: a browser keeps the frame policy of the response it revalidated from, and
       // an older copy of the page has none.
-      ...DOCUMENT_ISOLATION_HEADERS,
+      ...(file === join(distDir, PARKED_PAGE) ? PARKED_PAGE_HEADERS : DOCUMENT_ISOLATION_HEADERS),
       // A document also says which scripts may run in it (local-origin.ts documentScriptPolicy). On the
       // 304 too, for the same reason as the line above.
       ...(extname(file) === ".html" ? { "content-security-policy": builtDocumentPolicy(file, etag) } : {}),
@@ -1622,11 +1624,12 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
         }
         vite.middlewares(req, res, () => {
           try {
-            const html = readFileSync(join(webRoot, "index.html"), "utf8")
+            const parked = url.split("?")[0] === `/${PARKED_PAGE}`
+            const html = readFileSync(join(webRoot, parked ? PARKED_PAGE : "index.html"), "utf8")
             void vite!.transformIndexHtml(url, html).then(
               (out) => {
                 if (!res.headersSent) {
-                  res.writeHead(200, { "content-type": "text/html", ...DOCUMENT_ISOLATION_HEADERS })
+                  res.writeHead(200, { "content-type": "text/html", ...(parked ? PARKED_PAGE_HEADERS : DOCUMENT_ISOLATION_HEADERS) })
                   res.end(out)
                 }
               },

@@ -3,10 +3,12 @@ import type { BoardState, ServerEvent } from "@frizz/shared"
 import { deltaAction } from "@frizz/shared"
 import { store, setBoard, applyDelta, openThread } from "../store.ts"
 import { noteServerBootId } from "./boot.ts"
-import { basePath, projectSlug } from "../lib/base-path.ts"
+import { isConsolePath, projectSlug } from "../lib/base-path.ts"
 import { boardThreadHref } from "../lib/router.ts"
 import { expandBoardDelta } from "./wirePatch.ts"
 import { navigate } from "../lib/navigation.ts"
+import { raiseNotification, type NotificationTarget } from "../lib/notifications.ts"
+import { threadKey } from "../lib/threadKey.ts"
 import { sharedDraftSync } from "./sharedDraftSync.ts"
 
 // The transport-agnostic board/notify handler — the delta/seq/boot state machine, shared so BOTH
@@ -151,46 +153,28 @@ export function refreshProjectList(queryClient: QueryClient | null | undefined):
 }
 
 /**
- * A notification raised from the page, or null where the browser will not have one. Chrome for Android
- * keeps `Notification` and its permission but throws from the constructor (a notification there comes
- * from a service worker), and a throw here was a throw out of the socket's message handler.
+ * Open the thread a clicked notification is about: in place on its own project's page and on the Console,
+ * and by a real navigation from any other, because the destination is another project's page. The project was
+ * frozen when the notification was raised (lib/notifications.ts); a click can come long after, in a tab that
+ * has since switched projects, and `openThread` opens a slug in whatever project is showing, so it used to
+ * open a DIFFERENT thread that happened to share the name.
  */
-export function raiseNotification(title: string, options: NotificationOptions): Notification | null {
-  try {
-    return new Notification(title, options)
-  } catch {
-    return null
-  }
+export function openNotified({ project, slug }: NotificationTarget): void {
+  if (project !== undefined && isConsolePath()) openThread(threadKey(project, slug))
+  else if (project === undefined || projectSlug() === project) openThread(slug)
+  else navigate(boardThreadHref(slug, project), { reason: "a notification was clicked" })
 }
 
-// Fire a desktop notification for a server-pushed event, but only when the user opted in
-// (settings.notifications, mirrored on the store) and the app isn't the focused/visible window —
-// we never notify for what the user is already looking at. Clicking focuses the thread.
+/**
+ * Fire a desktop notification for an event `project` pushed, but only when the user opted in
+ * (settings.notifications, mirrored on the store) and this tab isn't the one being looked at.
+ */
+export function notifyFor(project: string | undefined, event: Extract<ServerEvent, { type: "notify" }>): void {
+  if (!store.notificationsEnabled || !document.hidden) return
+  raiseNotification({ title: event.title, body: event.body }, { project, slug: event.slug }, openNotified)
+}
+
+/** A notification from this page's own project. */
 export function notify(event: Extract<ServerEvent, { type: "notify" }>): void {
-  if (!store.notificationsEnabled) return
-  if (!document.hidden) return
-  if (typeof Notification === "undefined" || Notification.permission !== "granted") return
-  // The tag is the browser's REPLACE key, so a bare slug collapses two projects' identically-named
-  // threads into one notification — and the click would open whichever tab happened to fire it.
-  const n = raiseNotification(event.title, { body: event.body, tag: `${basePath()}/${event.slug}` })
-  if (!n) return
-  // THE PROJECT THIS NOTIFICATION IS ABOUT, frozen now — the last place in the client where "which
-  // project" was resolved at the moment of USE rather than travelling with the thing that needed it.
-  // A notification is clicked when the operator gets back to their machine, which can be long after it
-  // was raised and in a tab that has since switched projects. `openThread` opens a slug in whatever
-  // project is showing, and slugs are unique only WITHIN a project (see `rebindProject`), so the click
-  // opened a DIFFERENT thread that happened to share the name rather than failing and saying so.
-  const project = projectSlug() ?? store.board?.projectSlug
-  n.onclick = () => {
-    window.focus()
-    // Same project (the overwhelmingly common case): the in-app drawer, no reload. Otherwise a real
-    // navigation, because the destination is another project's page — one document load, which is
-    // what switching projects by URL has always been.
-    if (project === undefined || projectSlug() === project) {
-      openThread(event.slug) // side drawer: chat, or the frizz doc for a never-spawned thread
-    } else {
-      navigate(boardThreadHref(event.slug, project), { reason: "a notification was clicked" })
-    }
-    n.close()
-  }
+  notifyFor(projectSlug() ?? store.board?.projectSlug, event)
 }
