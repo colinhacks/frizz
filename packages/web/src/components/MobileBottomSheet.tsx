@@ -5,7 +5,7 @@ import { ChevronLeft } from "lucide-react"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
 import { useKeyboardInset, useUndoKeyboardPan } from "../lib/keyboardInset.ts"
 import { caretBox } from "../lib/touchPanGuard.ts"
-import { keepMovedFocus, usePageCrossing, useSheetDrag, useSheetPhase } from "../lib/sheetMotion.tsx"
+import { endSheetSlide, keepMovedFocus, usePageCrossing, useSheetDrag, useSheetPhase } from "../lib/sheetMotion.tsx"
 import { Z_MODAL } from "../lib/layers.ts"
 
 // THE PHONE'S BOTTOM SHEET, on Radix Dialog rather than a hand-rolled fixed div, for one reason that
@@ -80,8 +80,7 @@ export function MobileBottomSheet({
     scroller.scrollTop = opensAtRef.current?.(scroller) ?? 0
   }, [scrollKey, scroller])
   const [footerSlot, setFooterSlot] = useState<HTMLDivElement | null>(null)
-  const keyboardRef = useRef<HTMLDivElement>(null)
-  const inset = useSheetKeyboard(contentRef, keyboardRef, scroller)
+  const inset = useSheetKeyboard(contentRef, scroller)
   const dataProps = dataAttr ? { [dataAttr]: "" } : {}
   return (
     <RadixDialog.Root open={phase !== "leaving"} onOpenChange={(open) => { if (!open) onRequestClose() }}>
@@ -103,8 +102,8 @@ export function MobileBottomSheet({
           // Close THIS layer and stop there: the thread under it must not also unwind on one keystroke.
           onEscapeKeyDown={handleDialogEscape}
           className={page
-            ? `fixed inset-0 ${Z_MODAL} flex flex-col overflow-hidden bg-bg [--sheet-gap:10px] pt-[env(safe-area-inset-top)] pb-[max(var(--sheet-gap),env(safe-area-inset-bottom))] outline-none phone-page ${className}`
-            : `fixed inset-x-0 bottom-0 ${Z_MODAL} flex max-h-[86%] flex-col overflow-hidden rounded-t-[14px] border-t border-border-strong bg-panel [--sheet-gap:14px] pb-[calc(var(--sheet-gap)+env(safe-area-inset-bottom))] shadow-[0_-20px_60px_-10px_var(--sheet-shadow)] outline-none phone-sheet ${className}`}
+            ? `fixed inset-0 ${Z_MODAL} flex flex-col overflow-hidden bg-bg [--sheet-gap:10px] [--sheet-pad:max(var(--sheet-gap),env(safe-area-inset-bottom))] pt-[env(safe-area-inset-top)] pb-[var(--sheet-pad)] outline-none phone-page ${className}`
+            : `fixed inset-x-0 bottom-0 ${Z_MODAL} flex max-h-[86%] flex-col overflow-hidden rounded-t-[14px] border-t border-border-strong bg-panel [--sheet-gap:14px] [--sheet-pad:calc(var(--sheet-gap)+env(safe-area-inset-bottom))] pb-[var(--sheet-pad)] shadow-[0_-20px_60px_-10px_var(--sheet-shadow)] outline-none phone-sheet ${className}`}
         >
           <RadixDialog.Title className="sr-only">{title}</RadixDialog.Title>
           {page ? page.header : <div aria-hidden className="mx-auto mt-[6px] mb-[6px] h-[5px] w-[36px] shrink-0 rounded-full bg-muted/35" />}
@@ -116,9 +115,8 @@ export function MobileBottomSheet({
             {/* Reset, so a sheet opened from inside another's body draws its footer here, not in the outer slot. */}
             <FooterSlot.Provider value={undefined}>{footer}</FooterSlot.Provider>
             <div ref={setFooterSlot} className="contents" />
-            {/* The keyboard's strip, under the buttons (useSheetKeyboard). Its bottom is the sheet's, which the
-                keyboard does not move, so growing it never moves the edge it is measured from. */}
-            <div ref={keyboardRef} aria-hidden style={inset > 0 ? { height: `calc(${inset}px + var(--sheet-gap))` } : undefined} />
+            {/* The keyboard's strip, under the buttons (useSheetKeyboard). */}
+            <div data-sheet-keyboard="" aria-hidden style={inset > 0 ? { height: `max(0px, calc(${inset}px + var(--sheet-gap) - var(--sheet-pad)))` } : undefined} />
           </div>
         </RadixDialog.Content>
       </RadixDialog.Portal>
@@ -155,18 +153,25 @@ export function SheetKeyboardFooter({ children, dataAttr }: { children: ReactNod
  * EVERY SHEET RIDES THE SOFTWARE KEYBOARD while one of its own text fields has focus: the strip the keyboard covers
  * (lib/keyboardInset) is drawn as the sheet's last row, so the sheet's buttons sit on the keyboard and its scroller
  * takes what is left above them. The sheet is pinned to the layout viewport's bottom, which the keyboard does not
- * move. Returns the strip's height, 0 with no keyboard up.
+ * move. Returns how much of the sheet the keyboard covers, 0 with no keyboard up.
  *
  * Until 2026-12-19 this lived in SheetKeyboardFooter, so a sheet page with a field and no buttons under it (the ⋯
  * sheet's Labels, Custom snooze and Goal) never rode the keyboard: iOS panned the page to reveal the field instead,
  * and over a board longer than the screen the board showed between the sheet and the keyboard
  * (colinhacks/frizz#334). Held here, a new sheet with a field cannot leave it out.
  *
- * The strip also carries the sheet's own bottom gap (`--sheet-gap`): the inset lifts the strip's top exactly to the
- * keyboard's top, and the sheet's padding stays under the keyboard, so without it the buttons sat flush on the keys
- * (2026-12-01). The safe area stays under the keyboard, where it belongs.
+ * The strip is that, less the sheet's bottom padding under it (`--sheet-pad`), plus the sheet's own gap
+ * (`--sheet-gap`), without which the buttons sat flush on the keys (2026-12-01). The safe area stays under the
+ * keyboard, where it belongs.
+ *
+ * MEASURED FROM THE SHEET'S BOTTOM, NEVER THE STRIP'S. The strip was measured by its own until 2026-12-23. A thread's
+ * Rename is a short page reached from a long one, so the keyboard rose while the sheet was still sliding down to it,
+ * held at the longer page's height: page, strip and that height were more than the sheet may stand, the strip was
+ * pushed out past the sheet's bottom, and it read its own overflow as more keyboard and grew. It took the title and
+ * the field with it, and left Save over an empty sheet. A rising keyboard also ends the slide, which no longer knows
+ * where the sheet is going.
  */
-function useSheetKeyboard(sheet: RefObject<HTMLElement | null>, strip: RefObject<HTMLElement | null>, scroller: HTMLElement | null): number {
+function useSheetKeyboard(sheet: RefObject<HTMLElement | null>, scroller: HTMLElement | null): number {
   // MEASURED ONLY WHILE ONE OF THE SHEET'S OWN FIELDS HAS FOCUS — the only time a keyboard can be up over it.
   // Measuring from mount read the sheet mid-slide: it enters at translate-y-full, so its bottom sat a whole sheet
   // below the visible band and the "inset" came back as the sheet's own height, which padded the footer with a
@@ -192,7 +197,10 @@ function useSheetKeyboard(sheet: RefObject<HTMLElement | null>, strip: RefObject
       document.removeEventListener("focusout", check)
     }
   }, [sheet])
-  const inset = useKeyboardInset(strip, typing)
+  const inset = useKeyboardInset(sheet, typing)
+  useLayoutEffect(() => {
+    if (inset > 0 && sheet.current) endSheetSlide(sheet.current)
+  }, [inset, sheet])
   // The inset lifts the sheet's contents, so iOS's pan to reveal the field is undone as the composer's is; left
   // alone it slid the sheet and its scrim up off the list behind, which showed between the sheet and the keyboard.
   useUndoKeyboardPan(sheet, true)

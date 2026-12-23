@@ -500,3 +500,54 @@ test("a swapped dialog's leaving copy keeps its scroll", { skip: !baseUrl, timeo
     await context.close()
   }
 })
+
+// THE KEYBOARD RISES WHILE THE SHEET IS STILL SLIDING to a shorter page: a thread's Rename, from the ⋯ sheet's
+// long list. The page, the keyboard's strip and the height the slide holds are together more than the sheet may
+// stand, and the strip, measured by its own bottom, read its overflow as more keyboard: the title and the field
+// were squeezed to nothing over a lone Save (2026-12-23). Headless Chrome has no keyboard, so this shortens the
+// visual viewport as one does. `misread` is iOS moving the page as the field takes focus: for a moment the
+// keyboard reads far too tall, and no event says when that is over.
+for (const { name, after, misread } of [
+  { name: "as the slide starts", after: 0, misread: false },
+  { name: "part-way down", after: 120, misread: false },
+  { name: "and is misread on the way up", after: 500, misread: true },
+]) {
+  test(`a page's field stays in view when the keyboard rises ${name}`, { skip: !baseUrl, timeout: 60_000 }, async () => {
+    const { page, errors, close } = await openPage("?rename")
+    try {
+      const frames = await page.evaluate(async (after, misread) => {
+        const visible = innerHeight - 330
+        let shown: number | null = null
+        const height = Object.getOwnPropertyDescriptor(VisualViewport.prototype, "height")!
+        Object.defineProperty(VisualViewport.prototype, "height", { configurable: true, get() { return shown ?? height.get!.call(this) } })
+        const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+        document.querySelector<HTMLElement>("[data-fixture-step]")!.click()
+        await wait(after)
+        shown = misread ? visible - 150 : visible
+        window.visualViewport!.dispatchEvent(new Event("resize"))
+        if (misread) {
+          await wait(150)
+          shown = visible
+        }
+        const out: { room: number; act: number }[] = []
+        const started = performance.now()
+        while (performance.now() - started < 900) {
+          await new Promise(requestAnimationFrame)
+          out.push({
+            room: document.querySelector("[data-scroll-view]")!.getBoundingClientRect().height,
+            act: visible - document.querySelector("[data-fixture-act]")!.getBoundingClientRect().bottom,
+          })
+        }
+        return out
+      }, after, misread)
+      const last = frames.at(-1)!
+      assert.ok(Math.abs(last.act - 14) <= 1, `the button ends on the keyboard, a gap above it: ${last.act}`)
+      assert.ok(last.room > 80, `the title and the field are shown: ${last.room}`)
+      // A wrong reading may show for the moment it is believed; the keyboard alone never squeezes the page.
+      if (!misread) assert.ok(Math.min(...frames.map((frame) => frame.room)) > 80, `never squeezed: ${frames.map((frame) => Math.round(frame.room)).join(" ")}`)
+      assert.deepEqual(errors, [])
+    } finally {
+      await close()
+    }
+  })
+}

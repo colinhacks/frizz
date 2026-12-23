@@ -355,6 +355,14 @@ function cross(out: Outgoing, to: HTMLElement, sheet: HTMLElement | null, push: 
   return { ghost, animations, settle: slide?.settle }
 }
 
+/** The sheets sliding to a new height, and what ends each slide (slideSheet). */
+const sliding = new WeakMap<HTMLElement, () => void>()
+
+/** Put a sheet that is still sliding to a page's height (slideSheet) where that page has it, now. */
+export function endSheetSlide(sheet: HTMLElement): void {
+  sliding.get(sheet)?.()
+}
+
 /** How much of a bottom sheet stands on the screen: its box, less how far a slide still holds it down. */
 function standingHeight(sheet: HTMLElement): number {
   const held = Number.parseFloat(getComputedStyle(sheet).translate.split(" ")[1] ?? "") || 0
@@ -396,6 +404,7 @@ function slideSheet(sheet: HTMLElement, scroller: HTMLElement, from: number, clo
     foot.style.boxShadow = `0 ${foot.offsetHeight}px 0 ${color}`
   }
   const settle = () => {
+    sliding.delete(sheet)
     scroller.style.paddingBottom = ""
     if (!foot) return
     foot.style.backgroundColor = ""
@@ -407,12 +416,16 @@ function slideSheet(sheet: HTMLElement, scroller: HTMLElement, from: number, clo
   const [start, end] = change > 0 ? [change, 0] : [0, -change]
   const animations = [sheet.animate([{ translate: `0 ${start}px` }, { translate: `0 ${end}px` }], timing)]
   if (foot) animations.push(foot.animate([{ translate: `0 ${-start}px` }, { translate: `0 ${-end}px` }], timing))
+  const finish = () => {
+    for (const a of animations) a.cancel()
+    settle()
+  }
+  sliding.set(sheet, finish)
   void animations[0].finished.then(() => {
     // A sheet already on its way out keeps both until it is gone: it leaves by its own height (`translateY(100%)`),
     // so losing the padding part-way down pulled it back up the screen.
     if (sheet.dataset.sheetPhase === "leaving") return
-    for (const a of animations) a.cancel()
-    settle()
+    finish()
   }, () => {})
   return { animations, settle }
 }
