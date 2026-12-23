@@ -80,7 +80,7 @@ const capturedWhen = async (predicate, ms = 30_000) => {
 const api = createRpcClient(`http://127.0.0.1:${PORT}/`)
 const servers = []
 let release
-let daemonPid
+let daemonPid, hostPid
 
 function bootServer(artifact, pluginDir, target, token, label) {
   let output = ""
@@ -163,7 +163,7 @@ try {
     ? argv[argv.indexOf("--plugin-dir") + 1]
     : argv.find((arg) => arg.startsWith("--plugin-dir="))?.slice("--plugin-dir=".length)
   check(pluginArg === stablePath, "the worker was launched against the STABLE path, not the generation's own directory", `--plugin-dir ${pluginArg}`)
-  daemonPid = brokerRecord()?.daemonPid
+  ;({ daemonPid, hostPid } = brokerRecord() ?? {})
   check(!!daemonPid && alive(daemonPid), "the bundled broker daemon is running", `daemonPid=${daemonPid}`)
   // The rules reach the daemon by being bundled into it, not from the plugin beside it.
   rows = await capturedWhen((r) => r.some((row) => row.kind === "host-response" && row.requestId === "hook-1"))
@@ -202,10 +202,11 @@ try {
 } finally {
   for (const child of servers) { if (child?.pid) { try { process.kill(child.pid, "SIGKILL") } catch {} } }
   try { release?.() } catch {}
-  // Only the pid THIS run created, read from its own record. Never a broad pkill — other agents'
-  // servers and daemons are running on this machine.
-  const pid = daemonPid ?? brokerRecord()?.daemonPid
-  if (pid) { try { process.kill(pid, "SIGKILL") } catch {} }
+  // Only the pids THIS run created, read from its own record: the agent, and the host this artifact started
+  // for it, which would wait ten minutes for another thread. Never a broad pkill — other agents' servers and
+  // daemons are running on this machine.
+  const record = daemonPid ? { daemonPid, hostPid } : brokerRecord() ?? {}
+  for (const pid of [record.daemonPid, record.hostPid]) if (pid) { try { process.kill(pid, "SIGKILL") } catch {} }
   await sleep(1_000)
   try { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }) } catch {}
   console.log(failures === 0 ? "\nALL CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`)
