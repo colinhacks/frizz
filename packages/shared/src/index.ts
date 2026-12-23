@@ -1368,6 +1368,19 @@ export function awaitingNeedsInput(hints: readonly AwaitingHint[] | undefined): 
   return needsInput
 }
 
+/** Does this ```awaiting fence HAND THE THREAD BACK: `status: needs_input` naming nothing to wait on, with a
+ *  `title:` or a body saying what for? It is the signal for a finished answer in a conversation that stays
+ *  open (2026-12-22), and the one awaiting fence with no wait behind it, so nothing but its own message ever
+ *  draws it: no resting card takes it over (board deriveAwaitingBackground). Every reader asks this one
+ *  question: the scheduler honors it (evalParkIntegrity `onReply`), the tailer reads it as saying something
+ *  new, and sign-offs.ts keeps its message in view. */
+export function fenceHandsBack(fence: { body: string; hints: readonly AwaitingHint[] }): boolean {
+  return awaitingNeedsInput(fence.hints) === true
+    && fence.hints.every((h) => HAND_BACK_HINT_KINDS.has(h.kind))
+    && (awaitingFenceTitle(fence.hints) !== null || fence.body.trim() !== "")
+}
+const HAND_BACK_HINT_KINDS: ReadonlySet<AwaitingHint["kind"]> = new Set(["status", "needs_input", "for", "title"])
+
 export const AWAITING_ITEM_KINDS = ["shell", "agent", "timer", "pr", "issue", "run", "command", "thread", "board"] as const
 export type AwaitingItemKind = (typeof AWAITING_ITEM_KINDS)[number]
 export function isAwaitingItemKind(kind: string): kind is AwaitingItemKind {
