@@ -379,7 +379,7 @@ import { fileShareDirectory, launcherForwardsShares, shareablePath, sharesPathFo
 import { launcherPublicOrigin } from "./share-origin.ts"
 import { codexSandbox } from "./backend/codex.ts"
 import { liveBrokerRecords } from "./backend/claude-broker-host.ts"
-import { hibernationVerdict } from "./thread-hibernation.ts"
+import { claudeLiveWorkHold, hibernationVerdict } from "./thread-hibernation.ts"
 import type { CodexSandboxMode } from "./backend/codex-app-server.ts"
 import { readQuota, withHelperAccounts } from "./quota.ts"
 import { spawnQuotaRefusal } from "./spawn-quota.ts"
@@ -1343,7 +1343,7 @@ export function createRouter(ctx: AppContext) {
   // child's daemon is retired so its next turn starts under the new flag — but only while it is idle with
   // nothing in flight, by the same verdict hibernation uses, because retiring a working child would kill
   // its turn, its sub-agents and its shells. A Claude child that is mid-work keeps its old mode until its
-  // worker next starts (a restart, or hibernation after an hour at rest).
+  // worker next starts (a restart, or hibernation once it rests).
   function cascadePermissionToChildren(parentSlug: string, kind: "claude" | "codex", mode: PermissionMode): void {
     const nowMs = Date.now()
     const daemons = new Map(liveBrokerRecords(ctx.project.stateDir).map((r) => [r.sessionId, r.createdAt]))
@@ -1367,6 +1367,7 @@ export function createRouter(ctx: AppContext) {
         telemetry: ctx.tailer.get(child.slug),
         pendingInteractions: ctx.storage.interactions.listPending({ projectId: ctx.project.id, threadSlug: child.slug, sessionId: child.session_id }).length,
         daemonStartedAtMs: Date.parse(String(startedAt)),
+        runtimeHold: () => claudeLiveWorkHold(ctx.claudeBroker?.liveWork(child.slug, child.session_id)),
       }, { nowMs, idleMs: 0, minDaemonAgeMs: 0 })
       if (verdict.hibernate) ctx.claudeBroker?.retireDaemon({ threadSlug: child.slug, sessionId: child.session_id })
     }
@@ -2385,7 +2386,7 @@ export function createRouter(ctx: AppContext) {
         // family has since moved past takes this message in a fresh process, forked from the current pin.
         // Only at rest — the gate refuses a turn in flight, a sub-agent, a shell, an approval or an
         // undelivered send, so a steer never restarts anything.
-        const upgradeCandidate = claudeUpgradeCandidate({ stateDir: ctx.project.stateDir, projectId: ctx.project.id, storage: ctx.storage, telemetry: ctx.tailer.get(input.slug) }, row)
+        const upgradeCandidate = claudeUpgradeCandidate({ stateDir: ctx.project.stateDir, projectId: ctx.project.id, storage: ctx.storage, telemetry: ctx.tailer.get(input.slug), bridge: ctx.claudeBroker }, row)
         const upgrade = upgradeCandidate
           ? claudeModelUpgradeDue(upgradeCandidate, { catalogue: peekClaudeModels(), nowMs: Date.now(), serverStartedAtMs: SERVER_STARTED_AT_MS })
           : undefined
@@ -5640,7 +5641,7 @@ export function createRouter(ctx: AppContext) {
         const telemetry = ctx.tailer.get(input.slug)
         const newer = claudeModelStanding(telemetry?.model, peekClaudeModels())?.newer
         if (!newer) throw new Error("This thread already runs the newest edition of its model")
-        const candidate = claudeUpgradeCandidate({ stateDir: ctx.project.stateDir, projectId: ctx.project.id, storage: ctx.storage, telemetry }, row)
+        const candidate = claudeUpgradeCandidate({ stateDir: ctx.project.stateDir, projectId: ctx.project.id, storage: ctx.storage, telemetry, bridge: ctx.claudeBroker }, row)
         // No live worker: the next turn already forks from the current pin. Nothing to retire.
         if (!candidate) return { effect: "next-turn" as const, label: newer.label }
         const blockedBy = claudeModelUpgradeBlock(candidate, Date.now())

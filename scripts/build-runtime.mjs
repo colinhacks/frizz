@@ -30,6 +30,9 @@ await build({ ...shared, entryPoints: ["src/index.ts"], outfile: output });
 for (const entry of daemonEntries) {
   await build({
     ...shared,
+    // Small, as a release bundles them (DAEMON_BUILD_OPTIONS in scripts/lib/package-build.mjs says why).
+    minifyWhitespace: true,
+    charset: "ascii",
     entryPoints: [entry],
     outfile: join(dirname(output), basename(entry).replace(/\.ts$/, ".js")),
   });

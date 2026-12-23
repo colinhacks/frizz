@@ -9,6 +9,7 @@ import type {
   ClaudeDiagnostic,
   ClaudeInputMessage,
   ClaudeInterruptOptions,
+  ClaudeLiveWork,
   ClaudeMcpReload,
   ClaudeMcpServerReading,
   ClaudePermissionDecision,
@@ -93,6 +94,10 @@ export interface ClaudeBrokerClient {
    */
   isClosed(): boolean
   waitingForReserve(): boolean
+  /** What ending the session's process would lose, as the daemon last said (ClaudeLiveWork). `undefined`
+   *  is "not known", never "nothing": no connection, a set the daemon could not read, or a daemon forked
+   *  by a build that does not say. */
+  liveWork(): ClaudeLiveWork | undefined
   close(): void
   /**
    * close(), but without dropping what the broker has already sent. close() destroys the socket, and
@@ -139,6 +144,18 @@ function mcpReloadOf(value: unknown): ClaudeMcpReload {
   }
 }
 
+/** The daemon's `live-work` frame. Anything malformed reads as unknown. */
+function liveWorkOf(frame: Record<string, unknown>): ClaudeLiveWork | undefined {
+  if (!Array.isArray(frame.tasks) || !Array.isArray(frame.mcpServers)) return undefined
+  const tasks: ClaudeLiveWork["tasks"] = []
+  for (const raw of frame.tasks as unknown[]) {
+    const task = raw && typeof raw === "object" ? raw as Record<string, unknown> : undefined
+    if (typeof task?.taskId !== "string") return undefined
+    tasks.push({ taskId: task.taskId, ...(typeof task.taskType === "string" ? { taskType: task.taskType } : {}), ...(task.ambient === true ? { ambient: true } : {}) })
+  }
+  return { tasks, mcpServers: frame.mcpServers.map(String) }
+}
+
 // Derived from the shared enum rather than re-spelled, so the router's strict zod and this guard can
 // never drift apart — which is the only way an out-of-vocabulary value could reach the wire check.
 const SKILL_SOURCES: ReadonlySet<string> = new Set(ThreadSkillSource.options)
@@ -159,6 +176,7 @@ export function connectClaudeBroker(
   // release(): reading what is left of the broker's stream, after close()'s bookkeeping has run.
   let releasing = false
   let reserveWait = false
+  let liveWork: ClaudeLiveWork | undefined
   let buf = ""
   // Frames queued while not connected (e.g. the first prompt sent right after spawn), each with the
   // callback that learns when it actually reached a socket — deliverInput's "written" signal.
@@ -226,6 +244,7 @@ export function connectClaudeBroker(
           break
         }
         case "reserve-wait": reserveWait = frame.waiting === true; break
+        case "live-work": liveWork = liveWorkOf(frame); break
         case "hello":
           reserveWait = frame.reserveWait === true
           handlers.onHello?.(frame.sessionId as string)
@@ -319,7 +338,7 @@ export function connectClaudeBroker(
     })
     next.on("data", onData)
     const drop = (): void => {
-      if (next === sock) { sock = null; handlers.onDisconnect?.() }
+      if (next === sock) { sock = null; liveWork = undefined; handlers.onDisconnect?.() }
       if (closed) return
       // Keep retrying: the daemon may still be binding (right after spawn), or the link dropped and
       // the session is still alive behind it. Only give up if we never connected within the deadline.
@@ -441,6 +460,7 @@ export function connectClaudeBroker(
     connected: () => sock !== null && !sock.destroyed,
     isClosed: () => closed,
     waitingForReserve: () => reserveWait && !closed && !!sock?.writable,
+    liveWork: () => (closed ? undefined : liveWork),
     close: () => shut(),
     release: (graceMs) => {
       const current = sock

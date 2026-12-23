@@ -44,6 +44,16 @@ export const DETACHED_DAEMON_ENTRIES = [
   // Add an entry only when something is genuinely spawned as its own process IN PRODUCTION.
 ] as const
 
+/** The arguments that start a per-thread daemon, `[process.execPath, ...detachedDaemonArgv(entry)]`.
+ *
+ * These processes relay lines and otherwise wait, one for every loaded thread, so V8's default young
+ * generation is mostly room they never need: a broker at rest is 52 MB with it and 46 MB with a 1 MB
+ * semi-space (Node 26.13, 2026-12-22). It has to be on the command line, because V8 has sized the heap by
+ * the time a script could ask (`v8.setFlagsFromString` changed nothing). */
+export function detachedDaemonArgv(entry: string): string[] {
+  return ["--max-semi-space-size=1", entry]
+}
+
 /** The filename an entry must be emitted under, beside the runtime bundle. */
 export function detachedDaemonOutputName(entry: string): string {
   return (entry.split("/").pop() ?? entry).replace(/\.ts$/, ".js")

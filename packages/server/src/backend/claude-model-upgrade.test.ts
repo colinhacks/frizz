@@ -30,7 +30,7 @@ function tele(over: Partial<SessionTelemetry> = {}): SessionTelemetry {
 }
 
 function candidate(over: Partial<HibernationCandidate> = {}): HibernationCandidate {
-  return { slug: "fix-the-queue", sessionId: "sess-1", row: row(), telemetry: tele(), pendingInteractions: 0, daemonStartedAtMs: DAEMON_STARTED, ...over }
+  return { slug: "fix-the-queue", sessionId: "sess-1", row: row(), telemetry: tele(), pendingInteractions: 0, daemonStartedAtMs: DAEMON_STARTED, runtimeHold: () => undefined, ...over }
 }
 
 const due = (over: Partial<HibernationCandidate> = {}, catalogue: { models: ClaudeModel[] | undefined } = { models: CATALOGUE }) =>

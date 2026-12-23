@@ -1,7 +1,8 @@
 import { claudeEditionIsNewer, claudeFamilyLabel, parseClaudeWireId, type ClaudeModel } from "@frizz/shared"
-import { hibernationVerdict, type HibernationBlock, type HibernationCandidate } from "../thread-hibernation.ts"
+import { claudeLiveWorkHold, hibernationVerdict, type HibernationBlock, type HibernationCandidate } from "../thread-hibernation.ts"
 import { isBrokerClaudeRow, type SessionRow, type Storage } from "../storage.ts"
 import type { SessionTelemetry } from "../tailer.ts"
+import type { ClaudeAgentBrokerBridge } from "./claude-agent-broker-bridge.ts"
 import { claudeBrokerRecordPath, liveBrokerRecord } from "./claude-broker-host.ts"
 
 // A Claude thread can fall BEHIND its own model family. Frizz dispatches on the family alias (`opus`) and
@@ -88,6 +89,7 @@ export function claudeModelUpgradeRefusal(blockedBy: HibernationBlock): string {
     case "pending-approval": return "Resolve the open approval or question first"
     case "sub-agents": return "Wait for the thread's sub-agents to finish"
     case "background-shells": return "Wait for the thread's background shells to finish"
+    case "background-tasks": return "Wait for the thread's background work to finish"
     case "undelivered-input": return "Wait for the last message to reach the worker"
     case "not-a-broker-thread":
     case "backend-cannot-hibernate": return "Only a Claude thread Frizz runs can be upgraded"
@@ -99,7 +101,7 @@ export function claudeModelUpgradeRefusal(blockedBy: HibernationBlock): string {
 /** Gather one thread's gate inputs off the live system. Undefined when no daemon is running for it: then
  *  there is nothing to retire, and the next turn forks from the current pin — the newer edition — anyway. */
 export function claudeUpgradeCandidate(
-  deps: { stateDir: string; projectId: string; storage: Pick<Storage, "interactions">; telemetry: SessionTelemetry | undefined },
+  deps: { stateDir: string; projectId: string; storage: Pick<Storage, "interactions">; telemetry: SessionTelemetry | undefined; bridge: Pick<ClaudeAgentBrokerBridge, "liveWork"> | undefined },
   row: SessionRow,
 ): HibernationCandidate | undefined {
   const record = liveBrokerRecord(claudeBrokerRecordPath(deps.stateDir, row.session_id))
@@ -108,7 +110,10 @@ export function claudeUpgradeCandidate(
   try {
     pendingInteractions = deps.storage.interactions.listPending({ projectId: deps.projectId, threadSlug: row.slug, sessionId: row.session_id }).length
   } catch { /* keep the refusal */ }
-  return { slug: row.slug, sessionId: row.session_id, row, telemetry: deps.telemetry, pendingInteractions, daemonStartedAtMs: Date.parse(record.createdAt) }
+  return {
+    slug: row.slug, sessionId: row.session_id, row, telemetry: deps.telemetry, pendingInteractions, daemonStartedAtMs: Date.parse(record.createdAt),
+    runtimeHold: () => claudeLiveWorkHold(deps.bridge?.liveWork(row.slug, row.session_id)),
+  }
 }
 
 /** The instant the catalogue that says "behind" became this server's: the process start. */

@@ -6,8 +6,12 @@ import type { SessionTelemetry } from "./tailer.ts"
 import {
   BACKEND_HIBERNATION,
   HIBERNATE_IDLE_MS,
+  HIBERNATE_SETTLED_IDLE_MS,
   HIBERNATE_SWEEP_INTERVAL_MS,
+  claudeLiveWorkHold,
+  claudeSettled,
   hibernateIdleMs,
+  hibernateSettledIdleMs,
   hibernateSweepIntervalMs,
   hibernationEnabled,
   hibernatingBackendOf,
@@ -42,7 +46,7 @@ function tele(over: Partial<SessionTelemetry> = {}): SessionTelemetry {
 function candidate(over: Partial<HibernationCandidate> = {}): HibernationCandidate {
   return {
     slug: "fix-the-queue", sessionId: "sess-1", row: row(), telemetry: tele(),
-    pendingInteractions: 0, daemonStartedAtMs: DAEMON_STARTED,
+    pendingInteractions: 0, daemonStartedAtMs: DAEMON_STARTED, runtimeHold: () => undefined,
     ...over,
   }
 }
@@ -57,9 +61,40 @@ test("a broker thread resting past the threshold with nothing outstanding hibern
   assert.equal(verdict.hibernate && Math.round(verdict.idleMs / 60_000), 120)
 })
 
-test("60 minutes is the default threshold, and it is the prompt-cache TTL", () => {
+const restingFor = (minutes: number) => ({ telemetry: tele({ lastActivityAt: new Date(NOW - minutes * 60_000).toISOString() }) })
+const decideDefault = (over: Partial<HibernationCandidate>) =>
+  hibernationVerdict(candidate(over), { nowMs: NOW, idleMs: HIBERNATE_IDLE_MS, settledIdleMs: HIBERNATE_SETTLED_IDLE_MS })
+
+// THE MEMORY A RESTING THREAD HOLDS COMES BACK IN MINUTES. If this rule goes back to one threshold, a
+// board of 60 loaded threads holds about 4 GB more (measured 2026-12-22).
+test("a thread whose process holds nothing but its conversation sleeps after five minutes", () => {
+  assert.equal(HIBERNATE_SETTLED_IDLE_MS, 5 * 60_000)
+  assert.deepEqual(decideDefault({ ...restingFor(4), settled: () => true }), { hibernate: false, blockedBy: "not-idle-long-enough" })
+  assert.equal(decideDefault({ ...restingFor(6), settled: () => true }).hibernate, true)
+})
+
+test("a thread that holds something else, or cannot say, waits the hour", () => {
+  for (const settled of [() => false, undefined]) {
+    assert.deepEqual(decideDefault({ ...restingFor(59), settled }), { hibernate: false, blockedBy: "not-idle-long-enough" })
+    assert.equal(decideDefault({ ...restingFor(61), settled }).hibernate, true)
+  }
+})
+
+test("only a Claude session that says it runs nothing is settled, and only real work holds it past the hour", () => {
+  const workflow = { taskId: "wf-1", taskType: "local_workflow" }
+  const watcher = { taskId: "watch-1", ambient: true }
+  assert.equal(claudeSettled({ tasks: [], mcpServers: [] }), true)
+  for (const work of [undefined, { tasks: [workflow], mcpServers: [] }, { tasks: [watcher], mcpServers: [] }, { tasks: [], mcpServers: ["browser"] }]) {
+    assert.equal(claudeSettled(work), false, JSON.stringify(work))
+  }
+  assert.equal(claudeLiveWorkHold({ tasks: [watcher, workflow], mcpServers: [] }), "background-tasks")
+  for (const work of [undefined, { tasks: [], mcpServers: ["browser"] }, { tasks: [watcher], mcpServers: [] }]) {
+    assert.equal(claudeLiveWorkHold(work), undefined, JSON.stringify(work))
+  }
+})
+
+test("60 minutes is the rest for everything else", () => {
   assert.equal(HIBERNATE_IDLE_MS, 60 * 60_000)
-  // 59 minutes of rest still holds a cache a resume would pay to rebuild.
   const almost = { telemetry: tele({ lastActivityAt: new Date(NOW - 59 * 60_000).toISOString() }) }
   assert.deepEqual(decide(almost), { hibernate: false, blockedBy: "not-idle-long-enough" })
   const past = { telemetry: tele({ lastActivityAt: new Date(NOW - 61 * 60_000).toISOString() }) }
@@ -219,22 +254,35 @@ test("idle age takes the NEWEST activity reading, not just lastActivityAt", () =
   )
 })
 
+// The transcript shows a message once the agent has read it. Until then a thread that was just woken reads
+// exactly like the rested one it was, and the wake would be ended seconds after it began.
+test("a message Frizz has just handed over counts as activity before the transcript shows it", () => {
+  assert.equal(decideDefault({ ...restingFor(30), settled: () => true, lastInputAtMs: NOW - 3_000 }).hibernate, false)
+  assert.equal(decideDefault({ ...restingFor(30), settled: () => true, lastInputAtMs: NOW - 31 * 60_000 }).hibernate, true)
+})
+
 // ---- the sweep ------------------------------------------------------------------------------------
 
 type SweepOver = Partial<Omit<Parameters<typeof sweepHibernationOnce>[0], "backends">> & {
   liveDaemons?: HibernationBackendDeps["liveDaemons"]
   retire?: HibernationBackendDeps["retire"]
+  runtimeHold?: HibernationBackendDeps["runtimeHold"]
+  lastInputAt?: HibernationBackendDeps["lastInputAt"]
+  settled?: HibernationBackendDeps["settled"]
   antigravity?: HibernationBackendDeps | null
 }
 
 function sweepDeps(over: SweepOver = {}) {
   const retired: { threadSlug: string; sessionId: string; reason: string }[] = []
-  const { liveDaemons, retire, antigravity, ...rest } = over
+  const { liveDaemons, retire, runtimeHold, lastInputAt, settled, antigravity, ...rest } = over
   const deps = {
     backends: {
       claude: {
         liveDaemons: liveDaemons ?? (() => [{ sessionId: "sess-1", createdAt: new Date(DAEMON_STARTED).toISOString() }]),
         retire: retire ?? ((input: { threadSlug: string; sessionId: string; reason: "hibernate" }) => { retired.push(input); return true }),
+        runtimeHold: runtimeHold ?? (() => undefined),
+        settled: settled ?? (() => false),
+        ...(lastInputAt ? { lastInputAt } : {}),
       },
       antigravity: antigravity ?? null,
     },
@@ -253,6 +301,16 @@ test("the sweep retires exactly the qualifying daemons, naming hibernation as th
   const result = sweepHibernationOnce(deps)
   assert.deepEqual(result.hibernated.map((h) => h.slug), ["fix-the-queue"])
   assert.deepEqual(retired, [{ threadSlug: "fix-the-queue", sessionId: "sess-1", reason: "hibernate" }])
+})
+
+test("the sweep puts a settled thread to sleep in minutes, and never one with a workflow running", () => {
+  const telemetry = () => tele({ lastActivityAt: TEN_MINUTES_AGO })
+  assert.equal(sweepHibernationOnce(sweepDeps({ telemetry }).deps).hibernated.length, 0)
+  assert.equal(sweepHibernationOnce(sweepDeps({ telemetry, settled: () => true }).deps).hibernated.length, 1)
+  assert.equal(sweepHibernationOnce(sweepDeps({ telemetry, settled: () => true, lastInputAt: () => NOW - 1_000 }).deps).hibernated.length, 0)
+  const { deps, retired } = sweepDeps({ runtimeHold: () => "background-tasks" })
+  assert.deepEqual(sweepHibernationOnce(deps).blocked, [{ slug: "fix-the-queue", blockedBy: "background-tasks" }])
+  assert.deepEqual(retired, [])
 })
 
 test("a daemon whose registry row is gone is left to the orphan reaper", () => {
@@ -297,6 +355,7 @@ test("the sweep retires an Antigravity daemon through its own port, and never a 
       liveDaemons: () => [{ sessionId: "agy-1", createdAt: at }, { sessionId: "acp-1", createdAt: at }],
       retire: ({ threadSlug }) => { agyRetired.push(threadSlug); return true },
       runtimeHold: () => undefined,
+      settled: () => false,
     },
     rows: () => [
       row({ slug: "agy-thread", session_id: "agy-1", backend: "antigravity", claude_runtime: null }),
@@ -317,6 +376,7 @@ test("an Antigravity port's hold keeps its thread awake", () => {
       liveDaemons: () => [{ sessionId: "agy-1", createdAt: new Date(DAEMON_STARTED).toISOString() }],
       retire: () => { throw new Error("must not retire") },
       runtimeHold: () => "sub-agents",
+      settled: () => true,
     },
     rows: () => [row({ slug: "agy-thread", session_id: "agy-1", backend: "antigravity", claude_runtime: null })],
   })
@@ -333,6 +393,9 @@ test("the sweep reports why each thread was left alone", () => {
 test("the threshold and the kill switch read from the environment", () => {
   assert.equal(hibernateIdleMs({}), HIBERNATE_IDLE_MS)
   assert.equal(hibernateIdleMs({ FRIZZ_HIBERNATE_IDLE_MINUTES: "5" }), 5 * 60_000)
+  // One setting, both rests: an operator who asks for two hours gets two hours on every thread.
+  assert.equal(hibernateSettledIdleMs({}), HIBERNATE_SETTLED_IDLE_MS)
+  assert.equal(hibernateSettledIdleMs({ FRIZZ_HIBERNATE_IDLE_MINUTES: "120" }), 120 * 60_000)
   // Garbage keeps the default rather than disabling the guard — off is FRIZZ_HIBERNATE_OFF's job.
   assert.equal(hibernateIdleMs({ FRIZZ_HIBERNATE_IDLE_MINUTES: "nonsense" }), HIBERNATE_IDLE_MS)
   assert.equal(hibernateIdleMs({ FRIZZ_HIBERNATE_IDLE_MINUTES: "0" }), HIBERNATE_IDLE_MS)

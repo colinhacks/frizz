@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
 import type { LimitWindow, LiveTool, PermissionMode, ProviderError, UnclosedSignalFence } from "@frizz/shared"
 import type { FenceView, SubAgentView, BgShellView, PendingAskData, TurnState } from "../tailer.ts"
 import type { HumanStep } from "../human-todos.ts"
@@ -738,6 +741,30 @@ export const CLAUDE_WORKER_ENV = {
   CLAUDE_CODE_WEB_FETCH_AGENT: "0",
 } as const
 
+// CLAUDE CODE'S BASH EDIT DIFFS ARE OFF IN A WORKER. In the auto and bypass modes, the ones workers run in,
+// Claude Code records what each Bash command changed, and to do that quickly it starts a git file-system
+// monitor for every repository a session touches: three processes each (a shell, `git fsmonitor--daemon`,
+// a shell waiting to stop it), kept until that `claude` exits. On the maintainer's machine 58 workers held
+// 107 of them, 319 processes and 0.7 GB (2026-12-22). Frizz draws an edit from the tool call and reads
+// none of this. Checked on 2.1.356: the same edits start three processes with the variable unset and none
+// at "0".
+//
+// The diffs also reach a person's own PostToolUse hooks on Bash, so whoever asked for them keeps them: an
+// exported CLAUDE_CODE_BASH_EDIT_DIFF is passed on as it is, and `bashEditDiffEnabled: true` in their user
+// settings leaves the variable unset, since it would win over the setting.
+export const CLAUDE_BASH_EDIT_DIFF_ENV = "CLAUDE_CODE_BASH_EDIT_DIFF"
+
+function claudeBashEditDiffEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  const exported = env[CLAUDE_BASH_EDIT_DIFF_ENV]
+  if (exported) return { [CLAUDE_BASH_EDIT_DIFF_ENV]: exported }
+  try {
+    const file = join(env.CLAUDE_CONFIG_DIR?.trim() || join(env.HOME || homedir(), ".claude"), "settings.json")
+    const settings = JSON.parse(readFileSync(file, "utf8")) as { bashEditDiffEnabled?: unknown } | null
+    if (settings?.bashEditDiffEnabled === true) return {}
+  } catch { /* no settings, or none that can be read: nobody asked for the diffs */ }
+  return { [CLAUDE_BASH_EDIT_DIFF_ENV]: "0" }
+}
+
 // EVERY Claude worker's environment, on EVERY transport — the static entries in CLAUDE_WORKER_ENV plus
 // the lifted caps above. One function, spread whole at each call site, because the caps spent their
 // whole life on the argv builder alone: `claudeWorkerEnvironment()` set them, nothing but the retired
@@ -748,6 +775,7 @@ export const CLAUDE_WORKER_ENV = {
 export function claudeWorkerEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
   return {
     ...CLAUDE_WORKER_ENV,
+    ...claudeBashEditDiffEnv(env),
     CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION: workerCap("CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION", WORKER_MAX_WEB_SEARCHES, env),
     CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION: workerCap("CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION", WORKER_MAX_SUBAGENTS, env),
     CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: workerCap("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS", WORKER_MAX_CONCURRENT_SUBAGENTS, env),

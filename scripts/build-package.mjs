@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { rmSync, existsSync } from "node:fs"
 import { build } from "esbuild"
 import { DETACHED_DAEMON_ENTRIES, detachedDaemonOutputName } from "../packages/server/src/detached-daemons.ts"
-import { SERVER_BUILD_OPTIONS, SERVER_CHILD_ENTRY, SHELL_BUILD_OPTIONS, SHELL_ENTRIES, WORKSPACE as workspace } from "./lib/package-build.mjs"
+import { DAEMON_BUILD_OPTIONS, SERVER_BUILD_OPTIONS, SERVER_CHILD_ENTRY, SHELL_BUILD_OPTIONS, SHELL_ENTRIES, WORKSPACE as workspace } from "./lib/package-build.mjs"
 
 const serverRelease = resolve(workspace, "packages/server-release")
 const mode = process.argv[2]
@@ -16,10 +16,11 @@ const entries = mode === "--shell" ? { ...SHELL_ENTRIES } : { ...SERVER_CHILD_EN
 if (mode === "--server") {
   for (const entry of DETACHED_DAEMON_ENTRIES) entries[detachedDaemonOutputName(entry)] = entry
 }
+const daemons = new Set(DETACHED_DAEMON_ENTRIES)
 const dist = resolve(mode === "--shell" ? workspace : serverRelease, "dist")
 rmSync(dist, { recursive: true, force: true })
 for (const [outName, entry] of Object.entries(entries)) {
-  await build({ ...shared, entryPoints: [entry], outfile: join(dist, outName) })
+  await build({ ...(daemons.has(entry) ? DAEMON_BUILD_OPTIONS : shared), entryPoints: [entry], outfile: join(dist, outName) })
 }
 for (const outName of Object.keys(entries)) {
   if (!existsSync(join(dist, outName))) throw new Error(`build-package: expected ${outName} was not emitted`)
