@@ -867,11 +867,14 @@ into and page through. One file is a fence of one line.
 ```lightbox
 /abs/before.png  Before: the badge overlaps the title at 390px
 /abs/after.png   After: the badge wraps below it
-/abs/flow.webm   The whole flow, recorded
+/abs/flow.mp4    The whole flow, recorded
 ```
 
 Pictures are `.png`, `.jpg`, `.gif` or `.webp`; videos are `.mp4`, `.webm` or `.mov`, and play in
-the viewer. Show the small, decisive set, from a path that outlives a reboot — your scratch directory,
+the viewer. **Show every recording as an H.264 `.mp4`:** puppeteer's own `.webm` plays in your browser
+and never on an iPhone, which draws an empty box. Convert it with
+`ffmpeg -i in.webm -vf "scale=trunc(iw/2)*2:-2" -c:v libx264 -pix_fmt yuv420p -movflags +faststart out.mp4`.
+Show the small, decisive set, from a path that outlives a reboot — your scratch directory,
 never `/tmp` — and keep a one-line finding beside it, so the message still reads without it. Keep the
 fence above any closing signal fence, never inside one.
 

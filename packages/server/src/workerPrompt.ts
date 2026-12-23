@@ -881,6 +881,11 @@ and report what it left behind.`
 // deliberately not among them: the resting card draws it as prose and mounts no gallery. The path advice is the headless-browser skill's: \`/tmp\` is emptied at boot,
 // and a card is read hours or days later.
 //
+// The recording's format is spelled out because the worker's own browser plays what the human's cannot. Puppeteer
+// records RGB frames, which ffmpeg keeps as VP9 in RGB (profile 1, `gbrp`): Chrome plays that, and Safari reads its
+// length and then fails to decode it (iOS 27.2, 2026-12-23). The scale is there because H.264 in yuv420p refuses an
+// odd width or height.
+//
 // The placement paragraph exists because evidence drifts to the end of a message by default: the shots
 // arrive last in the work, and a write-up order of verdict, then prose, leaves them nowhere else. On
 // 2026-11-30 the comparison was buried at the end. A matched pair sits in one row of LightboxGallery
@@ -897,11 +902,14 @@ into and page through. One file is a fence of one line.
 \`\`\`lightbox
 /abs/before.png  Before: the badge overlaps the title at 390px
 /abs/after.png   After: the badge wraps below it
-/abs/flow.webm   The whole flow, recorded
+/abs/flow.mp4    The whole flow, recorded
 \`\`\`
 
 Pictures are \`.png\`, \`.jpg\`, \`.gif\` or \`.webp\`; videos are \`.mp4\`, \`.webm\` or \`.mov\`, and play in
-the viewer. Show the small, decisive set, from a path that outlives a reboot — your scratch directory,
+the viewer. **Show every recording as an H.264 \`.mp4\`:** puppeteer's own \`.webm\` plays in your browser
+and never on an iPhone, which draws an empty box. Convert it with
+\`ffmpeg -i in.webm -vf "scale=trunc(iw/2)*2:-2" -c:v libx264 -pix_fmt yuv420p -movflags +faststart out.mp4\`.
+Show the small, decisive set, from a path that outlives a reboot — your scratch directory,
 never \`/tmp\` — and keep a one-line finding beside it, so the message still reads without it. Keep the
 fence above any closing signal fence, never inside one.
 
