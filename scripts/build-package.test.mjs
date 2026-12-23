@@ -17,8 +17,8 @@ import { dirname, join, sep } from "node:path";
 import test from "node:test";
 import { build } from "esbuild";
 
-import { DETACHED_DAEMON_ENTRIES } from "../packages/server/src/detached-daemons.ts";
-import { DAEMON_BUILD_OPTIONS, SERVER_BUILD_OPTIONS, SERVER_CHILD_ENTRY, SHELL_BUILD_OPTIONS, SHELL_ENTRIES, WORKSPACE } from "./lib/package-build.mjs";
+import { DETACHED_DAEMON_ENTRIES, detachedDaemonOutputName } from "../packages/server/src/detached-daemons.ts";
+import { DAEMON_BUILD_OPTIONS, LAUNCHER_REQUIRED_STUBS, SERVER_BUILD_OPTIONS, SERVER_CHILD_ENTRY, SHELL_BUILD_OPTIONS, SHELL_ENTRIES, WORKSPACE } from "./lib/package-build.mjs";
 
 const [[outName, entry]] = Object.entries(SHELL_ENTRIES);
 const bundled = await build({
@@ -109,9 +109,18 @@ test("the build script bundles with the options this file tests", async () => {
   assert.doesNotMatch(script, /dev-child\.ts/);
 });
 
-// THE DAEMONS THAT RUN ONCE PER THREAD OR PER PROJECT. Each keeps its source in memory for as long as it
-// lives, at one byte a character while every character fits in Latin-1 and at two from the first that does
-// not. One arrow in a string a minifier leaves alone would add 1.3 MB to every loaded Claude thread.
+test("a server release has every file under dist that a launcher refuses it without", async () => {
+  // The launcher's list only ever grows: the ones already installed keep the check they shipped with.
+  const { readFileSync } = await import("node:fs");
+  const demanded = [...readFileSync(join(WORKSPACE, "src", "server-release.ts"), "utf8").matchAll(/containedFile\(root, "dist\/([^"]+)"\)/g)].map(([, name]) => name);
+  assert.ok(demanded.includes("claude-agent-broker.js") && demanded.includes("dev-child.js"), "the launcher's check moved, and this test no longer reads it");
+  const built = [...Object.keys(SERVER_CHILD_ENTRY), ...DETACHED_DAEMON_ENTRIES.map(detachedDaemonOutputName), ...Object.keys(LAUNCHER_REQUIRED_STUBS)];
+  assert.deepEqual(demanded.filter((name) => !built.includes(name)), []);
+});
+
+// THE DAEMONS THAT OUTLIVE THE SERVER. Each keeps its source in memory for as long as it lives, at one byte
+// a character while every character fits in Latin-1 and at two from the first that does not. One arrow in a
+// string a minifier leaves alone would cost 1.3 MB.
 for (const entry of DETACHED_DAEMON_ENTRIES.filter((path) => path.includes("/backend/"))) {
   test(`the ${entry.split("/").pop()} bundle holds no character that would double its size in memory`, async () => {
     const built = await build({ ...DAEMON_BUILD_OPTIONS, entryPoints: [entry], outfile: join(WORKSPACE, "dist", "daemon.js"), write: false });

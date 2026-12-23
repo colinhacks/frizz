@@ -198,7 +198,7 @@ export function stageStablePluginDir(opts: {
 const WORKER_PLUGIN_LINK = "worker"
 const COMMAND_HOOKS_LINK = "cc-worker"
 
-/** The per-call hooks as the plugin registered them until 2026-12-23, when each worker's own daemon began
+/** The per-call hooks as the plugin registered them until 2026-12-23, when the process holding the session began
  *  answering them (backend/claude-worker-hooks.ts). */
 const COMMAND_HOOKS: Record<string, { matcher?: string; hooks: { type: "command"; command: string; timeout: number }[] }> = {
   PreToolUse: { matcher: "Bash", hooks: [{ type: "command", command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/bash-background.mjs"', timeout: 30 }] },

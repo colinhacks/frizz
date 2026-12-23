@@ -557,35 +557,9 @@ test("a released client hands over every event the broker had already sent, and 
   }
 })
 
-// Two daemons for ONE session bind ONE socket path; the second unlinks the first's file and binds its
-// own. Closing a unix-socket server makes libuv unlink its PATH, by name — so before the fix the first
-// daemon's teardown deleted the SECOND's socket file, and the survivor ran on, recorded and unreachable
-// (the 2026-09-30 loss on `we-ve-got-to-start-working`). A daemon must close its listener only while the
-// path still leads to it. Negative control: against the pre-fix daemon, the existsSync below fails.
-test("a daemon whose socket path was taken over leaves the successor's socket alone when it shuts down", { timeout: 20_000 }, async () => {
-  const socketPath = shortSocket()
-  const first = startBroker("basic")
-  const loser = runClaudeBroker({ socketPath, cwd: first.dir, sessionId: randomUUID(), executablePath: join(first.dir, "fake-claude--basic.mjs"), permissionMode: "default", env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" } })
-  await new Promise((r) => setTimeout(r, 300))
-  const survivor = startBroker("basic", { socketPath })
-  try {
-    await new Promise((r) => setTimeout(r, 300))
-    await loser.close()
-    assert.ok(existsSync(socketPath), "the survivor's socket file outlives the loser's teardown")
-    const c = clientWith(socketPath)
-    await c.client.deliverInput({ id: randomUUID(), text: "are you still reachable?" }, { acknowledged: true, timeoutMs: 5_000 })
-    const rows = await waitForRows(survivor.dir, (r) => r.some((row) => row.kind === "user-input"))
-    assert.ok(rows.some((row) => row.kind === "user-input"), "…and an input sent to it reaches the survivor's claude")
-    c.client.close()
-  } finally {
-    await survivor.close()
-    await first.close()
-  }
-})
-
 // ---- the checks around every tool call (claude-worker-hooks.ts), asked over the pipe as claude asks them ----
 
-test("a worker's daemon answers the per-call checks itself, and reports one that throws", { timeout: 20_000 }, async () => {
+test("a session answers the per-call checks itself, and reports one that throws", { timeout: 20_000 }, async () => {
   const plugin = tempPlugin()
   const b = startBroker("hooks", { pluginDir: plugin.dir, workerEnv: { FRIZZ_THREAD: "t", FRIZZ_SCRATCHPAD_STALE_TOKENS: "1000" } })
   const transcript = join(b.dir, "transcript.jsonl")

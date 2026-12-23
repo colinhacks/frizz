@@ -85,7 +85,7 @@ try {
   /* best-effort */
 }
 // ── mode: nudge (UserPromptSubmit + PostToolUse) ─────────────────────────────────────────────────
-// Asked in-process by a Claude worker's daemon; this is the same question from a process of its own.
+// Asked in-process for a Claude worker; this is the same question from a process of its own.
 if (mode === 'nudge') {
   const note = scratchNudge({ input, projectDir, sessionId: sid, env: process.env });
   if (note) emitJson(note, flagValue('--event') === 'PostToolUse' ? 'PostToolUse' : 'UserPromptSubmit');

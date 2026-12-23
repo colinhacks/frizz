@@ -5,7 +5,7 @@
 // the child can survive after the Bash tool returns, but Claude and frizz have no lifecycle identity
 // for it. A worker can then rest forever waiting for a notification that cannot exist.
 //
-// WHO ASKS. A Claude worker's own daemon imports these rules and answers in-process, with nothing started
+// WHO ASKS. Frizz's agent host imports these rules and answers a Claude worker in-process, with nothing started
 // per command (packages/server/src/backend/claude-worker-hooks.ts). Codex can only run a command, so it runs
 // bash-background.sh, which starts this file for the few commands that could be refused. A Claude session
 // from before 2026-12-23 still runs this file for each one (stable-plugin-path.ts COMMAND_HOOKS).
@@ -34,11 +34,13 @@ function withoutHeredocBodies(command) {
   const lines = command.split('\n');
   /** @type {string[]} */
   const pending = [];
+  let next = 0;
+  const following = () => (next < pending.length ? pending[next++] : undefined);
   let active;
   return lines.map((line) => {
     if (active !== undefined) {
       if (line.trim() === active) {
-        active = pending.shift();
+        active = following();
         return line;
       }
       return ' '.repeat(line.length);
@@ -50,7 +52,7 @@ function withoutHeredocBodies(command) {
       const delimiter = match[1] ?? match[2] ?? match[3];
       if (delimiter) pending.push(delimiter);
     }
-    active = pending.shift();
+    active = following();
     return line;
   }).join('\n');
 }
@@ -137,7 +139,21 @@ function withoutQuotedRegions(command) {
 // `limactl shell vm bash -lc …` both appear in the real corpus, and neither backgrounds anything
 // local. That is the same call the `ssh` exemption already makes. It costs the genuinely-local
 // `xargs sh -c 'job &'`, which the corpus never shows, and under-blocking is the safer miss here.
-const LOCAL_SHELL_SCRIPT = /(?:^|[\n;|&({])\s*(?:\/\S*\/)?(?:bash|sh|zsh|dash|ksh)(?:\s+-[A-Za-z]+)*\s+-[A-Za-z]*c(?=\s)/g;
+//
+// The shell's NAME is matched first and what stands before it is read backwards from there. Read forwards
+// from each separator, the same pattern is quadratic in a blanked heredoc, which is one long run of
+// whitespace with a separator on every line: 20 KB took 135 ms, and these rules now run in the process
+// every worker on the machine shares (backend/agent-host-daemon.ts).
+const LOCAL_SHELL_SCRIPT = /(?:bash|sh|zsh|dash|ksh)(?=\s)(?<=(?:^|[\n;|&({])\s*(?:\/\S*\/)?(?:bash|sh|zsh|dash|ksh))(?:\s+-[A-Za-z]+)*\s+-[A-Za-z]*c(?=\s)/g;
+
+/** Whether some `trap` in this text names EXIT (or 0) before its command ends. Only the first of a command
+ *  is read from, since whatever follows a later one follows it too. @param {string} text */
+function trapsExit(text) {
+  return text.split(/[\n;]/).some((command) => {
+    const trap = command.search(/\btrap\b/);
+    return trap >= 0 && /\b(?:EXIT|0)\b/.test(command.slice(trap + 4));
+  });
+}
 
 /**
  * Read the quoted argument that begins at `from` in the original command, undoing only the escaping
@@ -197,7 +213,7 @@ export function hasEscapingBackgroundJob(raw, depth = 0) {
     // not: the signal is asynchronous, so the shell still needs a wait before returning. An EXIT trap
     // owns cleanup at the shell boundary.
     const tail = command.slice(operators[operators.length - 1] + 1);
-    if (!(/\bwait\b/.test(tail) || /\btrap\b[^\n;]*\b(?:EXIT|0)\b/.test(tail))) return true;
+    if (!(/\bwait\b/.test(tail) || trapsExit(tail))) return true;
   }
 
   // Both sanitizers substitute character-for-character, so a match position in the sanitized text

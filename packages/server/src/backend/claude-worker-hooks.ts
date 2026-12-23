@@ -4,8 +4,12 @@
 // `node <script>`: 120-160 ms of CPU to start Node, twice per command, for rules that take microseconds.
 // On 2026-12-22 that was half to a whole core of the maintainer's Mac, 158 ms of delay before the median
 // command and a second before one in twenty; two runs outlasted their timeout, and a guard that times out
-// has let the command through. The daemon that holds the session is a Node process already, and the Agent
-// SDK lets it answer a hook over the pipe it talks to Claude Code on, so nothing is started at all.
+// has let the command through. The agent host that holds the session is a Node process already, and the
+// Agent SDK lets it answer a hook over the pipe it talks to Claude Code on, so nothing is started at all.
+//
+// EVERY CLAUDE THREAD ON THE MACHINE SHARES THAT PROCESS (agent-host-daemon.ts), so a check that is slow for one
+// command is slow for all of them. A rule here answers in well under a millisecond and stays linear in the
+// command, and what it reads from disk is bounded; bash-background-hook.test.ts times the rules on a long one.
 //
 // WHAT BELONGS HERE is any hook that fires per tool call or per message. The plugin's hooks.json keeps the
 // rare ones (a session start, a compaction, a sub-agent launch), and agent-hook-cost.test.ts fails when one
@@ -13,7 +17,7 @@
 //
 // THE RULES ARE NOT HERE. They are the plugin's own modules, the same ones its scripts run for the callers
 // that can only run a command: hooks/bash-background.mjs (Codex) and lib/scratch-nudge.mjs (a plain
-// `claude` in this repo). Being part of this bundle, they are as new as the daemon: a change to a rule
+// `claude` in this repo). Being part of this bundle, they are as new as the host: a change to a rule
 // reaches a live worker when it next starts, not when a newer Frizz boots beside it.
 //
 // Claude Code words an answer from here exactly as it words the same answer from a command hook, asks for a

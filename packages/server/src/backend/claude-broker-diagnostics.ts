@@ -57,6 +57,11 @@ export interface ClaudeBrokerDiagnosticRecord {
  *                                    client can ever connect again, so collected rather than left to
  *                                    squat on the record every later attach would adopt.
  *  - `socket-listen-failed`         — the listen() that makes this daemon reachable never succeeded.
+ *  - `record-write-failed`          — it listens, and the record that would say so could not be written.
+ *  - `replaced`                     — the same thread was started again while this run was still there.
+ *
+ * Since 2026-12-22 the "daemon" is a session in the agent host (agent-host-daemon.ts), beside every other
+ * thread's. `signal-SIG*` is then what ended the thread's own `claude`, or, for all of them at once, the host.
  */
 export type ClaudeBrokerExitReason =
   | "frizz-requested"
@@ -70,9 +75,11 @@ export type ClaudeBrokerExitReason =
   | "self-collected-record-reassigned"
   | "self-collected-socket-lost"
   | "socket-listen-failed"
-  // The daemon threw where nothing was catching. Node's default for these is to print a stack and exit
-  // — and the host spawns this daemon with stdio:"ignore", so that stack goes NOWHERE. Before these were
-  // recorded, such a death was indistinguishable from a SIGKILL: both left the log ending on `started`.
+  | "record-write-failed"
+  | "replaced"
+  // The session threw where nothing was catching. The agent host ends that session and no other. Before
+  // these were recorded, such a death was indistinguishable from a SIGKILL: both left the log ending on
+  // `started`.
   | "uncaught-exception"
   | "unhandled-rejection"
 

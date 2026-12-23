@@ -112,7 +112,7 @@ test("Claude broker: Stop drops a record whose pid is another process, and that 
   const recordPath = claudeBrokerRecordPath(dir, SESSION)
   const publish = (pid: number, createdAt: string, stamp: object) => {
     mkdirSync(dirname(recordPath), { recursive: true })
-    writeFileSync(recordPath, JSON.stringify({ daemonPid: pid, socketPath: claudeBrokerSocketPath(dir, SESSION), sessionId: SESSION, generation: "g1", createdAt, ...stamp }))
+    writeFileSync(recordPath, JSON.stringify({ daemonPid: pid, socketPath: claudeBrokerSocketPath(dir, SESSION, "g"), sessionId: SESSION, generation: "g1", createdAt, ...stamp }))
   }
 
   const other = await bystander(t)
@@ -133,14 +133,14 @@ test("Claude broker: a record whose pid is another process is not a daemon to re
   const recordPath = claudeBrokerRecordPath(dir, SESSION)
   mkdirSync(dirname(recordPath), { recursive: true })
   const other = await bystander(t)
-  const stale = { daemonPid: other.pid, socketPath: claudeBrokerSocketPath(dir, SESSION), sessionId: SESSION, generation: "the-dead-daemon", createdAt: longAgo(), ...staleStamp() }
+  const stale = { daemonPid: other.pid, socketPath: claudeBrokerSocketPath(dir, SESSION, "g"), sessionId: SESSION, generation: "the-dead-daemon", createdAt: longAgo(), ...staleStamp() }
   writeFileSync(recordPath, JSON.stringify(stale))
 
-  // A daemon entry that dies at once: what matters is that a fork was ATTEMPTED, where the stale record
+  // An agent host that dies at once: what matters is that a start was ATTEMPTED, where the stale record
   // used to be handed back as `reattached` and every send to the thread then failed for good.
   const entry = join(dir, "dies.mjs")
   writeFileSync(entry, "process.exit(3)\n")
-  const options = { stateDir: dir, cwd: dir, sessionId: SESSION, executablePath: process.execPath, env: {}, daemonEntry: entry, timeoutMs: 20_000 }
+  const options = { stateDir: dir, cwd: dir, sessionId: SESSION, executablePath: process.execPath, env: {}, host: { entry, timeoutMs: 20_000 } }
   await assert.rejects(adoptOrForkBroker(options), /exited before it became ready/)
   assert.equal(existsSync(recordPath), false, "the stale record is gone")
   assert.equal(JSON.parse(readFileSync(brokerLastKnownPath(recordPath), "utf8")).generation, "the-dead-daemon", "and who it named is remembered for the death report")
@@ -176,7 +176,7 @@ test("Codex daemon, Codex native listener and ACP daemon: each stop leaves anoth
     {
       name: "acp daemon",
       path: acpDaemonRecordPath(dir, SESSION),
-      record: (pid: number, createdAt: string, stamp: object) => ({ threadSlug: "t", sessionId: SESSION, generation: "g", daemonPid: pid, childPid: 0, socketPath: acpDaemonSocketPath(dir, SESSION), createdAt, ...stamp }),
+      record: (pid: number, createdAt: string, stamp: object) => ({ threadSlug: "t", sessionId: SESSION, generation: "g", daemonPid: pid, childPid: 0, socketPath: acpDaemonSocketPath(dir, SESSION, "g"), createdAt, ...stamp }),
       live: () => liveAcpDaemonRecord(dir, SESSION) !== null,
       stop: () => stopAcpDaemon(dir, SESSION, 3_000),
     },
@@ -227,7 +227,7 @@ test("Codex daemon, Codex native listener and ACP daemon: the exact stamp in a r
     {
       name: "acp daemon",
       path: acpDaemonRecordPath(dir, SESSION),
-      record: (pid: number) => ({ threadSlug: "t", sessionId: SESSION, generation: "g", daemonPid: pid, childPid: 0, socketPath: acpDaemonSocketPath(dir, SESSION), createdAt: justNow(), processStart: STAMP }),
+      record: (pid: number) => ({ threadSlug: "t", sessionId: SESSION, generation: "g", daemonPid: pid, childPid: 0, socketPath: acpDaemonSocketPath(dir, SESSION, "g"), createdAt: justNow(), processStart: STAMP }),
       stop: (identity: DaemonIdentityDeps) => stopAcpDaemon(dir, SESSION, 3_000, identity),
     },
   ]

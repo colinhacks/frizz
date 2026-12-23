@@ -43,7 +43,7 @@ test("win32: taskkill absent or refusing still ends the daemon itself", () => {
   endDaemonTree(9, "SIGTERM", { platform: "darwin", kill: () => { throw new Error("ESRCH") }, spawnSync: refused.spawnSync })
 })
 
-// Every spawn or fork of a provider process, and of the two daemons that host one, carries
+// Every spawn or fork of a provider process, and of the daemons that host one, carries
 // `windowsHide: true` (Windows audit 2026-09-11, finding 4). A detached daemon owns no console on
 // Windows, and any console-subsystem exe it starts without CREATE_NO_WINDOW is handed a fresh
 // VISIBLE one — a black `codex.exe` window per dispatch that took every Codex thread in the project
@@ -53,7 +53,7 @@ test("win32: taskkill absent or refusing still ends the daemon itself", () => {
 test("every provider spawn and daemon fork is windowsHide", () => {
   const files = [
     "codex-app-server-daemon.ts", "codex-app-server-native.ts", "codex-quota.ts",
-    "claude-broker-host.ts", "codex-app-server-host.ts", "daemon-tree.ts",
+    "agent-host.ts", "acp-daemon.ts", "codex-app-server-host.ts", "daemon-tree.ts",
   ]
   for (const file of files) {
     const source = readFileSync(new URL(`./${file}`, import.meta.url), "utf8")

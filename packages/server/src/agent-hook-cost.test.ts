@@ -2,7 +2,7 @@
 //
 // Starting Node costs 120-160 ms of CPU whatever the script does, and until 2026-12-23 it was paid two or
 // three times per command by every worker: half to a whole core of a busy machine, and 158 ms of delay
-// before the median command. Claude's per-call checks are answered by the worker's own daemon now
+// before the median command. Claude's per-call checks are answered by the agent host now
 // (backend/claude-worker-hooks.ts), and Codex's by a shell script that starts the rules only for a command
 // they could refuse. This runs each registration as the harness would, with a `node` that leaves a mark, so
 // it fails however the cost comes back: a new hook in a manifest, or a script that starts Node inside.
@@ -56,7 +56,7 @@ function startsNode(hook: string, event: string, command: string): boolean {
 
 const skip = process.platform === "win32" && "Codex runs the rules directly there, and the rest are POSIX shell commands"
 
-test("a Claude worker's plugin starts no process at all around an everyday call: its daemon answers", () => {
+test("a Claude worker's plugin starts no process at all around an everyday call: the agent host answers", () => {
   assert.deepEqual(aroundEveryCommand(manifest("cc-worker/hooks/hooks.json")), [])
 })
 

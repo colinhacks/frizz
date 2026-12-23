@@ -3,9 +3,9 @@
 //
 // Shared by the two things that speak about it. hooks/scratchpad.mjs is a process Claude Code or Codex
 // starts, for the rare moments (a session start, a compaction). The nudge is asked after EVERY tool call, so
-// a Claude worker's daemon asks it in-process (packages/server/src/backend/claude-worker-hooks.ts); as a
+// Frizz's agent host asks it in-process (packages/server/src/backend/claude-worker-hooks.ts); as a
 // Node process of its own it cost 120-160 ms of CPU each time, nearly always to say nothing (2026-12-22).
-// `--mode=nudge` stays for a session with no daemon to ask: a plain `claude` in this repo, and one from
+// `--mode=nudge` stays for a session the host does not hold: a plain `claude` in this repo, and one from
 // before the change.
 //
 // THE WRITE-SIDE NUDGE — two channels:

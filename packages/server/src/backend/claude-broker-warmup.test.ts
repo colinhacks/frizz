@@ -14,7 +14,7 @@ import assert from "node:assert/strict"
 import Database from "../sqlite.ts"
 import { createInteractionStore } from "../interaction-store.ts"
 import { createClaudeAgentBrokerBridge } from "./claude-agent-broker-bridge.ts"
-import { runClaudeBroker } from "./claude-agent-broker.ts"
+import { runClaudeBroker, type BrokerRecord } from "./claude-agent-broker.ts"
 import { frizzIpcPath } from "./ipc-path.ts"
 import { brokerLastKnownPath, claudeBrokerRecordPath, liveBrokerRecords, readBrokerRecord } from "./claude-broker-host.ts"
 import { claudeBrokerDiagnosticLogPath, readClaudeBrokerExit } from "./claude-broker-diagnostics.ts"
@@ -177,7 +177,7 @@ test("a broker records WHY it exited — frizz asked for it", { timeout: 15_000 
     const exit = readClaudeBrokerExit(dir, sessionId, broker.generation)
     assert.ok(exit, "the daemon recorded its exit")
     assert.equal(exit.exit.reason, "frizz-requested")
-    assert.equal(exit.daemonPid, process.pid)
+    assert.equal(exit.daemonPid, ((await broker.ready) as BrokerRecord).daemonPid, "the pid its record named")
     assert.equal(exit.generation, broker.generation, "the record names the generation that died")
     // The defect this argument exists for: the log is per SESSION, so it still holds this death after the
     // next daemon starts. Asked about a DIFFERENT generation it must answer "nothing recorded", not hand

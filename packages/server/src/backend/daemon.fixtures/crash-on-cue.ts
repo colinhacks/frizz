@@ -11,24 +11,42 @@ import { pathToFileURL } from "node:url"
 
 export type CrashKind = "throw" | "reject"
 
+/** Where the daemon fails. `process`: in a timer of its own, which belongs to nothing the daemon runs.
+ *  `session`: in a timer started as it spawned the program whose arguments carry `marker`, so in the agent
+ *  host's terms the error comes from that thread's session (agent-host-daemon.ts). */
+export type CrashSite = { in: "process" } | { in: "session"; marker: string }
+
 /** Runs `fork`, which must start its daemon before it resolves, and returns what it resolved with beside
  *  a `crash` that makes that daemon throw an error nobody catches, or reject a promise nobody handles. */
 export async function forkArmedToCrash<T>(
   dir: string,
   fork: (agentEnv: NodeJS.ProcessEnv) => Promise<T>,
+  site: CrashSite = { in: "process" },
 ): Promise<{ forked: T; crash: (kind: CrashKind) => void }> {
   const cue = join(dir, "crash-cue")
   const preload = join(dir, "crash-on-cue.mjs")
   writeFileSync(preload, [
     `import { readFileSync } from "node:fs"`,
-    `const timer = setInterval(() => {`,
-    `  let kind`,
-    `  try { kind = readFileSync(${JSON.stringify(cue)}, "utf8") } catch { return }`,
-    `  clearInterval(timer)`,
-    `  if (kind === "reject") void Promise.reject(new Error("rejected on cue"))`,
-    `  else throw new Error("thrown on cue")`,
-    `}, 20)`,
-    `timer.unref()`,
+    `import child from "node:child_process"`,
+    `import { syncBuiltinESMExports } from "node:module"`,
+    `const arm = () => {`,
+    `  const timer = setInterval(() => {`,
+    `    let kind`,
+    `    try { kind = readFileSync(${JSON.stringify(cue)}, "utf8") } catch { return }`,
+    `    clearInterval(timer)`,
+    `    if (kind === "reject") void Promise.reject(new Error("rejected on cue"))`,
+    `    else throw new Error("thrown on cue")`,
+    `  }, 20)`,
+    `  timer.unref()`,
+    `}`,
+    ...(site.in === "process" ? [`arm()`] : [
+      `const spawn = child.spawn`,
+      `child.spawn = (file, args, ...rest) => {`,
+      `  if ([file, ...args].some((word) => String(word).includes(${JSON.stringify(site.marker)}))) arm()`,
+      `  return spawn(file, args, ...rest)`,
+      `}`,
+      `syncBuiltinESMExports()`,
+    ]),
     ``,
   ].join("\n"))
   const agentEnv = { ...process.env }

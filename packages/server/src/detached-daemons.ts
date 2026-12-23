@@ -21,15 +21,12 @@ import { fileURLToPath } from "node:url"
 /** Every module spawned as its own node process, as a path relative to the `ui` workspace root. */
 export const DETACHED_DAEMON_ENTRIES = [
   "packages/server/src/backend/codex-app-server-daemon.ts",
-  // The Claude session broker: owns a live Claude Agent SDK session and serves a socket, so the
-  // session survives a frizz restart (frizz reconnects instead of cold resume-from-disk). Forked by
-  // claude-broker-host.ts; run as its own `node <file>` process, so it must ship as a real sibling .js.
-  "packages/server/src/backend/claude-agent-broker.ts",
-  // The ACP agent daemon: owns one ACP agent child per thread and serves its JSON-RPC over a socket,
-  // so the agent and its running turn survive a frizz restart. Forked by acp-host.ts.
-  "packages/server/src/backend/acp-daemon.ts",
+  // The agent host: the one process that runs every thread's Claude session broker and ACP relay and
+  // serves each on a socket, so an agent and its running turn survive a frizz restart. Started by
+  // agent-host.ts for the first thread that needs it.
+  "packages/server/src/backend/agent-host-daemon.ts",
   // The transcript search indexer, while Settings.transcriptSearch is on (transcript-search.ts). Spawned
-  // ATTACHED, unlike the three above: it serves the running server and ends when that server does. It
+  // ATTACHED, unlike the two above: it serves the running server and ends when that server does. It
   // is here because it is still its own `node <file>` process, so it must ship as a real sibling .js.
   "packages/server/src/transcript-search-daemon.ts",
   // Its reader, which that daemon starts for each batch of changed transcripts and which exits once the
@@ -44,12 +41,12 @@ export const DETACHED_DAEMON_ENTRIES = [
   // Add an entry only when something is genuinely spawned as its own process IN PRODUCTION.
 ] as const
 
-/** The arguments that start a per-thread daemon, `[process.execPath, ...detachedDaemonArgv(entry)]`.
+/** The arguments that start a daemon there is one of per project, `[process.execPath, ...detachedDaemonArgv(entry)]`.
  *
- * These processes relay lines and otherwise wait, one for every loaded thread, so V8's default young
- * generation is mostly room they never need: a broker at rest is 52 MB with it and 46 MB with a 1 MB
- * semi-space (Node 26.13, 2026-12-22). It has to be on the command line, because V8 has sized the heap by
- * the time a script could ask (`v8.setFlagsFromString` changed nothing). */
+ * It relays lines and otherwise waits, so V8's default young generation is mostly room it never needs: a
+ * daemon at rest is 52 MB with it and 46 MB with a 1 MB semi-space (Node 26.13, 2026-12-22). It has to be on the
+ * command line, because V8 has sized the heap by the time a script could ask (`v8.setFlagsFromString` changed
+ * nothing). The agent host is not started with it: there is one, and it carries every thread's traffic. */
 export function detachedDaemonArgv(entry: string): string[] {
   return ["--max-semi-space-size=1", entry]
 }

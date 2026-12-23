@@ -5,7 +5,7 @@ import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { evaluateBashBackgroundHook, isDirectHookExecution, mayStartBackgroundJob } from "../../../cc-worker/hooks/bash-background.mjs"
+import { evaluateBashBackgroundHook, hasEscapingBackgroundJob, isDirectHookExecution, mayStartBackgroundJob } from "../../../cc-worker/hooks/bash-background.mjs"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const hook = join(here, "../../../cc-worker/hooks/bash-background.mjs")
@@ -188,4 +188,18 @@ test("an aliased plugin path (symlink, junction, 8.3 short name) still recognize
   })
   assert.equal(result.status, 0, result.stderr)
   assert.equal(JSON.parse(result.stdout).hookSpecificOutput?.permissionDecision, "deny")
+})
+
+// Frizz's agent host runs these rules for every Claude thread on the machine, so one long command must not hold
+// up the rest. Read forwards, the pattern for a `bash -c` wrapper was quadratic in a blanked heredoc: this one
+// took over two seconds. CPU time, so a busy machine cannot fail it.
+test("the rules stay linear in a long command", () => {
+  const body = "<p>salt &amp; pepper</p>\n    <b>bash -c</b>\n".repeat(4_000)
+  const long = [`cat > page.html <<'EOF'\n${body}\nEOF\necho ok`, `(job & wait)\n${"\n".repeat(150_000)}`, `(job & wait) ; job & wait ${"trap ".repeat(30_000)}`]
+  for (const command of long) {
+    const before = process.cpuUsage()
+    assert.equal(hasEscapingBackgroundJob(command), false)
+    const { user, system } = process.cpuUsage(before)
+    assert.ok(user + system < 1_000_000, `${command.slice(0, 40)}… took ${(user + system) / 1000}ms of CPU`)
+  }
 })

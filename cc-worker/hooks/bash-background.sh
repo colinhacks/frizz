@@ -1,6 +1,6 @@
 #!/bin/sh
 # The cheap front of bash-background.mjs, for a runtime that can only be handed a COMMAND to run before
-# each shell call (Codex; a Claude worker's own daemon asks the rules in-process, claude-worker-hooks.ts).
+# each shell call (Codex; for a Claude worker Frizz asks the rules in-process, claude-worker-hooks.ts).
 # Starting Node costs 120-160 ms of CPU, on every command an agent runs, and most commands cannot be refused:
 # a background job needs an `&` that is not half of `&&`, `>&`, `<&` or `&>`. So this looks for one in the
 # whole hook payload and starts the rules only when it finds it.
