@@ -6,7 +6,6 @@
   "exports": {
     ".": "./src/index.ts",
     "./router": "./src/router.ts",
-    "./detached-daemons": "./src/detached-daemons.ts",
     "./project-identity": "./src/project-identity.ts",
     "./project-root": "./src/project-root.ts",
     "./tenants": "./src/tenants.ts",

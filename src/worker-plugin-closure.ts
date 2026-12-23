@@ -22,9 +22,9 @@
 // same 2026-08-26 deletion above left every earlier instance refusing to update, naming a file the new
 // source was right not to have. The rule the build path follows now: the list travels with the tree.
 // `artifacts.ts` runs `scripts/assert-worker-plugin-closure.mjs` out of the captured SNAPSHOT rather
-// than importing this module, and skips the closure half of `readFrizzArtifact` for an artifact it
-// just built. Boot-path reads and prepack still import it directly, because there the list and the
-// tree come from one checkout.
+// than importing this module, and records the snapshot's list in the artifact it builds, which is what
+// `readFrizzArtifact` checks it against. prepack still imports this directly, because there the list and
+// the tree come from one checkout.
 //
 // `scripts/*.mjs` imports this .ts directly, as publish-manifest.mjs already does with its own half.
 import { existsSync } from "node:fs";
