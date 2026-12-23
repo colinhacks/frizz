@@ -1,0 +1,90 @@
+import assert from "node:assert/strict"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import test from "node:test"
+
+// A LINKED PAGE THAT READS ITS STORAGE BEFORE IT DRAWS, everywhere a link opens one (server page-sandbox.ts): the
+// plain tab, a phone, and Frizz's own frame. Each serves it in a sandbox where a browser refuses storage by
+// throwing, so until 2026-12-22 such a page was white with nothing to say why, and drew over `file://`.
+//
+//   nub scripts/adhoc-stack.mjs --port=<port> --project=<a throwaway git repo> --claude-bin=$PWD/scripts/scripted-claude.mjs
+//   FRIZZ_LINKED_PAGE_E2E_URL=http://127.0.0.1:<port> nub run test <this file>
+// It sets Settings.interactivePages off for the tab and on for the frame, and puts it back.
+const baseUrl = process.env.FRIZZ_LINKED_PAGE_E2E_URL
+
+type Page = import("puppeteer").Page
+
+const pageHtml = (padding = "") => `<!doctype html>
+<html lang="en"><head><title>Picks</title></head><body>${padding}<div id="root"></div>
+<script>
+const seen = Number(localStorage.getItem("seen") ?? 0) + 1
+localStorage.seen = seen
+sessionStorage.setItem("tab", document.cookie || "no cookie")
+document.getElementById("root").textContent = "drawn " + localStorage.getItem("seen") + ", " + sessionStorage.tab + ", " + document.compatMode + ", " + self.origin
+</script></body></html>`
+const DRAWN = "drawn 1, no cookie, CSS1Compat, null"
+
+test("a linked page that reads its storage draws in a tab, on a phone and in the comments frame", { skip: !baseUrl, timeout: 180_000 }, async () => {
+  const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const api = createRpcClient(`${baseUrl}/`)
+  await api.waitForHealth()
+  type Board = { projectSlug: string; projectDir: string; threads: { id: string; runtime: string }[] }
+  const { projectDir, projectSlug } = await api.query("board") as Board
+  const dir = join(projectDir, `linked-page-${process.pid}`)
+  mkdirSync(dir, { recursive: true })
+  const file = join(dir, "picks.html")
+  writeFileSync(file, pageHtml())
+  // Past what the server reads whole to compress, so it is streamed.
+  const large = join(dir, "large.html")
+  writeFileSync(large, pageHtml(`<!--${"x".repeat(9 * 1024 * 1024)}-->`))
+  const turns = join(dir, "turns.json")
+  writeFileSync(turns, JSON.stringify({ think: 100, turns: [{ text: `The picks are ready: [the picks page](file://${file}).` }] }))
+  const { slug } = await api.mutate("dispatch", { prompt: `[script file=${turns}] Mock up the picks`, backend: "claude", model: "haiku", effort: "low" }) as { slug: string }
+  for (let i = 0; (await api.query("board") as Board).threads.find((t) => t.id === slug)?.runtime !== "turn-idle"; i++) {
+    assert.ok(i < 160, "the scripted thread came to rest")
+    await new Promise((r) => setTimeout(r, 250))
+  }
+
+  const settings = await api.query("settingsGet") as object
+  const browser = await launchHeadless()
+  try {
+    const errors: string[] = []
+    const watch = (page: Page) => page.on("pageerror", (e) => errors.push(String(e)))
+    const root = (page: Pick<Page, "waitForFunction" | "$eval">) =>
+      page.waitForFunction(() => document.querySelector("#root")?.textContent, { timeout: 15_000 }).then(() => page.$eval("#root", (el) => el.textContent), () => "nothing drawn")
+
+    // THE LINK, clicked in the thread, at a desktop's width and a phone's.
+    await api.mutate("settingsSet", { ...settings, interactivePages: false })
+    for (const viewport of [{ width: 1400, height: 900 }, { width: 390, height: 844, isMobile: true, hasTouch: true }]) {
+      const thread = await browser.newPage()
+      await thread.setViewport(viewport)
+      await thread.goto(`${baseUrl}/project/${projectSlug}/thread/${slug}`, { waitUntil: "networkidle2" })
+      const link = await thread.waitForSelector(`a[href*="picks.html"]`, { visible: true, timeout: 30_000 })
+      const opened = browser.waitForTarget((t) => t.type() === "page" && t.url().includes("/local-file"), { timeout: 15_000 })
+      await link!.click()
+      const tab = (await (await opened).page())!
+      watch(tab)
+      assert.equal(await root(tab), DRAWN, `${viewport.width}px`)
+      await tab.close()
+      await thread.close()
+    }
+
+    const streamed = await browser.newPage()
+    watch(streamed)
+    await streamed.goto(`${baseUrl}/_frizz/local-file?path=${encodeURIComponent(large)}`)
+    assert.equal(await root(streamed), DRAWN, "a page too large to read whole")
+
+    // FRIZZ'S OWN FRAME, once pages are interactive.
+    await api.mutate("settingsSet", { ...settings, interactivePages: true })
+    const framed = await browser.newPage()
+    watch(framed)
+    await framed.goto(`${baseUrl}/project/${projectSlug}/thread/${slug}/page?path=${encodeURIComponent(file)}`, { waitUntil: "networkidle2" })
+    const frame = await (await framed.waitForSelector("[data-page-feedback] iframe", { timeout: 15_000 }))!.contentFrame()
+    assert.equal(await root(frame), DRAWN, "in the comments frame")
+    assert.deepEqual(errors, [])
+  } finally {
+    await api.mutate("settingsSet", settings)
+    await browser.close()
+  }
+})
