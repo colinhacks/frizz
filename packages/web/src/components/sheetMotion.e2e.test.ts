@@ -221,6 +221,32 @@ test("a field tapped while the phone's new-thread page slides away keeps the foc
   }
 })
 
+// Press, and stop the page crossing it starts at 90ms, for as many readings as a test wants. A sleep and then a
+// round trip per reading raced the fade, and lost on a busy machine: the old page was gone before it was looked at.
+// The old page's arrival is heard in the commit that draws it, before a frame of the crossing has run.
+async function midCrossing(page: Page, press: () => Promise<void>, read: () => Promise<void>): Promise<void> {
+  const held = await page.evaluateHandle(() => {
+    const crossing = new Promise<Animation[]>((resolve) => {
+      const watch = new MutationObserver(() => {
+        if (!document.querySelector("[data-page-leaving]")) return
+        watch.disconnect()
+        const animations = document.getAnimations()
+        for (const animation of animations) {
+          animation.pause()
+          animation.currentTime = 90
+        }
+        resolve(animations)
+      })
+      watch.observe(document.body, { childList: true, subtree: true })
+    })
+    return { crossing }
+  })
+  await press()
+  await held.evaluate(({ crossing }) => crossing)
+  await read()
+  await held.evaluate(async ({ crossing }) => { for (const animation of await crossing) animation.play() })
+}
+
 // A SHEET THAT PAGES MOVES BETWEEN ITS PAGES (lib/sheetMotion usePageCrossing), on sheet-motion-fixture.html
 // `?pages`: a short list whose row steps on to a taller page, and that page's ‹ back. Each way the sheet's top
 // passes through the heights between the two pages rather than jumping, the old page is drawn over
@@ -247,12 +273,13 @@ test("a sheet that pages slides to the new page's height and crosses the old pag
       return Math.round(g.top - live.top)
     })
     const list = await height()
-    await page.tap("[data-fixture-step]")
-    await sleep(90)
-    const mid = await height()
-    assert.deepEqual(await animated(), ["opacity", "transform", "translate"], "the crossing moves on the compositor alone")
-    assert.deepEqual(await ghost(), { hidden: "true", inert: true }, "the list is drawn, inert, while it leaves")
-    assert.equal(await over(), 0, "over the new page, where the list was in the panel")
+    let mid = 0
+    await midCrossing(page, () => page.tap("[data-fixture-step]"), async () => {
+      mid = await height()
+      assert.deepEqual(await animated(), ["opacity", "transform", "translate"], "the crossing moves on the compositor alone")
+      assert.deepEqual(await ghost(), { hidden: "true", inert: true }, "the list is drawn, inert, while it leaves")
+      assert.equal(await over(), 0, "over the new page, where the list was in the panel")
+    })
     await sleep(600)
     const detail = await height()
     assert.ok(detail > list + 200, `the project's page is taller (${list} → ${detail})`)
@@ -260,14 +287,14 @@ test("a sheet that pages slides to the new page's height and crosses the old pag
     assert.equal(await ghost(), null, "the list's copy is gone once it has faded")
     assert.equal(await page.$$eval("[data-fixture-commit]", (rows) => rows.length), 7)
 
-    await page.tap("[data-sheet-back]")
-    await sleep(90)
-    const back = await height()
-    assert.deepEqual(await animated(), ["opacity", "transform", "translate"], "and so does the way back")
-    assert.equal(await reaches(), true, "a sinking sheet still reaches the bottom of the screen")
-    assert.ok(back < detail - 5 && back > list + 5, `back, mid-way the panel is between the pages (${detail} → ${back} → ${list})`)
-    assert.notEqual(await ghost(), null, "the project's page is drawn while it leaves")
-    assert.equal(await over(), 0, "over the list, where the project's page was")
+    await midCrossing(page, () => page.tap("[data-sheet-back]"), async () => {
+      const back = await height()
+      assert.deepEqual(await animated(), ["opacity", "transform", "translate"], "and so does the way back")
+      assert.equal(await reaches(), true, "a sinking sheet still reaches the bottom of the screen")
+      assert.ok(back < detail - 5 && back > list + 5, `back, mid-way the panel is between the pages (${detail} → ${back} → ${list})`)
+      assert.notEqual(await ghost(), null, "the project's page is drawn while it leaves")
+      assert.equal(await over(), 0, "over the list, where the project's page was")
+    })
     await sleep(600)
     assert.equal(await height(), list, "and the sheet settles at the list's own height")
     assert.equal(await page.$eval(SHEET, (el) => (el as HTMLElement).style.paddingBottom), "", "with nothing of the slide left on it")
@@ -374,20 +401,21 @@ test("a paging dialog crosses its pages and glides to the live page's height, no
     const list = await height()
     // Where the glide is headed, read while the copy is still on screen.
     const target = () => page.$eval(PANEL, (el) => Math.round(Number.parseFloat((el as HTMLElement).style.height)))
-    await page.click("[data-fixture-step]")
-    await sleep(60)
-    assert.equal(await ghost(), true, "the list is drawn while it leaves")
-    const heading = await target()
+    let heading = 0
+    await midCrossing(page, () => page.click("[data-fixture-step]"), async () => {
+      assert.equal(await ghost(), true, "the list is drawn while it leaves")
+      heading = await target()
+    })
     await sleep(600)
     assert.equal(await ghost(), false)
     const icons = await height()
     // Header 44 + six 44px rows: the copy of the one-row list would have added its own height on top.
     assert.equal(icons - list, 5 * 44, `the dialog grew by the five rows it gained (${list} → ${icons})`)
     assert.equal(heading, icons, "it glided straight there, never past it to make room for the copy")
-    await page.click("[data-dialog-back]")
-    await sleep(60)
-    assert.equal(await ghost(), true, "the icons are drawn while they leave")
-    assert.equal(await target(), list, "and straight back down")
+    await midCrossing(page, () => page.click("[data-dialog-back]"), async () => {
+      assert.equal(await ghost(), true, "the icons are drawn while they leave")
+      assert.equal(await target(), list, "and straight back down")
+    })
     await sleep(600)
     assert.equal(await height(), list, "and back at the list's height")
     assert.deepEqual(errors, [])
