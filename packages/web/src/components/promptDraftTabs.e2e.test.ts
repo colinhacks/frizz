@@ -55,7 +55,6 @@ test("a draft typed in the board pane is in the thread's /full prompt box in ano
     const pane = "[data-pane-thread]"
     const paneBox = `${pane} [data-thread-composer-box='chatComposer'] textarea`
     // The line between the sidebar and the pane: its left knob hides the sidebar, which is full screen.
-    // Neither the pane's header (2026-12-04) nor the sidebar row (2026-12-07) has a fullscreen door.
     const edge = "[data-pane-edge-toggle='left']"
     const href = `/project/${project.slug}/thread/${slug}`
     const fullBox = "[data-standalone-thread] [data-thread-composer-box='chatComposer'] textarea"
@@ -129,7 +128,7 @@ test("a draft typed in the board pane is in the thread's /full prompt box in ano
     await board.click(paneBox)
     await board.keyboard.type("carried to full screen")
     await board.$eval(paneBox, (el) => { (el as HTMLTextAreaElement & { __kept?: boolean }).__kept = true })
-    await board.$eval(edge, (el) => (el as HTMLButtonElement).click())
+    await board.$eval(edge, (el) => (el as HTMLAnchorElement).click())
     await board.waitForSelector("[data-pane-layout='folded']")
     await board.waitForFunction((href) => location.pathname === href, {}, href)
     assert.equal(await board.$eval(paneBox, (el) => (el as HTMLTextAreaElement & { __kept?: boolean }).__kept === true), true, "the same prompt box, not a remounted one")

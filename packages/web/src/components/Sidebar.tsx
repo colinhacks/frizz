@@ -1071,7 +1071,7 @@ export const ThreadRow = memo(function ThreadRow({
       data-sidebar-item={t.id}
       data-sidebar-legacy={legacy || undefined}
       data-sidebar-editing={editing || undefined}
-      className={`group relative flex min-w-0 items-start rounded-md transition-[color,opacity] after:pointer-events-none after:absolute after:inset-0 after:bg-hover after:transition-[opacity,background-color] hover:after:opacity-100 ${FOCUSED_ROW} ${active ? "after:rounded-r-md after:opacity-100" : "after:rounded-md after:opacity-0"} ${legacy ? "opacity-80" : dim ? "sidebar-row-dim" : ""}`}
+      className={`group relative flex min-w-0 items-start rounded-md transition-[color,opacity] after:pointer-events-none after:absolute after:inset-0 after:bg-hover after:transition-[opacity,background-color] hover:after:opacity-100 data-card-open:after:opacity-100 ${FOCUSED_ROW} ${active ? "after:rounded-r-md after:opacity-100" : "after:rounded-md after:opacity-0"} ${legacy ? "opacity-80" : dim ? "sidebar-row-dim" : ""}`}
     >
       {/* The reading position owns a real, in-row rail rather than borrowing the status-icon column.
           The marker spans the row's complete visual height, including wrapped titles and subtitles,
@@ -1190,8 +1190,8 @@ export const ThreadRow = memo(function ThreadRow({
       {/* THE ROW'S HOVER ACTIONS, pinned to the right edge over the title's first line — exactly where
           the cue's rest time sits, which yields to them on hover (maintainer 2026-08-28). A row frizz
           owns gets the pin; a stalled/held row gets Retry, because recovery is the verb the row is
-          pointing at. There is no fullscreen door here any more (2026-12-04): clicking the row opens the thread in the pane,
-          and hiding the sidebar (the pane's edge, or ⌘\) is full screen.
+          pointing at. The fullscreen door is on the row's hover card (SidebarRowHovercards.tsx, 2026-12-22), not
+          in this strip, which it left on 2026-12-04: clicking the row opens the thread in the pane.
 
           NO BOX around the strip (2026-09-03). It still needs an OPAQUE backing — it overlays the title's first line, and a long
           title's last words would show through the glyphs — so the backing is the rail's base colour

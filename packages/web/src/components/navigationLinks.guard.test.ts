@@ -9,8 +9,11 @@ import ts from "typescript"
 // and Open in new tab do nothing on it: the sidebar's rows were buttons, and ⌘-clicking one opened nothing
 // once the row's ⤢ door, the one real link on it, was removed (2026-12-07).
 //
+// WHICH COLUMNS STAND IS IN THE ADDRESS TOO, so a control that hides one is such a control (2026-12-22): the
+// knobs on the columns' edges were buttons, and ⌘-click on them did nothing.
+//
 // The scan reads every component's syntax tree and finds each click handler (`onClick`, `onSelect`,
-// `onOpen`) that opens a thread or navigates, directly or through a function the same file defines. The
+// `onOpen`, `onToggle`) that opens a thread or navigates, directly or through a function the same file defines. The
 // element it sits on must be a link: `<a>`, `<AppLink>`, React Router's `<Link>`, or a component handed the
 // address as `href`. It cannot follow a handler into another file, so a new helper that navigates belongs
 // in NAVIGATORS.
@@ -20,9 +23,9 @@ const files = globSync("**/*.tsx", { cwd: src })
   .map((file) => file.replaceAll("\\", "/"))
   .filter((file) => !file.includes(".test.") && !/fixture|mockup/.test(file))
 
-/** Calls that change the address: open a thread, or send the page to another one. */
-const NAVIGATORS = new Set(["openThread", "openThreadFocused", "showInPane", "spaNavigate", "openFirstQueued", "stepPane"])
-const HANDLERS = new Set(["onClick", "onSelect", "onOpen"])
+/** Calls that change the address: open a thread, send the page to another one, or show or hide a column. */
+const NAVIGATORS = new Set(["openThread", "openThreadFocused", "showInPane", "spaNavigate", "openFirstQueued", "stepPane", "foldPane", "setPaneFolded", "setPaneRailShown"])
+const HANDLERS = new Set(["onClick", "onSelect", "onOpen", "onToggle"])
 const LINKS = new Set(["a", "AppLink", "Link"])
 
 // Click handlers that change the address and still are not links, each with the reason no address exists
@@ -142,6 +145,8 @@ test("the scan finds a button that opens a thread, and passes a link", () => {
   assert.equal(scan(`const A = () => <Row onOpen={() => pushDrawer("thread", id)} />`).length, 1)
   // Held stable for a memoized child, as the phone board's tabs are.
   assert.equal(scan(`const A = () => { const go = useCallback((t) => spaNavigate(t), []); return <Tab onSelect={go} /> }`).length, 1)
+  assert.equal(scan(`const A = () => <Knob onToggle={() => setPaneFolded(true)} />`).length, 1)
+  assert.equal(scan(`const A = () => <Knob href={h} onToggle={() => setPaneFolded(true)} />`).length, 0)
   assert.equal(scan(`const A = () => <AppLink href={h} onClick={() => openThread(t.id)} />`).length, 0)
   assert.equal(scan(`const A = () => <Row href={h} onOpen={() => openThread(t.id)} />`).length, 0)
   assert.equal(scan(`const A = () => <button onClick={() => navigate(null, { reason: "" })} />`).length, 0)

@@ -3,8 +3,8 @@ import assert from "node:assert/strict"
 import type { BoardSnapshot, ThreadView } from "@frizz/shared"
 import { holdThreads, markDrawerClosing, openThread, pushDrawer, resolveRoutedThread, showInPane, store } from "../store.ts"
 import { forgetDoneHistory, noteBoardKeyframe, setDoneSource } from "./doneHistory.ts"
-import { appPushedCurrentEntry, applyLocation, boardThreadHref, isGridAddress, openInPlace, primeRoute, queueDestination, questionsHref, routerSettled, startRouter, threadParam, withThreadParam } from "./router.ts"
-import { paneProto, paneRailWanted, setPaneFolded, setPaneRailShown } from "./threadPane.ts"
+import { appPushedCurrentEntry, applyLocation, boardThreadHref, isGridAddress, openInPlace, paneThreadHref, primeRoute, queueDestination, questionsHref, routerSettled, startRouter, threadParam, withThreadParam } from "./router.ts"
+import { columnsWhenFolded, columnsWithRail, paneProto, paneRailWanted, setPaneFolded, setPaneRailShown } from "./threadPane.ts"
 import { labelFilter } from "./labelFilter.ts"
 
 // A stubbed address bar for a URL the router wrote: its path and its query, as the browser splits them.
@@ -713,6 +713,44 @@ test("on a window too narrow for both, showing the rail puts the sidebar away an
     restore()
     globals.location = previous
     resetStore()
+  }
+})
+
+// A column control is a link (lib/paneHref.ts), and ⌘-click must open what a click leaves in the address bar:
+// at each width, from each layout, with the page's other choices along.
+test("a column control's link is the address its click leaves", async () => {
+  for (const width of [1440, 1280]) {
+    resetStore()
+    const globals = globalThis as typeof globalThis & { location?: Location }
+    const previous = globals.location
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+    globals.location = at("/project/demo?thread=focus&projects=hidden")
+    const restore = mountPage({ width })
+    const stop = startRouter((path) => { globals.location = at(path) })
+    try {
+      store.paneSlug = "focus"
+      await settle()
+      const seen = new Set<string>()
+      const steps = [
+        ["fold", true], ["rail", false], ["fold", false], ["rail", true], ["fold", true], ["rail", false], ["rail", true], ["fold", false], ["rail", false],
+      ] as const
+      for (const [control, next] of steps) {
+        const href = paneThreadHref("focus", control === "fold" ? columnsWhenFolded(next) : columnsWithRail(next))
+        if (control === "fold") setPaneFolded(next)
+        else setPaneRailShown(next)
+        await settle()
+        const { pathname, search } = globals.location!
+        assert.equal(`${pathname}${search}`, href, `${width}px: ${control} ${next}`)
+        assert.match(search, /projects=hidden/, "the project rail's choice rides along")
+        seen.add(href)
+      }
+      assert.ok(seen.size >= 3, `${width}px: the steps walked more than one layout: ${[...seen].join(" ")}`)
+    } finally {
+      stop()
+      restore()
+      globals.location = previous
+      resetStore()
+    }
   }
 })
 
