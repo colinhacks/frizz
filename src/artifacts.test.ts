@@ -509,15 +509,38 @@ for (const dropped of ["cc-worker/hooks/agent-bind.mjs", "src/agent-host-daemon.
     assert.equal(readStableArtifact(state, root)?.digest, digest);
   });
 
-  test(`a build without ${dropped} that records no list of its own is refused, never reused`, () => {
-    const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-unrecorded-"));
-    const source = sourceFixture(root);
-    // Its source matches the checkout exactly, which is what kept the broken build of 2026-12-23 in use.
-    const digest = markReusableArtifact(root, fixture(root, "unrecorded", [dropped]), source);
-    assert.throws(() => readFrizzArtifact(digest, root), new RegExp(`failed manifest validation.*${dropped}`));
-    assert.equal(findReusableFrizzArtifact(source, root), null);
-  });
 }
+
+// What an older launcher left behind on 2026-12-23: built from exactly this checkout, with that launcher's
+// daemons and no list of its own. A restart kept reusing it, because it matched the source.
+test("a build of the current source without a daemon it spawns is rebuilt, never reused", async () => {
+  const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-unrecorded-"));
+  const state = join(root, "state");
+  const source = sourceFixture(root);
+  const broken = markReusableArtifact(root, fixture(root, "unrecorded", ["src/agent-host-daemon.js"]), source);
+  promoteFrizzArtifact(state, broken, root);
+  assert.equal(findReusableFrizzArtifact(source, root), null);
+  const rebuilt = fixture(root, "rebuilt");
+  const selected = await ensureStableFrizzArtifact(state, source, root, { build: () => readFrizzArtifact(rebuilt, root) });
+  assert.equal(selected.digest, rebuilt);
+});
+
+// It is whole: its own source never listed the daemon. Refusing it would leave the board down.
+test("a build from before a daemon existed can still be the last build a launch falls back to", async () => {
+  const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-older-last-build-"));
+  const state = join(root, "state");
+  const source = sourceFixture(root);
+  const older = markReusableArtifact(root, fixture(root, "older", ["src/agent-host-daemon.js"]), source);
+  promoteFrizzArtifact(state, older, root);
+  writeFileSync(join(source, "packages", "server", "src", "entry.ts"), "<<<<<<< HEAD\n");
+  const selected = await ensureStableFrizzArtifact(state, source, root, {
+    build: () => {
+      throw new Error("does not build");
+    },
+    onServingLastBuild: () => {},
+  });
+  assert.equal(selected.digest, older);
+});
 
 test("an artifact without a file its own source lists is refused, whatever this process lists", () => {
   const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-own-list-"));
@@ -579,14 +602,14 @@ export const detachedDaemonOutputName = (entry: string): string => entry.split("
 // IT was built with. The bundler is this source's own script, so it is the half that can put that right.
 test("the runtime bundler emits this source's daemons when an older launcher names only its own", () => {
   const out = mkdtempSync(join(tmpdir(), "frizz-artifacts-stale-caller-"));
-  const stale = "packages/server/src/backend/claude-agent-broker.ts";
-  assert.ok(!(DETACHED_DAEMON_ENTRIES as readonly string[]).includes(stale));
+  // One this source still has as a module, and one it has deleted.
+  const stale = ["packages/server/src/backend/claude-agent-broker.ts", "packages/server/src/deleted-daemon.ts"];
   try {
-    execFileSync("nub", ["scripts/build-runtime.mjs", join(out, "index.js"), stale], {
+    execFileSync("nub", ["scripts/build-runtime.mjs", join(out, "index.js"), ...stale], {
       cwd: resolve(import.meta.dirname, ".."),
       stdio: "pipe",
     });
-    for (const entry of [stale, ...DETACHED_DAEMON_ENTRIES])
+    for (const entry of [...stale, ...DETACHED_DAEMON_ENTRIES])
       assert.ok(existsSync(join(out, detachedDaemonOutputName(entry))), `${entry} was emitted`);
   } finally {
     rmSync(out, { recursive: true, force: true });

@@ -2,6 +2,7 @@
 // Nub to execute esbuild's platform binary as though it were JavaScript, while retaining Nub's
 // source-loader/runtime contract for the build itself.
 import { basename, dirname, join } from "node:path";
+import { existsSync, writeFileSync } from "node:fs";
 import { build } from "esbuild";
 import { DETACHED_DAEMON_ENTRIES } from "../packages/server/src/detached-daemons.ts";
 import { RUNTIME_NATIVE_EXTERNALS } from "../src/runtime-native-externals.ts";
@@ -32,14 +33,20 @@ await build({ ...shared, entryPoints: ["src/index.ts"], outfile: output });
 //
 // This source's own entries always, whatever the caller names. The caller is the RUNNING launcher, and
 // one from before 2026-12-23 passes the list it was built with, so an update from it would leave out any
-// daemon added since. Its own entries are still built, because it checks that those landed.
+// daemon added since. Its own entries are still built, because it checks that those landed. One
+// this source has since deleted is a stub: nothing here starts it, and a build error would refuse the update.
 for (const entry of new Set([...DETACHED_DAEMON_ENTRIES, ...callerEntries])) {
+  const outfile = join(dirname(output), basename(entry).replace(/\.ts$/, ".js"));
+  if (!DETACHED_DAEMON_ENTRIES.includes(entry) && !existsSync(entry)) {
+    writeFileSync(outfile, `throw new Error("Nothing runs this file. It is here because an older Frizz launcher looks for it.")\n`);
+    continue;
+  }
   await build({
     ...shared,
     // Small, as a release bundles them (DAEMON_BUILD_OPTIONS in scripts/lib/package-build.mjs says why).
     minifyWhitespace: true,
     charset: "ascii",
     entryPoints: [entry],
-    outfile: join(dirname(output), basename(entry).replace(/\.ts$/, ".js")),
+    outfile,
   });
 }
