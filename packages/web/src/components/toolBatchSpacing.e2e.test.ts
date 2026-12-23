@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import type { ElementHandle } from "puppeteer"
 
 // Runtime coverage for the TOOL-ROW RHYTHM. Skipped unless a Vite URL serving the fixtures is provided
 // (same pattern as the other *.e2e.test.ts here): start `vite` in packages/web and set
@@ -317,8 +318,9 @@ for (const height of [800, 500]) test(`two folds opened at once, then shut, slid
 
 // A FOLD OPENED WHILE ANOTHER IS STILL MOVING has a scroll and rows of its own to cover, and they take ITS clock: on
 // the first fold's, half run, half of each move landed in one frame (46px here). Every fold's clock is slowed until
-// it all but stands still, so any row that moves is one that jumped.
-test("a fold opened halfway through another's motion moves nothing on its first frames", { skip: !baseUrl, timeout: 60_000 }, async () => {
+// it all but stands still, so any row that moves is one that jumped. By a pointer as well: its press ends what the first
+// fold had left to cover, which hid that the second had measured its body short (8px).
+for (const press of ["script", "pointer"]) test(`a fold opened by ${press} halfway through another's motion moves nothing on its first frames`, { skip: !baseUrl, timeout: 60_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
   try {
@@ -330,7 +332,7 @@ test("a fold opened halfway through another's motion moves nothing on its first 
     await page.setViewport({ width: 1100, height: 500 })
     await page.goto(`${baseUrl}/tool-batch-spacing-fixture.html`, { waitUntil: "networkidle0" })
     await page.waitForSelector("[data-transcript-row-key]")
-    const { jump, scrolled } = await page.evaluate(async () => {
+    const second = (await page.evaluateHandle(async () => {
       const frames = async (n: number) => { for (let i = 0; i < n; i++) await new Promise(requestAnimationFrame) }
       const folds = [...document.querySelectorAll<HTMLElement>("[data-virtualized-transcript] [aria-expanded='false'][aria-controls]")]
         .filter((el) => document.getElementById(el.getAttribute("aria-controls")!)?.hidden)
@@ -343,14 +345,25 @@ test("a fold opened halfway through another's motion moves nothing on its first 
       await frames(2)
       const tops = rows.map((row) => row.getBoundingClientRect().top)
       const scrollTop = scroller.scrollTop
-      folds[1].click()
-      let jump = 0
-      for (let i = 0; i < 15; i++) {
-        await frames(1)
-        rows.forEach((row, at) => { jump = Math.max(jump, Math.abs(row.getBoundingClientRect().top - tops[at])) })
-      }
-      return { jump, scrolled: scroller.scrollTop - scrollTop }
-    })
+      folds[1].addEventListener("click", () => {
+        Object.assign(window, { watched: (async () => {
+          let jump = 0
+          for (let i = 0; i < 15; i++) {
+            await frames(1)
+            rows.forEach((row, at) => { jump = Math.max(jump, Math.abs(row.getBoundingClientRect().top - tops[at])) })
+          }
+          return { jump, scrolled: scroller.scrollTop - scrollTop }
+        })() })
+      }, { once: true })
+      return folds[1]
+    })).asElement() as ElementHandle<HTMLElement>
+    if (press === "script") await second.evaluate((el) => el.click())
+    else {
+      // The mouse itself: `second.click()` would scroll the row into view first.
+      const box = (await second.boundingBox())!
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    }
+    const { jump, scrolled } = await page.evaluate(() => (window as unknown as { watched: Promise<{ jump: number; scrolled: number }> }).watched)
     assert.ok(scrolled > 20, `the second fold scrolled the transcript, by ${scrolled}px`)
     assert.ok(jump < 1.5, `a row jumped ${jump}px`)
   } finally {
