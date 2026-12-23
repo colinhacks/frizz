@@ -46,6 +46,10 @@ import {
   SpawnThreadResult,
   SpawnChildInput,
   SpawnChildResult,
+  ReparentThreadInput,
+  AdoptChildThreadResult,
+  PromoteChildThreadResult,
+  type RoleNoticeDelivery,
   ForkThreadInput,
   AskAsideInput,
   AskAsideResult,
@@ -55,6 +59,9 @@ import {
   ThreadAsidesResult,
   ForkThreadResult,
   childThreadFooter,
+  adoptedThreadMessage,
+  childPromotedMessage,
+  promotedThreadMessage,
   type ThreadMessageSender,
   PermissionMode,
   formatThreadMessage,
@@ -325,7 +332,7 @@ import { runtimeDownloadChips } from "./boot-view.ts"
 import { sessionTitleLocked } from "./storage.ts"
 import { mayHaveLiveBackgroundWork, needsFreshProcessForLimit } from "./backend/usage-limit.ts"
 import { compactBeforeWake } from "./cold-wake-compaction.ts"
-import { appServerTurnStalled, codexEffectiveTelemetry, deriveChildStopState, doneEndsAt, parseLabels, registeredDoneFence, resolveLiveWatchTarget, resolveRecurringPrompt, resolveSessionTitle, wakeQuestionName } from "./board.ts"
+import { appServerTurnStalled, codexEffectiveTelemetry, deriveChildStopState, doneEndsAt, parseLabels, questionSettledByHumanAt, registeredDoneFence, resolveLiveWatchTarget, resolveRecurringPrompt, resolveSessionTitle, wakeQuestionName } from "./board.ts"
 import { runThreadUpdate } from "./frizz.ts"
 import { repairThreadFile } from "./repair.ts"
 import { reopenArchivedThreadForFollowUp, resumeThread, RetryableDeliveryError, wakeParkedThreadForFollowUp } from "./resume.ts"
@@ -391,8 +398,8 @@ import { adoptionRuntimeBinding, type AdoptionPaneLookup, type ExpectedAdoptionP
 import { parseIssueRef, parsePrRef, publishGithubRunStatus, readGithubIssueStatusBook, readGithubRunStatusBook, readGithubStatusBook, runBookKey, threadFenceKey, GITHUB_ISSUE_STATUS_SETTING, GITHUB_RUN_STATUS_SETTING, GITHUB_STATUS_SETTING } from "./awaiting.ts"
 import { isRunIdRef, parseRunRef, runCommitTarget, runTarget, workflowFileName, type RunProbeRun } from "./github-run.ts"
 import { isBrokerClaudeRow, type CommandWatchRow, type SessionRow, type Storage, type SubAgentSteerRow, type TakeoverMoves, type ThreadAskRow, type ThreadAsideRow, type ThreadQuestionRow, type ThreadWorktreeRow } from "./storage.ts"
-import { childOfRow, syncQuestionFences } from "./question-fences.ts"
-import { liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
+import { childOfRow, parentTimeline, syncQuestionFences } from "./question-fences.ts"
+import { childAwaitsAnswer, liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 import { claimThreadAsk, neverDelivered, newThreadAskId, threadAskerOf, type ThreadAskProject } from "./thread-asks.ts"
 import { finishInboxDelivery, ownInbox, recordInboxMessage } from "./thread-inbox.ts"
 import type { SessionTelemetry } from "./tailer.ts"
@@ -1197,6 +1204,8 @@ function mergeSubAgentSteers(messages: TranscriptMessage[], steers: SubAgentStee
 
 /** How long `openSession` waits for the tailer to read a session it kept before calling the open failed. */
 const OPEN_SESSION_WAIT_MS = 10_000
+// How long after the human last typed to a thread, or answered it, another thread may not adopt it unasked.
+const HUMAN_USING_THREAD_MS = 24 * 60 * 60_000
 
 /**
  * A transcript search's hits with the title each is drawn under on its board: a thread's own, an outside
@@ -1401,6 +1410,17 @@ export function createRouter(ctx: AppContext) {
     const named = threadNamed(ctx.storage, sent.to)
     if (!named) throw new RpcRefusal(`no thread \`${sent.to}\` in this project`)
     const target = continuationOf(named)
+    // WHAT A CHILD HAS JUST FINISHED GOES TO ITS PARENT FIRST: this message moves it on, and its answer to a
+    // sibling is not a handoff (scheduler.ts SOURCE 17). Not for a role change, which asks for the sign-off again.
+    if (target.parent_slug && !sent.roleChange && ctx.scheduler?.handOffChildRest) {
+      try {
+        ctx.tailer.tick()
+      } catch {
+        // the tailer reports its own tick failures; what it already folded is still handed over
+      }
+      ctx.board.refresh()
+      await ctx.scheduler.handOffChildRest(target.slug)
+    }
     const delivery: SteerThreadResult["delivery"] =
       target.state === "archived" || target.archived === 1 ? "reopened"
       : ctx.tailer.get(target.slug)?.turn === "in-flight" ? "running"
@@ -1415,7 +1435,7 @@ export function createRouter(ctx: AppContext) {
       ? { sender: sent.sender.permissionMode, receiver: receiver.permissionMode }
       : undefined
     const id = randomUUID()
-    const message = formatThreadMessage(sent.from, sent.message, { tighter, ask: sent.ask, inboxId: id })
+    const message = formatThreadMessage(sent.from, sent.message, { tighter, ask: sent.ask, inboxId: id, roleChange: sent.roleChange })
     const label = sent.ask ? `${sent.ask.kind} ${sent.ask.id}: ` : ""
     const preview = tighter ? "Sender has tighter permissions; open for details" : deliverableInputText(sent.message).trim().replace(/\s+/g, " ").slice(0, 120)
     const peer = { id, sender: [sent.from.project, sent.from.slug].filter(Boolean).join("/"), preview: label + preview }
@@ -1938,6 +1958,49 @@ export function createRouter(ctx: AppContext) {
       `no thread \`${to}\` in this project or any other open one${so}. Pass the slug or session id exactly as a ` +
       "thread link names it (`/thread/<slug>`), or the thread's full link, which names its project too",
     )
+  }
+
+  /** locateThread, for an act that stays on this board (`takeover`, `adopt`, `promote`). A link naming a
+   *  project names THAT project's thread: another project's, under a slug this one also has, must not be
+   *  mistaken for this one's namesake. `because` ends the refusal. */
+  async function ownProjectThread(to: string, project: string | undefined, outcome: string, because: string): Promise<SessionRow> {
+    if (project && (findProjectBySegment(project)?.id ?? project) !== ctx.project.id) {
+      throw new RpcRefusal(`that link names a thread of project \`${project}\`, ${because}`)
+    }
+    const at = await locateThread(to, project, outcome)
+    if (at.open) throw new RpcRefusal(`«${threadTitleOf(at.row)}» (\`${at.row.slug}\`) is a thread of project \`${at.project}\`, ${because}`)
+    return at.row
+  }
+
+  // ---- WHOSE CHILD A THREAD IS (`frizzctl adopt`, `frizzctl promote`) ---------------------------------
+  // Only the parent link moves (storage.changeParent). The board, the queue, the handoffs and the question
+  // rules all read it, so the thread's place and its reader change with it; everything it registered is on
+  // its own row and stays.
+
+  /** Why the human should have a say before another thread takes this one: it is one THEY are working with.
+   *  Their pin, a word or an answer of theirs in the last day, or a handoff of its waiting for them on a
+   *  thread they have typed to. Undefined for a thread only other threads have ever spoken to. */
+  function humanIsUsing(row: SessionRow): string | undefined {
+    if (row.pinned_at) return "the human pinned it"
+    const tele = ctx.tailer.get(row.slug)
+    const typedAt = tele?.restFromAt && !tele.restFromSpawner ? Date.parse(tele.restFromAt) : Number.NaN
+    const lastAt = Math.max(Number.isFinite(typedAt) ? typedAt : 0, questionSettledByHumanAt(ctx.storage.listThreadQuestions(row.slug)) ?? 0)
+    const agoMs = Date.now() - lastAt
+    if (lastAt > 0 && agoMs < HUMAN_USING_THREAD_MS) return `the human last wrote to it ${formatCommandWatchDuration(agoMs)} ago`
+    const queued = ctx.board.refresh().threads.some((t) => t.id === row.slug && t.needsYou === true && !t.queuedByChild)
+    return queued && Number.isFinite(typedAt) ? "it is in the human's queue with its reply to them" : undefined
+  }
+
+  /** Tell a thread that its role changed. The change is already made, so a message that cannot be delivered
+   *  is reported to the caller (`untold`) and undoes nothing: a refused fence still names the parent.
+   *  `roleChange` is false for the parent of a promoted child, whose own role is what it was. */
+  async function tellRole(from: SessionRow, to: string, message: string, roleChange = true): Promise<{ delivery: RoleNoticeDelivery; why?: string }> {
+    try {
+      const { delivery } = await receiveThreadMessage({ from: { slug: from.slug, title: threadTitleOf(from) }, to, message, sender: threadPermissionOf(from), roleChange })
+      return { delivery }
+    } catch (err) {
+      return { delivery: "untold", why: err instanceof Error ? err.message : String(err) }
+    }
   }
 
   /** A NAME WHERE A SLUG GOES. Workers are told about threads by name ("tell the releaser"), and every
@@ -3335,7 +3398,7 @@ export function createRouter(ctx: AppContext) {
       inheritedUntil: row.fork_cut_at ?? undefined,
       sightings: ctx.tailer.get(slug)?.questionSightings,
       autonomousGoal: autonomousGoal(row),
-      childOf: childOfRow(ctx.storage, row),
+      childOf: parentTimeline(ctx.storage, row),
       faultBook: ctx.questionFaults,
     })
   }
@@ -4762,19 +4825,8 @@ export function createRouter(ctx: AppContext) {
       }, async (): Promise<TakeoverThreadResult> => {
         const caller = ctx.storage.getSession(input.from)
         if (!caller) throw new RpcRefusal(`the calling thread ${input.from} is not registered in this project`)
-        // A link naming a project names THAT project's thread. Another project's, under a slug this one
-        // also has, must not take over this one's namesake.
-        if (input.project) {
-          const id = findProjectBySegment(input.project)?.id ?? input.project
-          if (id !== ctx.project.id) {
-            throw new RpcRefusal(`that link names a thread of project \`${input.project}\`, and a takeover only moves a thread within its own project: the two share a checkout. Nothing was taken over. Start the new thread on that thread's project`)
-          }
-        }
-        const at = await locateThread(input.source, input.project, "nothing was taken over")
-        if (at.open) {
-          throw new RpcRefusal(`«${threadTitleOf(at.row)}» (\`${at.row.slug}\`) is a thread of project \`${at.project}\`, and a takeover only moves a thread within its own project: the two share a checkout. Nothing was taken over. Start the new thread on that thread's project`)
-        }
-        const source = at.row
+        const source = await ownProjectThread(input.source, input.project, "nothing was taken over",
+          "and a takeover only moves a thread within its own project: the two share a checkout. Nothing was taken over. Start the new thread on that thread's project")
         if (source.slug === caller.slug) throw new RpcRefusal("That is your own thread. `frizzctl takeover` moves ANOTHER thread's work onto yours")
         // ONE TAKEOVER AT A TIME PER THREAD. Everything below awaits (the transcript fold, the stop), so two
         // calls naming one source would both pass the checks that follow and both commit. The reservation is
@@ -4993,6 +5045,104 @@ export function createRouter(ctx: AppContext) {
           return { slug: made.slug, sessionId: made.sessionId }
         }, (result: SpawnChildResult) => ({ detail: "refused" in result ? { refused: result.refused } : { spawned: result.slug } }))
       },
+    }),
+
+    // A THREAD THAT ALREADY EXISTS BECOMES THE CALLER'S CHILD — `frizzctl adopt` (maintainer 2026-12-22). An
+    // orchestrator running its work through threads that were started as siblings had no way to have their
+    // handoffs: starting over as children would have thrown their context away mid-task.
+    //
+    // Nothing is interrupted, and nothing is moved but the parent link. What the thread had already put to the
+    // human stays with the human (board.ts cardsWithHuman); what it writes from now on is a child's.
+    //
+    // WHO MAY: a thread takes one for itself, never for another. One the human is using is theirs to give
+    // (humanIsUsing), so the caller has to say they asked, which the audit log and the thread's own transcript record.
+    adoptChildThread: mutation({
+      input: ReparentThreadInput,
+      output: AdoptChildThreadResult,
+      handler: ({ input }) => audit("adoptChildThread", {
+        project: thisProject,
+        thread: input.thread,
+        detail: { into: input.from, ...(input.humanAsked ? { humanAsked: true } : {}) },
+      }, async (): Promise<AdoptChildThreadResult> => {
+        if (!ctx.getSettings().childThreads) {
+          throw new RpcRefusal("child threads are an experiment that is switched off on this machine (Settings → Child threads), so nothing was changed")
+        }
+        const { slug } = await ownProjectThread(input.thread, input.project, "nothing was changed", "and a child is always on its parent's own board, so nothing was changed")
+        catchUpQuestionFences(slug)
+        // NOTHING BELOW AWAITS until the change is made, so what is checked is what is changed.
+        const caller = ctx.storage.getSession(input.from)
+        if (!caller) throw new RpcRefusal(`the calling thread ${input.from} is not registered in this project`)
+        const row = ctx.storage.getSession(slug)
+        if (!row) throw new RpcRefusal(`no thread \`${slug}\` in this project, so nothing was changed`)
+        const name = `«${threadTitleOf(row)}» (\`${slug}\`)`
+        const own = childOfRow(ctx.storage, caller)
+        const parent = childOfRow(ctx.storage, row)
+        if (slug === caller.slug) throw new RpcRefusal("That is your own thread, and a thread cannot be its own child. Nothing was changed")
+        if (parent?.slug === caller.slug) throw new RpcRefusal(`${name} is already your child thread. Nothing was changed`)
+        if (own) throw new RpcRefusal(`this thread is itself a child thread, of «${own.title}» (\`${own.slug}\`), and children cannot have children of their own. Nothing was changed`)
+        if (parent) throw new RpcRefusal(`${name} is already a child thread, of «${parent.title}» (\`${parent.slug}\`), and only that thread can let it go (\`frizzctl promote ${slug}\`). Nothing was changed`)
+        const kids = ctx.storage.allSessions().filter((r) => r.parent_slug === slug && r.state !== "archived" && r.archived !== 1)
+        if (kids.length) {
+          throw new RpcRefusal(`${name} has ${kids.length === 1 ? "a child thread" : `${kids.length} child threads`} of its own (${kids.map((k) => `\`${k.slug}\``).join(", ")}), and children cannot have children. Nothing was changed. It can promote them first, or finish with them`)
+        }
+        if (row.state === "archived" || row.archived === 1) throw new RpcRefusal(`${name} is marked done, so there is nothing for it to hand you. Nothing was changed. A \`frizzctl steer\` reopens it; adopt it after that`)
+        if ([slug, caller.slug].some((s) => takeoversInFlight.has(s))) throw new RpcRefusal(`${name} or this thread is part of a takeover in progress, so nothing was changed. Run this again once it has finished`)
+        if (!input.humanAsked && !ctx.tailer.get(slug)) throw new RpcRefusal(`Frizz has not read ${name}'s transcript yet, so it cannot tell whether the human is using it, and nothing was changed. Run this again in a moment`)
+        const using = input.humanAsked ? undefined : humanIsUsing(row)
+        if (using) {
+          throw new RpcRefusal(`${name} is one the human is using (${using}), and its replies would come to you instead of to them, so nothing was changed. If they told you to adopt it, run this again with \`--human-asked\`. Otherwise ask them on a question card first`)
+        }
+        ctx.storage.changeParent(slug, caller.slug, new Date().toISOString())
+        const { questions = [], steps = 0 } = ctx.board.refresh().threads.find((t) => t.id === slug)?.cardsWithHuman ?? {}
+        const told = await tellRole(caller, slug, adoptedThreadMessage({
+          parent: { slug: caller.slug, title: threadTitleOf(caller) }, slug, questions, steps, ...(input.humanAsked ? { humanAsked: true } : {}),
+        }))
+        return { slug, title: threadTitleOf(row), ...told, questions, steps }
+      }, (result: AdoptChildThreadResult) => ({ detail: { adopted: result.slug, delivery: result.delivery } })),
+    }),
+
+    // …AND A CHILD BECOMES AN ORDINARY THREAD AGAIN — `frizzctl promote`: it gets its own row, its rests go to the
+    // human's queue, and it may ask them questions. Its parent may do it freely, since it only gives something
+    // up. Anyone else, the child included, needs the human to have asked: a child that could leave when it
+    // liked would be one no parent could count on.
+    //
+    // Allowed with the experiment switched off, which stops new children and nothing else.
+    promoteChildThread: mutation({
+      input: ReparentThreadInput,
+      output: PromoteChildThreadResult,
+      handler: ({ input }) => audit("promoteChildThread", {
+        project: thisProject,
+        thread: input.thread,
+        detail: { by: input.from, ...(input.humanAsked ? { humanAsked: true } : {}) },
+      }, async (): Promise<PromoteChildThreadResult> => {
+        const { slug } = await ownProjectThread(input.thread, input.project, "nothing was changed", "and this only changes a thread of the caller's own board, so nothing was changed")
+        // Nothing below awaits until the change is made, as in adoptChildThread.
+        const caller = ctx.storage.getSession(input.from)
+        if (!caller) throw new RpcRefusal(`the calling thread ${input.from} is not registered in this project`)
+        const row = ctx.storage.getSession(slug)
+        const parent = row && childOfRow(ctx.storage, row)
+        if (!row || !parent) throw new RpcRefusal(`${row ? `«${threadTitleOf(row)}» (\`${slug}\`)` : `\`${slug}\``} is not a child thread, so nothing was changed`)
+        const parentRow = ctx.storage.getSession(parent.slug)!
+        const from: ThreadMessageSender = { slug: parent.slug, title: threadTitleOf(parentRow) }
+        const byParent = caller.slug === parent.slug
+        if (!byParent && !input.humanAsked) {
+          throw new RpcRefusal((slug === caller.slug
+            ? `you are a child thread of «${from.title}» (\`${from.slug}\`), which decides that: ask it with \`frizzctl steer ${from.slug}\``
+            : `«${threadTitleOf(row)}» (\`${slug}\`) is a child thread of «${from.title}» (\`${from.slug}\`), which decides that: ask it with \`frizzctl steer ${from.slug}\``) +
+            ". If the human told you to, run this again with `--human-asked`. Nothing was changed")
+        }
+        // Nothing is woken only to hear that it moved: a finished child is reopened first, by whoever wants it.
+        if (row.state === "archived" || row.archived === 1) throw new RpcRefusal(`«${threadTitleOf(row)}» (\`${slug}\`) is marked done, so nothing was changed. Reopen it with a \`frizzctl steer\` and promote it after that`)
+        if (takeoversInFlight.has(slug)) throw new RpcRefusal(`«${threadTitleOf(row)}» (\`${slug}\`) is part of a takeover in progress, so nothing was changed. Run this again once it has finished`)
+        ctx.storage.changeParent(slug, null, new Date().toISOString())
+        ctx.board.refresh()
+        const asked = input.humanAsked ? { humanAsked: true as const } : {}
+        const told: { delivery: RoleNoticeDelivery; why?: string } = slug === caller.slug ? { delivery: "self" }
+          : await tellRole(caller, slug, promotedThreadMessage({ parent: from, slug, byParent, ...asked }))
+        const parentOpen = parentRow.state !== "archived" && parentRow.archived !== 1
+        if (!byParent && parentOpen) await tellRole(caller, parent.slug, childPromotedMessage({ slug, title: threadTitleOf(row), ...asked }), false)
+        return { slug, title: threadTitleOf(row), ...told, parent: from }
+      }, (result: PromoteChildThreadResult) => ({ detail: { promoted: result.slug, was: result.parent.slug, delivery: result.delivery } })),
     }),
 
     // The human's fork, from the thread's Send menu (forkThreadFrom).
@@ -6113,6 +6263,7 @@ export function createRouter(ctx: AppContext) {
               nowMs,
             })
           },
+          childAwaitsAnswer(ctx.storage),
         )
         for (const child of children) {
           if (!liveChildren.has(child.slug)) continue

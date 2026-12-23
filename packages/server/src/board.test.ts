@@ -2797,7 +2797,7 @@ test("deriveDeliveryInFlight: never over a queued thread, a running turn, a dead
 
 test("a registered done presents as the ```done fence it replaces", () => {
   assert.deepEqual(registeredDoneFence({ body: "- **Fixed** it", doneAt: 1000 }, undefined), {
-    kind: "done", body: "- **Fixed** it", hints: [], registered: true,
+    kind: "done", body: "- **Fixed** it", hints: [], registered: true, registeredAt: "1970-01-01T00:00:01.000Z",
   })
 })
 
@@ -2806,7 +2806,7 @@ test("a registered done presents as the ```done fence it replaces", () => {
 // its `title:` line never renders as the ledger's first line (2026-10-13).
 test("a registered done's stored title: line becomes the title hint, never body text", () => {
   assert.deepEqual(registeredDoneFence({ body: "title: Resolver cache keyed on the normalized id\n---\n- **Fixed** it", doneAt: 1000 }, undefined), {
-    kind: "done", body: "- **Fixed** it", hints: [{ kind: "title", value: "Resolver cache keyed on the normalized id" }], registered: true,
+    kind: "done", body: "- **Fixed** it", hints: [{ kind: "title", value: "Resolver cache keyed on the normalized id" }], registered: true, registeredAt: "1970-01-01T00:00:01.000Z",
   })
   // A row written before the flag existed, with a rule in its ledger, is untouched.
   assert.deepEqual(registeredDoneFence({ body: "Shipped.\n\n---\n\n- **Fixed** it", doneAt: 1000 }, undefined)?.body, "Shipped.\n\n---\n\n- **Fixed** it")

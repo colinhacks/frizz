@@ -177,7 +177,7 @@ export type ThreadPermission = { backend: BackendKind; permissionMode?: Permissi
  *  sending project's router, and `from.project` is set because it is never this one. `sender` is what
  *  that thread runs as, and `ask` the question between the two threads this message asks, answers or
  *  ends (thread-asks.ts). */
-export type ThreadInbox = (sent: { from: ThreadMessageSender; to: string; message: string; sender?: ThreadPermission; ask?: ThreadMessageAsk }) => Promise<SteerThreadResult>
+export type ThreadInbox = (sent: { from: ThreadMessageSender; to: string; message: string; sender?: ThreadPermission; ask?: ThreadMessageAsk; roleChange?: boolean }) => Promise<SteerThreadResult>
 /** Start one thread on THIS project's board for a worker in ANOTHER project (`frizzctl spawn-thread
  *  --project`). The spawner is already verified by its own project's router, which also wrote the
  *  footer naming it into `input.prompt`; `from` is recorded with the dispatch, and `spawner` is what

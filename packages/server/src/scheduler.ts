@@ -3,7 +3,7 @@ import { ANSWERED_FENCE_LINES, AWAITING_FENCE_KEY_OF, awaitingNeedsInput, fenceH
 import { takeLoopTurn } from "./loop-turns.ts"
 import { boardWatchExpiredWakeMessage, boardWatchWakeMessage, boardWatchedViews, diffThreads, parseBoardWatchCursor, type WatchEntry } from "./board-watch.ts"
 import { readSignOffFaults } from "./signoff-completeness.ts"
-import { autonomousGoalOf, childOfRow, questionFenceCorrection, QUESTION_FAULTS_OUTLIVE_HUMAN_FROM, QUESTION_FENCES_REGISTER_FROM, standingQuestions, syncQuestionFences, type QuestionFaultBook } from "./question-fences.ts"
+import { autonomousGoalOf, childOfRow, parentTimeline, questionFenceCorrection, QUESTION_FAULTS_OUTLIVE_HUMAN_FROM, QUESTION_FENCES_REGISTER_FROM, standingQuestions, syncQuestionFences, type QuestionFaultBook } from "./question-fences.ts"
 import { humanStepsNow, humanTodoView } from "./human-todos.ts"
 import { publishGithubRunStatus, runBookKey, runWatchLiveKeys, GITHUB_ISSUE_STATUS_SETTING, GITHUB_STATUS_SETTING, githubStatusKey, idlePrsOf, liveActivityOf, PARK_BUMP_MAX, parkCapSpent, parkExpiresAt, parkIsHonoured, parkOnHuman, parkWaitsOnThisSide, readAwaitingPark, readGithubStatusBook, threadFenceKey, unaccountedItems, type AwaitingPark, type GithubStatusBook } from "./awaiting.ts"
 import type { CommandWatchRow, PrWatchRow, SessionRow, Storage, ThreadAskRow, ThreadQuestionRow } from "./storage.ts"
@@ -19,7 +19,7 @@ import { NETWORK_PROBE_INTERVAL_MS, networkBlockAutoResumes, networkContinueNotB
 import { faultResetInstant, limitFaultIsStale, limitFaultResetKey, mayHaveLiveBackgroundWork, quotaWindowKeyFor, quotaWindowRecovered, resolveLimitAutoResume, scopedQuotaWindow, scopedQuotaWindowRecovered } from "./backend/usage-limit.ts"
 import { claudeFallbackModel, claudeModelFromLimitName, claudeProfile, normalizeObservedThreadModel } from "./backend/thread-profiles.ts"
 import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS, type WakeDelivery } from "./wake-store.ts"
-import { awaitedThreads, childStopAt, childrenByParent, liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
+import { awaitedThreads, childAwaitsAnswer, childStopAt, childrenByParent, liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 // The board owns the registered-done lifetime rule, and the waker must read it by exactly the same rule
 // or the two disagree about whether a thread is finished.
 import { ASK_END_GRACE_MS, ASK_REMINDER_MAX, askThreadTitle, claimThreadAsk, neverDelivered, owedThreadAsk, threadAskEnd, threadAskerOf, unansweredAtRest, unansweredReason, type ThreadAskProject } from "./thread-asks.ts"
@@ -1696,6 +1696,9 @@ export function childHandoffMessage(input: {
   outcome: string
   handoff: string
   limitStop?: { autoResume: boolean }
+  /** What it put to the human before it was adopted and they have not settled (board.ts cardsWithHuman):
+   *  its open questions by id, and how many steps. */
+  withHuman?: { questions: readonly string[]; steps: number }
 }): string {
   const CAP = 24_000
   const text = input.handoff.trim()
@@ -1710,8 +1713,16 @@ export function childHandoffMessage(input: {
         `\`frizzctl steer ${input.slug} --message-file <file|->\`, or escalate to the human.`
     : " This is its handoff, which came to you instead of the human. Answer it, or send it more work, with " +
       `\`frizzctl steer ${input.slug} --message-file <file|->\`; what it needs from the human is yours to ask.`
+  const { questions = [], steps = 0 } = input.withHuman ?? {}
+  const open = [
+    ...(questions.length ? [`question${questions.length === 1 ? "" : "s"} ${questions.map((id) => `\`${id}\``).join(", ")}`] : []),
+    ...(steps ? [`${steps} step${steps === 1 ? "" : "s"}`] : []),
+  ].join(" and ")
+  const already = open
+    ? ` Already with the human, from before it was your child: its ${open}. The answer goes to it, so do not ask them again.`
+    : ""
   return (
-    `Your child thread «${input.title}» (\`${input.slug}\`) came to rest: ${input.outcome}.${guidance}\n\n` +
+    `Your child thread «${input.title}» (\`${input.slug}\`) came to rest: ${input.outcome}.${guidance}${already}\n\n` +
     (handoff || "(It wrote nothing.)")
   )
 }
@@ -1872,6 +1883,9 @@ export interface Scheduler {
    *  another refusal. Returns why it waits, or undefined when nothing holds the thread (or this scheduler
    *  is not running to send it later), and the caller delivers the message as usual. */
   holdThreadMessage?(input: HeldThreadMessage): string | undefined
+  /** Hand this child thread's rest to its parent now, if it has one the parent has not heard. Never throws. The router
+   *  calls it before it delivers another thread's message to the child, which would move it on (SOURCE 17). */
+  handOffChildRest?(slug: string): Promise<void>
 }
 
 /** One message from another thread, as the receiving project's router formatted it for its worker. */
@@ -3329,7 +3343,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         inheritedUntil: row.fork_cut_at ?? undefined,
         sightings: tele.questionSightings,
         autonomousGoal: autonomousGoalOf(row),
-        childOf: childOfRow(deps.storage, row),
+        childOf: parentTimeline(deps.storage, row),
         faultBook: deps.questionFaults,
       })
       if (sync.registered.length > 0) log(`waker: ${row.slug} registered question(s) ${sync.registered.map((q) => q.handle).join(", ")}`)
@@ -3828,7 +3842,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         // asks for, and a fence with no answer is judged by rules that never see the PR readings.
         awaitingNeedsInput(tele.lastFence.hints) === false ? idlePrsOf(github, Date.parse(spokeAt)) : undefined,
         // CHILD THREADS, and the threads it steered and has not heard back from (awaitedThreads).
-        awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], childTeleOf, nowMs, childStopStateOf), deps.storage.listThreadSteers(row.slug), nowMs, answerable, deps.storage.listThreadStatusWatches(row.slug, { armedOnly: true }), deps.storage.listAsksOut(row.slug)),
+        awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], childTeleOf, nowMs, childStopStateOf, childAwaitsAnswer(deps.storage)), deps.storage.listThreadSteers(row.slug), nowMs, answerable, deps.storage.listThreadStatusWatches(row.slug, { armedOnly: true }), deps.storage.listAsksOut(row.slug)),
         registeredRunWatchesOf(deps.storage, row.slug),
         armedBoardWatchIdsOf(deps.storage, row.slug),
       )
@@ -6891,91 +6905,140 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   // ONCE PER REST, DURABLY: the child's row remembers the rest it last reported (child_reported_at), so
   // the level-triggered sweep below, a restart and a pruned outbox all agree it was said.
   //
-  // NOT WHILE FRIZZ IS STILL TALKING TO THE CHILD. A bare rest earns the child a sign-off nudge, a dead
-  // park name a correction, a refused question a fault — each an open wake on the CHILD, enqueued by an
-  // earlier pass in this same tick. Reporting that rest would hand the parent a premature handoff and then
-  // a second, real one; so a child with any wake of its own still open is left for a later tick, when it
-  // has either answered (a new rest) or Frizz has given up nudging it (and the rest is the handoff).
+  // NOT WHILE FRIZZ IS STILL TALKING TO THE CHILD ABOUT THAT REST. A bare rest earns the child a sign-off
+  // nudge, a dead park name a correction, a refused question a fault — each an open wake on the CHILD,
+  // enqueued by an earlier pass in this same tick. Reporting that rest would hand the parent a premature
+  // handoff and then a second, real one; so a rest with a wake newer than it is left for a later tick, when
+  // the child has either answered (a new rest) or Frizz has given up nudging it (and the rest is the
+  // handoff). A wake OLDER than the rest holds nothing: until 2026-12-22 any open one did, and the monitor or
+  // timer that had woken the child stays open for the minute its delivery takes to confirm.
+  //
+  // AND BEFORE ANYTHING ELSE IS SAID TO THE CHILD. A message from another thread can reach it inside that
+  // tick, a sibling's above all, and once it has answered in plain words its done is no longer the rest anyone
+  // reads: the parent never heard the work was finished (2026-12-22). So the router hands the rest over first
+  // (handOffChildRest, from receiveThreadMessage). The sweep and that call are one handoff when they meet.
+  const handingOff = new Map<string, Promise<void>>()
+  function handOff(view: ThreadView): Promise<void> {
+    const underway = handingOff.get(view.id)
+    if (underway) return underway
+    const run = reportChildRest(view).finally(() => handingOff.delete(view.id))
+    handingOff.set(view.id, run)
+    return run
+  }
+
+  async function handOffChildRest(slug: string): Promise<void> {
+    if (stopped || !deps.boardThreads || !deps.deliverToThread) return
+    try {
+      const view = (await deps.boardThreads()).find((v) => v.id === slug)
+      if (view) await handOff(view)
+    } catch (err) {
+      log(`waker: could not hand over ${slug}'s rest before a message to it: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
   async function evalChildHandoffs(): Promise<void> {
     if (!deps.boardThreads || !deps.deliverToThread) return
     const views = await deps.boardThreads()
-    const open = new Set(outbox.listOpen().map((d) => d.slug))
+    const open = outbox.listOpen()
     for (const view of views) {
       if (!view.handoffToParent || !view.parentSlug || !view.handoffRestAt) continue
-      const row = deps.storage.getSession(view.id)
-      if (!row || row.state === "archived" || row.archived === 1) continue
-      const tele = effectiveTelemetry(row)
-      const stopState = { crashed: view.crashed === true, exited: view.runtime === "exited" }
-      // The snapshot is a cache: its verdict must match the stop/rest the live sources see now.
-      const stopAt = childStopAt(row, tele, stopState)
-      if (!tele || !stopAt || stopAt !== view.handoffRestAt) continue
-      if (row.child_reported_at && Date.parse(row.child_reported_at) >= Date.parse(view.handoffRestAt)) continue
-      if (open.has(row.slug)) continue
-      const parent = deps.storage.getSession(view.parentSlug)
-      if (!parent) continue
-      const nowMs = now()
+      const restMs = Date.parse(view.handoffRestAt)
+      if (open.some((d) => d.slug === view.id && d.createdAt >= restMs)) continue
       // A parent behind a usage limit hears its child when the wall comes down (THE WALL HOLD): delivering
       // now would restart it into another refusal. The rest stays unreported, so a later tick sends it.
-      if (wallHoldFor(parent, nowMs)) continue
-      const limitStop = tele.limitFault ? childLimitStop(row.backend, tele.limitFault, nowMs, row.exited === 1) : undefined
-      const failedOrCrashed = Boolean(limitStop || view.crashed || view.providerError || tele.apiFault)
-      const done = failedOrCrashed ? undefined : registeredDoneFence(deps.storage.getThreadDone(row.slug), doneEndsAt(tele), undefined, tele.peerTurn === true ? tele.lastUserAt : undefined)
-      let handoff: string
-      if (limitStop || view.providerError || tele.apiFault) {
-        // Provider-error and API-fault stops either project as `kind: "event"` (skipped by
-        // readLastAssistantText) or carry their message directly on the view/telemetry, so never walk
-        // back into an unrelated earlier assistant bubble.
-        const errMsg = view.providerError
-          ? (view.providerError.details ? `${view.providerError.message}\n\n${view.providerError.details}` : view.providerError.message)
-          : undefined
-        handoff = errMsg ?? tele.lastAssistant ?? ""
-      } else if (view.crashed) {
-        // A mid-turn crash may have produced no assistant prose on this turn (or only prose from an
-        // earlier turn before `lastUserAt`). Only read the transcript when the child actually spoke
-        // during the crashed turn; otherwise report the crash cleanly without replaying an old rest.
-        const spokeThisTurn = Boolean(
-          tele.lastAssistantAt &&
-          (!tele.lastUserAt || Date.parse(tele.lastAssistantAt) > Date.parse(tele.lastUserAt)),
-        )
-        if (spokeThisTurn) {
-          const said = await deps.lastAssistantText?.(row.slug)
-          const after = effectiveTelemetry(row)
-          if (!after || childStopAt(row, after, stopState) !== view.handoffRestAt) continue
-          handoff = said ?? tele.lastAssistant ?? ""
-        } else {
-          handoff = ""
-        }
-      } else if (done) {
-        handoff = deps.storage.getThreadDone(row.slug)!.body
-      } else {
-        // The read can wait on a fold of the child's transcript (transcript.ts readLastAssistantText), and
-        // a child that spoke again meanwhile has a new rest: what was read may be the middle of that
-        // turn, so this rest is left alone and the new one is reported when the child comes to it.
+      if (wallHoldFor(deps.storage.getSession(view.parentSlug), now())) continue
+      await handOff(view)
+    }
+  }
+
+  /** Hand the rest `view` shows to its parent, unless it has been, or it says nothing its parent has not read. */
+  async function reportChildRest(view: ThreadView): Promise<void> {
+    if (!deps.deliverToThread || !view.handoffToParent || !view.parentSlug || !view.handoffRestAt) return
+    const row = deps.storage.getSession(view.id)
+    if (!row || row.state === "archived" || row.archived === 1) return
+    const tele = effectiveTelemetry(row)
+    const stopState = { crashed: view.crashed === true, exited: view.runtime === "exited" }
+    // The snapshot is a cache: its verdict must match the stop/rest the live sources see now.
+    const stopAt = childStopAt(row, tele, stopState)
+    if (!tele || !stopAt || stopAt !== view.handoffRestAt) return
+    if (row.child_reported_at && Date.parse(row.child_reported_at) >= Date.parse(view.handoffRestAt)) return
+    const parent = deps.storage.getSession(view.parentSlug)
+    if (!parent) return
+    const nowMs = now()
+    const limitStop = tele.limitFault ? childLimitStop(row.backend, tele.limitFault, nowMs, row.exited === 1) : undefined
+    const failedOrCrashed = Boolean(limitStop || view.crashed || view.providerError || tele.apiFault)
+    const done = failedOrCrashed ? undefined : registeredDoneFence(deps.storage.getThreadDone(row.slug), doneEndsAt(tele), undefined, tele.peerTurn === true ? tele.lastUserAt : undefined)
+    // NOTHING NEW IS NOT A HANDOFF (2026-12-22). A child that signed off and is then woken by a watcher of its
+    // own rests again on the same sign-off: one line under a done that still stands, or its fence alone. The
+    // human's queue shows the same card for that and costs nothing; the parent was sent the whole handoff
+    // again, and a turn on its full context, for every wake its child had. So a rest that only points back at
+    // one the parent has read counts as told, unless the parent has written to it since and this is what it
+    // came back with. Another thread's message is not the parent's: a sibling's nudge that a child took in
+    // and had nothing to add to is between those two.
+    const handedOffAt = Date.parse(row.child_handoff_at ?? "")
+    const answersParent = deps.storage.listThreadSteers(parent.slug).some((steer) => steer.to_slug === row.slug && steer.sent_at > handedOffAt)
+    const pointsAt = done ? deps.storage.getThreadDone(row.slug)!.doneAt
+      : tele.lastAssistantFenceAlone ? Date.parse(tele.lastNewsRestAt ?? "") : Number.NaN
+    if (!failedOrCrashed && !answersParent && pointsAt <= handedOffAt) {
+      deps.storage.setChildReportedAt(row.slug, view.handoffRestAt)
+      return
+    }
+    let handoff: string
+    if (limitStop || view.providerError || tele.apiFault) {
+      // Provider-error and API-fault stops either project as `kind: "event"` (skipped by
+      // readLastAssistantText) or carry their message directly on the view/telemetry, so never walk
+      // back into an unrelated earlier assistant bubble.
+      const errMsg = view.providerError
+        ? (view.providerError.details ? `${view.providerError.message}\n\n${view.providerError.details}` : view.providerError.message)
+        : undefined
+      handoff = errMsg ?? tele.lastAssistant ?? ""
+    } else if (view.crashed) {
+      // A mid-turn crash may have produced no assistant prose on this turn (or only prose from an
+      // earlier turn before `lastUserAt`). Only read the transcript when the child actually spoke
+      // during the crashed turn; otherwise report the crash cleanly without replaying an old rest.
+      const spokeThisTurn = Boolean(
+        tele.lastAssistantAt &&
+        (!tele.lastUserAt || Date.parse(tele.lastAssistantAt) > Date.parse(tele.lastUserAt)),
+      )
+      if (spokeThisTurn) {
         const said = await deps.lastAssistantText?.(row.slug)
         const after = effectiveTelemetry(row)
-        if (!after || childStopAt(row, after, stopState) !== view.handoffRestAt) continue
+        if (!after || childStopAt(row, after, stopState) !== view.handoffRestAt) return
         handoff = said ?? tele.lastAssistant ?? ""
+      } else {
+        handoff = ""
       }
-      const title = view.title || row.slug
-      try {
-        await deps.deliverToThread({
-          from: { slug: row.slug, title },
-          to: parent.slug,
-          message: childHandoffMessage({
-            slug: row.slug,
-            title,
-            outcome: limitStop ? limitStop.outcome : childRestOutcome(view, tele, Boolean(done)),
-            handoff,
-            ...(limitStop ? { limitStop: { autoResume: limitStop.autoResume } } : {}),
-          }),
-        })
-      } catch (err) {
-        log(`waker: child handoff ${row.slug} → ${parent.slug} failed, retrying next tick: ${err instanceof Error ? err.message : String(err)}`)
-        continue
-      }
-      deps.storage.setChildReportedAt(row.slug, view.handoffRestAt)
-      log(`waker: child ${row.slug} reported its rest to ${parent.slug}`)
+    } else if (done) {
+      handoff = deps.storage.getThreadDone(row.slug)!.body
+    } else {
+      // The read can wait on a fold of the child's transcript (transcript.ts readLastAssistantText), and
+      // a child that spoke again meanwhile has a new rest: what was read may be the middle of that
+      // turn, so this rest is left alone and the new one is reported when the child comes to it.
+      const said = await deps.lastAssistantText?.(row.slug)
+      const after = effectiveTelemetry(row)
+      if (!after || childStopAt(row, after, stopState) !== view.handoffRestAt) return
+      handoff = said ?? tele.lastAssistant ?? ""
     }
+    const title = view.title || row.slug
+    try {
+      await deps.deliverToThread({
+        from: { slug: row.slug, title },
+        to: parent.slug,
+        message: childHandoffMessage({
+          slug: row.slug,
+          title,
+          outcome: limitStop ? limitStop.outcome : childRestOutcome(view, tele, Boolean(done)),
+          handoff,
+          ...(limitStop ? { limitStop: { autoResume: limitStop.autoResume } } : {}),
+          ...(view.cardsWithHuman ? { withHuman: view.cardsWithHuman } : {}),
+        }),
+      })
+    } catch (err) {
+      log(`waker: child handoff ${row.slug} → ${parent.slug} failed, retrying next tick: ${err instanceof Error ? err.message : String(err)}`)
+      return
+    }
+    deps.storage.setChildReportedAt(row.slug, view.handoffRestAt, !failedOrCrashed)
+    log(`waker: child ${row.slug} reported its rest to ${parent.slug}`)
   }
 
   // ---- SOURCE 19: THE WORKER'S BOARD WATCHES ----------------------------------------------------------
@@ -7296,5 +7359,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     releaseMonitor,
     stopMonitorByHuman,
     holdThreadMessage,
+    handOffChildRest,
   }
 }

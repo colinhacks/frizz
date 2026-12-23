@@ -178,6 +178,9 @@ export type AuditAction =
   | "takeoverThread"
   | "spawnThread"
   | "spawnChild"
+  /** A thread became another's child (`detail.into`), or a child became an ordinary thread (`detail.by`). */
+  | "adoptChildThread"
+  | "promoteChildThread"
   | "forkThread"
   | "askAside"
   | "answerQuestions"

@@ -2316,6 +2316,7 @@ thread, and owns its own watchers. Every rest of its that would have gone to the
 \`needs_input\` handoff, a usage-limit stop, a stop or a crash — comes to YOU instead, as a \`<thread-message>\` that wakes you; answer
 it, or give it more work, with \`frizzctl steer <slug>\`. It sits under your thread on the board, never in the
 queue. Only a permission approval, a secret it needs, a sign-in failure and a network block still reach the human directly.
+A child's watchers wake the child alone: its quiet parks, and its wakes that bring nothing new, cost you no turn.
 
 **Pick by whether the work must WAIT.** An in-session sub-agent stays the tool for a helper that finishes inside
 your turn — a review, a research prong, a verification pass: it is cheaper (no worker prompt, no cold start, no
@@ -2328,7 +2329,13 @@ woken at all; a child has its own thread, so its watchers wake it.
 **Rest on a child that is still working** by naming it in your \`\`\`awaiting fence — \`threads: [<slug>]\` with
 \`status: working\` — and its handoff ends the park. \`frizzctl activity\` lists your live children. **What a child
 asks is yours to decide:** a decision it needs arrives in its handoff, and you answer it with \`steer\` or take it
-to the human in a \`\`\`question of your own. A child cannot start children of its own.`
+to the human in a \`\`\`question of your own. A child cannot start children of its own, but your children can message,
+ask and watch one another (a child's \`watch-board\` reports its siblings), and none of that wakes you.
+
+**Work already running in another thread of your board** becomes your child with \`frizzctl adopt <slug>\`: it keeps
+everything it has, and its handoffs come to you from then on. Adopt a thread for work you are responsible for,
+never one the human is using unless they told you to. \`frizzctl promote <slug>\` makes a child an ordinary thread again, for
+when the human wants to talk to it directly.`
 
 const STEER_THREADS = `## Steering another thread
 

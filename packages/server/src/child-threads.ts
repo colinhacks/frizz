@@ -1,12 +1,55 @@
 // CHILD THREADS (Settings.childThreads, 2026-11-04) — the facts about a thread's children that the board
 // and the scheduler both read, so the two cannot disagree about whether a parent's `threads:` park holds.
 //
-// A child is an ordinary thread whose row names the thread that spawned it (SessionRow.parent_slug). The
-// rest of the feature lives where its rule does: the queue rule in board.ts (deriveChildHandoff), the
-// delivery in scheduler.ts (SOURCE 17), the spawn in router.ts (`spawnChild`).
+// A child is an ordinary thread whose row names its parent (SessionRow.parent_slug): the thread that
+// spawned it, or one that adopted it later. The rest of the feature lives where its rule does: the queue rule
+// in board.ts (deriveChildHandoff), the delivery in scheduler.ts (SOURCE 17), the spawn, the adoption and the
+// promotion in router.ts (`spawnChild`, `adoptChildThread`, `promoteChildThread`).
 import type { LimitFault } from "./backend/types.ts"
 import { resolveLimitAutoResume } from "./backend/usage-limit.ts"
-import type { SessionRow, ThreadAskRow, ThreadStatusWatchRow, ThreadSteerRow } from "./storage.ts"
+import type { SessionRow, Storage, ThreadAskRow, ThreadStatusWatchRow, ThreadSteerRow } from "./storage.ts"
+
+// ---- WHOSE CHILD IT WAS, AND WHEN ------------------------------------------------------------------
+// A thread's parent can change while it lives (`frizzctl adopt`, `frizzctl promote`, 2026-12-22), and the
+// rules about what a child may write are applied to a transcript that is read again on every tick. So each
+// message is judged by the parent its thread had WHEN IT WAS WRITTEN. Judged by the current one, a promoted
+// thread's refused questions would all register the tick after, cards for decisions its parent settled long
+// ago, and an adopted thread's old ones would be refused as if they had never been asked.
+
+/** One change of parent: the instant, and the parent the thread had until then. */
+export interface ParentChange {
+  at: string
+  from: string | null
+}
+
+type ParentRow = Pick<SessionRow, "parent_slug" | "parent_changes">
+
+/** The thread's changes of parent, oldest first (SessionRow.parent_changes). Unreadable reads as none. */
+export function parentChanges(row: Pick<SessionRow, "parent_changes">): ParentChange[] {
+  if (!row.parent_changes) return []
+  try {
+    const parsed: unknown = JSON.parse(row.parent_changes)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((c): c is ParentChange =>
+      !!c && typeof c === "object" && Number.isFinite(Date.parse((c as ParentChange).at)) &&
+      ((c as ParentChange).from === null || typeof (c as ParentChange).from === "string"))
+  } catch {
+    return []
+  }
+}
+
+/** The parent the thread had at `atMs`, or undefined when it had none. */
+export function parentSlugAt(row: ParentRow, atMs: number): string | undefined {
+  const next = parentChanges(row).find((change) => atMs <= Date.parse(change.at))
+  return (next ? next.from : row.parent_slug) ?? undefined
+}
+
+/** When the thread became the child it is now, or undefined for one that started as it. What it put to the
+ *  human before then is the human's still (board.ts cardsWithHuman). */
+export function adoptedAt(row: ParentRow): number | undefined {
+  const last = row.parent_slug ? parentChanges(row).at(-1) : undefined
+  return last ? Date.parse(last.at) : undefined
+}
 
 /** The tailer reading these rules need: turn state, timestamps, boot-failure flag, and limit fault. */
 export interface ChildTelemetry {
@@ -84,6 +127,9 @@ export function childrenByParent(rows: readonly SessionRow[]): ReadonlyMap<strin
  * latest stop/rest has been reported (child_reported_at) and nothing will wake it automatically, the
  * parent has been woken with it, so a park that still names the child is waiting on nothing.
  *
+ * A child with a question open with the human (one it asked before it was adopted) stays live after its rest
+ * is reported: the answer wakes it, and its next rest is reported in turn. `awaitsAnswer` says which.
+ *
  * An archived child is never live: nothing wakes it, so nothing it does can end the wait.
  */
 export function liveChildThreads<T extends ChildTelemetry = ChildTelemetry>(
@@ -91,6 +137,7 @@ export function liveChildThreads<T extends ChildTelemetry = ChildTelemetry>(
   teleOf: (slug: string) => T | undefined,
   nowMs = Date.now(),
   stopStateOf?: (child: SessionRow, tele: T | undefined) => ChildStopState | undefined,
+  awaitsAnswer: (slug: string) => boolean = () => false,
 ): Set<string> {
   const live = new Set<string>()
   for (const child of children) {
@@ -100,10 +147,15 @@ export function liveChildThreads<T extends ChildTelemetry = ChildTelemetry>(
     const awaitingLimitResume = Boolean(
       tele?.limitFault && resolveLimitAutoResume(child.backend, tele.limitFault, nowMs, { stopped: child.exited === 1 }).autoResume,
     )
-    if (stopAt && reported(child, stopAt) && !awaitingLimitResume) continue
+    if (stopAt && reported(child, stopAt) && !awaitingLimitResume && !awaitsAnswer(child.slug)) continue
     live.add(child.slug)
   }
   return live
+}
+
+/** `awaitsAnswer`, as every caller reads it: has the child a question open with the human? */
+export function childAwaitsAnswer(storage: Pick<Storage, "threadQuestionsBySlug">): (slug: string) => boolean {
+  return (slug) => (storage.threadQuestionsBySlug().get(slug) ?? []).some((q) => q.state === "open")
 }
 
 /** Has the rest at `restAt` already been handed to the parent? */

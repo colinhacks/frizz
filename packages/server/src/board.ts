@@ -29,7 +29,7 @@ import { runCommitTarget, runTarget } from "./github-run-ref.ts"
 import { findByPathCached, registryDisplayName } from "./project-registry.ts"
 import { jsonEqual } from "./json-value.ts"
 import { parseDeliveryLedger, ticksOnTheirWay } from "./delivery-ledger.ts"
-import { awaitedThreads, childStopAt, childrenByParent, liveChildThreads, steerAnswerable } from "./child-threads.ts"
+import { adoptedAt, awaitedThreads, childAwaitsAnswer, childStopAt, childrenByParent, liveChildThreads, steerAnswerable } from "./child-threads.ts"
 import { codexLimitFault } from "./backend/codex-usage-limit.ts"
 import { effectivePermissionMode, fallbackTitle, resolveLegacyThreadFile } from "./dispatch.ts"
 import { ProducerStoppedError } from "./shutdown.ts"
@@ -1213,7 +1213,7 @@ export function deriveDeliveryInFlight(
 /**
  * CHILD THREADS (Settings.childThreads, 2026-11-04): does this child's rest go to its PARENT instead of
  * the human? A child is spawned by another thread (`frizzctl spawn-child`) to do a piece of that thread's
- * work, so the thread that asked is the one to read what it comes back with: its done, its needs_input
+ * work, or taken over by it as it runs (`frizzctl adopt`), so the thread that asked is the one to read what it comes back with: its done, its needs_input
  * handoff, a bare or refused rest, a crash. The scheduler hands each such rest to the parent exactly once
  * (evalChildHandoffs); the parent decides what reaches the human.
  *
@@ -1239,6 +1239,30 @@ export function deriveChildHandoff(input: {
   if (input.actionableInteraction || input.runtime === "perm-prompt" || input.pendingAsk) return false
   if (input.authFault || input.networkBlock || input.secretStanding) return false
   return true
+}
+
+/**
+ * CHILD THREADS: the cards this child still has with the human, from before it was adopted.
+ *
+ * A child asks the human nothing itself: its questions are refused at the fence and its steps are its
+ * parent's to pass on. So an open question on a child's row (secrets aside, which deriveChildHandoff holds) was
+ * put to the human while the thread was still their own, as was a step listed before it became a child.
+ * Adoption (`frizzctl adopt`, 2026-12-22) leaves both where they are: the human may be half-way through
+ * answering, and withdrawing the card for the parent to ask again would lose it or ask it twice. The child is
+ * held on the human for it (childHeldOnHuman, so its parent queues) AND its rests go to its parent, since a
+ * week-old question must not keep the parent from hearing that the work is finished.
+ */
+export function cardsWithHuman(input: {
+  adoptedAtMs: number | undefined
+  questions: readonly { id: string; spec: { secret?: boolean; handle?: string } }[]
+  steps: readonly { id: string; listedAt: number }[]
+  todos: readonly { id: string; done: boolean }[]
+}): { questions: string[]; steps: number } | undefined {
+  const { adoptedAtMs } = input
+  const questions = input.questions.filter((q) => q.spec.secret !== true).map((q) => q.spec.handle ?? q.id)
+  const owed = new Set(input.todos.filter((todo) => !todo.done).map((todo) => todo.id))
+  const steps = adoptedAtMs === undefined ? 0 : input.steps.filter((step) => owed.has(step.id) && step.listedAt <= adoptedAtMs).length
+  return questions.length || steps ? { questions, steps } : undefined
 }
 
 /**
@@ -2191,7 +2215,7 @@ export function registeredDoneFence(
   // above the ledger — so it is split by the fence's own splitter, and the title reaches the card as the
   // same hint a fenced done carries instead of printing as the ledger's first line (2026-10-13).
   const { body, hints } = splitDoneFrontmatter(done.body)
-  return { kind: "done", body, hints, registered: true }
+  return { kind: "done", body, hints, registered: true, registeredAt: new Date(done.doneAt).toISOString() }
 }
 
 // Every per-thread REGISTRY the row builder needs, read whole ONCE per build and indexed by slug.
@@ -2669,7 +2693,9 @@ function sessionThreadView(
     networkBlock: Boolean(tele?.networkBlock),
     secretStanding: questions.some((q) => q.standing && q.spec.secret === true),
   })
-  const needsYou = queuesForHuman && !handoffToParent
+  const heldCards = parentSlug && !archived ? cardsWithHuman({ adoptedAtMs: adoptedAt(row), questions, steps: humanSteps ?? [], todos: humanTodos }) : undefined
+  // A question the human has typed past holds the thread no longer, here as everywhere (standingIds).
+  const needsYou = queuesForHuman && (!handoffToParent || (heldCards !== undefined && (heldCards.steps > 0 || standingCount > 0)))
   // A REFUSED QUIET PARK FRIZZ IS CORRECTING is a wake on its way, like an answer's: the row spins, in the
   // Running band, until the worker's next turn starts (deriveParkInCorrection).
   const parkInCorrection = !archived && !needsYou && !bgSnoozeArmed(row) && deriveParkInCorrection(row, tele, runtime, nowMs, registeredPrWatches, armedTimerIds, github, liveChildren)
@@ -2801,6 +2827,7 @@ function sessionThreadView(
       ? { ...(row.forked_from_slug && storage.getSession(row.forked_from_slug) ? { slug: row.forked_from_slug } : {}), at: row.forked_at, cutAt: row.fork_cut_at }
       : undefined,
     handoffToParent: handoffToParent ? true as const : undefined,
+    cardsWithHuman: heldCards,
     handoffRestAt: handoffToParent ? childStopAt(row, tele, { crashed, exited: runtime === "exited" }) : undefined,
     // The event-snooze, as a fact the CHAT can read. `awaitingBackground` still ignores it — that flag
     // states whether the thread is waiting, which the snooze does not change — so the suppression is a
@@ -3496,6 +3523,7 @@ export function createBoard(
               const childView = built.get(child.slug)
               return childView ? { crashed: childView.crashed === true, exited: childView.runtime === "exited" } : undefined
             },
+            childAwaitsAnswer(storage),
           ),
           steersNamedByFence(steers.get(row.slug) ?? [], tele),
           nowMs,

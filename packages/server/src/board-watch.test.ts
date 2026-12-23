@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { THREAD_WATCH_DEFAULT_EVENTS, type ThreadView, type WatchEventClass } from "@frizz/shared"
+import { parseBoardWatchWake, THREAD_WATCH_DEFAULT_EVENTS, type ThreadView, type WatchEventClass } from "@frizz/shared"
 import { boardWatchBaseline, boardWatchWakeMessage, diffBoard, diffThreads, parseBoardWatchCursor, watchBaseline, type WatchEntry } from "./board-watch.ts"
 
 // `frizzctl watch-board` (scheduler SOURCE 19) reports a board's changes for the human once each, after
@@ -102,6 +102,47 @@ test("the watcher, a child thread and a pinned thread's plain report are never r
   ]
   const { changes } = diffBoard(board, { threads: {} }, { watcher: "me", nowMs: NOW, settleMs: SETTLE })
   assert.deepEqual(changes.map((c) => c.slug), ["pinned-ask"])
+})
+
+// Children of one parent work beside each other, often under one of them that nudges the rest.
+test("a child's board watch reports its siblings, by the handoffs their parent gets, and nobody else's children", () => {
+  const board = (over: Partial<ThreadView> = {}) => [
+    thread("lead", { runtime: "running" }),
+    thread("orchestrator", { parentSlug: "lead", needsYou: false, handoffToParent: true, handoffRestAt: at(600_000), lastAssistantAt: at(600_000) }),
+    thread("issues", { parentSlug: "lead", needsYou: false, handoffToParent: true, handoffRestAt: at(600_000), lastAssistantAt: at(600_000), lastFence: { kind: "done", body: "", hints: [] }, ...over }),
+    thread("parked", { parentSlug: "lead", needsYou: false, waitStatus: "watching", lastAssistantAt: at(600_000) }),
+    thread("held", { parentSlug: "lead", needsYou: true, runtime: "perm-prompt", lastAssistantAt: at(600_000) }),
+    thread("elsewhere", { parentSlug: "other", needsYou: false, handoffToParent: true, handoffRestAt: at(600_000), lastAssistantAt: at(600_000) }),
+    queued("plain", 600_000),
+  ]
+  const opts = { nowMs: NOW, settleMs: SETTLE }
+  const seen = diffBoard(board(), { threads: {} }, { watcher: "orchestrator", ...opts })
+  assert.deepEqual(seen.changes.map((c) => [c.slug, c.rested?.child, c.rested?.what]), [
+    ["issues", "handoff", "signed off done"],
+    ["held", "held", "waits on a permission prompt"],
+    ["plain", undefined, "handed off a report"],
+  ])
+  const wake = boardWatchWakeMessage({ id: "bdw_1", board: "`atlas`", changes: seen.changes.slice(0, 1), nowMs: NOW })
+  assert.match(wake, /^Board watch bdw_1 on the `atlas` board: a thread changed\.\n\n- «issues» \(`issues`\) handed off to its parent 10m ago: signed off done\./)
+  assert.equal(parseBoardWatchWake(wake)?.kind, "changes", "the chat still reads it back")
+  assert.deepEqual(diffBoard(board(), seen.cursor, { watcher: "orchestrator", ...opts }).changes, [])
+  // To its parent, which gets the handoffs themselves, and to any other thread, no child is reported.
+  for (const watcher of ["lead", "plain"]) {
+    assert.deepEqual(diffBoard(board(), { threads: {} }, { watcher, ...opts }).changes.map((c) => c.slug).filter((s) => s !== "plain"), [])
+  }
+})
+
+test("a rest under a done the watch has already reported is no news; a new done is", () => {
+  const signedOff = (restMsAgo: number, doneMsAgo: number) =>
+    [queued("t", restMsAgo, { lastFence: { kind: "done", body: "- x", hints: [], registered: true, registeredAt: at(doneMsAgo) } })]
+  const events = new Set<WatchEventClass>(["queued", "done"])
+  const pass = (views: ThreadView[], cursor: Parameters<typeof diffBoard>[1]) => diffBoard(views, cursor, { watcher: "me", nowMs: NOW, settleMs: 0, events })
+  const first = pass(signedOff(600_000, 601_000), { threads: {} })
+  assert.deepEqual(first.changes.map((c) => c.classes), [["queued", "done"]])
+  const again = pass(signedOff(300_000, 601_000), first.cursor)
+  assert.deepEqual(again.changes, [])
+  assert.equal(again.cursor.threads.t?.rest, at(300_000), "the cursor moves past it")
+  assert.deepEqual(pass(signedOff(60_000, 61_000), again.cursor).changes.map((c) => c.classes), [["queued", "done"]])
 })
 
 test("the cursor forgets threads that left the board, and a garbled one reads as empty", () => {
@@ -270,4 +311,7 @@ test("a thread watch's default classes hear every change but a quiet rest", () =
   assert.deepEqual(pass(one(resting("t", 5 * 60_000, { waitStatus: "working" })), cursor, events, NOW, 0).changes, [])
   const card = pass(one(queued("t", 5 * 60_000, { runtime: "turn-idle" })), cursor, events, NOW, 0)
   assert.deepEqual(card.changes.map((c) => [c.classes, c.rested?.what]), [[["queued"], "handed off a report"]])
+  // A child thread has no queue to come to rest in: what it hands its parent is its `queued`.
+  const child = pass(one(resting("t", 5 * 60_000, { parentSlug: "lead", handoffToParent: true, handoffRestAt: at(5 * 60_000) })), cursor, events, NOW, 0)
+  assert.deepEqual(child.changes.map((c) => [c.classes, c.rested?.child]), [[["queued"], "handoff"]])
 })

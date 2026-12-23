@@ -4734,6 +4734,9 @@ export const ThreadFence = z.object({
   // is in no message, needs the client to know it must draw the card itself at the bottom of the thread
   // (maintainer 2026-08-27: a thread that signed off by tool rested with no card at all).
   registered: z.literal(true).optional(),
+  // When a registered completion was registered. The thread keeps resting under it at every wake that brings
+  // nothing new, so a watcher tells a new sign-off from the old one by this (board-watch.ts repeatsSignOff).
+  registeredAt: z.string().optional(),
   // Present only on an ARCHIVED thread's ```done fence as the board carries it: `body` is then only its
   // head (fence-head.ts doneFenceBodyHead), and this is the whole body's length. A surface that draws the
   // body whole reads it per thread (`threadRegisteredDone`, web lib/registeredDone.ts).
@@ -5157,8 +5160,8 @@ export const ThreadView = z.object({
   // The thread's LABELS (thread-labels.ts), alphabetical, each folded to its one spelling. Absent = none.
   // Written by the header's label picker and `frizzctl label`, never inferred.
   labels: z.array(z.string()).optional(),
-  /** CHILD THREADS (Settings.childThreads): the thread that spawned this one with `frizzctl spawn-child`.
-   *  Present only while that thread still exists. A child is never a row of its own on the board — not in
+  /** CHILD THREADS (Settings.childThreads): the thread this one is a child of, which spawned it with
+   *  `frizzctl spawn-child` or took it with `frizzctl adopt`. Present only while that thread still exists. A child is never a row of its own on the board — not in
    *  any band, the queue, a count or a badge — and is drawn under its parent instead, whatever its state
    *  (isChildThread). A child held on the human queues its PARENT (`queuedByChild`). */
   parentSlug: z.string().optional(),
@@ -5177,6 +5180,11 @@ export const ThreadView = z.object({
    *  stops hand off to the parent too; only a permission prompt, a native ask, a secret request, a
    *  sign-in failure or a network block holds the child on the human (`needsYou`, childHeldOnHuman), and its parent queues for it. */
   handoffToParent: z.literal(true).optional(),
+  /** CHILD THREADS: what this child put to the human before it was adopted (`frizzctl adopt`) and they have
+   *  not settled: its open questions, by the ids its worker knows, and how many steps. They stay with the
+   *  human, so at rest the child is held on them (`needsYou`) while the rest itself goes to its parent
+   *  (`handoffToParent`): the one case where both are set (board.ts cardsWithHuman). */
+  cardsWithHuman: z.object({ questions: z.array(z.string()), steps: z.number().int().nonnegative() }).strict().optional(),
   /** The instant of the rest `handoffToParent` describes (the tailer's lastAssistantAt), so the scheduler
    *  can tell a verdict about the rest it sees from one a cached board still carries about an older rest. */
   handoffRestAt: z.string().optional(),
@@ -6963,6 +6971,45 @@ export const SpawnChildResult = z.union([
 ])
 export type SpawnChildResult = z.infer<typeof SpawnChildResult>
 
+// CHANGING WHOSE CHILD A THREAD IS (2026-12-22) — `frizzctl adopt` makes a thread that already exists a child
+// of the calling one, and `frizzctl promote` makes a child an ordinary thread again. Only the parent link
+// moves (server storage.changeParent): the session, worktrees, watches, timers, goal, links and questions are
+// the thread's own and stay on it. Neither interrupts a running turn. `humanAsked` is the caller's word that
+// the human told it to, needed where the act would otherwise be the human's alone (router.ts
+// adoptChildThread, promoteChildThread).
+export const ReparentThreadInput = z.object({
+  from: ThreadSlug,
+  // NOT ThreadSlug, for the reason SteerThreadInput.to is not: a name is answered with the threads it matches.
+  thread: z.string().trim().min(1).max(200),
+  // The project a link named, so a thread of another board is refused rather than mistaken for a namesake.
+  project: z.string().trim().min(1).max(200).optional(),
+  humanAsked: z.boolean().optional(),
+}).strict()
+export type ReparentThreadInput = z.infer<typeof ReparentThreadInput>
+/** How the thread learned that its role changed: a steer's receipts, `self` when it made the change itself,
+ *  or `untold` when the message could not be delivered (the change stands, and `why` says what failed). */
+export const RoleNoticeDelivery = z.enum(["running", "resting", "held", "reopened", "self", "untold"])
+export type RoleNoticeDelivery = z.infer<typeof RoleNoticeDelivery>
+export const AdoptChildThreadResult = z.object({
+  slug: ThreadSlug,
+  title: z.string(),
+  delivery: RoleNoticeDelivery,
+  why: z.string().optional(),
+  /** What it had already put to the human, which stays with the human (standing or not). */
+  questions: z.array(z.string()),
+  steps: z.number().int().nonnegative(),
+}).strict()
+export type AdoptChildThreadResult = z.infer<typeof AdoptChildThreadResult>
+export const PromoteChildThreadResult = z.object({
+  slug: ThreadSlug,
+  title: z.string(),
+  delivery: RoleNoticeDelivery,
+  why: z.string().optional(),
+  /** The thread it was a child of. */
+  parent: z.object({ slug: ThreadSlug, title: z.string() }).strict(),
+}).strict()
+export type PromoteChildThreadResult = z.infer<typeof PromoteChildThreadResult>
+
 // FORK A THREAD (2026-12-04): a new thread whose session starts as a copy of this one's conversation, up
 // to and including its latest finished turn. Claude threads only. The original is untouched; the fork
 // inherits none of its registrations. `prompt` is the fork's first message: what the human typed into the
@@ -7942,8 +7989,10 @@ export interface BoardChange {
   project?: string
   /** The event classes this change belongs to (WATCH_EVENT_CLASSES), the watch's own `--on` among them. */
   classes?: WatchEventClass[]
-  /** It came to rest with a card in the human's queue: when, and what the card is. */
-  rested?: { at: string; what: string }
+  /** It came to rest with a card in the human's queue: when, and what the card is. On a child thread, which
+   *  has no card of its own, `child` says where the rest went: to its parent (`handoff`), or to the human,
+   *  who alone can settle it (`held`). */
+  rested?: { at: string; what: string; child?: "handoff" | "held" }
   /** It came to rest OUT of the queue (`rest` / `done`): when, and how — a park, a pinned report, a fence alone. */
   turn?: { at: string; what: string }
   /** It stopped where only a person can move it, in a clause, when no rest above already says so. */
@@ -7973,7 +8022,10 @@ function watchAgo(nowMs: number, iso: string): string {
 /** What one change says, as the clauses a wake joins with `; `. Shared by both watchers' wakes. */
 export function watchChangeClauses(c: BoardChange, nowMs: number): string[] {
   const what: string[] = []
-  if (c.rested) what.push(`came to rest in the human's queue ${watchAgo(nowMs, c.rested.at)} ago: ${c.rested.what}`)
+  if (c.rested) {
+    const how = c.rested.child === "handoff" ? "handed off to its parent" : c.rested.child === "held" ? "stopped for the human" : "came to rest in the human's queue"
+    what.push(`${how} ${watchAgo(nowMs, c.rested.at)} ago: ${c.rested.what}`)
+  }
   else if (c.turn) what.push(`came to rest ${watchAgo(nowMs, c.turn.at)} ago: ${c.turn.what}`)
   if (c.stuck) what.push(`is stuck: ${c.stuck}`)
   for (const q of c.questions) what.push(`new question \`${q.id}\`: ${q.question.replace(/\s+/g, " ").slice(0, 160)}`)
@@ -7998,7 +8050,9 @@ export function boardWatchWakeMessage(input: { id: string; board?: string; proje
   const flag = all ? " --project <project>" : input.project ? ` --project ${input.project}` : ""
   const n = input.changes.length
   const where = all ? "every board" : `the ${input.board} board`
-  const lines = [`Board watch ${input.id} on ${where}: ${n === 1 ? "a thread" : `${n} threads`} changed for the human.`, ""]
+  // A sibling that only handed off to the parent they share changed nothing for the human.
+  const forHuman = input.changes.some((c) => c.rested?.child !== "handoff") ? " for the human" : ""
+  const lines = [`Board watch ${input.id} on ${where}: ${n === 1 ? "a thread" : `${n} threads`} changed${forHuman}.`, ""]
   for (const c of input.changes) {
     lines.push(`- «${c.title}» (\`${c.slug}\`${c.project ? ` on \`${c.project}\`` : ""}) ${watchChangeClauses(c, input.nowMs).join("; ")}.`)
     if (c.lastLine) lines.push(`  > ${c.lastLine.replace(/\s+/g, " ")}`)
@@ -8061,7 +8115,7 @@ export type BoardWatchWake =
       all?: true
     }
 
-const BOARD_WATCH_CHANGES_HEAD = /^Board watch (bdw_[a-z0-9]+) on (?:the (?:`([^`\n]+)`|(\S+)) board|(every board)): (a thread|(\d+) threads) changed for the human\.$/
+const BOARD_WATCH_CHANGES_HEAD = /^Board watch (bdw_[a-z0-9]+) on (?:the (?:`([^`\n]+)`|(\S+)) board|(every board)): (a thread|(\d+) threads) changed(?: for the human)?\.$/
 const BOARD_WATCH_EXPIRED_HEAD = /^Board watch (bdw_[a-z0-9]+) on (?:the (?:`([^`\n]+)`|(\S+)) board ran out of time and is no longer armed, so nothing on that board will wake you now\.|(every board) ran out of time and is no longer armed, so nothing on any board will wake you now\.)/
 const BOARD_WATCH_ITEM_LINE = /^- «(.+?)» \(`([^`\s]+)`(?: on `([^`\s]+)`)?\) (.+)$/
 const BOARD_WATCH_TRAILER_LINE = /^Read one whole with `frizzctl thread <slug>(?: --project ([^`\s]+))?`, and message it with `frizzctl steer <slug>(?: --project [^`\s]+)?`\. The watch stays armed; `frizzctl watch-board drop (bdw_[a-z0-9]+)` ends it\.$/
@@ -9059,9 +9113,11 @@ function threadAskGuidance(ask: ThreadMessageAsk, reply: string): string {
  * `tighter` is set by the server when the sender runs in a tighter permission mode than the receiver, on
  * the same harness (router.ts receiveThreadMessage): the guidance then says so, because a steer is the
  * one way a thread the human narrowed can ask a looser one to act for it. `ask` ties the message to a
- * question one of the two asked the other (ThreadMessageAsk).
+ * question one of the two asked the other (ThreadMessageAsk). `roleChange` is Frizz telling the reader that it
+ * became, or stopped being, a child thread (adoptedThreadMessage, promotedThreadMessage): how it signs off is
+ * what that message is about, so the usual advice to rest on plain prose would contradict it.
  */
-export function formatThreadMessage(from: ThreadMessageSender, body: string, opts: { tighter?: { sender: PermissionMode; receiver: PermissionMode }; ask?: ThreadMessageAsk; inboxId?: string } = {}): string {
+export function formatThreadMessage(from: ThreadMessageSender, body: string, opts: { tighter?: { sender: PermissionMode; receiver: PermissionMode }; ask?: ThreadMessageAsk; inboxId?: string; roleChange?: boolean } = {}): string {
   const where = from.project
     ? `another worker, on the \`${from.project}\` project's board`
     : "another worker on this board"
@@ -9081,8 +9137,10 @@ export function formatThreadMessage(from: ThreadMessageSender, body: string, opt
     (opts.ask
       ? threadAskGuidance(opts.ask, reply)
       : `To answer it, or to send that thread anything it should know, run \`${reply}\`. ` +
-        "Nothing waits on a reply unless the message asks for one. " +
-        "When only other threads' messages woke you and nothing needs the human, rest on plain prose with no `frizzctl done` or signal fence so this thread stays out of the human's queue.")
+        (opts.roleChange
+          ? "Nothing waits on a reply. The change of role above is Frizz's own record, not that thread's opinion, and how you sign off from here is what it says."
+          : "Nothing waits on a reply unless the message asks for one. " +
+            "When only other threads' messages woke you and nothing needs the human, rest on plain prose with no `frizzctl done` or signal fence so this thread stays out of the human's queue."))
   )
 }
 
@@ -9094,7 +9152,14 @@ export function formatThreadMessage(from: ThreadMessageSender, body: string, opt
 export function childThreadFooter(from: ThreadMessageSender): string {
   return (
     `\n\n---\nYou are a CHILD THREAD of the Frizz thread «${from.title}» (\`${from.slug}\`), which started you to do ` +
-    "this. You report to that thread, not to the human:\n" +
+    `this. You report to that thread, not to the human:\n${childThreadTerms(from)}`
+  )
+}
+
+/** What being a child means, whether a thread was started as one (childThreadFooter) or became one later
+ *  (adoptedThreadMessage). */
+function childThreadTerms(parent: ThreadMessageSender): string {
+  return (
     "- Sign off exactly as the contract says — `frizzctl done`, or an ```awaiting fence with `status: needs_input` " +
     "when you need something (that fence needs nothing else named: your parent's reply is the wake). Frizz hands " +
     "that handoff to your parent, which answers you with `frizzctl steer`. Write it for a colleague who knows the " +
@@ -9103,8 +9168,71 @@ export function childThreadFooter(from: ThreadMessageSender): string {
     "(`status: working` or `watching`) tells your parent nothing until you rest again.\n" +
     "- A decision you need goes in that handoff's prose, never in a ```question fence: your parent decides it, " +
     "or takes it to the human. Only a `kind: secret` question — a value only the human holds — still reaches the human directly.\n" +
+    "- Your parent's other children are your siblings: `frizzctl threads` names them under it, and you `steer`, `ask-thread`, " +
+    "`watch-thread` and read them like any other thread, on any harness. A message between you reaches your parent only if one of you sends it on.\n" +
     `- Do not start child threads of your own; use in-session sub-agents. To tell your parent something mid-work, ` +
-    `run \`frizzctl steer ${from.slug} --message-file <file|->\`.`
+    `run \`frizzctl steer ${parent.slug} --message-file <file|->\`.`
+  )
+}
+
+// ---- A THREAD'S ROLE CHANGED ----------------------------------------------------------------------
+// `frizzctl adopt` and `frizzctl promote` (router.ts). A worker's contract is fixed when its session starts, so
+// each change is told to it once, as a message from the thread that made it. The first line says Frizz has
+// already made the change: read as a colleague's claim, it could be weighed and declined.
+
+/** To a thread that has just become the sender's child. `questions` and `steps` are what it had already put
+ *  to the human, which stays with the human (board.ts cardsWithHuman). */
+export function adoptedThreadMessage(input: { parent: ThreadMessageSender; slug: string; questions: readonly string[]; steps: number; humanAsked?: boolean }): string {
+  const { parent, questions, steps } = input
+  const withHuman = [
+    ...(questions.length ? [`your open question${questions.length === 1 ? "" : "s"} (${questions.map((id) => `\`${id}\``).join(", ")})`] : []),
+    ...(steps ? [steps === 1 ? "the step you handed over" : `the ${steps} steps you handed over`] : []),
+  ].join(" and ")
+  return (
+    `YOU ARE NOW A CHILD THREAD of this one, «${parent.title}» (\`${parent.slug}\`)${input.humanAsked ? ", as the human asked" : ""}. ` +
+    `Frizz has already made the change (\`frizzctl thread ${input.slug}\` shows it). Your session, worktrees, watches, ` +
+    "timers, goal and links are still yours. What changes is that you report to this thread, not to the human:\n" +
+    `${childThreadTerms(parent)}\n` +
+    (withHuman
+      ? `- What you already put to the human stays with them: ${withHuman}. Their answer still comes to you, so do not ask again ` +
+        "or list it again. If your parent settles it first, withdraw it (`frizzctl unask <id>`, `frizzctl todo remove <id>`).\n"
+      : "") +
+    "\nCarry on with what you were doing. If you were at rest on a handoff nobody had answered, sign it off once more, so " +
+    "your parent gets it. If you were parked on work that is still running, park on it again."
+  )
+}
+
+/** To a child that has just become an ordinary thread. `byParent`: its parent is the one sending this. */
+export function promotedThreadMessage(input: { parent: ThreadMessageSender; slug: string; byParent: boolean; humanAsked?: boolean }): string {
+  const { parent } = input
+  const whose = input.byParent ? "this one" : "another"
+  return (
+    `YOU ARE NO LONGER A CHILD THREAD of ${whose}, «${parent.title}» (\`${parent.slug}\`)${input.humanAsked ? ", as the human asked" : ""}. ` +
+    `Frizz has already made the change (\`frizzctl thread ${input.slug}\` shows it), and your session, worktrees, watches, ` +
+    "timers, goal and links are still yours. You have your own row on the board and report to the human:\n" +
+    `${promotedThreadTerms(parent)}\n` +
+    "\nCarry on with what you were doing. If you were at rest on a handoff nobody had answered, sign it off once more for " +
+    "the human. If you were parked on work that is still running, park on it again."
+  )
+}
+
+/** What being an ordinary thread means to one that was a child: the message above, and what the command
+ *  prints to a child that promoted itself. */
+export function promotedThreadTerms(parent: ThreadMessageSender): string {
+  return (
+    "- Your rests go to the human's queue now, as your contract describes. They have not followed the work, so your next sign-off covers it.\n" +
+    "- A decision you need is a ```question fence again. One you wrote while you were a child was never asked: ask it " +
+    "again in a new message if you still need it.\n" +
+    `- «${parent.title}» is told nothing more unless you send it: \`frizzctl steer ${parent.slug} --message-file <file|->\`.`
+  )
+}
+
+/** To a parent whose child somebody else promoted. */
+export function childPromotedMessage(input: { slug: string; title: string; humanAsked?: boolean }): string {
+  return (
+    `«${input.title}» (\`${input.slug}\`) is NO LONGER YOUR CHILD THREAD${input.humanAsked ? ", as the human asked" : ""}. It reports to the human now, ` +
+    "so its handoffs will not reach you and a `threads:` park on it waits for nothing. " +
+    `\`frizzctl steer ${input.slug}\` still reaches it.`
   )
 }
 

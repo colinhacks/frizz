@@ -43,7 +43,8 @@ import {
 } from "@frizz/shared"
 import type { QuestionSighting } from "./backend/types.ts"
 import type { FenceView } from "./tailer.ts"
-import type { Storage, ThreadQuestionRow } from "./storage.ts"
+import { parentChanges, parentSlugAt } from "./child-threads.ts"
+import type { SessionRow, Storage, ThreadQuestionRow } from "./storage.ts"
 
 /** No fence written before this instant registers or is corrected. Before it a ```question fence with a
  *  body was prose on every thread dispatched after QUESTION_FENCE_RETIRED_AT, so a refold of an old
@@ -219,10 +220,12 @@ interface QuestionFenceSyncInput {
   sightings: readonly QuestionSighting[] | undefined
   /** The thread's armed Goal, when it runs autonomously — a question there is refused (secrets aside). */
   autonomousGoal?: string
-  /** CHILD THREADS: the parent this thread reports to — a question there is refused (secrets aside), because
-   *  the parent decides it or takes it to the human. Refused by a FAULT rather than a cancelled row: the
-   *  link never lifts the way a Goal does, so the same fence reads the same way on every tick. */
-  childOf?: { slug: string; title: string }
+  /** CHILD THREADS: the parent this thread reported to when each message was written (childOfRow) — a
+   *  question it wrote as a child is refused (secrets aside), because the parent decides it or takes it to
+   *  the human. Refused by a FAULT rather than a cancelled row, and by the role the message was written
+   *  under, so the same fence reads the same way on every tick, before and after `frizzctl adopt` or
+   *  `promote`. Undefined for a thread that has never been a child. */
+  childOf?: ParentTimeline
   /** Where this pass's faults are recorded for the board (QuestionFaultBook). Every production caller
    *  passes its context's one book. */
   faultBook?: QuestionFaultBook
@@ -252,7 +255,7 @@ function readQuestionFences(storage: QuestionFenceStorage, input: QuestionFenceS
   const out: QuestionFenceSync = { registered: [], cancelled: [], attached: [], faults: [], refs: [] }
   if (!input.sightings?.length || questionFencesLive(input.spawnedAt)) return out
   const bucket = storage.threadQuestionsBySlug().get(input.slug)
-  const childOf = input.childOf && `${input.childOf.slug}\0${input.childOf.title}`
+  const childOf = input.childOf?.key
   let memos = fenceMemos.get(storage)
   if (!memos) fenceMemos.set(storage, (memos = new Map()))
   const memo = memos.get(input.slug)
@@ -271,18 +274,13 @@ function readQuestionFences(storage: QuestionFenceStorage, input: QuestionFenceS
     ? "this thread is running autonomously, so the question was not asked — decide it yourself and proceed, and say which way you went in your write-up. " +
       `Its standing instruction is: ${input.autonomousGoal.replace(/\s+/g, " ").slice(0, 400)}`
     : undefined
-  const childFault = input.childOf
-    ? `this is a child thread of «${input.childOf.title}» (\`${input.childOf.slug}\`), so the question was not asked — ` +
-      "a decision goes to your PARENT, not the human: write it in your handoff's prose and rest with an ```awaiting fence " +
-      "carrying `status: needs_input`. Frizz hands that handoff to the parent, which answers you or takes it to the human. " +
-      "Only a `kind: secret` question still reaches the human directly"
-    : undefined
   const inheritedUntilMs = input.inheritedUntil ? Date.parse(input.inheritedUntil) : Number.NEGATIVE_INFINITY
   for (const sighting of input.sightings) {
     const atMs = Date.parse(sighting.at)
     if (!Number.isFinite(atMs) || atMs < REGISTER_FROM_MS) continue
     if (atMs <= inheritedUntilMs) continue
     const at = sighting.at
+    const childFault = childQuestionFault(input.childOf, atMs)
     // THE ROWS AS THIS MESSAGE SAW THEM: an id resolves to the newest question asked under it at or before
     // this instant, never one asked under it since (see the header). Rebuilt per message from `rows`, which
     // this pass extends as it registers, so a later message sees what an earlier one asked.
@@ -708,14 +706,50 @@ export const QUESTION_FENCE_UNDER_DONE_HINT =
   "This rest also closed on a ```done fence, and a done fence cannot stand beside a question once it registers: " +
   "the message that carries the fixed fence carries no ```done fence, and the sign-off as done comes once the question is answered."
 
+type ParentNames = { getSession(slug: string): { slug: string; title?: string | null } | undefined }
+
 /** CHILD THREADS: the parent a thread reports to, while that parent exists — what refuses its questions. */
-export function childOfRow(
-  storage: { getSession(slug: string): { slug: string; title?: string | null } | undefined },
-  row: { parent_slug?: string | null },
-): { slug: string; title: string } | undefined {
+export function childOfRow(storage: ParentNames, row: { parent_slug?: string | null }): { slug: string; title: string } | undefined {
   if (!row.parent_slug) return undefined
   const parent = storage.getSession(row.parent_slug)
   return parent ? { slug: parent.slug, title: parent.title || parent.slug } : undefined
+}
+
+/** Whose child a thread was when each of its messages was written, and whose it is now. `key` changes
+ *  whenever any answer could. */
+export interface ParentTimeline {
+  key: string
+  now: { slug: string; title: string } | undefined
+  at(atMs: number): { slug: string; title: string } | undefined
+}
+
+/** The timeline a fence sync judges by, or undefined for a thread that has never been a child. A parent it
+ *  HAD still refuses what was written to it, whether or not that thread still exists. */
+export function parentTimeline(storage: ParentNames, row: Pick<SessionRow, "parent_slug" | "parent_changes">): ParentTimeline | undefined {
+  if (!row.parent_slug && !row.parent_changes) return undefined
+  const now = childOfRow(storage, row)
+  const at = (atMs: number) => {
+    const slug = parentSlugAt(row, atMs)
+    if (!slug || slug === row.parent_slug) return slug ? now : undefined
+    return childOfRow(storage, { parent_slug: slug }) ?? { slug, title: slug }
+  }
+  const names = parentChanges(row).map((c) => c.from && childOfRow(storage, { parent_slug: c.from })?.title)
+  return { key: JSON.stringify([now ?? null, row.parent_changes ?? null, names]), now, at }
+}
+
+/** Why a question written at `atMs` was not asked, when its thread was a child then. A thread promoted since
+ *  is told what it can do now, not to write to a parent it no longer has. */
+function childQuestionFault(timeline: ParentTimeline | undefined, atMs: number): string | undefined {
+  const parent = timeline?.at(atMs)
+  if (!parent) return undefined
+  if (timeline?.now?.slug !== parent.slug) {
+    return `this was a child thread of «${parent.title}» (\`${parent.slug}\`) when you wrote it, so the question was not asked — ` +
+      "you no longer report to that thread, so if you still need the answer, ask again in a new message"
+  }
+  return `this is a child thread of «${parent.title}» (\`${parent.slug}\`), so the question was not asked — ` +
+    "a decision goes to your PARENT, not the human: write it in your handoff's prose and rest with an ```awaiting fence " +
+    "carrying `status: needs_input`. Frizz hands that handoff to the parent, which answers you or takes it to the human. " +
+    "Only a `kind: secret` question still reaches the human directly"
 }
 
 /** The thread's armed Goal when it runs autonomously — the same reading the router's `ask` refused on. */
@@ -775,7 +809,7 @@ export function createQuestionRegistrar(deps: {
             inheritedUntil: row.fork_cut_at ?? undefined,
             sightings,
             autonomousGoal: autonomousGoalOf(row),
-            childOf: deps.storage.getSession ? childOfRow({ getSession: deps.storage.getSession }, row) : undefined,
+            childOf: deps.storage.getSession ? parentTimeline({ getSession: deps.storage.getSession }, row) : undefined,
             faultBook: deps.faultBook,
           })
         } catch (err) {

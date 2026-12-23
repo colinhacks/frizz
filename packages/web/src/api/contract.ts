@@ -98,6 +98,9 @@ import type {
   SpawnThreadResult,
   SpawnChildInput,
   SpawnChildResult,
+  ReparentThreadInput,
+  AdoptChildThreadResult,
+  PromoteChildThreadResult,
   ForkThreadInput,
   ForkThreadResult,
   AskAsideInput,
@@ -412,6 +415,8 @@ export interface Api {
   spawnThread(input: SpawnThreadInput): Promise<SpawnThreadResult>
   agentQuota(input: { from: string; backend: "claude" | "codex"; model?: string }): Promise<{ refused?: string }>
   spawnChild(input: SpawnChildInput): Promise<SpawnChildResult>
+  adoptChildThread(input: ReparentThreadInput): Promise<AdoptChildThreadResult>
+  promoteChildThread(input: ReparentThreadInput): Promise<PromoteChildThreadResult>
   forkThread(input: ForkThreadInput): Promise<ForkThreadResult>
   askAside(input: AskAsideInput): Promise<AskAsideResult>
   asideRun(input: AsideRunInput): Promise<AsideRunView>
@@ -718,6 +723,8 @@ export const PROCEDURES = {
   spawnThread: "mutation",
   agentQuota: "query",
   spawnChild: "mutation",
+  adoptChildThread: "mutation",
+  promoteChildThread: "mutation",
   forkThread: "mutation",
   askAside: "mutation",
   asideRun: "query",

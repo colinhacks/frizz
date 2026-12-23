@@ -232,14 +232,22 @@ export interface SessionRow {
   // Either way it must go on being given them (workerTaughtMcp). A Claude thread is handed the current
   // contract at every fork and never reads this.
   worker_surface?: string | null
-  // CHILD THREADS (2026-11-04, behind Settings.childThreads). The thread that spawned this one with
-  // `frizzctl spawn-child`, in the same project. A child's rests that would have queued for the human go to
-  // this thread instead (board.ts deriveChildHandoff, scheduler evalChildHandoffs). NULL on every thread
-  // the human started and on every `spawn-thread`.
+  // CHILD THREADS (2026-11-04, behind Settings.childThreads). The thread this one is a child of, in the same
+  // project: the one that spawned it with `frizzctl spawn-child`, or took it with `frizzctl adopt`
+  // (2026-12-22). A child's rests that would have queued for the human go to that thread instead (board.ts
+  // deriveChildHandoff, scheduler evalChildHandoffs). NULL on every thread that reports to the human.
   parent_slug?: string | null
+  // Every change of `parent_slug` after the thread started, oldest first: a small JSON array of
+  // `{ at, from }`, the instant and the parent it had until then (null for none). A message is judged by
+  // the role its thread had when it was written (child-threads.ts parentSlugAt): a question a child wrote
+  // was refused, and must not come alive the tick after the thread is promoted. NULL when it never changed.
+  parent_changes?: string | null
   // The child's rest (`lastAssistantAt`, ISO) whose handoff was last handed to its parent, so each rest is
   // reported exactly once however many ticks see it, across restarts and outbox pruning alike.
   child_reported_at?: string | null
+  // The newest rest whose handoff, in the child's own words, reached its parent: `child_reported_at` without the
+  // stops and crashes reported since. A rest that only points back at one the parent has read is not sent again.
+  child_handoff_at?: string | null
   // The messages "Send to queue" held and Frizz released at a rest: each one's delivery id and the instant
   // the human sent it, newest last, a small JSON array (delivery-ledger.ts noteHeldRelease). The record a
   // release lands as is stamped at the rest, after any steps or question that rest handed over; this is
@@ -866,6 +874,9 @@ export interface TakeoverMoves {
   /** Saved links whose label the caller already used for a different target, kept under a new label. */
   relabeledLinks: { id: string; label: string }[]
   children: string[]
+  /** The caller was a child of the source, or under one of its children, and reports to the human now: the
+   *  parent it had (2026-12-22). */
+  leftParent?: string
   /** The goal moved onto the caller; false when the source had none, or the caller already had its own. */
   goal: boolean
   /** The goal stayed on the source because the caller already had one of its own. */
@@ -1463,8 +1474,12 @@ export interface Storage {
   setAcpAgent(slug: string, agentId: string): void
   /** Record which worker surface this thread's contract taught it — see SessionRow.worker_surface. */
   setWorkerSurface(slug: string, surface: "cli"): void
-  /** Link a child thread to the thread that spawned it — see SessionRow.parent_slug. */
+  /** Link a child thread to the thread that spawned it, as it starts — see SessionRow.parent_slug. */
   setParentSlug(slug: string, parentSlug: string): void
+  /** Give a thread that already exists another parent, or none, and record the change
+   *  (SessionRow.parent_changes). The one writer of a role change: adoption, promotion, a takeover that
+   *  would close a loop, and a parent that is forgotten. */
+  changeParent(slug: string, parentSlug: string | null, at: string): void
   /** Record where a forked thread came from — see SessionRow.forked_from_slug. */
   setForkedFrom(slug: string, fromSlug: string, at: string, cutAt: string): void
   /** A takeover's links, both ways — see SessionRow.continued_from_slug. `from` is the thread this one
@@ -1475,8 +1490,9 @@ export interface Storage {
   takeOverThread(move: { from: string; to: string; atMs: number }): TakeoverMoves
   /** What the takeover `slug` made moved, as it committed (SessionRow.continued_moves). */
   continuedMoves(slug: string): CommittedTakeover | undefined
-  /** Record the child rest whose handoff reached its parent — see SessionRow.child_reported_at. */
-  setChildReportedAt(slug: string, at: string): void
+  /** Record the child rest its parent has been told of — see SessionRow.child_reported_at. `handoff` when the
+   *  child's own words went with it, rather than the news of a stop (SessionRow.child_handoff_at). */
+  setChildReportedAt(slug: string, at: string, handoff?: boolean): void
   setProfile(slug: string, model: string, effort: string): void
   setPermissionMode(slug: string, permissionMode: string): void
   setPermissionPending(slug: string, permissionMode: string | null): void
@@ -1617,6 +1633,9 @@ export const STORAGE_SCHEMA = `
       -- rest last reported to it. Both in the ALTER list below.
       parent_slug TEXT,
       child_reported_at TEXT,
+      -- SessionRow.parent_changes and child_handoff_at. Both in the ALTER list below.
+      parent_changes TEXT,
+      child_handoff_at TEXT,
       -- SessionRow.held_releases. Also in the ALTER list below.
       held_releases TEXT,
       -- SessionRow.leave_pinned_at. Also in the ALTER list below.
@@ -2100,7 +2119,7 @@ export function ensureStorageSchema(db: Database): void {
   // a file that already exists, and every live install predates any column below — so each rides one
   // additive ALTER here, exactly the stack the schema comment above says the unified file was born
   // without. Keep the list append-only; the try/catch is the "already there" case.
-  for (const column of ["pinned_at TEXT", "acp_agent TEXT", "worker_surface TEXT", "console_pinned_at TEXT", "archived_at TEXT", "running_since TEXT", "parent_slug TEXT", "child_reported_at TEXT", "held_releases TEXT", "leave_pinned_at TEXT", "forked_from_slug TEXT", "forked_at TEXT", "fork_cut_at TEXT", "continued_from_slug TEXT", "continued_at TEXT", "continued_moves TEXT", "labels TEXT"]) {
+  for (const column of ["pinned_at TEXT", "acp_agent TEXT", "worker_surface TEXT", "console_pinned_at TEXT", "archived_at TEXT", "running_since TEXT", "parent_slug TEXT", "child_reported_at TEXT", "held_releases TEXT", "leave_pinned_at TEXT", "forked_from_slug TEXT", "forked_at TEXT", "fork_cut_at TEXT", "continued_from_slug TEXT", "continued_at TEXT", "continued_moves TEXT", "labels TEXT", "parent_changes TEXT", "child_handoff_at TEXT"]) {
     try {
       db.exec(`ALTER TABLE session ADD COLUMN ${column}`)
     } catch {
@@ -3202,6 +3221,9 @@ export function createStorage(source: string | Database, projectId: string): Sto
     // table from growing forever across re-dispatches of a busy slug; the (slug, session_id) key means
     // a replacement session could never have read them anyway.
     delRetiredOps.run(existing.slug)
+    // Its child threads report to the human from now on, on the record: read off a parent that is merely gone,
+    // every question they were refused as children would come alive on the next pass (SessionRow.parent_changes).
+    for (const child of childSlugsStmt.all(existing.slug)) changeParent(child.slug, null, at)
     // Same reasoning for the thread's one-off timers: an alarm set for a thread that no longer exists
     // has nothing to wake, and the scheduler would otherwise carry the armed row for up to a year.
     delThreadTimers.run(existing.slug)
@@ -3265,8 +3287,18 @@ export function createStorage(source: string | Database, projectId: string): Sto
   const acpAgentStmt = scope.prepare("UPDATE session SET acp_agent = ? WHERE project_id = @project_id AND slug = ?")
   const workerSurfaceStmt = scope.prepare("UPDATE session SET worker_surface = ? WHERE project_id = @project_id AND slug = ?")
   const parentSlugStmt = scope.prepare("UPDATE session SET parent_slug = ? WHERE project_id = @project_id AND slug = ?")
+  const changeParentStmt = scope.prepare(`
+    UPDATE session SET
+      parent_changes = json_insert(CASE WHEN json_valid(parent_changes) THEN parent_changes ELSE '[]' END, '$[#]', json_object('at', ?, 'from', parent_slug)),
+      parent_slug = ?,
+      -- What the last parent was told, the next one has not been.
+      child_reported_at = NULL,
+      child_handoff_at = NULL
+    WHERE project_id = @project_id AND slug = ? AND parent_slug IS NOT ?
+  `)
+  const changeParent = (slug: string, parentSlug: string | null, at: string) => void changeParentStmt.run(at, parentSlug, slug, parentSlug)
   const forkedFromStmt = scope.prepare("UPDATE session SET forked_from_slug = ?, forked_at = ?, fork_cut_at = ? WHERE project_id = @project_id AND slug = ?")
-  const childReportedStmt = scope.prepare("UPDATE session SET child_reported_at = ? WHERE project_id = @project_id AND slug = ?")
+  const childReportedStmt = scope.prepare("UPDATE session SET child_reported_at = ?, child_handoff_at = CASE WHEN ? THEN ? ELSE child_handoff_at END WHERE project_id = @project_id AND slug = ?")
   // ---- A TAKEOVER (router takeoverThread) ----
   const continuedFromStmt = scope.prepare<[string], { slug: string; title: string | null; continued_from_slug: string; continued_at: string | null }>(
     "SELECT slug, title, continued_from_slug, continued_at FROM session WHERE project_id = @project_id AND slug = ? AND continued_from_slug IS NOT NULL",
@@ -3568,7 +3600,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
       seen.add(up)
     }
     moveChildrenStmt.run(to, from, to)
-    if (closesLoop) parentSlugStmt.run(null, to)
+    const leftParent = closesLoop ? selOne.get(to)?.parent_slug ?? undefined : undefined
+    if (closesLoop) changeParent(to, null, at)
     const source = selOne.get(from)
     const target = selOne.get(to)
     const sourceGoal = !!source?.recurring_prompt
@@ -3593,7 +3626,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
       movePinStmt.run({ from, to })
       clearPinStmt.run(from)
     }
-    const moves: TakeoverMoves = { timers, prWatches, commandWatches, boardWatches, threadWatches, asksOwed, asksOut, questions, renamedQuestions, answers, worktrees, links, relabeledLinks, children, goal, goalKept, title, titleKept, pinned }
+    const moves: TakeoverMoves = { timers, prWatches, commandWatches, boardWatches, threadWatches, asksOwed, asksOut, questions, renamedQuestions, answers, worktrees, links, relabeledLinks, children, ...(leftParent ? { leftParent } : {}), goal, goalKept, title, titleKept, pinned }
     const committed: CommittedTakeover = { ...moves, ...(source ? { source: { slug: from, sessionId: source.session_id } } : {}) }
     linkContinuedStmt.run(from, at, JSON.stringify(committed), to)
     return moves
@@ -3770,6 +3803,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
     forked_at: row.forked_at ?? null,
     fork_cut_at: row.fork_cut_at ?? null,
     child_reported_at: row.child_reported_at ?? null,
+    parent_changes: row.parent_changes ?? null,
+    child_handoff_at: row.child_handoff_at ?? null,
     held_releases: row.held_releases ?? null,
     continued_from_slug: row.continued_from_slug ?? null,
     continued_at: row.continued_at ?? null,
@@ -4409,6 +4444,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     setAcpAgent: (slug, agentId) => void acpAgentStmt.run(agentId, slug),
     setWorkerSurface: (slug, surface) => void workerSurfaceStmt.run(surface, slug),
     setParentSlug: (slug, parentSlug) => void parentSlugStmt.run(parentSlug, slug),
+    changeParent,
     setForkedFrom: (slug, fromSlug, at, cutAt) => void forkedFromStmt.run(fromSlug, at, cutAt, slug),
     threadContinuations: (slug) => {
       const titled = (s: string, title: string | null | undefined) => title?.trim() || s
@@ -4425,7 +4461,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
       if (!raw) return undefined
       try { return JSON.parse(raw) as CommittedTakeover } catch { return undefined }
     },
-    setChildReportedAt: (slug, at) => void childReportedStmt.run(at, slug),
+    setChildReportedAt: (slug, at, handoff) => void childReportedStmt.run(at, handoff ? 1 : 0, at, slug),
     setProfile: (slug, model, effort) => void profileStmt.run(model, effort, new Date().toISOString(), slug),
     setPermissionMode: (slug, permissionMode) => void permissionModeStmt.run(permissionMode, new Date().toISOString(), slug),
     setPermissionPending: (slug, permissionMode) => void permissionPendingStmt.run(permissionMode, slug),

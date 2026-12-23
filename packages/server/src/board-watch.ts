@@ -26,7 +26,10 @@ export { boardWatchExpiredWakeMessage, boardWatchWakeMessage, type BoardChange }
 //   - what the HUMAN did, and an archive or reopen, are facts rather than states that may yet move on, so
 //     they are reported at the next pass.
 // The watcher's own thread is never reported, and neither is a child thread, whose rests go to its parent
-// rather than the human.
+// rather than the human — except to ANOTHER CHILD OF THE SAME PARENT (2026-12-22). A parent may run its work
+// through one long-lived child that nudges the others, and adopting that orchestrator beside the threads it
+// watched would otherwise have blinded its watch to every one of them. A child has no queue of its own, so its
+// handoff to its parent is what `queued` means on it (cardRestAt), here and for `watch-thread`.
 
 /** What a watch last saw of one thread. Only the fields its events need are kept, so a watch on the board's
  *  default classes keeps exactly what it kept before 2026-12-10, and ids that leave the board leave it. */
@@ -83,19 +86,36 @@ export interface WatchOptions {
   events: ReadonlySet<WatchEventClass>
 }
 
-/** The threads a board watch reads: every session row on the board but the watcher and child threads. An
- *  archived thread only when the watch reports archives and reopens; a label filter keeps only the threads
- *  carrying it. */
+/** The threads a board watch reads: every session row on the board but the watcher and other threads' children.
+ *  The watcher's SIBLINGS, children of the parent it has itself, are read. An archived thread only when the
+ *  watch reports archives and reopens; a label filter keeps only the threads carrying it. */
 export function boardWatchedViews(
   views: readonly ThreadView[],
   watcher: string | undefined,
   opts: { archived?: boolean; label?: string | null } = {},
 ): ThreadView[] {
+  const parent = watcher === undefined ? undefined : views.find((t) => t.id === watcher)?.parentSlug
   return views.filter((t) =>
-    t.kind === "session" && t.foreign !== true && t.id !== watcher && !isChildThread(t) &&
+    t.kind === "session" && t.foreign !== true && t.id !== watcher && (!isChildThread(t) || t.parentSlug === parent) &&
     (opts.archived || t.state !== "archived") &&
     (!opts.label || (t.labels ?? []).includes(opts.label)),
   )
+}
+
+/** When the thread came to the rest it wants somebody to read, if it is at one: the rest behind its card in
+ *  the human's queue, or, on a child thread, the one it handed its parent or is held on the human by. */
+function cardRestAt(t: ThreadView): string | undefined {
+  if (!isChildThread(t)) return boardQueuedThread(t) ? t.lastAssistantAt : undefined
+  if (t.state === "archived") return undefined
+  return t.handoffToParent ? t.handoffRestAt ?? t.lastAssistantAt : t.needsYou ? t.lastAssistantAt : undefined
+}
+
+/** Is this rest only the last sign-off again? Its fence alone, or a registered done (`frizzctl done`) from
+ *  before the rest already reported, which a thread woken with nothing new rests under. */
+function repeatsSignOff(t: ThreadView, before: WatchMark): boolean {
+  if (t.restFenceAlone) return true
+  const doneAt = Date.parse(t.lastFence?.registeredAt ?? "")
+  return [before.rest, before.turn].some((at) => doneAt <= Date.parse(at ?? ""))
 }
 
 /** What the queue card for a thread's rest is, in a clause. */
@@ -165,7 +185,8 @@ function markNow(t: ThreadView, events: ReadonlySet<WatchEventClass>): WatchMark
   }
   const questions = (t.questions ?? []).map((q) => q.id)
   const steps = (t.humanTodos ?? []).filter((s) => !s.done).map((s) => s.id)
-  if (boardQueuedThread(t) && t.lastAssistantAt) mark.rest = t.lastAssistantAt
+  const rest = cardRestAt(t)
+  if (rest) mark.rest = rest
   if (has(events, "rest", "done") && atRest(t)) mark.turn = t.lastAssistantAt
   if (questions.length) mark.questions = questions
   if (steps.length) mark.steps = steps
@@ -251,14 +272,15 @@ export function diffThreads(
       const restSettle = stuck ? urgentMs : opts.settleMs
 
       // QUEUED: what a board watch reported before 2026-12-10, settle for settle.
-      const queuedAt = boardQueuedThread(t) ? t.lastAssistantAt : undefined
+      const queuedAt = cardRestAt(t)
+      const repeats = repeatsSignOff(t, before)
       let rest = before.rest
       let queuedNews = false
       if (queuedAt && queuedAt !== before.rest && stood(queuedAt, restSettle)) {
-        // A rest that is its fence alone says nothing new, and a thread a standing card keeps in the queue
+        // A rest that only repeats the last sign-off says nothing new, and a thread a standing card keeps in the queue
         // rests that way at every wake it handles quietly: reylo's CI watcher, every CI cycle, woke its
         // orchestrator for nothing (2026-12-08). The cursor moves past it; its cards are reported below.
-        if (!t.restFenceAlone) queuedNews = true
+        if (!repeats) queuedNews = true
         rest = queuedAt
       }
       if (rest) mark.rest = rest
@@ -275,13 +297,13 @@ export function diffThreads(
       }
       if (queuedNews) {
         classes.add("queued")
-        change.rested = { at: queuedAt!, what: restClause(t) }
+        change.rested = { at: queuedAt!, what: restClause(t), ...(isChildThread(t) ? { child: t.handoffToParent ? "handoff" as const : "held" as const } : {}) }
       }
       if (turnNews) {
         classes.add("rest")
-        if (!change.rested) change.turn = { at: t.lastAssistantAt!, what: boardQueuedThread(t) && !t.restFenceAlone ? restClause(t) : quietRestClause(t) }
+        if (!change.rested) change.turn = { at: t.lastAssistantAt!, what: queuedAt && !repeats ? restClause(t) : quietRestClause(t) }
       }
-      if ((queuedNews || turnNews) && t.lastFence?.kind === "done") classes.add("done")
+      if ((queuedNews || turnNews) && t.lastFence?.kind === "done" && !repeats) classes.add("done")
 
       // STUCK: a thread that stopped where only a person can move it.
       if (events.has("stuck")) {
