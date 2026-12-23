@@ -3427,17 +3427,12 @@ export function ThreadHeader({ slug, onStatusApplied, onClose, showReturnToQueue
         <div className="flex shrink-0 items-center gap-0.5">
           <HeaderActions
             thread={thread}
-            // The /full page is the one surface with a fullscreen to LEAVE, and it leaves through the
-            // same slot it was entered by.
-            //
-            // NOT IN THE PANE, either way (maintainer 2026-12-04).
-            // There full screen is the sidebar hidden, which the line beside the thread (ThreadPane.tsx
-            // PaneEdgeToggle) and ⌘\ already do, and a door here swapped ⤢ for ⤡ as the layout changed.
-            collapse={showReturnToQueue && !pane}
-            // The fullscreen door, before Retry — only where there is a drawer to leave, since the /full
-            // page is already there. The drawer mounted its own after the whole strip until 2026-10-09, so
-            // the icon sat on the other side of Retry here.
-            expand={Boolean(onClose)}
+            // One fullscreen control, in one slot, on every surface that has a header: the pane toggles in
+            // place, a drawer opens the thread full screen, and the phone's full-screen page leaves the way
+            // it was entered. The pane had none from 2026-12-04 to 2026-12-22 (PaneFullScreenLink.tsx). The
+            // drawer mounted its own after the whole strip until 2026-10-09, so the icon sat on the other
+            // side of Retry here.
+            fullScreen={pane ? "toggle" : onClose ? "open" : showReturnToQueue ? "close" : undefined}
             onDoc={onDoc}
             onDone={onDone}
             doneBusy={markComplete.isPending}

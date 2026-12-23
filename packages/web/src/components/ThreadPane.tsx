@@ -31,6 +31,7 @@ import { stepQuestionsFeed } from "../lib/questionsFeed.ts"
 import { ThreadPageZone } from "./ThreadPageZone.tsx"
 import { LastActive } from "./LastActive.tsx"
 import { EdgeKnob } from "./EdgeKnob.tsx"
+import { useFoldedHref, useRailHref } from "../lib/paneHref.ts"
 import { layoutVars, RAIL_WIDTH, THREAD_WIDTH_PX } from "../lib/fullLayout.ts"
 import { matchesShortcut, shortcutHint, targetOwnsKeys } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
@@ -111,6 +112,19 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
     if (!folded) paneKeyboardPeek.open = false
   }, [folded])
   const peek = pointerPeek || (folded && keyboardPeek)
+  // A row's hover card (SidebarRowHovercards.tsx) stands half outside the peeked sidebar and is reached from it,
+  // to press the card's full-screen button. So a pointer that leaves onto the card keeps the peek, and the first
+  // move off the card and the sidebar both ends it.
+  const leavePeek = (to: EventTarget | null) => {
+    const on = (at: EventTarget | null, what: string) => at instanceof Element && at.closest(what) !== null
+    if (!on(to, "[data-sidebar-hover-card]")) return setPeek(false)
+    const onMove = (e: PointerEvent) => {
+      if (on(e.target, "[data-sidebar-hover-card]")) return
+      document.removeEventListener("pointermove", onMove)
+      if (!on(e.target, "[data-pane-sidebar-peek]")) setPeek(false)
+    }
+    document.addEventListener("pointermove", onMove)
+  }
   // The peek's slide is for the pointer at the edge, not for the fold: the sidebar is one element across
   // full screen, so with the slide on from the start, folding played it as the docked column left, a second
   // exit beside the fold's own view transition. It comes on once the folded sidebar has painted hidden.
@@ -218,7 +232,7 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
         data-pane-sidebar={folded ? undefined : ""}
         data-pane-sidebar-peek={folded && peek ? "" : undefined}
         inert={folded && !peek ? true : undefined}
-        onMouseLeave={folded ? () => setPeek(false) : undefined}
+        onMouseLeave={folded ? (e) => leavePeek(e.relatedTarget) : undefined}
         onBlur={(e) => {
           if (paneKeyboardPeek.open && !e.currentTarget.contains(e.relatedTarget as Node | null)) paneKeyboardPeek.open = false
         }}
@@ -408,11 +422,11 @@ function PaneThread({ slug, parked, folded, wide, threadPx }: { slug: string; pa
               <ThreadSkeleton />
             )}
           </div>
-          <PaneEdgeToggle side="left" hidden={folded} onToggle={() => setPaneFolded(!folded)} />
+          <SidebarKnob slug={slug} folded={folded} />
           {/* Wherever the rail could stand, and not while a file stands over it: the file has its own ×. Beside
               the sidebar on a window too narrow for both, it shows the rail in the sidebar's place. */}
           {split && snap.filePanels.length === 0 && (
-            <PaneEdgeToggle side="right" hidden={!railBeside} onToggle={() => setPaneRailShown(!railBeside)} />
+            <ArtifactsKnob slug={slug} shown={railBeside} />
           )}
         </div>
         {sidePane && thread && (
@@ -426,9 +440,17 @@ function PaneThread({ slug, parked, folded, wide, threadPx }: { slug: string; pa
 }
 
 // The thread's two lines carry the knobs (EdgeKnob.tsx). The open knob lies half over the thread's empty
-// margin, clear of the text, and half over the 16px inset of the column beside it. The left one is the pane's
-// way to full screen: its header has no door (2026-12-04).
-function PaneEdgeToggle({ side, hidden, onToggle }: { side: "left" | "right"; hidden: boolean; onToggle: () => void }) {
+// margin, clear of the text, and half over the 16px inset of the column beside it. The left one is full screen,
+// as the header's button is (PaneFullScreenLink.tsx).
+function SidebarKnob({ slug, folded }: { slug: string; folded: boolean }) {
+  return <PaneEdgeToggle side="left" hidden={folded} href={useFoldedHref(slug, !folded)} onToggle={() => setPaneFolded(!folded)} />
+}
+
+function ArtifactsKnob({ slug, shown }: { slug: string; shown: boolean }) {
+  return <PaneEdgeToggle side="right" hidden={!shown} href={useRailHref(slug, !shown)} onToggle={() => setPaneRailShown(!shown)} />
+}
+
+function PaneEdgeToggle({ side, hidden, href, onToggle }: { side: "left" | "right"; hidden: boolean; href: string; onToggle: () => void }) {
   const label = `${hidden ? "Show" : "Hide"} ${side === "left" ? "sidebar" : "artifacts"}`
   // The left one is ⌘\ by another name (PaneLayout's handler), and says so.
   const keys = useShortcutContext()
@@ -439,6 +461,7 @@ function PaneEdgeToggle({ side, hidden, onToggle }: { side: "left" | "right"; hi
       label={label}
       side={side}
       shortcut={side === "left" ? shortcutHint("fullScreen", keys) : null}
+      href={href}
       onToggle={onToggle}
       data-pane-edge-toggle={side}
       // The column's border is its outermost pixel, so the line's center is half a pixel inside its edge.

@@ -40,7 +40,7 @@ import { Menu, MenuContent, MenuTrigger } from "./ui/Menu.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { Z_CHROME } from "../lib/layers.ts"
 import { RAIL_ACTION, RAIL_HIT_ADD, RAIL_HIT_GEAR, RAIL_HIT_HEAD, RAIL_HIT_SQUARE, RAIL_ICON, SIDEBAR_HIT_BAND, SIDEBAR_HIT_GEAR, SIDEBAR_HIT_HEAD, SIDEBAR_HOUSE_NUDGE, SIDEBAR_ICON, SIDEBAR_ICON_SLOT, SIDEBAR_NAME_INK, SIDEBAR_ROW, SIDEBAR_STEP_PX } from "../lib/railControls.ts"
-import { useProjectRailCanStand, useProjectRailLabeled, useProjectRailShowing, useSetProjectRailShown, type ProjectRailStyle } from "../lib/projectRail.ts"
+import { useProjectRailCanStand, useProjectRailHref, useProjectRailLabeled, useProjectRailShowing, useSetProjectRailShown, type ProjectRailStyle } from "../lib/projectRail.ts"
 import { EdgeKnob } from "./EdgeKnob.tsx"
 import { matchesShortcut, projectHint, shortcutHint } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
@@ -1227,6 +1227,7 @@ function RailProjectMenu({ project, x, y, home }: { project: ProjectCard; x: num
 export function ProjectRailEdgeToggle({ shown = false }: { shown?: boolean }) {
   const canStand = useProjectRailCanStand()
   const setShown = useSetProjectRailShown()
+  const href = useProjectRailHref(!shown)
   if (!canStand) return null
   return (
     <EdgeKnob
@@ -1234,6 +1235,7 @@ export function ProjectRailEdgeToggle({ shown = false }: { shown?: boolean }) {
       label={shown ? "Hide project sidebar" : "Show project sidebar"}
       side="right"
       data-project-rail-toggle={shown ? "shown" : "hidden"}
+      href={href}
       onToggle={() => setShown(!shown)}
       // Shown, the dot is centered on the nav's border, its outermost pixel, as the pane's knobs are on theirs,
       // but the button reaches only OUTWARD, 13px over the page: inside the line stand the rail's own rows and

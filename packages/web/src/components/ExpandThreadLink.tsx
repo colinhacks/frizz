@@ -1,12 +1,12 @@
-import { useContext, useRef, type MouseEvent } from "react"
+import { useContext, useRef, type MouseEvent, type PointerEvent } from "react"
 import { QueryClientContext } from "@tanstack/react-query"
 import { Maximize2 } from "lucide-react"
 import { warmTranscript } from "../hooks.ts"
 import { paneEnabled, store } from "../store.ts"
-import { foldPane } from "../lib/threadPane.ts"
+import { columnsWhenFolded, foldPane } from "../lib/threadPane.ts"
 import { captureFullscreenEnterAnchor, rememberFullscreenOrigin } from "../lib/fullscreenHandoff.ts"
 import { armFullscreenMorph } from "../lib/fullscreenMorph.ts"
-import { spaNavigate } from "../lib/router.ts"
+import { paneThreadHref, spaNavigate } from "../lib/router.ts"
 import { prefersReducedMotion } from "../lib/sheet.ts"
 import { isPlainLeftClick, standaloneThreadHref } from "../lib/standaloneThreadRoute.ts"
 import { HEADER_ICON_CLASS } from "../lib/headerIcon.ts"
@@ -14,8 +14,9 @@ import { Tooltip } from "./Tooltip.tsx"
 import { shortcutHint } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
 
-// THE FULLSCREEN DOOR — the drawer header's ⤢, opening the thread's full-screen page, `…/thread/<slug>`
-// (the sidebar row carried one too until 2026-12-07, and the queue card until it was deleted). It replaced the ↗
+// THE FULLSCREEN DOOR — the ⤢ in a drawer's header and on a sidebar row's hover card (SidebarRowHovercards.tsx,
+// since 2026-12-22), opening the thread's full-screen page, `…/thread/<slug>`. The thread already in the pane
+// has a toggle of its own in the same place in its header (PaneFullScreenLink.tsx). It replaced the ↗
 // "Open in new tab" arrow on 2026-08-28: the maintainer wants the fullscreen view to be the ordinary
 // way to focus on a thread, in THIS tab, with the address bar following — and a new tab only on the
 // gestures a browser already reserves for that.
@@ -28,8 +29,17 @@ import { useShortcutContext } from "../lib/shortcutContext.ts"
 // clear that used to sit here (the fullscreen page mounts the same DrawerStack and would paint the
 // thread's own sheet over itself) moved to StandaloneRoute: the old page is snapshotted two renders
 // AFTER this click, so a click-time clear removed the very sheet the transition slides.
-export function ExpandThreadLink({ slug, size = 14, className, label = "Open fullscreen" }: { slug: string; size?: number; className?: string; label?: string }) {
-  const href = standaloneThreadHref(slug)
+export function ExpandThreadLink({ slug, size = 14, className, label = "Open fullscreen", onFollow }: {
+  slug: string
+  size?: number
+  className?: string
+  label?: string
+  /** After a plain click has taken the page there: the card the door stands on has done its work. */
+  onFollow?: () => void
+}) {
+  // The address the click lands on. On a desktop board that is this board's own pane around the thread
+  // (foldPane), which on the Console keeps the Console.
+  const href = paneEnabled() ? paneThreadHref(slug, columnsWhenFolded(true)) : standaloneThreadHref(slug)
   // ⌘\ folds the PANE's thread (ThreadPane.tsx), so the door names it only when this is that thread: a door
   // for any other thread would be promising a chord that folds something else. Read at render, not
   // subscribed: a hint catching up a render late costs nothing a hover will not fix.
@@ -45,9 +55,9 @@ export function ExpandThreadLink({ slug, size = 14, className, label = "Open ful
     if (!isPlainLeftClick(event)) return
     event.preventDefault()
     // THE PANE: full screen is the same page with the sidebar put away, not a navigation.
-    // ⌘-click and the address stay what they were, for a /full tab of its own.
     if (paneEnabled()) {
       foldPane(slug)
+      onFollow?.()
       return
     }
     const animate = !prefersReducedMotion()
@@ -87,6 +97,12 @@ export function ExpandThreadLink({ slug, size = 14, className, label = "Open ful
       armFullscreenMorph(surface)
     }
     spaNavigate(href, { viewTransition: animate })
+    onFollow?.()
+  }
+  // The read starts at the press, as a sidebar row's does (Sidebar.tsx ThreadRow), so a thread this tab has
+  // not read yet is on its way before the click.
+  function onPointerDown(event: PointerEvent<HTMLAnchorElement>) {
+    if (queryClient && event.pointerType === "mouse" && event.button === 0) void warmTranscript(queryClient, slug)
   }
   return (
     <Tooltip label={label} shortcut={hint}>
@@ -95,6 +111,7 @@ export function ExpandThreadLink({ slug, size = 14, className, label = "Open ful
         aria-label={label}
         data-expand-thread={slug}
         onMouseDown={(e) => { e.preventDefault(); e.stopPropagation() }}
+        onPointerDown={onPointerDown}
         onClick={onClick}
         className={className ?? HEADER_ICON_CLASS}
       >

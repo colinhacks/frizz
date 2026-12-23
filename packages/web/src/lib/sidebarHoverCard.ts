@@ -7,10 +7,21 @@ import { liveAgentCount, rowSecondLine, type RowLine } from "./mobileBoardRow.ts
 import { claudeModelOptions, codexModelFor, effortLabel } from "./options.ts"
 import { keyProject } from "./threadKey.ts"
 
-const EDGE_PX = 12
-const RAIL_GAP_PX = 24
-const VERTICAL_NUDGE_PX = 6
-const FALLBACK_GAP_PX = 6
+/** Off the window's edges. Less than the 12px the sidebar's last row stops short of its foot, so a card lifted
+ *  there still has straight edge, above its rounded corner, level with that row for the arrow to stand on. */
+const EDGE_PX = 8
+/** How far the arrow stands out of the card: half the diagonal of its 10px square. */
+export const ARROW_PX = 7
+/** The arrow's tip stops this short of the row it points at. */
+const TIP_GAP_PX = 2
+/** The row's first line, which the arrow points at: 4px of padding and half of the title's 19px line. */
+const ROW_LINE_PX = 13.5
+/** The card's top edge to its own first line: its border, its padding and half of a 16px line. */
+const CARD_LINE_PX = 20
+/** The arrow keeps this far from the card's corners, clear of their 9px radius. */
+const ARROW_INSET_PX = 16
+/** Below or above a row, the arrow points at its status mark. */
+const ROW_MARK_PX = 28
 
 export interface Rect {
   left: number
@@ -25,12 +36,19 @@ export interface HoverCardPlacement {
   left: number
   top: number
   side: "right" | "bottom" | "top"
+  /** The arrow's center along the card's edge nearest the row: from the card's top, or from its left where the card stands above or below. */
+  arrow: number
 }
 
 /**
- * Place the thread hover card to the right of the sidebar rail, level with the hovered row's top less
- * 6px (matching Tooltip.tsx `placeBubble`), clamped inside the viewport. On narrow stacked layouts where
- * the rail spans the viewport and the right side has no room, flip below (or above) the row.
+ * Place the thread hover card against its row: to the right, with the arrow's tip at the row's edge and the
+ * row's first line, the arrow and the card's first line all level. Near the window's foot the card is lifted
+ * to stay on screen, and the arrow stays with the row. Where the right side has no room (a narrow window whose
+ * rail spans it) the card goes below the row, or above.
+ *
+ * It stood 24px past the whole rail until 2026-12-22, in the next column and 31px from the row, which read as
+ * the thread's own rather than the row's (maintainer). It still clears the rail's scrollbar, which a pointer
+ * on a row must be able to reach.
  */
 export function placeSidebarHoverCard(
   row: Rect,
@@ -39,26 +57,44 @@ export function placeSidebarHoverCard(
   viewport: { width: number; height: number },
 ): HoverCardPlacement {
   const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, Math.max(min, max)))
-  const anchorRight = rail ? Math.max(rail.right, row.right) : row.right
-  const rightLeft = anchorRight + RAIL_GAP_PX
-  if (rightLeft + card.width <= viewport.width - EDGE_PX) {
-    return {
-      left: Math.round(rightLeft),
-      top: Math.round(clamp(row.top - VERTICAL_NUDGE_PX, EDGE_PX, viewport.height - EDGE_PX - card.height)),
-      side: "right",
-    }
+  const gap = TIP_GAP_PX + ARROW_PX
+  const beside = Math.max(row.right + gap, rail ? rail.right + TIP_GAP_PX : 0)
+  if (beside + card.width <= viewport.width - EDGE_PX) {
+    const line = row.top + ROW_LINE_PX
+    const top = Math.round(clamp(line - CARD_LINE_PX, EDGE_PX, viewport.height - EDGE_PX - card.height))
+    return { left: Math.round(beside), top, side: "right", arrow: clamp(line - top, ARROW_INSET_PX, card.height - ARROW_INSET_PX) }
   }
-  const stackedLeft = Math.round(clamp(row.left, EDGE_PX, viewport.width - EDGE_PX - card.width))
-  const belowTop = row.bottom + FALLBACK_GAP_PX
-  if (belowTop + card.height <= viewport.height - EDGE_PX) {
-    return { left: stackedLeft, top: Math.round(belowTop), side: "bottom" }
+  const left = Math.round(clamp(row.left, EDGE_PX, viewport.width - EDGE_PX - card.width))
+  const arrow = clamp(row.left + ROW_MARK_PX - left, ARROW_INSET_PX, card.width - ARROW_INSET_PX)
+  const below = row.bottom + gap
+  if (below + card.height <= viewport.height - EDGE_PX) {
+    return { left, top: Math.round(below), side: "bottom", arrow }
   }
-  const aboveTop = row.top - card.height - FALLBACK_GAP_PX
+  const above = row.top - card.height - gap
   return {
-    left: stackedLeft,
-    top: Math.round(clamp(aboveTop, EDGE_PX, viewport.height - EDGE_PX - card.height)),
-    side: aboveTop >= EDGE_PX ? "top" : "bottom",
+    left,
+    top: Math.round(clamp(above, EDGE_PX, viewport.height - EDGE_PX - card.height)),
+    side: above >= EDGE_PX ? "top" : "bottom",
+    arrow,
   }
+}
+
+/** How much taller than the card the way to it is, at each end: a hand reaching for a corner overshoots. */
+const REACH_SLACK_PX = 8
+
+/**
+ * Is a pointer that left the open row at `from`, and is now at `at`, on its way to the card standing to the
+ * right? The way there is the triangle from where it left to the card's near edge. A card lifted clear of the
+ * window's foot is reached diagonally, across the rows above, and those rows must not take the card over.
+ */
+export function headedForCard(from: { x: number; y: number }, at: { x: number; y: number }, card: Pick<Rect, "left" | "top" | "bottom">): boolean {
+  const run = card.left - from.x
+  const gone = at.x - from.x
+  if (run <= 0 || gone <= 0 || gone > run) return false
+  const share = gone / run
+  const highest = from.y + (card.top - REACH_SLACK_PX - from.y) * share
+  const lowest = from.y + (card.bottom + REACH_SLACK_PX - from.y) * share
+  return at.y >= highest && at.y <= lowest
 }
 
 /**
