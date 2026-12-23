@@ -1410,6 +1410,17 @@ export function createRouter(ctx: AppContext) {
     const named = threadNamed(ctx.storage, sent.to)
     if (!named) throw new RpcRefusal(`no thread \`${sent.to}\` in this project`)
     const target = continuationOf(named)
+    // WHAT A CHILD HAS JUST FINISHED GOES TO ITS PARENT FIRST: this message moves it on, and its answer to a
+    // sibling is not a handoff (scheduler.ts SOURCE 17). Not for a role change, which asks for the sign-off again.
+    if (target.parent_slug && !sent.roleChange && ctx.scheduler?.handOffChildRest) {
+      try {
+        ctx.tailer.tick()
+      } catch {
+        // the tailer reports its own tick failures; what it already folded is still handed over
+      }
+      ctx.board.refresh()
+      await ctx.scheduler.handOffChildRest(target.slug)
+    }
     const delivery: SteerThreadResult["delivery"] =
       target.state === "archived" || target.archived === 1 ? "reopened"
       : ctx.tailer.get(target.slug)?.turn === "in-flight" ? "running"

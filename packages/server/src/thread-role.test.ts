@@ -44,7 +44,7 @@ function world(t: { after: (fn: () => void) => void }, childThreads = true) {
     project, storage, board, tailer, bus, interactions: storage.interactions, transcriptChange: new Emitter<string[]>(),
     endWithContext: (fn: () => void) => void enders.push(fn),
     getSettings: () => ({ permissionMode: "bypassPermissions", childThreads }),
-    scheduler: { kick: () => {} }, audit: { append: () => {} }, activeTenants: () => [],
+    scheduler: { kick: () => {}, handOffChildRest: (slug: string) => scheduler.handOffChildRest!(slug) }, audit: { append: () => {} }, activeTenants: () => [],
     codexAppServer: {
       binding: (slug: string) => ({ state: "active", currentTurnId: tails.get(slug)?.turn === "in-flight" ? "turn-1" : null }), turnLiveness: () => undefined, resumeOwnedSession: async () => {},
       followUp: async (input: { threadSlug: string; text?: string; message?: string; prompt?: string }) => {
@@ -62,8 +62,9 @@ function world(t: { after: (fn: () => void) => void }, childThreads = true) {
     },
   } as unknown as AppContext)
   const handed: { from: ThreadMessageSender; to: string; message: string }[] = []
+  const woken: string[] = []
   const scheduler = createScheduler({
-    storage, tailer, resume: () => {}, log: () => {}, wakeQuietWindowMs: 0,
+    storage, tailer, resume: (slug) => void woken.push(slug), log: () => {}, wakeQuietWindowMs: 0, wakeRuntimeState: () => "alive",
     boardThreads: async () => (await board.rebuild()).threads,
     lastAssistantText: () => "The resolver is fixed.",
     deliverToThread: async (sent) => void handed.push(sent),
@@ -91,7 +92,7 @@ function world(t: { after: (fn: () => void) => void }, childThreads = true) {
     tails.set(slug, { ...tails.get(slug)!, lastUserAt: new Date(Date.now() - 1000).toISOString(), lastAssistantAt: new Date().toISOString(), ...over })
   }
   return {
-    storage, tails, scheduler, router, told, handed, thread, view, restAgain,
+    storage, tails, scheduler, router, told, handed, woken, thread, view, restAgain,
     adopt: (from: string, target: string, humanAsked?: true) => router.adoptChildThread.handler(input(from, target, humanAsked)),
     promote: (from: string, target: string, humanAsked?: true) => router.promoteChildThread.handler(input(from, target, humanAsked)),
     refuseDelivery: () => { refuseDelivery = true },
@@ -308,10 +309,33 @@ test("children of one parent message, ask and watch each other on any harness, a
   w.restAgain("orchestrator", { peerTurn: true })
   await w.scheduler.tick()
   assert.equal(w.handed.length, 0)
-  // Work it finished for a sibling is still its parent's to hear.
+  // Work it finished for a sibling is still its parent's to hear, even when another message for it arrives
+  // before Frizz's next sweep: that message moves it on to an answer nobody hands anyone.
   w.restAgain("issues", { peerTurn: true, lastFence: { kind: "done", body: "- Fixed the crash.", hints: [] } })
-  await w.scheduler.tick()
+  await w.router.steerThread.handler({ input: { from: "orchestrator", to: "issues", message: "Take the next one." } })
   assert.deepEqual(w.handed.map((h) => [h.from.slug, h.to]), [["issues", "lead"]])
+  await w.scheduler.tick()
+  w.restAgain("issues", { peerTurn: true, lastFence: undefined })
+  await w.scheduler.tick()
+  assert.equal(w.handed.length, 1)
+})
+
+test("a child's rest is handed over at the next sweep, however lately a wake of its own started the turn", async (t) => {
+  const w = world(t)
+  w.thread("lead", { turn: "in-flight" })
+  w.thread("worker", { turn: "in-flight" })
+  w.storage.setParentSlug("worker", "lead")
+  w.storage.setBackend("worker", "claude")
+  w.storage.setClaudeRuntime("worker", "broker")
+  // The timer that woke it: sent, and open until its delivery is confirmed a minute later.
+  w.storage.armThreadTimer({ id: "tmr_1", slug: "worker", prompt: "Look again.", fireAtMs: Date.now() - 5_000, createdAtMs: Date.now() - 6_000 })
+  await w.scheduler.tick()
+  assert.deepEqual(w.woken, ["worker"])
+  const open = () => w.storage.scope.prepare("SELECT state FROM wake_delivery WHERE project_id = @project_id AND thread_slug = ?").all("worker")
+  assert.deepEqual(open(), [{ state: "leased" }])
+  w.restAgain("worker", { turn: "idle", lastFence: { kind: "done", body: "- Looked again.", hints: [] } })
+  await w.scheduler.tick()
+  assert.deepEqual(w.handed.map((h) => h.from.slug), ["worker"])
 })
 
 // A child that signed off and is woken by its own watcher used to send its parent the same handoff at every wake.
