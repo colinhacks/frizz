@@ -59,9 +59,11 @@ test("a slot whose script is killed outright is free again", { skip, timeout: 60
 
 test("the browser a killed script left running is ended by the next script to take a slot", { skip, timeout: 60_000 }, async () => {
   const holder = script("orphan", {
-    body: `const { spawn } = await import("node:child_process")
+    // On a second hold of the same slot, as an e2e file has: it takes one as it loads and its browser comes later.
+    body: `const second = await takeBrowserSlot(options)
+const { spawn } = await import("node:child_process")
 const browser = spawn("/bin/sleep", ["600"], { argv0: "chrome-headless-shell", detached: true, stdio: "ignore" })
-slot.heldBy(browser.pid)
+second.heldBy(browser.pid)
 console.log("browser " + browser.pid + ".")
 setInterval(() => {}, 1000)`,
   })
@@ -71,6 +73,22 @@ setInterval(() => {}, 1000)`,
   assert.ok(process.kill(pid, 0), "it outlives its script")
   await script("orphan").says(/held/)
   await assert.rejects(async () => { for (;;) { process.kill(pid, 0); await new Promise((resolve) => setTimeout(resolve, 20)) } }, { code: "ESRCH" })
+})
+
+test("a script keeps its slot until the last of its browsers closes", { skip, timeout: 60_000 }, async () => {
+  const holder = script("shared", {
+    body: `const second = await takeBrowserSlot(options)
+slot.release()
+slot.release()
+console.log("one closed")
+process.stdin.once("data", second.release)`,
+  })
+  await holder.says(/one closed/)
+  const waiter = script("shared", { recheckMs: 200 })
+  await waiter.says(/Waiting for a browser slot/)
+  assert.doesNotMatch(waiter.output(), /held/)
+  holder.child.stdin.write("\n")
+  await waiter.says(/held/)
 })
 
 test("the lock decides who has a slot, not the note in its file", { skip, timeout: 60_000 }, async () => {

@@ -31,12 +31,13 @@
 // open: lockf(1) locks the descriptor it is handed, and the lock stays with the open file after lockf
 // exits. So the kernel gives a slot back however its holder dies, SIGKILL included, and nothing is ever
 // cleaned up by hand. The JSON in the file only says who holds it. It is what a waiter reads and prints,
-// and it is never what decides: a stale one costs a waiter one extra lockf. It names the browser too,
-// because a script killed outright leaves its browser running. The next script to take a slot takes one of
-// those first, and ends the browser it finds.
+// and it is never what decides: a stale one costs a waiter one extra lockf. It names its browsers too,
+// because a script killed outright leaves them running. The next script to take a slot takes one of those
+// first, and ends the browsers it finds.
 //
-// NOTHING CAN DEADLOCK ON IT, because no script waits while it holds one: a script that already has a
-// slot, and a child of one that does, starts its next browser at once. Any other cycle (a sibling waiting
+// NOTHING CAN DEADLOCK ON IT, because no script waits while it holds one: a script that already has a slot
+// opens its next browser on the same one, which it keeps until the last of them closes, and a child of a
+// script that has one starts at once. Any other cycle (a sibling waiting
 // on a sibling) ends at MAX_WAIT_MS, when the waiter says so and starts anyway.
 import { execFile, spawn } from "node:child_process"
 import fs from "node:fs"
@@ -109,6 +110,33 @@ function describe({ pid, script, since, thread }) {
   return `  ${script} (pid ${pid}, for ${reading(Date.now() - since)}${thread ? `, thread ${thread}` : ""})`
 }
 
+// The slot this process holds, if it does.
+let mine = null
+
+/** One more browser on `slot`, which goes back when the last of them is released. */
+function join(slot) {
+  let browser
+  let held = true
+  slot.users += 1
+  return {
+    heldBy(pid) {
+      browser = pid
+      slot.browsers.add(pid)
+      slot.write()
+    },
+    release() {
+      if (!held) return
+      held = false
+      slot.browsers.delete(browser)
+      slot.users -= 1
+      slot.write()
+      if (slot.users > 0) return
+      if (mine === slot) mine = null
+      fs.closeSync(slot.fd)
+    },
+  }
+}
+
 /**
  * Wait for one of this Mac's browser slots, saying so on stderr. `heldBy` records the browser it is for and
  * `release` gives it back, which is safe to call twice and need not be called at all: the slot goes with the
@@ -123,8 +151,8 @@ export async function takeBrowserSlot({ dir = DIR, slots = SLOTS, maxWaitMs = MA
   let checked = started
   let said = 0
   for (;;) {
+    if (mine) return join(mine)
     const holders = files.map(readHolder)
-    if (holders.some((holder) => holder?.pid === process.pid)) return none
     const recheck = Date.now() - checked >= recheckMs
     if (recheck) checked = Date.now()
     try {
@@ -134,26 +162,23 @@ export async function takeBrowserSlot({ dir = DIR, slots = SLOTS, maxWaitMs = MA
         if (holder && alive(holder.pid) && !recheck) continue
         const fd = await lock(file)
         if (fd === null) continue
-        if (holder?.browser) await endOrphan(holder.browser)
+        for (const browser of holder?.browsers ?? []) await endOrphan(browser)
         const note = { pid: process.pid, script: path.basename(process.argv[1] ?? "node"), since: Date.now(), thread: process.env.FRIZZ_THREAD }
-        const write = (text) => {
-          fs.ftruncateSync(fd)
-          fs.writeSync(fd, text)
+        const slot = {
+          fd,
+          users: 0,
+          browsers: new Set(),
+          write() {
+            fs.ftruncateSync(fd)
+            if (slot.users > 0) fs.writeSync(fd, JSON.stringify({ ...note, browsers: [...slot.browsers] }))
+          },
         }
-        write(JSON.stringify(note))
+        // Two launches at once in one script each get a slot of their own while there are some.
+        mine ??= slot
+        const joined = join(slot)
+        slot.write()
         if (said) say(`Browser slot free after ${reading(Date.now() - started)}, starting.`)
-        let held = true
-        return {
-          heldBy(browser) {
-            if (held) write(JSON.stringify({ ...note, browser }))
-          },
-          release() {
-            if (!held) return
-            held = false
-            write("")
-            fs.closeSync(fd)
-          },
-        }
+        return joined
       }
     } catch (error) {
       // An agent sandbox that may not write there. A browser over the limit beats no browser.
