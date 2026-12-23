@@ -5,6 +5,7 @@ import { test } from "node:test"
 import { pageEtag, pageLength, pageScriptInserter, pageScriptOffset, withPageScript } from "./page-sandbox.ts"
 
 const script = withPageScript(Buffer.alloc(0)).toString()
+const source = JSON.parse(script.slice("<script>(0, eval)(".length, -")</script>".length)) as string
 
 test("the script goes in before the page's first, and after whatever decides how the page is read", () => {
   const opens = (opening: string, rest: string) =>
@@ -17,8 +18,8 @@ test("the script goes in before the page's first, and after whatever decides how
   opens("<!doctype html>", "<header>not a head</header>")
   opens("", "<script>draw()</script><!doctype html>")
   opens("", "<!-- never closed <html><head>")
-  assert.ok(!script.includes("\n<script"), "one script")
-  assert.equal(script.indexOf("</script"), script.length - "</script>".length, "that nothing in it closes early")
+  assert.ok(!script.includes("\n"), "one line, so the page's own keep their numbers")
+  assert.equal(script.lastIndexOf("<"), script.indexOf("</script>"), "one script, that nothing in it closes early")
 })
 
 test("a page streamed in any pieces is the page read whole, at the length its headers promise", async () => {
@@ -43,7 +44,7 @@ function inPage(code: string, refuses = true): unknown {
   const document = Object.defineProperty({ currentScript: { remove() {} } }, "cookie", own)
   const window = Object.defineProperties({}, { localStorage: own, sessionStorage: own }) as Record<string, unknown>
   class Storage { get length() { throw new TypeError("Illegal invocation") } }
-  new Function("window", "document", "Storage", script.slice("<script>".length, -"</script>".length))(window, document, Storage)
+  new Function("window", "document", "Storage", source)(window, document, Storage)
   return new Function("document", "Storage", "localStorage", "sessionStorage", code)(document, Storage, window.localStorage, window.sessionStorage)
 }
 

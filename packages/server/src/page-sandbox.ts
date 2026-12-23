@@ -13,9 +13,8 @@ import { Transform, type TransformCallback } from "node:stream"
 // so `contentDocument` is null, and only a real origin would change that. IndexedDB, the cache and locks are left
 // refusing too: of the 396 pages agents had linked on the maintainer's machine by then, none used one.
 //
-// Before the page's first script and after its doctype, or the page would be drawn in quirks mode. On the line that is
-// already there, so an error in the page still names the author's line. Written as page-bridge.ts is: a string, with no
-// backtick or `${` in it.
+// Before the page's first script and after its doctype, or the page would be drawn in quirks mode. Written as
+// page-bridge.ts is: a string, with no backtick or `${` in it.
 const SCRIPT = String.raw`(() => {
   "use strict"
   document.currentScript.remove()
@@ -63,8 +62,11 @@ const SCRIPT = String.raw`(() => {
   }
 })()`
 
-// The tags are plain strings, for the reason page-bridge.ts gives.
-const SCRIPT_BYTES = Buffer.from("<script>" + SCRIPT + "</script>")
+// SENT AS ONE LINE, which is what the eval is for: the page's own lines keep their numbers, so an error in it still
+// names the line its author would look at. Both policies a page is served under allow eval. Comments stay here, and a
+// `<` is escaped so that nothing inside can end the tag. The tags are plain strings, for the reason page-bridge.ts gives.
+const SOURCE = JSON.stringify(SCRIPT.replace(/^\s*\/\/.*\n/gm, "")).replaceAll("<", "\\u003c")
+const SCRIPT_BYTES = Buffer.from("<script>(0, eval)(" + SOURCE + ")</script>")
 const SCRIPT_TAG = createHash("sha256").update(SCRIPT_BYTES).digest("base64url").slice(0, 8)
 
 /** How much of a page's start is read to find where the script goes: past the comments a page may open with. */

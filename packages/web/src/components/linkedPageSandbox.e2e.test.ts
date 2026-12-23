@@ -21,6 +21,7 @@ const seen = Number(localStorage.getItem("seen") ?? 0) + 1
 localStorage.seen = seen
 sessionStorage.setItem("tab", document.cookie || "no cookie")
 document.getElementById("root").textContent = "drawn " + localStorage.getItem("seen") + ", " + sessionStorage.tab + ", " + document.compatMode + ", " + self.origin
+setTimeout(() => { late() })
 </script></body></html>`
 const DRAWN = "drawn 1, no cookie, CSS1Compat, null"
 
@@ -50,7 +51,9 @@ test("a linked page that reads its storage draws in a tab, on a phone and in the
   const browser = await launchHeadless()
   try {
     const errors: string[] = []
-    const watch = (page: Page) => page.on("pageerror", (e) => errors.push(String(e)))
+    // The page's last line throws, once it has drawn, and the browser has to name that line as the file has it.
+    const line = pageHtml().split("\n").findIndex((l) => l.includes("late()")) + 1
+    const watch = (page: Page) => page.on("pageerror", (e) => errors.push(`${(e as Error).message} at ${/:(\d+):\d+/.exec((e as Error).stack ?? "")?.[1]}`))
     const root = (page: Pick<Page, "waitForFunction" | "$eval">) =>
       page.waitForFunction(() => document.querySelector("#root")?.textContent, { timeout: 15_000 }).then(() => page.$eval("#root", (el) => el.textContent), () => "nothing drawn")
 
@@ -82,7 +85,7 @@ test("a linked page that reads its storage draws in a tab, on a phone and in the
     await framed.goto(`${baseUrl}/project/${projectSlug}/thread/${slug}/page?path=${encodeURIComponent(file)}`, { waitUntil: "networkidle2" })
     const frame = await (await framed.waitForSelector("[data-page-feedback] iframe", { timeout: 15_000 }))!.contentFrame()
     assert.equal(await root(frame), DRAWN, "in the comments frame")
-    assert.deepEqual(errors, [])
+    assert.deepEqual(errors, Array(4).fill(`late is not defined at ${line}`))
   } finally {
     await api.mutate("settingsSet", settings)
     await browser.close()
