@@ -57,7 +57,9 @@ function pinPage(): Pin | null {
   const reader = captureReaderPin()
   const root = pinPageRoot()
   if (!root) return null
-  Object.assign(root.style, { transformOrigin: "50% 0", willChange: "transform" })
+  // The page brings its own ground: `#root` paints none, and a phone page is only as tall as its rows
+  // (MobileBoard EmptyStage), so a short list let the black below through from its last row down.
+  Object.assign(root.style, { transformOrigin: "50% 0", willChange: "transform", background: "var(--color-bg)" })
   // What shows around the page as it shrinks: black, as on every phone's own sheets. A box of its own under
   // `#root`, not the body's background: the page lock lifts the body by the scroll offset, so on a scrolled
   // board its black ended partway down the screen and the page's own color showed below it.

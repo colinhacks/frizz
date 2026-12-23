@@ -127,6 +127,8 @@ export interface NormalizedTail {
   peerTurn?: boolean
   // When the human last TYPED a message to the thread — see FoldState.restFromAt. Absent reads as `lastUserAt`.
   restFromAt?: string
+  // `restFromAt` is another thread's prompt, and no human has typed here — see FoldState.restFromSpawner.
+  restFromSpawner?: boolean
   // When the worker last rested on steps or questions for the human — see FoldState.handoffAt.
   handoffAt?: string
   // When the human last reported every step done — see FoldState.stepsDoneAt.
@@ -267,6 +269,11 @@ export interface FoldState {
   // the human wrote it (applyRecord, noteQueuedMessage). Absent (a tail cached before 2026-10-13) reads
   // as `lastUserAt`.
   restFromAt?: string
+  // `restFromAt` IS THE PROMPT ANOTHER THREAD STARTED THIS ONE WITH, and the human has typed nothing since
+  // (shared promptSpawner). The boundary is still where the thread's first stretch begins, so everything
+  // that measures from it reads it as it is; only what claims a PERSON typed at that instant asks this too
+  // (board ThreadView.lastHumanAt). Absent on a tail cached before 2026-12-22, which reads as the human's.
+  restFromSpawner?: boolean
   // The record that last moved `restFromAt`, when it was one Frizz handed the runtime under its own input id
   // (the SDK echoes it as the record's uuid), with the boundary as it stood before that record. A message
   // HELD by "Send to queue" is typed mid-turn and delivered at the rest, so its record lands after the very

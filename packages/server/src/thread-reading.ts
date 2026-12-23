@@ -3,7 +3,10 @@ import {
   childHeldOnHuman,
   humanTypedMessagesIn,
   isDirectSubAgent,
+  promptSpawner,
   queuedThread,
+  sentByAnotherAgent,
+  splitSpawnFooter,
   type InteractionRecord,
   type ThreadReading,
   type ThreadReadingMessage,
@@ -18,7 +21,8 @@ import { boardFamily, childListing, threadListing } from "./thread-listing.ts"
 // for every backend and is pinned here without a server.
 //
 // WHO "THE HUMAN" IS is the transcript's own answer, never the `user` role: a Frizz wake, a steer from
-// another thread and a sub-agent's report all arrive as user records. humanTypedMessagesIn is the rule the
+// another thread, the prompt another thread spawned this one with and a sub-agent's report all arrive as
+// user records. humanTypedMessagesIn is the rule the
 // board's rest clock already reads (ThreadView.lastHumanAt), so "since the human last typed" here and on
 // the board mean the same instant.
 
@@ -35,15 +39,26 @@ function quoted(text: string, at: string | undefined): ThreadReadingMessage {
   return { ...(at ? { at } : {}), text: cut > 0 ? trimmed.slice(0, READING_TEXT_MAX) : trimmed, ...(cut > 0 ? { cut } : {}) }
 }
 
-/** The human's last typed message in `messages` and its index, or undefined when they typed nothing in it. */
-export function lastHumanMessage(messages: readonly TranscriptMessage[]): { index: number; message: ThreadReadingMessage } | undefined {
+/** Where the stretch a reading covers begins, by its index in the transcript: the last message the human
+ *  typed, or, while they have typed none, the prompt another thread opened this one with. */
+export type StretchStart = { index: number } & Pick<ThreadReading, "lastHuman" | "openedBy">
+
+/** …or undefined when `messages` holds neither: a page that starts further on. The walk stops at a spawned
+ *  prompt, because a forked thread carries its original's conversation above its own, and what the human
+ *  typed there was typed to the original. */
+export function stretchStart(messages: readonly TranscriptMessage[]): StretchStart | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!
-    if (m.role !== "user" || m.kind || m.queued || m.peerFrom || m.agentInstruction || m.sessionPeer) continue
+    if (m.role !== "user" || m.kind || m.queued || sentByAnotherAgent(m)) continue
+    const spawner = promptSpawner(m.text)
+    if (spawner) {
+      const { prompt } = splitSpawnFooter(m.displayText ?? m.text)
+      return { index: i, openedBy: { slug: spawner.slug, ...(spawner.project ? { project: spawner.project } : {}), ...quoted(prompt, m.at) } }
+    }
     const typed = humanTypedMessagesIn(m.text)
     // A dispatch prompt Frizz wrapped in its orientation carries the human's own words as `displayText`,
     // the part the thread's first bubble shows.
-    if (typed.length) return { index: i, message: quoted(m.displayText?.trim() || typed.join("\n\n"), m.at) }
+    if (typed.length) return { index: i, lastHuman: quoted(m.displayText?.trim() || typed.join("\n\n"), m.at) }
   }
   return undefined
 }
@@ -66,8 +81,8 @@ export function threadReading(
   const children = family.childrenOf.get(view.id) ?? []
   const thread = threadListing(view, opts.nowMs, family)
   if (!thread) return undefined
-  const human = opts.messages ? lastHumanMessage(opts.messages) : undefined
-  const since = opts.messages ? signOffsAfter(opts.messages, human?.index ?? -1) : { signOffs: [], omitted: 0 }
+  const start = opts.messages ? stretchStart(opts.messages) : undefined
+  const since = opts.messages ? signOffsAfter(opts.messages, start?.index ?? -1) : { signOffs: [], omitted: 0 }
   const interactions = (opts.interactions ?? [])
     .filter((i) => i.lifecycle === "pending")
     .map((i) => ({
@@ -110,7 +125,8 @@ export function threadReading(
     ...(view.recurringPrompt ? { goal: view.recurringPrompt } : {}),
     ...(view.snoozePrompt ? { snoozePrompt: view.snoozePrompt } : {}),
     ...(interactions.length ? { interactions } : {}),
-    ...(human ? { lastHuman: human.message } : {}),
+    ...(start?.lastHuman ? { lastHuman: start.lastHuman } : {}),
+    ...(start?.openedBy ? { openedBy: start.openedBy } : {}),
     signOffs: since.signOffs,
     signOffsOmitted: since.omitted,
     ...(opts.unavailable ? { transcriptUnavailable: opts.unavailable } : {}),

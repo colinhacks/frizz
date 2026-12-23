@@ -900,6 +900,7 @@ test("no tsconfig in the workspace turns on the incremental builder", () => {
   const root = resolve(import.meta.dirname, "..");
   const configs = [
     ...readdirSync(root).filter((name) => /^tsconfig.*\.json$/.test(name)),
+    "cc-worker/tsconfig.json",
     ...readdirSync(join(root, "packages")).flatMap((name) =>
       existsSync(join(root, "packages", name)) && statSync(join(root, "packages", name)).isDirectory()
         ? readdirSync(join(root, "packages", name)).filter((file) => /^tsconfig.*\.json$/.test(file)).map((file) => join("packages", name, file))

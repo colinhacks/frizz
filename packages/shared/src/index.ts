@@ -5054,7 +5054,8 @@ export const ThreadView = z.object({
   // sort key. Optional; the listing falls back to spawnedAt when absent (a dispatch IS an interaction).
   lastUserAt: z.string().optional(),
   /** ISO8601 of the last message the HUMAN typed to this thread (the tailer's `restFromAt`). Unlike
-   *  `lastUserAt`, a wake Frizz delivers does not move it. The transcript reads it to tell a thread the human
+   *  `lastUserAt`, a wake Frizz delivers does not move it, and a thread another thread started has none until
+   *  the human types to it. The transcript reads it to tell a thread the human
    *  has written to since from one that only woke (web lib/transcriptScrollMemory). */
   lastHumanAt: z.string().optional(),
   // Runtime provider-auth rejection (claude-auth plan): the session's provider positively rejected
@@ -7604,8 +7605,12 @@ export const ThreadReading = z.object({
       label: z.string(),
     }).strict()),
   }).strict()).optional(),
-  /** The last message the human typed to it (Frizz's wakes, other threads and sub-agents are not the human). */
+  /** The last message the human typed to it (Frizz's wakes, other threads and sub-agents are not the human).
+   *  Absent when they have typed nothing, a thread another thread started included: see `openedBy`. */
   lastHuman: ThreadReadingMessage.optional(),
+  /** The thread that started this one and the prompt it gave, while the human has typed nothing here.
+   *  `project` is the spawner's, when it is on another project's board. */
+  openedBy: ThreadReadingMessage.extend({ slug: z.string(), project: z.string().optional() }).optional(),
   /** Its sign-offs since then, oldest first: the messages it rested on for the human. */
   signOffs: z.array(ThreadReadingMessage),
   /** Sign-offs since then left out of `signOffs`, which keeps the newest. */
@@ -9034,14 +9039,6 @@ export function formatThreadMessage(from: ThreadMessageSender, body: string, opt
 }
 
 /**
- * THE WAY BACK, appended to the prompt of a thread a worker spawns: the new thread starts with nothing but
- * that prompt, so without its spawner's slug it could not `steer` anything back even when asked to.
- * `from.project` is set when the new thread is on ANOTHER project's board, and the command then names
- * it. The server writes it for every `frizzctl spawn-thread` (router.ts spawnThread). The command writes
- * the same sentence itself only where no thread is calling (cc-worker/lib/frizz-tools.mjs `spawnThread`,
- * which imports nothing).
- */
-/**
  * CHILD THREADS: appended to the prompt of a thread spawned with `frizzctl spawn-child`. It is the child's
  * whole account of what being a child means, because its contract is the ordinary worker contract: it signs
  * off the same way, and Frizz routes the handoff to its parent (scheduler SOURCE 17).
@@ -9063,6 +9060,12 @@ export function childThreadFooter(from: ThreadMessageSender): string {
   )
 }
 
+/**
+ * THE WAY BACK, appended to the prompt of a thread a worker spawns: the new thread starts with nothing but
+ * that prompt, so without its spawner's slug it could not `steer` anything back even when asked to.
+ * `from.project` is set when the new thread is on ANOTHER project's board, and the command then names
+ * it. The server writes it for every `frizzctl spawn-thread` and `frizzctl manage fork` (router.ts startThread).
+ */
 export function spawnedThreadFooter(from: ThreadMessageSender): string {
   const where = from.project ? `, on the \`${from.project}\` project's board` : ""
   const steer = from.project ? `frizzctl steer ${from.slug} --project ${from.project}` : `frizzctl steer ${from.slug}`
@@ -9070,6 +9073,42 @@ export function spawnedThreadFooter(from: ThreadMessageSender): string {
     `\n\n---\nSpawned by the Frizz thread \`${from.slug}\`${where}. If this prompt asks for results back, or you find ` +
     `something that thread must know, send it there with \`${steer} --message-file <file|->\`.`
   )
+}
+
+// THE FOOTERS READ BACK, beside the functions that write them: the footer is the only thing in a spawned
+// thread's transcript that says a person did not write its opening prompt. Each is matched whole and to the
+// end of the text, so a prompt that quotes one part-way through is not taken for a spawned one.
+const SPAWNED_THREAD_FOOTER = /\n\n---\nSpawned by the Frizz thread `([^`\n]+)`(?:, on the `([^`\n]+)` project's board)?\. If this prompt asks for results back, or you find something that thread must know, send it there with [^\n]+$/
+const CHILD_THREAD_FOOTER = /\n\n---\nYou are a CHILD THREAD of the Frizz thread «[^\n]*» \(`([^`\n]+)`\), which started you to do this\. You report to that thread, not to the human:(?:\n- [^\n]+)+$/
+
+/** The thread that started another one, as the new thread's opening prompt names it. */
+export interface PromptSpawner {
+  slug: string
+  /** The spawner's project URL slug, when it is on another project's board. */
+  project?: string
+  /** `frizzctl spawn-child`: the new thread reports to its spawner rather than to the human. */
+  child?: true
+}
+
+/** A prompt without the footer Frizz put under it, and the thread that footer names. */
+export function splitSpawnFooter(prompt: string): { prompt: string; spawner?: PromptSpawner } {
+  const text = prompt.trimEnd()
+  const spawned = SPAWNED_THREAD_FOOTER.exec(text)
+  if (spawned) return { prompt: text.slice(0, spawned.index), spawner: { slug: spawned[1], ...(spawned[2] ? { project: spawned[2] } : {}) } }
+  const child = CHILD_THREAD_FOOTER.exec(text)
+  if (child) return { prompt: text.slice(0, child.index), spawner: { slug: child[1], child: true } }
+  return { prompt }
+}
+
+/**
+ * WHO STARTED THIS THREAD, read off the user record that opened it: the thread whose `spawn-thread`,
+ * `spawn-child` or `manage fork` it was, or undefined when a person did, and for every later record.
+ *
+ * The banner is required as well as the footer: Frizz writes it over a thread's opening prompt and nothing
+ * else, so a message the human types later that quotes a footer is still theirs.
+ */
+export function promptSpawner(text: string): PromptSpawner | undefined {
+  return text.includes(DISPATCH_TASK_BANNER_MARKER) ? splitSpawnFooter(text).spawner : undefined
 }
 
 export function parseThreadMessage(text: string): (ThreadMessageSender & { body: string; ask?: { id: string; kind: ThreadMessageAskKind } }) | undefined {
@@ -9132,15 +9171,18 @@ export function fromOtherThreadsOnly(text: string): boolean {
 // counted, so a question asked beside a `status: working` park left the human's queue the moment a shell
 // finished and woke the worker — before the human had seen it.
 //
-// A user record reaches a worker's transcript from five senders, and only the first is the human:
+// A user record reaches a worker's transcript from six senders, and only the first is the human:
 //
-//   • the human's own message — a follow-up typed into Frizz, or the prompt that dispatched the thread.
+//   • the human's own message — a follow-up typed into Frizz, or the prompt they dispatched the thread with.
 //     It carries nothing of Frizz's but, after a long silence, the clock note the router appends
 //     (humanGapNote), which is why this is defined by what the others carry rather than by a mark of its own;
 //   • every wake the scheduler delivers — a correction, the sign-off reminder, a Goal or heartbeat
 //     prompt, a timer, a PR, issue or command watch, a shell's completion, a limit resume, and the ANSWER
 //     to a question: each ends in its delivery token (wakeDeliveryToken, appended on the one path they
 //     all take), so isWakeDelivery names them all;
+//   • the prompt ANOTHER THREAD started this one with (promptSpawner). Until 2026-12-22 it counted as the
+//     human's, so `frizzctl thread` quoted it as the last thing the human typed to a thread nobody had
+//     typed to, and an orchestrator read another agent's words as the human's instruction;
 //   • another thread's `frizzctl steer` (parseThreadMessage) and another Claude session's message
 //     (parseCrossSessionMessage), which ride the follow-up path with no token;
 //   • a background child's report to its parent (parseAgentMessage);
@@ -9184,7 +9226,7 @@ const isCompactionRecord = (text: string) =>
 export function isHumanTypedMessage(text: string): boolean {
   if (!text.trim() || isCompactionRecord(text.trim())) return false
   if (isInjectedNoise(text) || isInterruptMarker(text) || isWakeDelivery(text)) return false
-  if (parseThreadMessage(text) || parseCrossSessionMessage(text) || parseAgentMessage(text)) return false
+  if (promptSpawner(text) || parseThreadMessage(text) || parseCrossSessionMessage(text) || parseAgentMessage(text)) return false
   const own = stripHumanGapNote(text).trim()
   const answers = (words: string) => words.startsWith(`${BURIED_ANSWERS_HEADER}\n`)
   // Answers with no note under them come back from wordsUnderAnswers as themselves: nothing typed.
@@ -9199,6 +9241,8 @@ export function isHumanTypedMessage(text: string): boolean {
  *  queue's own records: a human message queued AHEAD of a wake is not separable from it here, because the
  *  only boundary a record carries is the token that ENDS a delivery (server tailer.ts noteQueuedMessage). */
 export function humanTypedMessagesIn(text: string): string[] {
+  // Asked of the whole record first: a spawned prompt that quotes a wake would split at its token.
+  if (promptSpawner(text)) return []
   return splitWakeDeliveries(text).filter(isHumanTypedMessage)
 }
 
@@ -10290,6 +10334,26 @@ export const TranscriptMessage = z.object({
   signOff: z.literal(true).optional(),
 })
 export type TranscriptMessage = z.infer<typeof TranscriptMessage>
+
+/** Did another AGENT write this user turn: a sub-agent reporting up (`peerFrom`), a coordinator or peer
+ *  speaking into a child (`agentInstruction`), another thread or session (`sessionPeer`)? The one list of
+ *  them, for the server and the browser, so a new kind of sender is added once and every reader of "did the
+ *  human send this" learns it. Each of the server's five readers kept its own copy until 2026-12-22, and
+ *  the two that open a transcript's window had never been taught `peerFrom`.
+ *
+ *  The prompt that OPENS a thread is not on it, whoever wrote it: it is where the first stretch begins, so
+ *  the readers that cut a transcript at the human's turns cut there too. One that names its author asks
+ *  promptSpawner as well. */
+export function sentByAnotherAgent(m: Partial<Pick<TranscriptMessage, "peerFrom" | "agentInstruction" | "sessionPeer">>): boolean {
+  return Boolean(m.peerFrom || m.agentInstruction || m.sessionPeer)
+}
+
+/** …or Frizz itself, whose `wake` is the fourth writer. Kept apart from the list above because a wake can
+ *  carry the human's own words (an answers delivery, web isAnswersMessage), which a reader that draws or
+ *  counts answers has to let through. */
+export function sentByOthers(m: Partial<Pick<TranscriptMessage, "wake" | "peerFrom" | "agentInstruction" | "sessionPeer">>): boolean {
+  return Boolean(m.wake) || sentByAnotherAgent(m)
+}
 
 // Backward transcript pagination is cursor-based rather than an arbitrary message-count offset. A
 // cursor is opaque to the browser and binds one projected boundary to its exact session/transcript

@@ -1,0 +1,7 @@
+{
+  "extends": "../tsconfig.base.json",
+  // What a worker's `frizzctl` reads out of the server's answers is checked here against the server's own
+  // contract (`Result<…>` in lib/frizz-tools.mjs). Part of `nub run typecheck`; the files ship as plain .mjs.
+  "compilerOptions": { "allowJs": true, "checkJs": true },
+  "include": ["bin/*.mjs", "lib/*.mjs"]
+}

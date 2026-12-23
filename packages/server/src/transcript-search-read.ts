@@ -1,6 +1,6 @@
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs"
 import { StringDecoder } from "node:string_decoder"
-import type { TranscriptMessage } from "@frizz/shared"
+import { promptSpawner, sentByAnotherAgent, type TranscriptMessage } from "@frizz/shared"
 import { fileKeyOf } from "./file-key.ts"
 import { createBackendTranscriptFold, decompressCodexRollout, projectCodexTranscript } from "./transcript.ts"
 import type { IndexedFile, IndexSource, SearchRow } from "./transcript-search-index.ts"
@@ -22,7 +22,9 @@ export function searchableRows(messages: readonly TranscriptMessage[]): SearchRo
       // A wake is Frizz talking, and a queued send has not been delivered yet.
       if (m.wake || m.queued) continue
       const text = (m.displayText ?? m.text).trim()
-      if (text) rows.push({ ...(m.sourceId ? { sourceId: m.sourceId } : {}), role: "human", ...(m.at ? { at: m.at } : {}), text })
+      // What another agent sent in, a steer or the prompt it started the thread with, is an agent's words.
+      const role = sentByAnotherAgent(m) || promptSpawner(m.text) ? "agent" : "human"
+      if (text) rows.push({ ...(m.sourceId ? { sourceId: m.sourceId } : {}), role, ...(m.at ? { at: m.at } : {}), text })
       continue
     }
     const text = m.text.trim()

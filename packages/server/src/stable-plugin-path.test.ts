@@ -243,7 +243,9 @@ function unresolvedImports(pluginDir: string): string[] {
   for (let file = queue.shift(); file; file = queue.shift()) {
     if (seen.has(file)) continue
     seen.add(file)
-    for (const [, spec] of readFileSync(file, "utf8").matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"](\.\.?\/[^'"]+)['"]/g)) {
+    // A JSDoc type (`@typedef {import("…").Api} Api`) is read by the type-checker and loads nothing.
+    const code = readFileSync(file, "utf8").replace(/@\w+\s+\{[^}]*\}/g, "")
+    for (const [, spec] of code.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"](\.\.?\/[^'"]+)['"]/g)) {
       const target = resolve(dirname(file), spec!)
       if (existsSync(target)) queue.push(target)
       else missing.push(`${file.slice(pluginDir.length)} imports ${spec}`)

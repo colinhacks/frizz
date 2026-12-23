@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { formatThreadMessage, wakeDeliveryToken, type ThreadView, type TranscriptMessage } from "@frizz/shared"
-import { lastHumanMessage, READING_SIGNOFFS_MAX, signOffsAfter, threadReading } from "./thread-reading.ts"
+import { childThreadFooter, DISPATCH_TASK_BANNER_MARKER, formatThreadMessage, spawnedThreadFooter, wakeDeliveryToken, type ThreadView, type TranscriptMessage } from "@frizz/shared"
+import { READING_SIGNOFFS_MAX, signOffsAfter, stretchStart, threadReading } from "./thread-reading.ts"
 
 // `frizzctl thread` reads one thread whole. What is pinned: "the human" is the one who TYPED — never a
 // Frizz wake, another thread's steer or a sub-agent's report, all of which arrive as user records; the
@@ -38,13 +38,29 @@ const TRANSCRIPT: TranscriptMessage[] = [
 ]
 
 test("the human's last message is the last one they typed, past wakes, steers and sub-agent reports", () => {
-  const found = lastHumanMessage(TRANSCRIPT)
+  const found = stretchStart(TRANSCRIPT)
   assert.equal(found?.index, 2)
-  assert.deepEqual(found?.message, { at: at(3600_000), text: "Actually use exponential backoff, capped at five tries." })
-  assert.equal(lastHumanMessage(TRANSCRIPT.slice(5)), undefined)
+  assert.deepEqual(found?.lastHuman, { at: at(3600_000), text: "Actually use exponential backoff, capped at five tries." })
+  assert.equal(stretchStart(TRANSCRIPT.slice(5)), undefined)
   // A dispatch prompt Frizz wrapped in its orientation is quoted as the words the human wrote.
   const wrapped = user("Your scratch directory is …\n\nYOUR TASK\n\nFix it.", 10, { displayText: "Fix it." })
-  assert.equal(lastHumanMessage([wrapped])?.message.text, "Fix it.")
+  assert.equal(stretchStart([wrapped])?.lastHuman?.text, "Fix it.")
+})
+
+test("a prompt another thread opened this one with is quoted as that thread's, and the walk stops there", () => {
+  const PROMPT = "Fix it, and land it."
+  const opened = (footer: string, msAgo: number) =>
+    user(`Your scratch directory is …\n${DISPATCH_TASK_BANNER_MARKER}${PROMPT}${footer}`, msAgo, { displayText: `${PROMPT}${footer}` })
+  const spawned = opened(spawnedThreadFooter({ slug: "orchestrator", title: "Orchestrator" }), 7200_000)
+  assert.deepEqual(stretchStart([spawned, agent("On it.", 7000_000)]), { index: 0, openedBy: { slug: "orchestrator", at: at(7200_000), text: PROMPT } })
+  const across = opened(spawnedThreadFooter({ slug: "orchestrator", title: "Orchestrator", project: "widgets" }), 7200_000)
+  assert.equal(stretchStart([across])?.openedBy?.project, "widgets")
+  const child = opened(childThreadFooter({ slug: "orchestrator", title: "Orchestrator" }), 7200_000)
+  assert.deepEqual(stretchStart([child])?.openedBy, { slug: "orchestrator", at: at(7200_000), text: PROMPT })
+  // What the human typed above a fork's own prompt, they typed to the thread it was copied from.
+  assert.equal(stretchStart([user("The original's task.", 9000_000), agent("Done.", 8000_000, true), spawned])?.index, 2)
+  // Once they type here, that is the stretch's start.
+  assert.deepEqual(stretchStart([spawned, user("Cap it at five.", 60_000)]), { index: 1, lastHuman: { at: at(60_000), text: "Cap it at five." } })
 })
 
 test("the sign-offs are the ones since the human typed, oldest first, the newest kept when there are many", () => {

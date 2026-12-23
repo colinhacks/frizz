@@ -5,7 +5,7 @@ import { subscribe, useSnapshot } from "valtio"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
 import { AlarmClock, AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, ChevronsUpDown, FileText, Globe, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, WifiOff, type LucideIcon, type LucideProps } from "lucide-react"
-import { awaitingFenceTitle, displayTitle, githubReadingStale, RETRY_FOLLOW_UP, runAt, stepsReportOf } from "@frizz/shared"
+import { awaitingFenceTitle, displayTitle, githubReadingStale, RETRY_FOLLOW_UP, runAt, sentByAnotherAgent, stepsReportOf } from "@frizz/shared"
 import type { AskQuestion, AwaitingHint, BgShellView, PendingAsk, ProviderError, RegisteredQuestionView, SubAgentView, ThreadView as ThreadViewData, TranscriptEdit, TranscriptMessage, TranscriptTodo, TranscriptToolCall } from "@frizz/shared"
 import { store, threadBySlug, pushDrawer, pushSubAgentDrawer, pushBackgroundShellDrawer, showToast } from "../store.ts"
 import { useBackgroundShellLines, usePendingInteractions, useProjectDir, useThreadSnapshot, useTranscript, type ChatMessage, type TranscriptData } from "../hooks.ts"
@@ -71,7 +71,7 @@ import { PresenceFrame } from "./ui/PresenceFrame.tsx"
 import { usePresence } from "../lib/presence.ts"
 import { ContinuationLine } from "./ContinuationLine.tsx"
 import { SessionMessageLine } from "./SessionMessageLine.tsx"
-import { lastHumanTurnIndex, messagePresentationText, sentByAnotherAgent } from "../lib/messagePresentation.ts"
+import { lastHumanTurnIndex, messagePresentationText } from "../lib/messagePresentation.ts"
 import { foldCounts, stretchFoldRanges, type FoldRange } from "../lib/stretchFolds.ts"
 import { leadOffset, turnChanges, turnFileCards, type TurnChanges } from "../lib/turnChanges.ts"
 import { DIFF_COPY_ATTR } from "../lib/transcriptComments.ts"
@@ -3427,17 +3427,12 @@ export function ThreadHeader({ slug, onStatusApplied, onClose, showReturnToQueue
         <div className="flex shrink-0 items-center gap-0.5">
           <HeaderActions
             thread={thread}
-            // The /full page is the one surface with a fullscreen to LEAVE, and it leaves through the
-            // same slot it was entered by.
-            //
-            // NOT IN THE PANE, either way (maintainer 2026-12-04).
-            // There full screen is the sidebar hidden, which the line beside the thread (ThreadPane.tsx
-            // PaneEdgeToggle) and ⌘\ already do, and a door here swapped ⤢ for ⤡ as the layout changed.
-            collapse={showReturnToQueue && !pane}
-            // The fullscreen door, before Retry — only where there is a drawer to leave, since the /full
-            // page is already there. The drawer mounted its own after the whole strip until 2026-10-09, so
-            // the icon sat on the other side of Retry here.
-            expand={Boolean(onClose)}
+            // One fullscreen control, in one slot, on every surface that has a header: the pane toggles in
+            // place, a drawer opens the thread full screen, and the phone's full-screen page leaves the way
+            // it was entered. The pane had none from 2026-12-04 to 2026-12-22 (PaneFullScreenLink.tsx). The
+            // drawer mounted its own after the whole strip until 2026-10-09, so the icon sat on the other
+            // side of Retry here.
+            fullScreen={pane ? "toggle" : onClose ? "open" : showReturnToQueue ? "close" : undefined}
             onDoc={onDoc}
             onDone={onDone}
             doneBusy={markComplete.isPending}

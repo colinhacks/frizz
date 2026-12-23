@@ -23,7 +23,7 @@
 // File contents never go in: the new worker shares the checkout and reads `git status` and `git diff`,
 // which are the truth, where any copy in a transcript is only what a file once was.
 import { closeSync, fstatSync, openSync, readSync } from "node:fs"
-import type { TranscriptMessage, TranscriptToolCall } from "@frizz/shared"
+import { promptSpawner, type TranscriptMessage, type TranscriptToolCall } from "@frizz/shared"
 
 /** About 40k tokens, at the usual four characters a token. */
 export const HANDOFF_DIGEST_MAX_CHARS = 160_000
@@ -120,13 +120,15 @@ function messageText(m: TranscriptMessage): string {
   return (m.displayText ?? m.text).trim()
 }
 
-/** Who is speaking, for a user-side message, or undefined when the digest leaves it out. */
-function userSpeaker(m: TranscriptMessage): string | undefined {
+/** Who is speaking, for a user-side message, or undefined when the digest leaves it out. `task` marks a
+ *  prompt a thread can open on: the human's, or the one another thread started it with. */
+function userSpeaker(m: TranscriptMessage): { who: string; task?: true } | undefined {
   if (m.wake || m.queued) return undefined // Frizz's own envelopes; a send that never arrived
-  if (m.sessionPeer) return `${m.sessionPeer.ask === "question" ? "Question" : m.sessionPeer.ask === "answer" ? "Answer" : "Message"} from thread «${m.sessionPeer.thread?.title ?? m.sessionPeer.name ?? "another session"}»`
-  if (m.agentInstruction) return "Instruction from the parent agent"
-  if (m.peerFrom) return `Report from sub-agent «${m.peerFrom}»`
-  return "Human"
+  if (m.sessionPeer) return { who: `${m.sessionPeer.ask === "question" ? "Question" : m.sessionPeer.ask === "answer" ? "Answer" : "Message"} from thread «${m.sessionPeer.thread?.title ?? m.sessionPeer.name ?? "another session"}»` }
+  if (m.agentInstruction) return { who: "Instruction from the parent agent" }
+  if (m.peerFrom) return { who: `Report from sub-agent «${m.peerFrom}»` }
+  const spawner = promptSpawner(m.text)
+  return { who: spawner ? `Task from thread \`${spawner.slug}\`` : "Human", task: true }
 }
 
 function assistantBody(m: TranscriptMessage, withResults: boolean): string {
@@ -165,7 +167,7 @@ function lastTurnStart(messages: readonly TranscriptMessage[]): number {
 function entriesOf(messages: readonly TranscriptMessage[]): { text: string; opening: boolean }[] {
   const lastTurn = lastTurnStart(messages)
   const out: { text: string; opening: boolean }[] = []
-  let sawHuman = false
+  let sawTask = false
   messages.forEach((m, i) => {
     if (m.kind === "reasoning") return
     if (m.kind === "event") {
@@ -178,9 +180,9 @@ function entriesOf(messages: readonly TranscriptMessage[]): { text: string; open
       const speaker = userSpeaker(m)
       const text = messageText(m)
       if (!speaker || !text) return
-      const opening = speaker === "Human" && !sawHuman
-      if (speaker === "Human") sawHuman = true
-      out.push({ text: `**${speaker}**${stamp(m.at)}:\n${text}`, opening })
+      const opening = speaker.task === true && !sawTask
+      if (speaker.task) sawTask = true
+      out.push({ text: `**${speaker.who}**${stamp(m.at)}:\n${text}`, opening })
       return
     }
     const body = assistantBody(m, i >= lastTurn)

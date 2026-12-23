@@ -27,7 +27,7 @@ cpSync(webDist, webTarget, { recursive: true })
 
 const skip = (src) => {
   const base = src.split("/").pop() ?? ""
-  return base === "node_modules" || base.endsWith(".test.mjs")
+  return base === "node_modules" || base === "tsconfig.json" || base.endsWith(".test.mjs")
 }
 rmSync(runtime, { recursive: true, force: true })
 const stage = (from, to, label) => {
