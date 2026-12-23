@@ -1,4 +1,4 @@
-import type { ThreadView } from "@frizz/shared"
+import type { ProjectCard, ThreadView } from "@frizz/shared"
 import { matchesEveryWord } from "@frizz/shared"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useSnapshot } from "valtio"
@@ -21,6 +21,7 @@ import { atRestMark, doneMark, sessionIndicatorFor } from "./Sidebar.tsx"
 import { KeyHint } from "./Tooltip.tsx"
 import { projectHref, projectSlug } from "../lib/base-path.ts"
 import { railOrder } from "../lib/projectRail.ts"
+import { keyProject } from "../lib/threadKey.ts"
 import { markDoneFromList } from "../lib/mobileTriage.ts"
 import { useProjectsList } from "../lib/projectsQueries.ts"
 import { projectHint, shortcutHint } from "../lib/shortcuts.ts"
@@ -87,6 +88,8 @@ function PaletteDialog() {
   // crumb's menu leaves it out (ProjectCrumb.tsx): the grid is where one is reopened or forgotten.
   const projectList = useProjectsList()
   const ordered = railOrder(projectList.data ?? [])
+  // On the all-projects board a result can be any project's, so each wears its project's square (RowProject).
+  const bySlug = useMemo(() => new Map((projectList.data ?? []).map((project) => [project.slug, project])), [projectList.data])
   // The launching project is served unprefixed, so its path names no slug; the board carries it.
   const currentProject = board?.projectSlug ?? projectSlug()
   // ON A PHONE the palette hangs from the top of the screen, and its list ends where the keyboard begins:
@@ -399,6 +402,7 @@ function PaletteDialog() {
                   data-palette-thread={t.id}
                 >
                   <PaletteThreadBody t={t} now={now} />
+                  <RowProject id={t.id} bySlug={bySlug} />
                 </Item>
               ))}
             </Command.Group>
@@ -418,6 +422,7 @@ function PaletteDialog() {
                   <MarkSlot>{atRestMark()}</MarkSlot>
                   <span className="min-w-0 flex-1 truncate">{hit.title}</span>
                   <PaletteAge at={hit.modifiedAt} now={now} />
+                  <RowProject id={hit.key} bySlug={bySlug} />
                 </Item>
               ))}
             </Command.Group>
@@ -440,6 +445,8 @@ function PaletteDialog() {
                     data-palette-message={hit.key}
                   >
                     <PaletteMessageBody hit={hit} t={t} now={now} />
+                    {/* On the title's line, as the mark is, so every row's square is in one column. */}
+                    <RowProject id={hit.key} bySlug={bySlug} className="mt-px phone:mt-0.5" />
                   </Item>
                 )
               })}
@@ -501,6 +508,21 @@ function MarkedSnippet({ snippet: whole }: { snippet: MessageHitRow["snippet"] }
 function PaletteAge({ at, now }: { at: string | undefined; now: number }) {
   const age = at ? ageSpan(at, now) : null
   return age ? <span className="ml-auto shrink-0 pl-2 text-[11px] tabular-nums text-muted-60">{age}</span> : null
+}
+
+/** WHOSE THREAD A RESULT IS, on the all-projects board: its project's square, the mark that board's rows wear on
+ *  the desktop (ConsoleSidebar RowSquare) and the phone (MobileBoard). It ends the row rather than leading it, so
+ *  the marks and titles keep the palette's two rails. A project's own page draws none: its results are all its own. */
+export function RowProject({ id, bySlug, className = "" }: { id: string; bySlug: ReadonlyMap<string, ProjectCard>; className?: string }) {
+  const slug = keyProject(id)
+  if (!slug) return null
+  const project = bySlug.get(slug)
+  // A project the list has not named yet holds the square's place, so the ages stay in one column.
+  return (
+    <span data-palette-row-project={slug} title={project?.name ?? slug} className={`flex h-4 w-4 shrink-0 items-center ${className}`}>
+      {project ? <ProjectSquare project={project} size={16} /> : null}
+    </span>
+  )
 }
 
 /** A thread row's status mark. It sits on the phone's 15px rows as drawn: under Chrome at a real 2x
