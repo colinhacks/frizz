@@ -1095,7 +1095,6 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
   // now (matching today's `--permission-mode auto`); dashboard approval routing is the next slice.
   const claudeBroker = claudeBrokerBridgeEnabled()
     ? createClaudeAgentBrokerBridge({
-        accountHelper: accountHelper(home),
         onEvent: (slug, sessionId, event) => claudeRuntimeIngest?.onEvent(slug, sessionId, event),
         // The ceiling this thread's daemon actually runs under, which is what the header's context reading
         // has to divide by: a `[1m]` worker forked at the shipped 500K compacts at 500K, and reading its
@@ -1308,7 +1307,6 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     // guess need not run out before a finished turn reaches the queue) and its event count (so a tick
     // can tell the provider has reported activity its own disk write has not caught up with yet).
     runtimeLiveness: claudeRuntimeIngest ? (sessionId) => claudeRuntimeIngest.liveness(sessionId) : undefined,
-    waitingForReserve: claudeBroker?.waitingForReserve,
     // The provider's own report of what each sub-agent/background op is doing, and which ones it says
     // are finished — the payload the protocol used to discard, which is why the tailer had to
     // reconstruct child lifecycle from English prose. See applyRuntimeTasks for the authority split.

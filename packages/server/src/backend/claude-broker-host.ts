@@ -337,7 +337,6 @@ export interface ForkBrokerOptions {
   mcpServers?: WorkerMcpServers
   allowedTools?: string[]
   workerEnv?: Record<string, string>
-  checkReserve?: boolean
   /** The launch prefix's words, resolved only when this call FORKS — adopting a live daemon never asks,
    *  so a prefix that no longer parses fails a new worker and never a reattach. May throw. */
   launchPrefix?: () => string[]
@@ -364,7 +363,6 @@ export function forkBroker(options: ForkBrokerOptions): Promise<BrokerRecord> {
     ...(options.fork ? { fork: options.fork } : {}),
     pluginDir: options.pluginDir, mcpServers: options.mcpServers, allowedTools: options.allowedTools,
     workerEnv: options.workerEnv,
-    checkReserve: options.checkReserve,
     ...(launchPrefix.length > 0 ? { launchPrefix } : {}),
   }
   const entry = options.daemonEntry ?? resolveDetachedDaemonEntry(import.meta.url, "claude-agent-broker")

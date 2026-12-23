@@ -3,7 +3,6 @@
 // auto-reconnects — both while the daemon is still binding right after spawn, and if the connection
 // drops — which is exactly what lets frizz reattach to a LIVE session after frizz itself restarts.
 import net from "node:net"
-import type { AccountHelper } from "../account-helper.ts"
 import { ThreadSkillSource } from "@frizz/shared"
 import type {
   ClaudeDiagnostic,
@@ -19,7 +18,6 @@ import type {
 } from "./claude-agent-sdk-protocol.ts"
 
 export interface ClaudeBrokerClientHandlers {
-  checkReserve?: AccountHelper["claudeReserve"]
   /** A session/transcript event (init/assistant/user/result/…) from the live SDK session. */
   onEvent?: (event: ClaudeQueryEvent) => void
   /** A tool-permission request that must be answered with answerPermission(requestId, …). */
@@ -93,7 +91,6 @@ export interface ClaudeBrokerClient {
    * ordinary blip, so keying liveness on it would churn a healthy session.
    */
   isClosed(): boolean
-  waitingForReserve(): boolean
   /** What ending the session's process would lose, as the daemon last said (ClaudeLiveWork). `undefined`
    *  is "not known", never "nothing": no connection, a set the daemon could not read, or a daemon forked
    *  by a build that does not say. */
@@ -175,7 +172,6 @@ export function connectClaudeBroker(
   let closed = false
   // release(): reading what is left of the broker's stream, after close()'s bookkeeping has run.
   let releasing = false
-  let reserveWait = false
   let liveWork: ClaudeLiveWork | undefined
   let buf = ""
   // Frames queued while not connected (e.g. the first prompt sent right after spawn), each with the
@@ -235,20 +231,12 @@ export function connectClaudeBroker(
         continue
       }
       switch (frame.t) {
-        case "reserve-check": {
-          const { requestId } = frame
-          const connection = sock
-          void Promise.resolve().then(() => handlers.checkReserve?.() ?? "unknown").catch(() => "unknown").then((state) => {
-            if (!closed && connection === sock && connection?.writable) send({ t: "reserve-result", requestId, state })
-          })
-          break
-        }
-        case "reserve-wait": reserveWait = frame.waiting === true; break
+        // A daemon forked by a build from 2026-12-18 to 2026-12-22 asks before every prompt and tool batch whether
+        // the account helper is keeping the last of the week back, and waits 30s for an answer. Frizz no longer
+        // holds threads for that (maintainer 2026-12-22), so the answer is always clear, at once.
+        case "reserve-check": send({ t: "reserve-result", requestId: frame.requestId, state: "clear" }); break
         case "live-work": liveWork = liveWorkOf(frame); break
-        case "hello":
-          reserveWait = frame.reserveWait === true
-          handlers.onHello?.(frame.sessionId as string)
-          break
+        case "hello": handlers.onHello?.(frame.sessionId as string); break
         case "event": handlers.onEvent?.(frame.event as ClaudeQueryEvent); break
         case "permission-request": handlers.onPermissionRequest?.(frame.requestId as string, frame.request as ClaudePermissionRequest); break
         case "permission-withdrawn": handlers.onPermissionWithdrawn?.(frame.requestId as string); break
@@ -459,7 +447,6 @@ export function connectClaudeBroker(
     setPermissionMode: (mode: string) => send({ t: "set-mode", mode }),
     connected: () => sock !== null && !sock.destroyed,
     isClosed: () => closed,
-    waitingForReserve: () => reserveWait && !closed && !!sock?.writable,
     liveWork: () => (closed ? undefined : liveWork),
     close: () => shut(),
     release: (graceMs) => {
