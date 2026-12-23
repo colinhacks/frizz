@@ -1248,12 +1248,21 @@ a[href] {
   }
 }
 
+/* A disclosure's body holds its content's margins: one collapsing out of it is room the transcript scrolls for that
+   ui/Fold does not measure, and the rows jumped by it as the body opened (8px under a tool's body). */
+.fold {
+  display: flow-root;
+}
 /* A DISCLOSURE'S BODY ON ITS WAY OUT (ui/Fold): out of the flow at once, so what follows it moves up in one
    layout and slides there on the compositor, while the body is clipped away where it stood. Everything else
    about its motion is ui/Fold's, in script, and none of it changes layout. */
 .fold[data-fold="leaving"] {
   position: relative;
   height: 0;
+  /* What a closing body draws past its place is no scroll height. Under a list's last row it was, so the list kept
+     its length until the body had gone and then snapped back by the whole of it (88px in the phone's model sheet,
+     review of colinhacks/frizz#344). */
+  contain: layout;
 }
 .fold[data-fold="leaving"] > * {
   position: absolute;
