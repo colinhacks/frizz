@@ -470,6 +470,17 @@ export interface ClaudeOtherEvent {
   messageId?: string
 }
 
+/**
+ * The window Claude Code compacts this session against, as IT resolved it: the one it picks for the
+ * model, the person's /autocompact size, or the ceiling Settings.autoCompactWindow passes. Asked for by
+ * the daemon at the start and the end of every turn (claude-agent-broker.ts), never sent by the CLI.
+ */
+export interface ClaudeContextWindowEvent {
+  kind: "context-window"
+  sessionId: string
+  window: number
+}
+
 export type ClaudeQueryEvent =
   | ClaudeSessionInitEvent
   | ClaudeAssistantEvent
@@ -477,6 +488,7 @@ export type ClaudeQueryEvent =
   | ClaudeResultEvent
   | ClaudePromptSuggestionEvent
   | ClaudeTaskEvent
+  | ClaudeContextWindowEvent
   | ClaudeOtherEvent
 
 export interface ClaudePermissionRequest {

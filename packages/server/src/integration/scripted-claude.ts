@@ -54,7 +54,7 @@ export function assistantRecord(
 // `parentToolUseId` is what distinguishes the MAIN thread's events from a live CHILD's. A background
 // child streams these for its whole life, long after the parent's own turn has ended, so the two must
 // be scriptable apart — see the resting-parent case in claude-runtime.integration.test.ts.
-export function assistantEvent(text: string, sessionId: string, parentToolUseId?: string): ClaudeQueryEvent {
+export function assistantEvent(text: string, sessionId: string, parentToolUseId?: string): Extract<ClaudeQueryEvent, { kind: "assistant" }> {
   return { kind: "assistant", sessionId, messageId: `m-${text.length}`, parentToolUseId, text: [text], toolUses: [], supersedes: [] }
 }
 

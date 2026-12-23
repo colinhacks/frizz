@@ -7,7 +7,7 @@ import { rpc } from "../api/rpc.ts"
 import { useEscapeToClose } from "../hooks/useEscapeToClose.ts"
 import { SaveStatus, useSettingsDraft } from "../hooks/useSettingsAutosave.tsx"
 import { CODEX_CONTEXT_WINDOW_DEFAULT, codexContextWindowOptions, formatTokens } from "../lib/codexContextWindow.ts"
-import { AUTO_COMPACT_WINDOW_OPTIONS, CONTEXT_WINDOW_HELP, DEFAULT_AUTO_COMPACT_WINDOW } from "../lib/contextWindows.ts"
+import { AUTO_COMPACT_WINDOW_DEFAULT, AUTO_COMPACT_WINDOW_OPTIONS, CONTEXT_WINDOW_HELP } from "../lib/contextWindows.ts"
 import { launchPrefixPreview, withLaunchPrefix, type LaunchPrefixRuntime } from "../lib/launchPrefixField.ts"
 import { CLAUDE_DISPATCH_PERMISSION_OPTIONS } from "../lib/options.ts"
 import { OPAQUE_PORTAL_SURFACE_ABOVE_POPOVER_Z } from "../lib/overlaySurface.ts"
@@ -159,12 +159,12 @@ function AgentSettingsForm({ backend }: { backend: "claude" | "codex" }) {
   )
 }
 
-// A stored window off the ladder (an older default, a hand-edited value) still has to render as
-// itself rather than as a blank select, so it joins the options under its own label.
+// A stored window off the ladder (a hand-edited value) still has to render as itself rather than as a
+// blank select, so it joins the options under its own label.
 function CompactionWindowField({ draft, update }: { draft: Settings; update: (next: Settings) => void }) {
-  const stored = draft.autoCompactWindow ?? DEFAULT_AUTO_COMPACT_WINDOW
-  const value = String(stored)
-  const options = AUTO_COMPACT_WINDOW_OPTIONS.some((o) => o.value === value)
+  const stored = draft.autoCompactWindow
+  const value = stored === undefined ? AUTO_COMPACT_WINDOW_DEFAULT : String(stored)
+  const options = stored === undefined || AUTO_COMPACT_WINDOW_OPTIONS.some((o) => o.value === value)
     ? AUTO_COMPACT_WINDOW_OPTIONS
     : [...AUTO_COMPACT_WINDOW_OPTIONS, { value, label: formatTokens(stored) }]
   return (
@@ -172,7 +172,7 @@ function CompactionWindowField({ draft, update }: { draft: Settings; update: (ne
       <Select
         variant="bordered"
         value={value}
-        onValueChange={(v) => update({ ...draft, autoCompactWindow: Number(v) })}
+        onValueChange={(v) => update({ ...draft, autoCompactWindow: v === AUTO_COMPACT_WINDOW_DEFAULT ? undefined : Number(v) })}
         options={options}
         indicatorPosition="right"
         menuZClass={OPAQUE_PORTAL_SURFACE_ABOVE_POPOVER_Z}

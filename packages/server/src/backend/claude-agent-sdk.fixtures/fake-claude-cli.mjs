@@ -201,6 +201,8 @@ function handleHostControl(message) {
           { name: "compact", source: "built-in", tokens: 40 },
         ],
       },
+      // The window it compacts against, resolved as the real one does: the variable, else its own.
+      rawMaxTokens: Number(process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW) || 400_000,
       isAutoCompactEnabled: false,
     })
     return

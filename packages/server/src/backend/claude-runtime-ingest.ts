@@ -152,9 +152,10 @@ export interface ClaudeRuntimeIngest {
    */
   tasks(sessionId: string): readonly ClaudeRuntimeTask[]
   /**
-   * The context window this session actually RUNS IN — the model's size, lowered to the auto-compact
-   * ceiling its daemon was forked with when that is smaller. Undefined forever for a pre-broker/foreign
-   * row that has no broker at all. The numerator comes off disk on every assistant record, so this is
+   * The context window this session actually RUNS IN: the one Claude Code says it compacts against (the
+   * daemon's `context-window` event), or, until a daemon has said, the model's size lowered to the
+   * auto-compact ceiling that daemon was forked with. Undefined forever for a pre-broker/foreign row that
+   * has no broker at all. The numerator comes off disk on every assistant record, so this is
    * the half that decides whether a Claude row has a readout — and an undefined here must render
    * nothing, never a fabricated denominator.
    *
@@ -184,14 +185,15 @@ export interface ClaudeRuntimeIngest {
   modelContextWindow(sessionId: string, model: string): number | undefined
   /**
    * The auto-compact ceiling this session's daemon was forked with (CLAUDE_CODE_AUTO_COMPACT_WINDOW,
-   * from Settings.autoCompactWindow). Reported by the bridge at every attach, off the daemon's own
-   * record, so a reattach after a frizz restart re-learns the value that daemon is really running under
-   * rather than whatever the drawer says today.
+   * from Settings.autoCompactWindow), or undefined for one forked without. Reported by the bridge at
+   * every attach, off the daemon's own record, so a reattach after a frizz restart re-learns the value
+   * that daemon is really running under rather than whatever the drawer says today. It stands in for the
+   * `context-window` event: before a session's first one, and for a daemon too old to send any.
    *
    * WHY IT LOWERS `contextWindow` INSTEAD OF RIDING BESIDE IT. Claude Code's effective window is
    * literally `Math.min(model window, this)` — its own `/config` help says so ("the actual threshold is
    * the minimum of this setting and your model's maximum context window"), and the CLI computes exactly
-   * that. So a frizz worker dispatched at `opus[1m]` under the shipped 500K ceiling has 500K of room,
+   * that. So a frizz worker dispatched at `opus[1m]` under a 500K ceiling has 500K of room,
    * not 1M, and the footer's dial spent its whole life reporting the second number: 253,862 of
    * 1,000,000 = a comfortable 25%, when the session was in fact half full and half a turn's reading
    * away from a summary (maintainer 2026-09-01). One number, one meaning — how full the space this
@@ -265,6 +267,9 @@ export function createClaudeRuntimeIngest(deps: ClaudeRuntimeIngestDeps): Claude
   // bridge at attach; see `noteCompactionWindow` for why it lowers the window rather than sitting
   // beside it. Per-SESSION and not per-model: it is a property of one daemon's environment.
   const compactionWindows = new Map<string, number>()
+  // The window Claude Code said each session compacts against, keyed by session id. It wins over the two
+  // maps above, which can only infer it.
+  const resolvedWindows = new Map<string, number>()
   // Every row of `modelUsage` each session has billed, merged across its results (a background child
   // bills in whichever turn it happened to run). What `modelContextWindow` reads a child's window from.
   const billedWindows = new Map<string, Map<string, number>>()
@@ -277,6 +282,15 @@ export function createClaudeRuntimeIngest(deps: ClaudeRuntimeIngestDeps): Claude
     if (alias && windows[alias] !== undefined) return windows[alias]
     const rows = Object.values(windows)
     return rows.length === 1 ? rows[0] : undefined
+  }
+
+  // The smaller window a session was told to compact at, if any: what a sub-agent of it inherits. A window
+  // equal to the model's own is no such thing, so a child on a bigger model keeps its own size.
+  function compactionCeiling(sessionId: string): number | undefined {
+    const resolved = resolvedWindows.get(sessionId)
+    if (resolved === undefined) return compactionWindows.get(sessionId)
+    const model = contextWindows.get(sessionId)
+    return model !== undefined && resolved < model ? resolved : undefined
   }
 
   function rememberTask(sessionId: string, taskId: string, now: number): ClaudeRuntimeTask {
@@ -399,6 +413,7 @@ export function createClaudeRuntimeIngest(deps: ClaudeRuntimeIngestDeps): Claude
       // Latched, never cleared by a later result that omits the row — the window of a running session
       // does not change, and losing it would blank a readout the operator is already reading.
       if (item.event.kind === "init") sessionModel.set(item.sessionId, item.event.model)
+      if (item.event.kind === "context-window") resolvedWindows.set(item.sessionId, item.event.window)
       if (item.event.kind === "result" && item.event.modelContextWindows) {
         let billed = billedWindows.get(item.sessionId)
         if (!billed) { billed = new Map(); billedWindows.set(item.sessionId, billed) }
@@ -430,6 +445,8 @@ export function createClaudeRuntimeIngest(deps: ClaudeRuntimeIngestDeps): Claude
     liveness: (sessionId) => live.get(sessionId),
     tasks: (sessionId) => [...(tasks.get(sessionId)?.values() ?? [])],
     contextWindow: (sessionId) => {
+      const resolved = resolvedWindows.get(sessionId)
+      if (resolved !== undefined) return resolved
       const own = contextWindows.get(sessionId)
       const alias = sessionModel.get(sessionId)
       const measured = own ?? (alias ? modelWindows.get(alias) : undefined)
@@ -447,7 +464,7 @@ export function createClaudeRuntimeIngest(deps: ClaudeRuntimeIngestDeps): Claude
       }
       if (matches.size !== 1) return undefined
       const [measured] = matches
-      const ceiling = compactionWindows.get(sessionId)
+      const ceiling = compactionCeiling(sessionId)
       return ceiling === undefined ? measured : Math.min(measured, ceiling)
     },
     noteCompactionWindow(sessionId, window) {
@@ -462,11 +479,12 @@ export function createClaudeRuntimeIngest(deps: ClaudeRuntimeIngestDeps): Claude
       sessionModel.delete(sessionId)
       contextWindows.delete(sessionId)
       compactionWindows.delete(sessionId)
+      resolvedWindows.delete(sessionId)
       billedWindows.delete(sessionId)
       deps.receipts?.publish({ type: "claude.runtime.session.released", sessionId })
     },
     drain: () => worker.drain(),
-    close() { worker.close(); live.clear(); tasks.clear(); sessionModel.clear(); contextWindows.clear(); modelWindows.clear(); compactionWindows.clear(); billedWindows.clear() },
+    close() { worker.close(); live.clear(); tasks.clear(); sessionModel.clear(); contextWindows.clear(); modelWindows.clear(); compactionWindows.clear(); resolvedWindows.clear(); billedWindows.clear() },
   }
 }
 

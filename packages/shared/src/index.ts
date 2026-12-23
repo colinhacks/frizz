@@ -6508,13 +6508,12 @@ export const Settings = z.object({
   // Default action for a vetted non-image local path in agent markdown. Image clicks always use the
   // OS default viewer so screenshots retain their expected behavior.
   localFileOpener: LocalFileOpener.optional(),
-  // The token count at which a NEW Claude worker auto-compacts its conversation. Frizz requests the
-  // 1M context window on every dispatch (resolveClaudeLaunchModel), so without this a worker grows
-  // toward 1M before it ever compacts — and every turn past 200K re-sends up to 5x the conversation a
-  // 200K TUI session would, which is the single largest reason a Frizz thread spends quota faster than
-  // the TUI (measured 2026-08-26). Reaches the worker as CLAUDE_CODE_AUTO_COMPACT_WINDOW, which Claude
-  // Code caps to the model's real window. Optional so an old blob parses; defaultSettings pins 500_000
-  // (maintainer 2026-08-26).
+  // The size a NEW Claude worker compacts its conversation at, in tokens. Unset, the default, passes
+  // nothing: Claude Code uses the window it picks for the model, or the size the person set with
+  // /autocompact, as it does in a terminal. Set, it reaches the worker as CLAUDE_CODE_AUTO_COMPACT_WINDOW,
+  // which outranks both and which Claude Code caps to the model's real window. Frizz's own default was
+  // 500_000 from 2026-08-26, to spend less quota than a thread that grows to 1M; the maintainer dropped
+  // it on 2026-12-22, because a default that differs from the agent's own is not Frizz's to pick.
   autoCompactWindow: z.number().int().positive().optional(),
   // The prompt-cache tier a NEW Claude worker writes to. "auto" leaves the CLI's own choice (1h on a
   // subscription); "5m" and "1h" reach the worker as CLAUDE_CODE_PROMPT_CACHE_TTL (and the sub-agent

@@ -26,7 +26,7 @@ import { resolveProject, permRequestDir, type Project } from "./project.ts"
 import { createStorage, isBrokerClaudeRow, isHeadlessRow, rowOwnedIds, workerTaughtMcp, type SessionRow, type Storage } from "./storage.ts"
 import { clearSecrets, rearmSecretsIn } from "./secret-files.ts"
 import type Database from "./sqlite.ts"
-import { getSettings, onQueuePinnedThreads, setSettings, resetSettings } from "./settings.ts"
+import { getSettings, onQueuePinnedThreads, resetSettings, retireStoredCompactionDefault, setSettings } from "./settings.ts"
 import { getDispatchPreferences, hasSavedDispatchPreferences, setDispatchPreference } from "./dispatch-preferences.ts"
 import { cachedSpawnQuota, readQuota } from "./quota.ts"
 import type { SpawnQuota } from "./spawn-quota.ts"
@@ -786,6 +786,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
   // supervisor/child/reexec ownership.
   const storage = createStorage(opts.database ?? join(project.stateDir, "ui.db"), project.id)
   resources.storage = storage
+  retireStoredCompactionDefault(storage)
   // A secret is served from memory through a named pipe (secret-files.ts), so any pipe a previous
   // process left has no writer behind it and would hang its reader: clear them before anything can ask.
   clearSecrets(project.stateDir)
@@ -1097,9 +1098,8 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     ? createClaudeAgentBrokerBridge({
         accountHelper: accountHelper(home),
         onEvent: (slug, sessionId, event) => claudeRuntimeIngest?.onEvent(slug, sessionId, event),
-        // The ceiling this thread's daemon actually runs under, which is what the header's context reading
-        // has to divide by: a `[1m]` worker forked at the shipped 500K compacts at 500K, and reading its
-        // fullness against 1M reported a comfortable 25% for a session that was half full.
+        // The ceiling this thread's daemon was forked with, which stands in for the window Claude Code
+        // reports itself (the `context-window` event) on a daemon too old to send one.
         onCompactionWindow: (sessionId, window) => claudeRuntimeIngest?.noteCompactionWindow(sessionId, window),
         requestedPermissionMode: (slug) => storage.getSession(slug)?.permission_mode,
         stateDir: project.stateDir,

@@ -269,6 +269,29 @@ test("listSkills round-trips the harness's skill list over the broker socket", {
   }
 })
 
+test("each turn reports the window the CLI says it compacts against, and a session that cannot say reports none", { timeout: 15_000 }, async () => {
+  for (const [scenario, workerEnv, expected] of [
+    // Empty, not absent: a suite run from a worker's own shell can inherit a real one.
+    ["basic", { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "" }, 400_000],
+    ["basic", { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "200000" }, 200_000],
+    ["context-usage-failure", {}, undefined],
+  ] as const) {
+    const b = startBroker(scenario, { workerEnv })
+    const c = clientWith(b.socketPath)
+    try {
+      c.client.sendInput({ id: randomUUID(), text: "hello" })
+      await c.waitEvent((e) => e.kind === "result")
+      if (expected !== undefined) await c.waitEvent((e) => e.kind === "context-window")
+      else await new Promise((r) => setTimeout(r, 300))
+      const windows = c.cap.events.flatMap((e) => (e.kind === "context-window" ? [e.window] : []))
+      assert.deepEqual([...new Set(windows)], expected === undefined ? [] : [expected])
+    } finally {
+      c.client.close()
+      await b.close()
+    }
+  }
+})
+
 test("broker relays a typed permission request and forwards the decision", { timeout: 15_000 }, async () => {
   const b = startBroker("permission")
   try {

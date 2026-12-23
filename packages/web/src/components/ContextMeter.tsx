@@ -19,13 +19,12 @@ import { Popover, PopoverAnchor, PopoverContent } from "./ui/Popover.tsx"
 // its first assistant record, borrowing the window this frizz process last measured for its own model
 // alias until its own turn ends and names one.)
 //
-// THE DENOMINATOR IS THE ROOM THIS THREAD HAS, NOT THE MODEL'S SIZE, and on a Claude thread those are
-// routinely different numbers. Frizz dispatches at the 1M window and then caps the worker at Settings'
-// compaction window (500K by default), and Claude Code's effective window is the `min` of the two — so
-// this dial read "253,862 of 1,000,000 tokens · 25% full" for a session that had used half its room and
-// was heading for a summary (maintainer 2026-09-01). The lowering happens once, server-side, in
-// ClaudeRuntimeIngest.contextWindow. Do not add a second number here to explain the first: the
-// Settings drawer's "Compaction window" field is where that ceiling is named and changed.
+// THE DENOMINATOR IS THE ROOM THIS THREAD HAS, NOT THE MODEL'S SIZE, and on a Claude thread those can be
+// different numbers: Claude Code compacts at the window it picks for the model, the person's /autocompact
+// size, or Settings' "Compaction window", whichever applies. Divided by the model's size, this dial read
+// "253,862 of 1,000,000 tokens · 25% full" for a session capped at 500K that had used half its room and
+// was heading for a summary (maintainer 2026-09-01). Claude Code reports the one it resolved, and
+// ClaudeRuntimeIngest.contextWindow carries it. Do not add a second number here to explain the first.
 //
 // SIZE IS INHERITED, NOT SET. The svg is sized in `em` and the arc colors come from `currentColor`, so
 // the header line's own text scale decides how big this is and what tone it takes — exactly the

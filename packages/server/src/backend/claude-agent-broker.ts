@@ -380,6 +380,17 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
     relay.sendIfAttached(liveWork())
   }
 
+  // HOW MUCH ROOM THE SESSION HAS, asked of the CLI rather than worked out from the model's size: only it
+  // knows the window it picked for the model and the person's own /autocompact size. Asked as each turn
+  // starts and ends, since a model switch or a settings edit moves it, and never awaited: a session that
+  // cannot answer costs the context reading its denominator and nothing else.
+  const reportContextWindow = (sessionId: string): void => {
+    handle.contextWindow().then(
+      (window) => { if (window !== undefined && !closed) emitEvent({ kind: "context-window", sessionId, window }) },
+      () => {},
+    )
+  }
+
   // ASK Claude to name the session, once, from the dispatch prompt.
   //
   // Claude Code normally titles a session by itself on the first user message and appends an
@@ -457,6 +468,7 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
       if (next.done) return { reason: "session-stream-ended" }
       emitEvent(next.value)
       noteLiveWork(next.value)
+      if (next.value.kind === "init" || next.value.kind === "result") reportContextWindow(next.value.sessionId)
       // A `result` is the turn boundary the plugin sync waits for; anything the model or a tool
       // produced before it means a turn is running, whether an input opened it or the session did.
       if (next.value.kind === "result") pluginSync?.turnEnded()

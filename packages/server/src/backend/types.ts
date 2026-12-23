@@ -425,12 +425,11 @@ export interface FoldState {
   // Claude row has a numerator from its first assistant record but no denominator until its first turn
   // ends — and a pre-broker/foreign Claude row never gets one at all. Absent ⇒ NO reading is rendered.
   //
-  // "Runs in", not "the model's size", because a Claude worker's AUTO-COMPACT CEILING lowers it: frizz
-  // dispatches at the 1M window and then hands the CLI a 500K CLAUDE_CODE_AUTO_COMPACT_WINDOW, and
-  // Claude Code's effective window is `min` of the two — so the room this session has is 500K and
-  // dividing by 1M reported it a comfortable 25% full at the moment it was half full (2026-09-01). The
-  // lowering happens once, in ClaudeRuntimeIngest.contextWindow, so every reader downstream of it —
-  // this field, ThreadView.context, the header's context reading — carries one number with one meaning.
+  // "Runs in", not "the model's size", because Claude Code compacts at the smaller of the two: a 1M model
+  // told to compact at 500K has 500K of room, and dividing by 1M reported it a comfortable 25% full at the
+  // moment it was half full (2026-09-01). It is resolved once, in ClaudeRuntimeIngest.contextWindow, so
+  // every reader downstream of it — this field, ThreadView.context, the header's context reading —
+  // carries one number with one meaning.
   contextWindow?: number
   // Newest context compaction — the post-compaction trigger's clock (see NormalizedTail.lastCompactionAt).
   // The two backends observe it differently and neither has a second signal: Claude injects its
@@ -782,12 +781,13 @@ export function claudeWorkerEnv(env: NodeJS.ProcessEnv = process.env): Record<st
   }
 }
 
-// The auto-compact ceiling a Claude worker runs under, from Settings. Claude Code reads
+// The auto-compact ceiling the operator picked for Claude workers, from Settings. Claude Code reads
 // CLAUDE_CODE_AUTO_COMPACT_WINDOW as a token count and caps it to the model's real window, so a value
-// above a 200K model's window is harmless. Unset ⇒ nothing is passed and the CLI uses its own default
-// for the model — the whole 1M window on a `[1m]` model, which is exactly the growth this exists to
-// stop (Settings.autoCompactWindow explains the cost). Composed into the worker environment on every
-// fresh daemon fork; a daemon already running keeps the value it was forked with.
+// above a 200K model's window is harmless. Unset, the default, ⇒ nothing is passed: the variable outranks
+// the person's own /autocompact size and the window Claude Code picks for the model (checked on 2.1.356:
+// a settings file's 300K resolves to 300K without the variable and to the variable's 500K with it).
+// Composed into the worker environment on every fresh daemon fork; a daemon already running keeps the
+// value it was forked with.
 export const CLAUDE_AUTO_COMPACT_WINDOW_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 
 export function claudeCompactionEnv(settings: { autoCompactWindow?: number } | undefined): Record<string, string> {
@@ -835,12 +835,10 @@ export function claudePromptCacheEnv(settings: { promptCacheTtl?: string } | und
 }
 
 // The ceiling READ BACK OUT of a composed worker environment — the same value `claudeCompactionEnv`
-// wrote, recovered where the number matters rather than the variable. Two callers, both of which must
-// agree with what the CLI is actually running under: the daemon stamps it onto its record at fork
-// (BrokerRecord.compactionWindow), and the bridge reports it to the runtime ingest, which lowers the
-// board's context denominator to it (ClaudeRuntimeIngest.noteCompactionWindow). Round-tripping through
-// the environment rather than re-reading Settings is the whole point — Settings moves, a forked daemon
-// does not. Anything unparseable reads as absent; a fabricated denominator is worse than none.
+// wrote, recovered where the number matters rather than the variable. The daemon stamps it onto its
+// record at fork (BrokerRecord.compactionWindow), and the bridge reports that to the runtime ingest
+// (ClaudeRuntimeIngest.noteCompactionWindow). Round-tripping through the environment rather than
+// re-reading Settings is the whole point — Settings moves, a forked daemon does not. Anything unparseable reads as absent; a fabricated denominator is worse than none.
 export function claudeCompactionWindowOf(env: Record<string, string> | undefined): number | undefined {
   const raw = env?.[CLAUDE_AUTO_COMPACT_WINDOW_ENV]
   if (raw === undefined) return undefined

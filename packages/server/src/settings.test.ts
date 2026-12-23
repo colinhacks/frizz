@@ -11,6 +11,7 @@ import {
   legacyMachineSettingsPath,
   readMachineSettings,
   resetSettings,
+  retireStoredCompactionDefault,
   setSettings,
 } from "./settings.ts"
 import { z } from "zod"
@@ -266,6 +267,33 @@ test("a launch prefix that does not parse is refused at save, and the stored set
     const saved = setSettings(alpha, { ...getSettings(alpha, box.home), notifications: false }, box.home)
     assert.equal(saved.notifications, false)
     assert.equal(saved.launchPrefix?.claude, "a | b", "the untouched prefix is kept as it was")
+  } finally {
+    box.done()
+  }
+})
+
+// Frizz set a 500K compaction window of its own until 2026-12-22, and any save stored it.
+test("the retired 500K compaction default leaves a project's stored settings once, and a 500K picked later stays", () => {
+  const box = sandbox()
+  try {
+    const saved = box.open("saved")
+    saved.setSetting("settings", { ...defaultSettings(), autoCompactWindow: 500_000, model: "opus" })
+    retireStoredCompactionDefault(saved)
+    assert.equal(getSettings(saved, box.home).autoCompactWindow, undefined, "Claude Code's own window applies")
+    assert.equal(getSettings(saved, box.home).model, "opus", "the rest of the blob is untouched")
+
+    setSettings(saved, { ...getSettings(saved, box.home), autoCompactWindow: 500_000 }, box.home)
+    retireStoredCompactionDefault(saved)
+    assert.equal(getSettings(saved, box.home).autoCompactWindow, 500_000, "the next open leaves a real choice alone")
+
+    const chosen = box.open("chosen")
+    chosen.setSetting("settings", { ...defaultSettings(), autoCompactWindow: 1_000_000 })
+    retireStoredCompactionDefault(chosen)
+    assert.equal(getSettings(chosen, box.home).autoCompactWindow, 1_000_000, "any other size was picked")
+
+    const fresh = box.open("fresh")
+    retireStoredCompactionDefault(fresh)
+    assert.equal(fresh.getSetting("settings"), undefined, "a project with nothing stored gains no blob")
   } finally {
     box.done()
   }

@@ -103,9 +103,8 @@ export const defaultSettings = (): Settings => ({
   effort: undefined,
   notifications: true,
   localFileOpener: "system",
-  // 500K tokens: half the 1M window every Claude worker is dispatched with. See the schema for why a
-  // worker left to compact at 1M is the biggest single reason a Frizz thread out-spends the TUI.
-  autoCompactWindow: 500_000,
+  // Unset = Claude Code's own window, or the person's /autocompact size. See the schema.
+  autoCompactWindow: undefined,
   // "auto" = the CLI's own tier (1h on a subscription), the cheaper one for a thread: see
   // claudePromptCacheEnv for the measurement.
   promptCacheTtl: "auto",
@@ -127,6 +126,24 @@ export const defaultSettings = (): Settings => ({
   transcriptSearch: false,
   queuePinnedThreads: false,
 })
+
+// Frizz's own `autoCompactWindow` default until 2026-12-22 (see the schema), taken back out of what a
+// project stored. setSettings writes the whole object, so a project that saved any setting while 500K was
+// the default holds it without anyone choosing it, and would keep overriding Claude Code's own window for
+// good. Unlike a stored `permissionMode` (above), nobody can have meant it: the picker's 500K row was the
+// default. Once per project, so a 500K picked after this is a choice and stays.
+const RETIRED_COMPACTION_DEFAULT = 500_000
+const COMPACTION_DEFAULT_RETIRED_KEY = "compactionDefaultRetired"
+
+export function retireStoredCompactionDefault(storage: Storage): void {
+  if (storage.getSetting(COMPACTION_DEFAULT_RETIRED_KEY) === true) return
+  const stored = storage.getSetting(SETTINGS_KEY)
+  if (stored && typeof stored === "object" && (stored as Partial<Settings>).autoCompactWindow === RETIRED_COMPACTION_DEFAULT) {
+    const { autoCompactWindow: _, ...rest } = stored as Partial<Settings>
+    storage.setSetting(SETTINGS_KEY, rest)
+  }
+  storage.setSetting(COMPACTION_DEFAULT_RETIRED_KEY, true)
+}
 
 // What a project with no stored `permissionMode` starts in on THIS machine, when that is not the shipped
 // default. A record in the machine config store with no control behind it, so it survives a settings reset

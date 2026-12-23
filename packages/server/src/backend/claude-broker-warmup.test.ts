@@ -321,25 +321,24 @@ test("a reattach reports the ceiling the DAEMON was forked with, not the one Set
     await waitFor(() => adopted.length > 0)
     assert.deepEqual(adopted, [500_000], "the record outranks today's Settings")
 
-    // A daemon forked by a build that predates the field says nothing, and the environment frizz would
-    // compose for it now is then the closest true statement there is — never silently no ceiling at all,
-    // which would put the dial back to dividing by the model's whole window.
+    // A record with no ceiling is a daemon forked with none, which is the default: the drawer moving to
+    // 200K since then says nothing about it.
     const record = readBrokerRecord(recordPath)!
     delete (record as { compactionWindow?: number }).compactionWindow
     writeFileSync(recordPath, JSON.stringify(record))
     second.close()
     await sleep(300)
-    const preField: Array<number | undefined> = []
+    const uncapped: Array<number | undefined> = []
     const third = createClaudeAgentBrokerBridge({
       stateDir: dir, executablePath: exe, env,
       getSettings: () => ({ autoCompactWindow: 200_000 }),
-      onCompactionWindow: (_sessionId, window) => preField.push(window),
+      onCompactionWindow: (_sessionId, window) => uncapped.push(window),
       ownedSessions: () => [{ threadSlug: slug, sessionId, cwd: dir }],
     })
     second = third
     await third.warmUp()
-    await waitFor(() => preField.length > 0)
-    assert.deepEqual(preField, [200_000], "a pre-field record falls back to the composed environment")
+    await waitFor(() => uncapped.length > 0)
+    assert.deepEqual(uncapped, [undefined], "no ceiling on the record is no ceiling")
   } finally {
     second?.releaseSession(slug, sessionId, "session-deleted")
     second?.close()

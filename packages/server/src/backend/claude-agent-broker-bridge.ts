@@ -32,7 +32,7 @@ import {
   parseClaudeAskUserQuestion,
   type ClaudeAskSpec,
 } from "./claude-permission-interactions.ts"
-import { FRIZZ_MCP, claudeCompactionEnv, claudeCompactionWindowOf, claudePromptCacheEnv, claudeWorkerEnv, frizzCliEnv, type FrizzCli } from "./types.ts"
+import { FRIZZ_MCP, claudeCompactionEnv, claudePromptCacheEnv, claudeWorkerEnv, frizzCliEnv, type FrizzCli } from "./types.ts"
 import type { WorkerMcpServers } from "./project-mcp-servers.ts"
 import { launchPrefixArgv } from "./launch-prefix.ts"
 
@@ -653,13 +653,9 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
     // reports the value it was forked with rather than whatever Settings says now — the board divides
     // the context reading by it, and a running thread keeps its ceiling while the drawer moves. Reported
     // from `bind` and not from `attach` because `warmUp` is the case that most needs it: a daemon that
-    // outlived frizz is exactly the one whose ceiling nothing else remembers.
-    //
-    // A record written by a daemon that predates the field says nothing, and the environment frizz would
-    // compose for it now is then the closest true statement there is — exact on a fresh fork (`attach`
-    // spreads this same value), and on an adopted pre-field daemon the value it would have been forked
-    // with unless the drawer moved since. See ClaudeRuntimeIngest.noteCompactionWindow.
-    deps.onCompactionWindow?.(sessionId, record.compactionWindow ?? claudeCompactionWindowOf(claudeCompactionEnv(deps.getSettings?.())))
+    // outlived frizz is exactly the one whose ceiling nothing else remembers. A record that names none
+    // was forked with none, which is the default. See ClaudeRuntimeIngest.noteCompactionWindow.
+    deps.onCompactionWindow?.(sessionId, record.compactionWindow)
     return session
   }
 
@@ -682,8 +678,7 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
       // claudeWorkerEnv). Spread here rather than inherited, which is what gives these per-thread
       // values priority over anything in the environment frizz itself was launched with.
       ...claudeWorkerEnv(deps.env),
-      // The auto-compact ceiling, from Settings (500K by default). Without it a `[1m]` worker compacts
-      // only near 1M, re-sending up to 5x a TUI session's conversation on every turn past 200K.
+      // The auto-compact ceiling the operator picked in Settings, if any; otherwise Claude Code's own.
       ...claudeCompactionEnv(deps.getSettings?.()),
       ...claudePromptCacheEnv(deps.getSettings?.()),
       ...(we?.permDir ? { FRIZZ_PERM_DIR: we.permDir } : {}),

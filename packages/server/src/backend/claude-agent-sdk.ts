@@ -231,6 +231,8 @@ export interface ClaudeQueryHandle extends AsyncIterable<ClaudeQueryEvent> {
    * control channel alone.
    */
   reloadSkills(): Promise<ClaudeSkillInfo[]>
+  /** The window Claude Code compacts this session against (ClaudeContextWindowEvent), when it says. */
+  contextWindow(): Promise<number | undefined>
   setPermissionMode(mode: ClaudePermissionMode): Promise<void>
   // Ask the provider to name the session from `description` and PERSIST the name as the `ai-title`
   // record frizz's tailer reads. See CLAUDE_TITLE_NEEDS_EXPLICIT_REQUEST below for why the broker has
@@ -736,6 +738,15 @@ class RealClaudeQueryHandle implements ClaudeQueryHandle {
       } catch { continue }
     }
     return sources
+  }
+
+  // `summary` answers from what the CLI already holds: 8–44ms on 2.1.356, about a second for a session's
+  // first. The full report above counts tokens over the API.
+  async contextWindow(): Promise<number | undefined> {
+    this.assertOpen()
+    const usage = await this.awaitOpenControl(this.sdkQuery.getContextUsage({ detail: "summary" }))
+    const window: unknown = usage?.rawMaxTokens
+    return typeof window === "number" && Number.isInteger(window) && window > 0 ? window : undefined
   }
 
   // Unqueue a follow-up the operator has taken back.

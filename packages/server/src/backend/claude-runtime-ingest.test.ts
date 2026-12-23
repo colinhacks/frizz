@@ -532,7 +532,7 @@ test("sub-agent window: a bare and a 1M row that disagree report nothing", async
 })
 
 // ---- the auto-compact ceiling ---------------------------------------------------------------------
-// Frizz dispatches at the 1M window and then hands the worker a 500K CLAUDE_CODE_AUTO_COMPACT_WINDOW,
+// A worker dispatched at the 1M window can be handed a 500K CLAUDE_CODE_AUTO_COMPACT_WINDOW,
 // and Claude Code's effective window is the `min` of the two — its own /config help says so. The dial
 // divided by the model's number instead, so a session with 253,862 tokens of a 500K allowance rendered
 // "25% full" (maintainer 2026-09-01). The lowering lives here, once, so every reader downstream gets
@@ -609,5 +609,42 @@ test("compaction ceiling: it is released with the session, like every other per-
   ingest.onEvent("t", sessionId, initAs("claude-opus-5"))
   await ingest.drain()
   assert.equal(ingest.contextWindow(sessionId), 1_000_000)
+  ingest.close()
+})
+
+// ---- the window Claude Code says it resolved -------------------------------------------------------
+// Frizz passes no ceiling by default (2026-12-22), so the size a session compacts at is Claude Code's to
+// pick, or the person's from /autocompact. Neither is in `modelUsage`; the daemon asks and reports it.
+
+const resolved = (window: number): ClaudeQueryEvent => ({ kind: "context-window", sessionId, window })
+
+test("resolved window: it wins over the model's size and over the ceiling the daemon was forked with", async () => {
+  const ingest = createClaudeRuntimeIngest({ nudge: () => {} })
+  ingest.noteCompactionWindow(sessionId, 500_000)
+  ingest.onEvent("t", sessionId, initAs("claude-opus-5"))
+  ingest.onEvent("t", sessionId, resolved(400_000))
+  await ingest.drain()
+  assert.equal(ingest.contextWindow(sessionId), 400_000, "inside the first turn, before any result")
+  ingest.onEvent("t", sessionId, resultBilling({ "claude-opus-5": 1_000_000 }))
+  await ingest.drain()
+  assert.equal(ingest.contextWindow(sessionId), 400_000, "a result naming the model's size does not undo it")
+  ingest.onEvent("t", sessionId, resolved(1_000_000))
+  await ingest.drain()
+  assert.equal(ingest.contextWindow(sessionId), 1_000_000, "the newest reading stands")
+  ingest.release(sessionId)
+  assert.equal(ingest.contextWindow(sessionId), undefined)
+  ingest.close()
+})
+
+test("resolved window: a sub-agent on another model inherits a smaller window, never the parent model's own size", async () => {
+  const ingest = createClaudeRuntimeIngest({ nudge: () => {} })
+  ingest.onEvent("t", sessionId, initAs("claude-haiku-4-5"))
+  ingest.onEvent("t", sessionId, resultBilling({ "claude-haiku-4-5": 200_000, "claude-opus-5": 1_000_000 }))
+  ingest.onEvent("t", sessionId, resolved(200_000))
+  await ingest.drain()
+  assert.equal(ingest.modelContextWindow(sessionId, "claude-opus-5"), 1_000_000, "200K is what Haiku has, not a ceiling")
+  ingest.onEvent("t", sessionId, resolved(150_000))
+  await ingest.drain()
+  assert.equal(ingest.modelContextWindow(sessionId, "claude-opus-5"), 150_000)
   ingest.close()
 })
