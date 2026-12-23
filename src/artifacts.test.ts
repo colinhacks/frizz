@@ -80,13 +80,18 @@ function legacyFixtureDigest(manifest: Record<string, unknown>): string {
   }));
 }
 
+/** Every runtime file THIS process's lists name. */
+const OWN_REQUIRED_FILES: string[] = [
+  ...DETACHED_DAEMON_ENTRIES.map((entry) => `src/${detachedDaemonOutputName(entry)}`),
+  ...WORKER_PLUGIN_REQUIRED_FILES,
+];
+
 /**
- * `omit` models an artifact built from source that NARROWED the worker-plugin closure: the file is
- * absent from the tree AND from the manifest, and the digest is computed over what remains, exactly as
- * a build from that source would produce. Nothing is tampered with — this artifact is internally
- * perfect and merely younger than the list THIS test process holds.
+ * `omit` leaves a file out of the tree AND of the manifest, and the digest is computed over what remains,
+ * as a build without that file would produce. Nothing is tampered with. `required` is the list the
+ * artifact's own source holds; without it the artifact records none, as one from an older launcher does.
  */
-function fixture(root: string, content: string, omit: readonly string[] = []): string {
+function fixture(root: string, content: string, omit: readonly string[] = [], required?: string[]): string {
   const digest = "0".repeat(64);
   const dir = join(root, digest);
   mkdirSync(join(dir, "web", "assets"), { recursive: true });
@@ -146,10 +151,11 @@ function fixture(root: string, content: string, omit: readonly string[] = []): s
         "board/index.mjs": hash("index"),
         "board/thread-update.mjs": hash("update"),
       } as Record<string, string>,
+      ...(required ? { requiredRuntimeFiles: required } : {}),
     };
-  // Whatever the closure names beyond the files typed above, so widening the list needs no edit here:
+  // Whatever the lists name beyond the files typed above, so widening the list needs no edit here:
   // adding three board modules to it on 2026-11-10 failed fifteen tests in this file at once.
-  for (const file of WORKER_PLUGIN_REQUIRED_FILES) {
+  for (const file of OWN_REQUIRED_FILES) {
     if (manifest.runtimeFiles[file]) continue;
     mkdirSync(dirname(join(dir, "runtime", file)), { recursive: true });
     writeFileSync(join(dir, "runtime", file), file);
@@ -479,47 +485,112 @@ test("Update & Restart promotes even when the artifact it replaces no longer ver
 });
 
 /**
- * THE DEADLOCK, from the other direction. artifacts.test.ts already pins what happens when source
- * WIDENS the closure — the artifact it replaces stops verifying and the update lands anyway. Narrowing
- * had no such escape, and on 2026-08-26 it cost the maintainer their update: `dafe4309` deleted
- * cc-worker/bin/browser-mcp.mjs together with the closure entry requiring it, correctly and in one
- * commit, and every instance built before that refused to update — "Frizz worker plugin closure is
- * missing cc-worker/bin/browser-mcp.mjs", naming a file the new source is right not to have.
- *
- * The building process is ALWAYS the older one during Update & Restart, so its list can only ever be
- * a stale opinion about the checkout it is staging. Nothing on that path may be gated on it.
+ * THE DEADLOCK, from the other direction. The process that builds, promotes and re-executes during Update
+ * & Restart is ALWAYS the older one, so its lists are a stale opinion about the source it is staging.
+ * On 2026-08-26 the maintainer lost an update to that: `dafe4309` deleted cc-worker/bin/browser-mcp.mjs
+ * together with the closure entry requiring it, in one commit, and every instance built before it refused
+ * to update, naming a file the new source was right not to have. A renamed daemon is the same case.
  */
-test("an artifact built from source that NARROWED the closure still publishes and reads back", () => {
-  const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-narrowed-closure-"));
-  // The new source dropped this file and the entry that required it. THIS process has not caught up.
-  const dropped = "cc-worker/hooks/agent-bind.mjs";
-  assert.ok(WORKER_PLUGIN_REQUIRED_FILES.includes(dropped as (typeof WORKER_PLUGIN_REQUIRED_FILES)[number]));
-  const digest = fixture(root, "narrowed", [dropped]);
+for (const dropped of ["cc-worker/hooks/agent-bind.mjs", "src/agent-host-daemon.js"]) {
+  test(`an update to source that no longer lists ${dropped} publishes, promotes and starts`, async () => {
+    const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-narrowed-"));
+    const state = join(root, "state");
+    assert.ok(OWN_REQUIRED_FILES.includes(dropped));
+    const digest = fixture(root, "narrowed", [dropped], OWN_REQUIRED_FILES.filter((file) => file !== dropped));
+    // Back to a staging directory, so this is the real publish path buildFrizzArtifact ends on.
+    const staging = join(root, ".staging-narrowed");
+    renameSync(join(root, digest), staging);
 
-  // The BOOT path is unchanged and still refuses it: there the launcher is choosing something to serve
-  // from, and this build's list is a fact about the worker this build dispatches.
-  assert.throws(() => readFrizzArtifact(digest, root), /failed manifest validation/);
+    const { candidate } = await promoteCurrentSourceArtifact(state, sourceFixture(root), root, {
+      build: () => publishFrizzArtifactStaging(staging, digest, root),
+    });
+    assert.equal(candidate.digest, digest);
+    // The read the old launcher makes last, to re-execute into the new artifact.
+    assert.equal(readStableArtifact(state, root)?.digest, digest);
+  });
 
-  // The BUILD path reads the same artifact back without complaint. Its closure was already asserted by
-  // the only list entitled to judge it — the snapshot's, through the source-owned script.
-  const read = readFrizzArtifact(digest, root, { workerPluginClosure: false });
-  assert.equal(read.digest, digest);
-  assert.equal(existsSync(join(read.runtimeDir, dropped)), false);
+  test(`a build without ${dropped} that records no list of its own is refused, never reused`, () => {
+    const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-unrecorded-"));
+    const source = sourceFixture(root);
+    // Its source matches the checkout exactly, which is what kept the broken build of 2026-12-23 in use.
+    const digest = markReusableArtifact(root, fixture(root, "unrecorded", [dropped]), source);
+    assert.throws(() => readFrizzArtifact(digest, root), new RegExp(`failed manifest validation.*${dropped}`));
+    assert.equal(findReusableFrizzArtifact(source, root), null);
+  });
+}
+
+test("an artifact without a file its own source lists is refused, whatever this process lists", () => {
+  const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-own-list-"));
+  const digest = fixture(root, "own-list", [], [...OWN_REQUIRED_FILES, "src/later-daemon.js"]);
+  assert.throws(() => readFrizzArtifact(digest, root), /failed manifest validation.*src\/later-daemon\.js/);
 });
 
-test("publishing a narrowed-closure staging tree is not gated on the publisher's own list", () => {
-  const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-narrowed-publish-"));
-  const dropped = "board/thread-update.mjs";
-  const digest = fixture(root, "narrowed-publish", [dropped]);
-  // Back to a staging directory, so this is the real publish path buildFrizzArtifact ends on.
-  const staging = join(root, ".staging-narrowed");
-  renameSync(join(root, digest), staging);
+/**
+ * A whole build of a source whose lists share nothing with this process's: what Update & Restart does
+ * when the checkout moved. Until 2026-12-23 the daemons bundled, and the check that they landed, came
+ * from the launcher, so an update that renamed a daemon shipped without it and no Claude thread started.
+ */
+test("a build takes every list from the source it is building, never from the launcher", async () => {
+  const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-source-lists-"));
+  const source = sourceFixture(root);
+  const write = (file: string, text: string) => {
+    mkdirSync(dirname(join(source, file)), { recursive: true });
+    writeFileSync(join(source, file), text);
+  };
+  write("package.json", '{"type":"module"}');
+  write("packages/server/package.json", '{"type":"module"}');
+  write("node_modules/native-lib/package.json", '{"name":"native-lib","version":"1.0.0"}');
+  write(
+    "packages/server/src/detached-daemons.ts",
+    `export const DETACHED_DAEMON_ENTRIES = ["packages/server/src/later-daemon.ts"] as const
+export const detachedDaemonOutputName = (entry: string): string => entry.split("/").pop()!.replace(/\\.ts$/, ".js")\n`
+  );
+  write("src/worker-plugin-closure.ts", 'export const WORKER_PLUGIN_REQUIRED_FILES = ["cc-worker/later.mjs"] as const\n');
+  write("src/runtime-native-externals.ts", 'export const RUNTIME_NATIVE_EXTERNALS = ["native-lib"] as const\n');
+  write("cc-worker/later.mjs", "later\n");
+  write("board/index.mjs", "index\n");
+  /** The build's commands, standing in for the bundlers. `emit` is what the runtime bundler writes. */
+  const build = (emit: (entry: string, dir: string) => void) =>
+    buildFrizzArtifact(source, root, {
+      runCommand: (args, snapshot) => {
+        if (args[1] === "--filter") {
+          mkdirSync(join(snapshot, "packages", "web", "dist"), { recursive: true });
+          writeFileSync(join(snapshot, "packages", "web", "dist", "index.html"), "web");
+        }
+        if (args[0] !== "scripts/build-runtime.mjs") return;
+        const [, output, ...entries] = args;
+        writeFileSync(output!, "runtime");
+        assert.deepEqual(entries, ["packages/server/src/later-daemon.ts"]);
+        for (const entry of entries) emit(entry, dirname(output!));
+      },
+    });
+  try {
+    await assert.rejects(build(() => {}), /missing the detached daemon later-daemon\.js/);
+    const artifact = await build((entry, dir) => writeFileSync(join(dir, detachedDaemonOutputName(entry)), "daemon"));
+    assert.deepEqual(artifact.manifest.requiredRuntimeFiles, ["src/later-daemon.js", "cc-worker/later.mjs"]);
+    assert.ok(existsSync(join(artifact.runtimeDir, "node_modules", "native-lib", "package.json")));
+    assert.equal(findReusableFrizzArtifact(source, root)?.digest, artifact.digest);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
-  const published = publishFrizzArtifactStaging(staging, digest, root);
-  assert.equal(published.digest, digest);
-  assert.equal(existsSync(join(published.runtimeDir, dropped)), false);
-  // …and the same artifact is still rejected by a boot-path read, which is what forces the rebuild.
-  assert.throws(() => readFrizzArtifact(digest, root), /failed manifest validation/);
+// What a launcher from before 2026-12-23 still does when it updates to this source: it names the daemons
+// IT was built with. The bundler is this source's own script, so it is the half that can put that right.
+test("the runtime bundler emits this source's daemons when an older launcher names only its own", () => {
+  const out = mkdtempSync(join(tmpdir(), "frizz-artifacts-stale-caller-"));
+  const stale = "packages/server/src/backend/claude-agent-broker.ts";
+  assert.ok(!(DETACHED_DAEMON_ENTRIES as readonly string[]).includes(stale));
+  try {
+    execFileSync("nub", ["scripts/build-runtime.mjs", join(out, "index.js"), stale], {
+      cwd: resolve(import.meta.dirname, ".."),
+      stdio: "pipe",
+    });
+    for (const entry of [stale, ...DETACHED_DAEMON_ENTRIES])
+      assert.ok(existsSync(join(out, detachedDaemonOutputName(entry))), `${entry} was emitted`);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
 });
 
 test("capturing a snapshot never judges the checkout's worker plugin by THIS build's list", () => {

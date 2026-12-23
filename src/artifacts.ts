@@ -23,15 +23,14 @@ import { access, lstat, readFile, readdir, readlink, realpath } from "node:fs/pr
 import { arch, homedir, platform } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 import {
   DETACHED_DAEMON_ENTRIES,
   detachedDaemonOutputName,
 } from "@frizz/server/detached-daemons";
 import { frizzPaths } from "@frizz/server/frizz-paths";
-import {
-  WORKER_PLUGIN_REQUIRED_FILES,
-  assertWorkerPluginClosure,
-} from "./worker-plugin-closure.ts";
+import { RUNTIME_NATIVE_EXTERNALS } from "./runtime-native-externals.ts";
+import { WORKER_PLUGIN_REQUIRED_FILES } from "./worker-plugin-closure.ts";
 
 export interface FrizzArtifactManifest {
   version: 1 | 2;
@@ -53,6 +52,13 @@ export interface FrizzArtifactManifest {
   dependencyCell?: string;
   webFiles: Record<string, string>;
   runtimeFiles: Record<string, string>;
+  /**
+   * The runtime files this artifact's own source says it cannot run without (requiredRuntimeFiles).
+   * Absent on an artifact whose builder took its lists from itself rather than from the source; a
+   * reader checks one of those against its own lists. Outside the digest, like createdAt, so a
+   * launcher that predates the field still verifies the artifact.
+   */
+  requiredRuntimeFiles?: string[];
 }
 
 export interface FrizzArtifactHost {
@@ -383,13 +389,65 @@ function frizzSourceTrees(source: string, destination: string): SnapshotTree[] {
   }));
 }
 
+/** What a source says its own artifact is made of. */
+interface SourceBuildLists {
+  /** Modules spawned as their own `node <file>` process, from the source root. */
+  daemonEntries: readonly string[];
+  daemonOutputName: (entry: string) => string;
+  workerPluginFiles: readonly string[];
+  nativeExternals: readonly string[];
+}
+
+/** The lists of the source THIS process was built from. Only right for that source. */
+const OWN_BUILD_LISTS: SourceBuildLists = {
+  daemonEntries: DETACHED_DAEMON_ENTRIES,
+  daemonOutputName: detachedDaemonOutputName,
+  workerPluginFiles: WORKER_PLUGIN_REQUIRED_FILES,
+  nativeExternals: RUNTIME_NATIVE_EXTERNALS,
+};
+
+/**
+ * The same lists, read out of the source being built.
+ *
+ * Update & Restart builds the NEW checkout inside the OLD launcher, so a list compiled into this process
+ * describes the wrong source. On 2026-12-23 an update across the commit that replaced two daemons with
+ * `agent-host-daemon` bundled the old two, checked the result against the same old list, and promoted a
+ * build in which no Claude thread could start. A list that describes the source is read here, never
+ * imported at the top of this file for a build to use.
+ */
+async function readSourceBuildLists(source: string): Promise<SourceBuildLists> {
+  const load = (file: string) => import(pathToFileURL(join(source, file)).href);
+  const nativeExternals = "src/runtime-native-externals.ts";
+  const [daemons, workerPlugin, externals] = await Promise.all([
+    load("packages/server/src/detached-daemons.ts"),
+    load("src/worker-plugin-closure.ts"),
+    // Newer than the other two: a checkout moved back past it means the list this file held then.
+    existsSync(join(source, nativeExternals)) ? load(nativeExternals) : { RUNTIME_NATIVE_EXTERNALS },
+  ]);
+  return {
+    daemonEntries: daemons.DETACHED_DAEMON_ENTRIES,
+    daemonOutputName: daemons.detachedDaemonOutputName,
+    workerPluginFiles: workerPlugin.WORKER_PLUGIN_REQUIRED_FILES,
+    nativeExternals: externals.RUNTIME_NATIVE_EXTERNALS,
+  };
+}
+
+/** Every file a runtime tree needs by name, relative to `runtime/`: nothing imports these, so a bundle
+ *  can lose one and still build. */
+function requiredRuntimeFiles(lists: SourceBuildLists): string[] {
+  return [
+    ...lists.daemonEntries.map((entry) => `src/${lists.daemonOutputName(entry)}`),
+    ...lists.workerPluginFiles,
+  ];
+}
+
 // A detached daemon is spawned as its own `node <file>` process, so it must be a REAL FILE beside
 // the bundle — an import edge into index.js is not enough. Fail the BUILD when one is missing:
 // shipping it costs a live outage that only shows up on a promoted artifact, with a misleading
 // "daemon exited before it became ready" (2026-07-23). See server/src/detached-daemons.ts.
-function assertDetachedDaemonClosure(runtimeSrc: string): void {
-  for (const entry of DETACHED_DAEMON_ENTRIES) {
-    const emitted = detachedDaemonOutputName(entry);
+function assertDetachedDaemonClosure(runtimeSrc: string, lists: SourceBuildLists): void {
+  for (const entry of lists.daemonEntries) {
+    const emitted = lists.daemonOutputName(entry);
     if (!existsSync(join(runtimeSrc, emitted)))
       throw new Error(
         `Frizz runtime bundle is missing the detached daemon ${emitted} (built from ${entry}); it is spawned as its own node process and must exist beside index.js`
@@ -843,6 +901,8 @@ function validArtifactManifest(
     (value.sourceFingerprint === undefined || /^[a-f0-9]{64}$/.test(value.sourceFingerprint)) &&
     typeof value.nodeVersion === "string" && value.nodeVersion.length > 0 &&
     validArtifactFileMap(value.webFiles) && validArtifactFileMap(value.runtimeFiles) &&
+    (value.requiredRuntimeFiles === undefined ||
+      (Array.isArray(value.requiredRuntimeFiles) && value.requiredRuntimeFiles.every(validArtifactRelativePath))) &&
     (value.dependencyCell === undefined || /^[a-f0-9]{64}$/.test(value.dependencyCell)) &&
     (host === undefined ||
       (!!host &&
@@ -914,14 +974,6 @@ function runArtifactCommand(args: string[], source: string): Promise<void> {
   });
 }
 
-// @parcel/watcher ships each platform's binary as its own optional package, copied below with the
-// rest of its closure. It was one of three until the database moved to node:sqlite and sign-in
-// moved off node-pty, both of which published every OS's prebuilds inside one package and needed a
-// host filter here.
-const RUNTIME_NATIVE_EXTERNALS = [
-  "@parcel/watcher",
-] as const;
-
 interface FrizzDependencyCellManifest {
   version: 1;
   digest: string;
@@ -942,7 +994,7 @@ function dependencyCellRoot(root: string): string {
   return join(root, "cells");
 }
 
-function dependencyCellInputs(source: string, host: FrizzArtifactHost): string {
+function dependencyCellInputs(source: string, host: FrizzArtifactHost, externals: readonly string[]): string {
   const inputs = [
     "package.json",
     "pnpm-lock.yaml",
@@ -957,6 +1009,7 @@ function dependencyCellInputs(source: string, host: FrizzArtifactHost): string {
     if (existsSync(file)) hash.update(readFileSync(file));
     else hash.update("<absent>");
   }
+  hash.update(`externals\0${JSON.stringify(externals)}`);
   hash.update(`host\0${JSON.stringify(host)}`);
   return hash.digest("hex");
 }
@@ -1025,7 +1078,7 @@ function packageDirectory(requireFrom: NodeRequire, name: string): string {
   }
 }
 
-function copyResolvedPackageClosure(source: string, modules: string): void {
+function copyResolvedPackageClosure(source: string, modules: string, externals: readonly string[]): void {
   const serverRequire = createRequire(join(source, "packages", "server", "package.json"));
   const copied = new Set<string>();
   const copyPackage = (name: string, requireFrom: NodeRequire, optional = false): void => {
@@ -1059,12 +1112,16 @@ function copyResolvedPackageClosure(source: string, modules: string): void {
     for (const dependency of Object.keys(manifest.optionalDependencies ?? {}).sort())
       copyPackage(dependency, packageRequire, true);
   };
-  for (const dependency of RUNTIME_NATIVE_EXTERNALS) copyPackage(dependency, serverRequire);
+  for (const dependency of externals) copyPackage(dependency, serverRequire);
 }
 
-function ensureFrizzDependencyCell(source: string, root: string): FrizzDependencyCell {
+function ensureFrizzDependencyCell(
+  source: string,
+  root: string,
+  externals: readonly string[]
+): FrizzDependencyCell {
   const host = currentArtifactHost();
-  const inputs = dependencyCellInputs(source, host);
+  const inputs = dependencyCellInputs(source, host, externals);
   const cells = dependencyCellRoot(root);
   mkdirSync(cells, { recursive: true, mode: 0o700 });
   // The input digest narrows the scan without assuming dependency-cell output names in advance.
@@ -1079,7 +1136,7 @@ function ensureFrizzDependencyCell(source: string, root: string): FrizzDependenc
   try {
     const modules = join(staging, "node_modules");
     mkdirSync(modules, { recursive: true, mode: 0o700 });
-    copyResolvedPackageClosure(source, modules);
+    copyResolvedPackageClosure(source, modules, externals);
     assertNoExternalArtifactSymlinks(modules);
     const files = collectFiles(staging);
     const digest = dependencyCellDigest(inputs, files);
@@ -1102,13 +1159,7 @@ function ensureFrizzDependencyCell(source: string, root: string): FrizzDependenc
   }
 }
 
-/**
- * Publish a completed staging directory; an identical concurrent publisher wins safely.
- *
- * `workerPluginClosure: false` on the read-back, because this artifact was built from a checkout that
- * may be newer than the process publishing it — see readFrizzArtifact's own note. Its closure was
- * already asserted, moments ago, by the one list entitled to judge it: the snapshot's.
- */
+/** Publish a completed staging directory; an identical concurrent publisher wins safely. */
 export function publishFrizzArtifactStaging(
   staging: string,
   digest: string,
@@ -1123,7 +1174,7 @@ export function publishFrizzArtifactStaging(
     if (!renameLostPublishRace(error, dir)) throw error;
     rmSync(staging, { recursive: true, force: true });
   }
-  return readFrizzArtifact(digest, root, { workerPluginClosure: false });
+  return readFrizzArtifact(digest, root);
 }
 
 export async function buildFrizzArtifact(
@@ -1165,8 +1216,10 @@ export async function buildFrizzArtifact(
     // what its worker needs, so only the snapshot can hold both halves of the question at once. It runs
     // before the slow steps so a renamed hook costs a second rather than a web build.
     options.onProgress?.("Checking the captured worker-plugin closure");
+    let lists: SourceBuildLists;
     try {
       await runCommand([WORKER_PLUGIN_CLOSURE_SCRIPT, source], source);
+      lists = await readSourceBuildLists(source);
     } catch (error) {
       step("capture", "failed");
       throw error;
@@ -1208,7 +1261,7 @@ export async function buildFrizzArtifact(
           [
             "scripts/build-runtime.mjs",
             join(staging, "runtime", "src", "index.js"),
-            ...DETACHED_DAEMON_ENTRIES,
+            ...lists.daemonEntries,
           ],
           source
         )
@@ -1220,11 +1273,11 @@ export async function buildFrizzArtifact(
     const webSource = join(source, "packages", "web", "dist");
     if (!existsSync(webSource))
       throw new Error("Frizz web build did not produce packages/web/dist");
-    assertDetachedDaemonClosure(join(staging, "runtime", "src"));
+    assertDetachedDaemonClosure(join(staging, "runtime", "src"), lists);
     options.onProgress?.("Finalizing immutable artifact");
     finalizing = true;
     step("finalize", "live");
-    const cell = ensureFrizzDependencyCell(source, root);
+    const cell = ensureFrizzDependencyCell(source, root, lists.nativeExternals);
     symlinkSync(relative(join(staging, "runtime"), cell.modulesDir), join(staging, "runtime", "node_modules"), "dir");
     // dispatch.ts resolves four parents above the deployed server module, which lands at this
     // runtime root. Keep the plugin inside the verified runtime closure rather than pointing a
@@ -1258,10 +1311,9 @@ export async function buildFrizzArtifact(
     });
     const dir = join(root, digest);
     if (existsSync(join(dir, "manifest.json"))) {
-      // Same digest means same source, so this is our own artifact under another builder's hand — and
-      // the closure question belongs to that source either way. Same reason as the publish read-back.
+      // Same digest means same source, so this is our own artifact under another builder's hand.
       rmSync(staging, { recursive: true, force: true });
-      const existing = readFrizzArtifact(digest, root, { workerPluginClosure: false });
+      const existing = readFrizzArtifact(digest, root);
       step("finalize", "done");
       return existing;
     }
@@ -1276,6 +1328,7 @@ export async function buildFrizzArtifact(
       host: currentArtifactHost(),
       webFiles,
       runtimeFiles,
+      requiredRuntimeFiles: requiredRuntimeFiles(lists),
       dependencyCell: cell.digest,
     };
     writeFileSync(
@@ -1296,30 +1349,21 @@ export async function buildFrizzArtifact(
   }
 }
 
-export interface ReadFrizzArtifactOptions {
-  /**
-   * Check the artifact against THIS build's WORKER_PLUGIN_REQUIRED_FILES. Default true, and right for
-   * every boot-path read: the launcher is selecting an artifact to serve from, and an old one that
-   * predates a widened closure has to be rebuilt rather than run.
-   *
-   * The BUILD path passes false, and the difference is who is entitled to answer. An artifact this
-   * process just built out of the checkout carries the CHECKOUT's worker, not this build's, so this
-   * build's list is not a fact about it — it is a stale opinion, and it can only ever produce a false
-   * failure. When source NARROWS the closure that false failure is total: on 2026-08-26 the running
-   * instance refused its own update, naming cc-worker/bin/browser-mcp.mjs, which `dafe4309` had just
-   * deleted along with the entry that required it. Update & Restart is the only control that moves an
-   * instance past a stale opinion, so nothing on that path may be gated on one — the same position
-   * promoteCurrentSourceArtifact takes on the artifact it replaces.
-   */
-  workerPluginClosure?: boolean;
-}
-
+/**
+ * Read an artifact and verify it whole: its digest, every file, and that it holds what it needs to run.
+ *
+ * What it needs is the ARTIFACT's own list, never this process's. After Update & Restart's build, the
+ * old launcher promotes the new artifact and re-executes into it, and a list compiled into that launcher
+ * can only produce a false failure there: on 2026-08-26 the running instance refused its own update,
+ * naming a file the new source had just deleted. An artifact with no list of its own came from a builder
+ * that took its lists from itself, which is how one shipped without a daemon it spawns (2026-12-23), so
+ * it is held to this process's: a launch reads what its own checkout built, and refusing one that lacks
+ * a file gets it rebuilt.
+ */
 export function readFrizzArtifact(
   digest: string,
-  root = defaultArtifactRoot(),
-  options: ReadFrizzArtifactOptions = {}
+  root = defaultArtifactRoot()
 ): FrizzArtifact {
-  const checkWorkerPluginClosure = options.workerPluginClosure ?? true;
   if (!/^[a-f0-9]{64}$/.test(digest))
     throw new Error("invalid Frizz artifact digest");
   const dir = join(root, digest);
@@ -1334,20 +1378,23 @@ export function readFrizzArtifact(
   }
   if (!validArtifactManifest(manifest, digest) ||
     (manifest.version === 2 && !manifest.dependencyCell) ||
-    (checkWorkerPluginClosure &&
-      !WORKER_PLUGIN_REQUIRED_FILES.every((file) => manifest.runtimeFiles[file])) ||
     !existsSync(join(dir, "web")) ||
     !existsSync(join(dir, "runtime", "src", "index.js"))
   ) {
     throw new Error(`Frizz artifact ${digest} failed manifest validation`);
   }
+  // On disk too: every file the manifest lists is hashed below.
+  const missing = (manifest.requiredRuntimeFiles ?? requiredRuntimeFiles(OWN_BUILD_LISTS)).find(
+    (file) => !manifest.runtimeFiles[file]
+  );
+  if (missing)
+    throw new Error(`Frizz artifact ${digest} failed manifest validation: its runtime is missing ${missing}`);
   const calculated = artifactDigestFromIdentity(manifest);
   // Existing v1 artifacts used the checkout basename. They remain readable, but source matching
   // below still requires the canonical path, so a collision cannot be selected for a new checkout.
   if (calculated !== digest && legacyArtifactDigest(manifest) !== digest)
     throw new Error(`Frizz artifact ${digest} failed root digest validation (calculated ${calculated})`);
   try {
-    if (checkWorkerPluginClosure) assertWorkerPluginClosure(join(dir, "runtime"));
     const cell = manifest.dependencyCell
       ? readFrizzDependencyCell(manifest.dependencyCell, root)
       : undefined;
@@ -1573,9 +1620,9 @@ export async function ensureStableFrizzArtifact(
  * the artifact it replaced as the single rollback target.
  *
  * The currently promoted artifact is read ONLY for that rollback slot; it is deliberately NOT a
- * precondition. One built before source tightened artifact validation — a new
- * WORKER_PLUGIN_REQUIRED_FILES entry, say — stops verifying while its child keeps serving perfectly
- * happily, and refusing to update THEN disables the one control that moves the instance past it.
+ * precondition. One that lacks a file it needs, or that an older launcher built, can stop verifying
+ * while its child keeps serving, and refusing to update THEN disables the one control that moves the
+ * instance past it.
  * promoteFrizzArtifact takes the same position on a broken previous pointer.
  */
 export async function promoteCurrentSourceArtifact(
