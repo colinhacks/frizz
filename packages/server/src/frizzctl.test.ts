@@ -38,6 +38,8 @@ const PLAUSIBLE: { [P in keyof Api]?: (body: any) => Awaited<ReturnType<Api[P]>>
   replyThreadAsk: (body) => ({ id: body.id, outcome: body.later ? "deferred" : "answered", slug: "asker", title: "The asker", stillOwed: [] }),
   spawnThread: (body) => ({ slug: "spawned-child", sessionId: "sid-spawned-child", project: body.project }),
   spawnChild: () => ({ slug: "spawned-child", sessionId: "sid-spawned-child" }),
+  adoptChildThread: (body) => ({ slug: body.thread, title: "Fix the resolver", delivery: "running", questions: [], steps: 0 }),
+  promoteChildThread: (body) => ({ slug: body.thread, title: "Fix the resolver", delivery: "resting", parent: { slug: body.from, title: "The parent" } }),
   upsertOwnLink: (body) => ({ link: { id: "lnk_1", kind: "link", label: body.label, target: body.target } }),
   dropOwnLink: () => ({ dropped: true }),
   addOwnHumanTodo: (body) => ({ todos: [{ id: "a1b2c3d4e5f60718", text: body.text, done: false, staged: false }], added: { id: "a1b2c3d4e5f60718", outcome: "added" } }),
@@ -207,8 +209,9 @@ test("`frizzctl --help` is the short index; a command's own `--help` is the full
     assert.ok(!top.stdout.includes(tool.description.slice(0, 60)), `${tool.name}'s description is in the top-level help`)
   }
   // One line per command plus the framing: 60 lines after the orchestrator commands and `label` (2026-12-08),
-  // 65 after `decisions` (2026-12-17), 66 after `search` (2026-12-17), 67 after `todo` (2026-12-19).
-  assert.ok(top.stdout.split("\n").length <= 67, "the top-level help is meant to be read whole")
+  // 65 after `decisions` (2026-12-17), 66 after `search` (2026-12-17), 67 after `todo` (2026-12-19), 69 after
+  // `adopt` and `promote` (2026-12-22).
+  assert.ok(top.stdout.split("\n").length <= 69, "the top-level help is meant to be read whole")
   assert.equal((await run([])).stdout, top.stdout, "no arguments at all prints the same index")
 
   const one = await run(["watch-pr", "--help"])
