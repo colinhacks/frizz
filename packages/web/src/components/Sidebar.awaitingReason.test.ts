@@ -99,18 +99,27 @@ test("a watched PR leads the list, because it names a thing rather than a shape"
 })
 
 // A snooze on a row the park does not quiet (running, or still waiting on a sub-agent) is stacked onto
-// the STATE, not onto the end of the tooltip — the end is the worker's paragraph, and a park line
-// landing inside it is the same running-together this shape exists to prevent.
-test("a snooze stacks under the state, never inside the worker's paragraph", () => {
-  // A row with live background work is excused from Snoozed (hasLiveOps), so it keeps its own glyph and the
-  // snooze has to be said in the popover — over a fence that still carries the worker's own prose.
-  const t = thread([...WAIT], {
+// the STATE: the row keeps its own live glyph, and the popover says when the park takes effect.
+test("a snooze stacks under the state of a row still waiting on a sub-agent", () => {
+  const t = thread([{ kind: "agent", value: "a01b2d20b32feab11" }], {
     awaitingBackground: true,
-    snoozedUntil: new Date(Date.now() + 26 * 60 * 60 * 1000).toISOString(),
-  } as Partial<ThreadView>, REASON)
-  const [state, reason] = (sessionIndicatorFor(t).tip ?? "").split("\n\n")
-  assert.match(state ?? "", /^At rest — waiting on a background shell\nSnoozed until /, "the park is the state's second line")
-  assert.equal(reason, SET, "…and the worker's sentence still owns the paragraph below")
+    subAgents: [{ id: "a01b2d20b32feab11", state: "running", direct: true }],
+    snooze: { kind: "until", until: new Date(Date.now() + 26 * 60 * 60 * 1000).toISOString() },
+  } as unknown as Partial<ThreadView>, REASON)
+  assert.match(sessionIndicatorFor(t).tip ?? "", /^At rest — [^\n]+\nSnoozed until /, "the park is the state's second line")
+})
+
+// Over a shell the snooze wins, as "Until activity" does (isSnoozed), so it IS the state, and the worker's
+// sentence still owns the paragraph below. Until 2026-12-23 a dated one left the row in Active.
+test("a snooze over a running shell leads, and the worker's paragraph stays below it", () => {
+  for (const snooze of [
+    { kind: "until", until: new Date(Date.now() + 26 * 60 * 60 * 1000).toISOString() },
+    { kind: "indefinite", since: new Date().toISOString() },
+  ] as const) {
+    const [state, reason] = (sessionIndicatorFor(thread([...WAIT], { awaitingBackground: true, snooze }, REASON)).tip ?? "").split("\n\n")
+    assert.match(state ?? "", /^Snoozed /, snooze.kind)
+    assert.equal(reason, SET, snooze.kind)
+  }
 })
 
 // A fence written the CURRENT way — YAML frontmatter, a `---`, then Markdown — carries its handoff in the

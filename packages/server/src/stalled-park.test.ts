@@ -115,7 +115,7 @@ function world(backend: "claude" | "codex", github: GithubWatchStatus) {
     // The resting card's "until activity" (router snoozeAwaitingBackground): the snooze captures the rest.
     snoozeUntilActivity: () => {
       storage.setRestedAt(slug, s.lastAssistantAt!)
-      assert.equal(storage.setBgSnoozeRestedAtIfCurrent(slug, `sid-${slug}`, 0, s.lastAssistantAt!), true)
+      assert.equal(storage.setSnooze(slug, { kind: "activity", restedAt: s.lastAssistantAt! }, { sessionId: `sid-${slug}`, generation: 0 }), true)
     },
     view: () => board.refresh().threads.find((x) => x.id === slug)!,
     close: () => { board.stop(); storage.close(); rmSync(dir, { recursive: true, force: true }) },

@@ -2622,6 +2622,12 @@ function limitReading(t) {
   return t.limited ? "stopped by a usage limit" : undefined
 }
 
+/** The human's snooze on a thread, in a clause. @param {NonNullable<ThreadRow["snooze"]>} snooze */
+function snoozeFact(snooze) {
+  if (snooze.kind === "until") return `snoozed until ${snooze.until}`
+  return snooze.kind === "activity" ? "snoozed until its next rest" : `snoozed indefinitely by the human, since ${snooze.since}`
+}
+
 /** One thread's facts line: what it is doing or waiting on, and when it last moved.
  * @param {ThreadRow} t @param {number} nowMs */
 function threadFacts(t, nowMs) {
@@ -2654,7 +2660,7 @@ function threadFacts(t, nowMs) {
   // for a child held on the human handed nothing off: its child is why it is there.
   else if (t.queuedByChild) facts.push("queued for a child thread that needs the human")
   else if (t.fence === "awaiting" && t.band === "rested") facts.push("handed off to the human")
-  if (t.snoozedUntil) facts.push(`snoozed until ${t.snoozedUntil}`)
+  if (t.snooze) facts.push(snoozeFact(t.snooze))
   const moved = t.band === "done"
     ? agoLabel(t.archivedAt ?? t.lastActivityAt, nowMs)
     : agoLabel(t.lastActivityAt ?? t.restedAt ?? t.spawnedAt, nowMs)
@@ -2789,7 +2795,7 @@ function threadReport(r, nowMs) {
     const { reason, retryAt } = r.antigravitySwitchHold
     lines.push(`Antigravity account switch blocked: ${reason}${retryAt ? ` (recheck at ${retryAt})` : ""}.`)
   }
-  if (r.snoozePrompt) lines.push(`Scheduled snooze prompt: ${r.snoozePrompt}`)
+  if (t.snooze?.kind === "until" && t.snooze.prompt) lines.push(`Scheduled snooze prompt: ${t.snooze.prompt}`)
   if (r.goal) {
     const triggers = [
       r.goal.stopHook ? "on rest" : null,

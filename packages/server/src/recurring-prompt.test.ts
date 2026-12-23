@@ -466,7 +466,7 @@ test("the mid-turn exception is the HEARTBEAT's alone — a due snooze is still 
   const h = heartbeatScheduler({ turn: "in-flight" }, { now: at("2026-08-02T01:00:00.000Z") })
   try {
     h.storage.setRecurringPromptBySlug(h.slug, { prompt: null, stopHook: false, heartbeat: false, postCompaction: false, intervalMs: null, armedAt: "2026-08-02T00:00:00.000Z" })
-    h.storage.setSnoozedUntil(h.slug, "2026-08-02T00:30:00.000Z", "back to it")
+    h.storage.setSnooze(h.slug, { kind: "until", until: "2026-08-02T00:30:00.000Z", prompt: "back to it" })
     await h.s.tick()
     assert.deepEqual(h.delivered, [], "a snooze waits for the thread to come to rest, as it always did")
   } finally { h.close() }

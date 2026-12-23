@@ -3,16 +3,16 @@ import { Check, Loader2 } from "lucide-react"
 import type { CompletionHold, ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast, threadSnapshotBySlug } from "../store.ts"
-import { threadLifecycleAvailability, completionArchivesImmediately, completionHoldCanSnooze } from "../lib/threadLifecycle.ts"
+import { threadLifecycleAvailability, completionArchivesImmediately, completionHoldCanSnooze, parkedWithNoClock } from "../lib/threadLifecycle.ts"
 import { markArchived, clearArchived } from "../lib/optimisticArchive.ts"
 import { isPinned, settleCompletion } from "../lib/completionPins.ts"
 import { HEADER_ICON_CLASS } from "../lib/headerIcon.ts"
 import { useRecommendedAction } from "../lib/sendScope.tsx"
 import { CompletionHoldBody } from "./CompletionHoldBody.tsx"
-import { SnoozeMenu, snoozeMenuClock } from "./SnoozeMenu.tsx"
+import { SnoozeMenu, snoozeMenuState } from "./SnoozeMenu.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { Dialog } from "./ui/Dialog.tsx"
-import { sameFields, sameProps } from "../lib/sameWhileEqual.ts"
+import { sameProps } from "../lib/sameWhileEqual.ts"
 
 // THE WHOLE-THREAD LIFECYCLE VERBS, at the far right of a thread header's action strip: an alarm clock
 // that snoozes and a check that marks the thread done. Both headers render it — the queue card's and the
@@ -65,7 +65,7 @@ export function ThreadLifecycleActions({
       ) : (
         <>
           {/* What the menu reads off the clock is worked out here, at every render, and not in its memo. */}
-          {available.snooze && <SnoozeMenu thread={thread} {...snoozeMenuClock(thread)} onSnoozed={onSnoozed} />}
+          {available.snooze && <SnoozeMenu thread={thread} {...snoozeMenuState(thread)} onSnoozed={onSnoozed} />}
           <StateButton thread={thread} onArchived={onArchived} onDismissCancel={onDismissCancel} onSnoozed={onSnoozed} iconOnly />
         </>
       )}
@@ -128,11 +128,11 @@ export function LifecycleReadout({
 //
 // IT RENDERS ONLY WHEN WHAT IT DRAWS CHANGES (2026-12-18), as the snooze menu beside it does: a running
 // thread's board deltas re-render the header several times a second, and the check took each one with its
-// tooltip and two closed dialogs. Of the thread it DRAWS only STATE_BUTTON_FIELDS. Everything the click
-// decides (whether the thread is pinned, whether it can archive at once, its session) is read from the
-// board's newest copy of the thread at the click (`current`), never from the copy this last rendered with,
-// which may be several deltas old; a thread the board does not hold (a fixture) is read from the prop.
-const STATE_BUTTON_FIELDS = ["id", "bgSnoozed"] as const
+// tooltip and two closed dialogs. Of the thread it DRAWS only whether it is parked with no clock (its
+// dialog's Snooze until activity, completionHoldCanSnooze). Everything the click decides (whether the
+// thread is pinned, whether it can archive at once, its session) is read from the board's newest copy of
+// the thread at the click (`current`), never from the copy this last rendered with, which may be several
+// deltas old; a thread the board does not hold (a fixture) is read from the prop.
 type StateButtonProps = {
   thread: ThreadView
   onArchived?: () => void
@@ -338,7 +338,7 @@ export const StateButton = memo(function StateButton({
     </>
   )
 }, sameProps<StateButtonProps>({
-  thread: sameFields(STATE_BUTTON_FIELDS),
+  thread: (a, b) => a.id === b.id && parkedWithNoClock(a) === parkedWithNoClock(b),
   onArchived: Object.is,
   onDismissCancel: Object.is,
   onSnoozed: Object.is,

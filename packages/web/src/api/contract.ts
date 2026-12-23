@@ -154,6 +154,7 @@ import type {
   ReorderPinnedThreadsInput,
   PlacePinnedThreadsInput,
   SetThreadSnoozeInput,
+  SnoozeIndefinitelyInput,
   TranscriptMessage,
   TranscriptPage,
   ThreadFiles,
@@ -385,6 +386,7 @@ export interface Api {
   // than completing whatever now owns the slug.
   completeThread(input: { slug: string; sessionId: string; terminateLive?: boolean }): Promise<{ needsConfirmation: boolean; hold?: CompletionHold }>
   setThreadSnooze(input: SetThreadSnoozeInput): Promise<void>
+  snoozeIndefinitely(input: SnoozeIndefinitelyInput): Promise<void>
   // Pin/unpin the thread out of the rail's band system (the pinned band at the top of the rail).
   setThreadPinned(input: SetThreadPinnedInput): Promise<void>
   editThreadLabels(input: EditThreadLabelsInput): Promise<EditThreadLabelsResult>
@@ -711,6 +713,7 @@ export const PROCEDURES = {
   setThreadState: "mutation",
   completeThread: "mutation",
   setThreadSnooze: "mutation",
+  snoozeIndefinitely: "mutation",
   setThreadPinned: "mutation",
   editThreadLabels: "mutation",
   reorderPinnedThreads: "mutation",

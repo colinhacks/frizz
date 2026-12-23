@@ -1,4 +1,4 @@
-import type { ThreadView } from "@frizz/shared"
+import { standingSnooze, type ThreadSnooze, type ThreadView } from "@frizz/shared"
 
 export type SnoozePreset = "1h" | "tomorrow" | "1d" | "3d" | "1w"
 export const DEFAULT_SNOOZE_PRESET: SnoozePreset = "1d"
@@ -162,6 +162,7 @@ export function formatAutoSnoozedUntil(until: string, nowMs = Date.now()): strin
 // could end that park the row is GREYED OUT, and the reason is a hover, not a label (same maintainer,
 // same day).
 
+/** Whether a row of the menu that is not a clock time is offered, and why not. */
 export type ActivitySnoozeRow = { enabled: true } | { enabled: false; reason: string }
 
 export const NOTHING_CAN_WAKE_IT = "Nothing can wake it"
@@ -176,10 +177,59 @@ export function activitySnoozeRow(t: Pick<ThreadView, "runtime" | "wakesOnItsOwn
   return { enabled: true }
 }
 
-/** Is the thread parked by "Until activity" right now? The server keeps the snooze armed through a
- *  running turn (it clears at that turn's rest) and stops honouring it once nothing can end it, so the
- *  header reads it the way the queue does. A wall-clock snooze outranks it: the two are never set
- *  together by the menu, and the clock's state is the one with a time to show. */
-export function activitySnoozed(t: Pick<ThreadView, "bgSnoozed" | "runtime" | "wakesOnItsOwn">): boolean {
-  return t.bgSnoozed === true && t.runtime === "turn-idle" && t.wakesOnItsOwn === true
+// ---- "INDEFINITELY" --------------------------------------------------------------------------------
+// The park with no date and nothing to wait for (2026-12-23): the thread goes to the top of Snoozed and
+// stays until its human wakes it or something new needs them. So it is offered wherever a clock time is,
+// a dead worker and a thread nothing can wake included, and only a turn in flight greys it out: that turn's
+// rest is something the human has not seen yet.
+export function indefiniteSnoozeRow(t: Pick<ThreadView, "runtime">): ActivitySnoozeRow {
+  return t.runtime === "running" || t.runtime === "spawning" ? { enabled: false, reason: "Working now" } : { enabled: true }
+}
+
+// ---- THE SNOOZE A THREAD IS IN ---------------------------------------------------------------------
+// Every surface that says so reads these, and each is a match over the kinds (shared ThreadSnooze), so a
+// new kind does not compile until it has been given its words.
+
+/** The snooze a thread's own menus and header state. "Until activity" counts only while it holds: the
+ *  server keeps it armed through a running turn (it clears at that turn's rest) and stops honouring it once
+ *  nothing can end it, so the header reads it the way the queue does. */
+export function shownSnooze(t: Pick<ThreadView, "snooze" | "runtime" | "wakesOnItsOwn">, nowMs = Date.now()): ThreadSnooze | undefined {
+  const snooze = standingSnooze(t, nowMs)
+  if (snooze?.kind === "activity" && (t.runtime !== "turn-idle" || t.wakesOnItsOwn !== true)) return undefined
+  return snooze
+}
+
+/** How long, beside a label that already says "Snooze". */
+export function snoozeLength(snooze: ThreadSnooze, nowMs = Date.now()): string {
+  switch (snooze.kind) {
+    case "until": return formatSnoozeWake(snooze.until, nowMs)
+    case "activity": return "Until activity"
+    case "indefinite": return "Indefinitely"
+  }
+}
+
+/** The state in full: "Snoozed until tomorrow at 9:00 AM". */
+export function snoozeState(snooze: ThreadSnooze, nowMs = Date.now()): string {
+  switch (snooze.kind) {
+    case "until": return formatSnoozedUntil(snooze.until, nowMs) ?? "Snoozed until a scheduled check"
+    case "activity": return "Snoozed until activity"
+    case "indefinite": return "Snoozed indefinitely"
+  }
+}
+
+/** The state with what happens at its end, where a clock carries a follow-up to send. */
+export function snoozeSentence(snooze: ThreadSnooze, nowMs = Date.now()): string {
+  const bump = snooze.kind === "until" ? formatUserSnooze(snooze.until, snooze.prompt, nowMs) : null
+  return bump ?? snoozeState(snooze, nowMs)
+}
+
+/** Do two readings of a thread hold the same snooze? The board hands over a new object on every delta. */
+export function sameSnooze(a: ThreadSnooze | undefined, b: ThreadSnooze | undefined): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  switch (a.kind) {
+    case "until": return b.kind === "until" && a.until === b.until && a.prompt === b.prompt
+    case "activity": return b.kind === "activity"
+    case "indefinite": return b.kind === "indefinite" && a.since === b.since
+  }
 }

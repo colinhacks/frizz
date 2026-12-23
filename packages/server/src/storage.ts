@@ -7,6 +7,7 @@ import { ensureChangeTracking, pruneSessionChanges, registryRevision, sessionCha
 import { log } from "./logging.ts"
 import { ensureWakeDeliverySchema } from "./wake-store.ts"
 import { parseHumanSteps, type HumanStep, type RegisteredHumanSteps } from "./human-todos.ts"
+import type { SnoozeWrite } from "./thread-snooze.ts"
 
 // The UI-state store (never .frizz/): session registry + settings. ONE SQLite file for the whole
 // machine, `<data>/ui.db` (frizz-db.ts), every row tagged with its project and every statement here
@@ -88,6 +89,13 @@ export interface SessionRow {
   // came to a new rest because a sub-agent/shell returned. NULL = no event-snooze armed. Distinct from
   // snoozed_until (a wall-clock park owned by the scheduler); this one clears itself on the next rest.
   bg_snooze_rested_at?: string | null
+  // "INDEFINITELY" (2026-12-23): the instant the human snoozed this thread with no end date, null for never.
+  // Its list order in Snoozed, and the line between what was already waiting for them and what is new since,
+  // which ends it (thread-snooze.ts).
+  indefinite_snooze_at?: string | null
+  // 0 | 1 — the thread was ALREADY crashed when it was snoozed indefinitely, so that crash is not news. A
+  // crash carries no instant of its own to compare with the snooze's.
+  indefinite_snooze_crashed?: number
   // The instant the human PINNED this thread out of the rail's band system (null/absent = not pinned).
   // Like Archive and the snooze it is lifecycle metadata the human owns — never inferred from a fence —
   // and the instant doubles as the pinned band's order. It survives every state change (a pinned thread
@@ -1061,14 +1069,17 @@ export interface Storage {
     state: "open" | "archived",
     at?: string,
   ): boolean
-  // `prompt` arms the deadline as a scheduled BUMP: the waker resumes the thread with exactly this
-  // text when the instant crosses. Omitted/null keeps the historical reminder behavior (the card
-  // simply re-surfaces). Clearing the instant always clears the prompt with it.
-  setSnoozedUntil(slug: string, until: string | null, prompt?: string | null): void
-  // Session-guarded park: writes only while the row is still this session+generation, so a stale card
-  // cannot re-park a thread that has since been re-dispatched.
-  setSnoozedUntilIfCurrent(slug: string, sessionId: string, generation: number, until: string | null): boolean
-  // Pin/unpin: the instant is the pinned band's order, null clears it. Unguarded like setSnoozedUntil —
+  // THE HUMAN'S SNOOZE, whichever kind, replacing the one that stood; null wakes the thread. With
+  // `ifCurrent` it writes only while the row is still that session and generation, and answers false when
+  // it is not, so a stale card cannot park a thread that has since been re-dispatched.
+  setSnooze(slug: string, snooze: SnoozeWrite | null, ifCurrent?: { sessionId: string; generation: number }): boolean
+  // The scheduler's half: news a watcher delivered, or a bump that has settled, ends the CLOCK snooze and
+  // nothing else. An indefinite one ends on what the human has to see, which the board decides.
+  clearClockSnooze(slug: string): void
+  // End the indefinite snooze taken at exactly `since`, so an end decided against one snooze can never undo
+  // a newer one.
+  endIndefiniteSnooze(slug: string, since: string): boolean
+  // Pin/unpin: the instant is the pinned band's order, null clears it. Unguarded like setSnooze(null) —
   // the RPC resolves the owning session first.
   setPinnedAt(slug: string, at: string | null): void
   // The Running band's entry instant (SessionRow.running_since): the board writes it when it first finds
@@ -1089,9 +1100,6 @@ export interface Storage {
   // The thread's labels, whole (SessionRow.labels): an empty list clears the column. Unguarded like the
   // pin: the RPC folds and merges the names (router editThreadLabels), and a label outlives a re-dispatch.
   setLabels(slug: string, labels: readonly string[]): void
-  // Arm/clear the awaiting-background event-snooze. Session-guarded like the park above. `restedAt` is
-  // the rest instant the card is snoozed FOR; the board re-surfaces it once rested_at moves past this.
-  setBgSnoozeRestedAtIfCurrent(slug: string, sessionId: string, generation: number, restedAt: string | null): boolean
   // Arm / edit / clear the thread's RECURRING PROMPT in ONE write, because the popover's textarea, its
   // two trigger toggles and its minutes field are all views of one row — split into separate writes, a
   // tab holding a stale copy of one of them would clobber the rest.
@@ -1596,6 +1604,8 @@ export const STORAGE_SCHEMA = `
       snoozed_until TEXT,
       snooze_prompt TEXT,
       bg_snooze_rested_at TEXT,
+      indefinite_snooze_at TEXT,
+      indefinite_snooze_crashed INTEGER NOT NULL DEFAULT 0,
       pinned_at   TEXT,
       meta        TEXT,
       seen_at     TEXT,
@@ -2124,7 +2134,7 @@ export function ensureStorageSchema(db: Database): void {
   // a file that already exists, and every live install predates any column below — so each rides one
   // additive ALTER here, exactly the stack the schema comment above says the unified file was born
   // without. Keep the list append-only; the try/catch is the "already there" case.
-  for (const column of ["pinned_at TEXT", "acp_agent TEXT", "worker_surface TEXT", "console_pinned_at TEXT", "archived_at TEXT", "running_since TEXT", "parent_slug TEXT", "child_reported_at TEXT", "held_releases TEXT", "leave_pinned_at TEXT", "forked_from_slug TEXT", "forked_at TEXT", "fork_cut_at TEXT", "continued_from_slug TEXT", "continued_at TEXT", "continued_moves TEXT", "labels TEXT", "parent_changes TEXT", "child_handoff_at TEXT"]) {
+  for (const column of ["pinned_at TEXT", "acp_agent TEXT", "worker_surface TEXT", "console_pinned_at TEXT", "archived_at TEXT", "running_since TEXT", "parent_slug TEXT", "child_reported_at TEXT", "held_releases TEXT", "leave_pinned_at TEXT", "forked_from_slug TEXT", "forked_at TEXT", "fork_cut_at TEXT", "continued_from_slug TEXT", "continued_at TEXT", "continued_moves TEXT", "labels TEXT", "parent_changes TEXT", "child_handoff_at TEXT", "indefinite_snooze_at TEXT", "indefinite_snooze_crashed INTEGER NOT NULL DEFAULT 0"]) {
     try {
       db.exec(`ALTER TABLE session ADD COLUMN ${column}`)
     } catch {
@@ -2352,8 +2362,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
     return fresh
   }
   const upsertStmt = scope.prepare(`
-    INSERT INTO session (project_id, slug, session_id, thread_name, spawned_at, last_read_at, unread, exited, title_auto, title_locked, title, state, snoozed_until, snooze_prompt, meta, seen_at, transcript_id, model, effort, profile_pending_model, profile_pending_effort, profile_revision, profile_handoff, permission_mode, permission_pending, control_error, runtime_generation, runtime_control, runtime_control_revision)
-    VALUES (@project_id, @slug, @session_id, @thread_name, @spawned_at, @last_read_at, @unread, @exited, @title_auto, @title_locked, @title, @state, @snoozed_until, @snooze_prompt, @meta, @seen_at, @transcript_id, @model, @effort, @profile_pending_model, @profile_pending_effort, @profile_revision, @profile_handoff, @permission_mode, @permission_pending, @control_error, @runtime_generation, @runtime_control, @runtime_control_revision)
+    INSERT INTO session (project_id, slug, session_id, thread_name, spawned_at, last_read_at, unread, exited, title_auto, title_locked, title, state, snoozed_until, snooze_prompt, indefinite_snooze_at, indefinite_snooze_crashed, meta, seen_at, transcript_id, model, effort, profile_pending_model, profile_pending_effort, profile_revision, profile_handoff, permission_mode, permission_pending, control_error, runtime_generation, runtime_control, runtime_control_revision)
+    VALUES (@project_id, @slug, @session_id, @thread_name, @spawned_at, @last_read_at, @unread, @exited, @title_auto, @title_locked, @title, @state, @snoozed_until, @snooze_prompt, @indefinite_snooze_at, @indefinite_snooze_crashed, @meta, @seen_at, @transcript_id, @model, @effort, @profile_pending_model, @profile_pending_effort, @profile_revision, @profile_handoff, @permission_mode, @permission_pending, @control_error, @runtime_generation, @runtime_control, @runtime_control_revision)
     ON CONFLICT(project_id, slug) DO UPDATE SET
       session_id = excluded.session_id,
       thread_name  = excluded.thread_name,
@@ -2372,6 +2382,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
       -- Always moves WITH the instant: a spread row carries both, a re-dispatch clears both. An armed
       -- prompt outliving its deadline would be a wake nothing can ever fire.
       snooze_prompt = excluded.snooze_prompt,
+      indefinite_snooze_at = excluded.indefinite_snooze_at,
+      indefinite_snooze_crashed = excluded.indefinite_snooze_crashed,
       model = excluded.model,
       effort = excluded.effort,
       profile_pending_model = excluded.profile_pending_model,
@@ -2540,9 +2552,12 @@ export function createStorage(source: string | Database, projectId: string): Sto
     UPDATE session SET exited = ?
     WHERE project_id = @project_id AND slug = ? AND session_id = ? AND runtime_generation = ?
   `)
+  // Marking done ends the human's snooze, whichever kind. `bg_snooze_rested_at` stays: it is bound to one
+  // rest, and it also records that the human reached that rest's handoff (board.ts reachedSince).
+  const CLEAR_SNOOZE = "snoozed_until = NULL, snooze_prompt = NULL, indefinite_snooze_at = NULL, indefinite_snooze_crashed = 0"
   const completeIfCurrentStmt = scope.prepare(`
     UPDATE session
-    SET exited = 1, state = 'archived', archived = 1, unread = 0, snoozed_until = NULL, snooze_prompt = NULL,
+    SET exited = 1, state = 'archived', archived = 1, unread = 0, ${CLEAR_SNOOZE},
       archived_at = CASE WHEN state = 'archived' AND archived_at IS NOT NULL THEN archived_at ELSE ? END
     WHERE project_id = @project_id AND slug = ? AND session_id = ? AND runtime_generation = ?
   `)
@@ -2562,19 +2577,30 @@ export function createStorage(source: string | Database, projectId: string): Sto
   // the top of Done), and opening clears it. SET reads the row as it was before the update, so `state`
   // and `archived_at` here are the old values. Takes two parameters: the archiving flag, then the instant.
   const ARCHIVED_AT_SET = "archived_at = CASE WHEN ? = 1 THEN CASE WHEN state = 'archived' AND archived_at IS NOT NULL THEN archived_at ELSE ? END ELSE NULL END"
+  // CLEAR_SNOOZE, only where the write archives: three flags, one per column.
+  const END_SNOOZE_IF_ARCHIVING = "snoozed_until = CASE WHEN ? = 1 THEN NULL ELSE snoozed_until END, snooze_prompt = CASE WHEN ? = 1 THEN NULL ELSE snooze_prompt END, indefinite_snooze_at = CASE WHEN ? = 1 THEN NULL ELSE indefinite_snooze_at END"
   const stateStmt = scope.prepare(
-    `UPDATE session SET state = ?, archived = ?, unread = CASE WHEN ? = 1 THEN 0 ELSE unread END, snoozed_until = CASE WHEN ? = 1 THEN NULL ELSE snoozed_until END, snooze_prompt = CASE WHEN ? = 1 THEN NULL ELSE snooze_prompt END, ${ARCHIVED_AT_SET} WHERE project_id = @project_id AND slug = ?`,
+    `UPDATE session SET state = ?, archived = ?, unread = CASE WHEN ? = 1 THEN 0 ELSE unread END, ${END_SNOOZE_IF_ARCHIVING}, ${ARCHIVED_AT_SET} WHERE project_id = @project_id AND slug = ?`,
   )
   const stateIfCurrentStmt = scope.prepare(`
     UPDATE session SET state = ?, archived = ?,
       unread = CASE WHEN ? = 1 THEN 0 ELSE unread END,
-      snoozed_until = CASE WHEN ? = 1 THEN NULL ELSE snoozed_until END,
-      snooze_prompt = CASE WHEN ? = 1 THEN NULL ELSE snooze_prompt END,
+      ${END_SNOOZE_IF_ARCHIVING},
       ${ARCHIVED_AT_SET}
     WHERE project_id = @project_id AND slug = ? AND session_id = ? AND runtime_generation = ?
   `)
   const runningSinceStmt = scope.prepare("UPDATE session SET running_since = ? WHERE project_id = @project_id AND slug = ?")
-  const snoozedUntilStmt = scope.prepare("UPDATE session SET snoozed_until = ?, snooze_prompt = ? WHERE project_id = @project_id AND slug = ?")
+  // THE ONE WRITER OF THE HUMAN'S SNOOZE, whichever kind (shared ThreadSnooze): every column in one
+  // statement, so a kind that replaces another can never leave the old one standing beside it. The guard is
+  // for a write bound to the session the caller read.
+  const snoozeStmt = scope.prepare(`
+    UPDATE session SET snoozed_until = @until, snooze_prompt = @prompt, bg_snooze_rested_at = @rested_at,
+      indefinite_snooze_at = @indefinite_at, indefinite_snooze_crashed = @crashed
+    WHERE project_id = @project_id AND slug = @slug
+      AND (@session_id IS NULL OR (session_id = @session_id AND runtime_generation = @generation))
+  `)
+  const clearClockSnoozeStmt = scope.prepare("UPDATE session SET snoozed_until = NULL, snooze_prompt = NULL WHERE project_id = @project_id AND slug = ?")
+  const endIndefiniteSnoozeStmt = scope.prepare("UPDATE session SET indefinite_snooze_at = NULL, indefinite_snooze_crashed = 0 WHERE project_id = @project_id AND slug = ? AND indefinite_snooze_at = ?")
   const pinnedAtStmt = scope.prepare("UPDATE session SET pinned_at = ? WHERE project_id = @project_id AND slug = ?")
   // THE PINNED BAND'S ORDER IS ITS INSTANTS (web groups.ts sectionThreads: oldest pin first, slug on a
   // tie), so a drag in the band is written as those same instants dealt back out in the new order: the
@@ -2608,16 +2634,6 @@ export function createStorage(source: string | Database, projectId: string): Sto
   const placePins = db.transaction((pins: readonly { slug: string; at: string }[]) => {
     for (const pin of pins) placePinStmt.run(pin.at, pin.slug)
   })
-  // The session-guarded park. Deliberately leaves snooze_prompt alone: it parks an instant without
-  // arming a scheduled bump, so a caller that wants both writes both.
-  const snoozedUntilIfCurrentStmt = scope.prepare(`
-    UPDATE session SET snoozed_until = ?
-    WHERE project_id = @project_id AND slug = ? AND session_id = ? AND runtime_generation = ?
-  `)
-  const bgSnoozeRestedAtIfCurrentStmt = scope.prepare(`
-    UPDATE session SET bg_snooze_rested_at = ?
-    WHERE project_id = @project_id AND slug = ? AND session_id = ? AND runtime_generation = ?
-  `)
   // Every SET expression here reads the ORIGINAL row (SQLite evaluates the whole SET list against the
   // pre-update values), which is what lets one statement decide whether this write is a new arming or
   // an edit of the existing one. The generation — and with it the last-fired stamp — is preserved
@@ -3800,6 +3816,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
     permission_set_at: row.permission_set_at ?? null,
     snoozed_until: row.snoozed_until ?? null,
     snooze_prompt: row.snooze_prompt ?? null,
+    indefinite_snooze_at: row.indefinite_snooze_at ?? null,
+    indefinite_snooze_crashed: row.indefinite_snooze_crashed ?? 0,
     control_error: row.control_error ?? null,
     delivery_ledger: row.delivery_ledger ?? null,
     runtime_generation: row.runtime_generation ?? 0,
@@ -4161,11 +4179,13 @@ export function createStorage(source: string | Database, projectId: string): Sto
     setTranscriptId: (slug, transcriptId) => void transcriptIdStmt.run(transcriptId, slug),
     setTranscriptIdIfCurrent: (slug, sessionId, generation, transcriptId) =>
       transcriptIdIfCurrentStmt.run(transcriptId, slug, sessionId, generation).changes === 1,
-    // Five flags: archived, then the unread / snoozed_until / snooze_prompt / archived_at CASE guards,
+    // Six flags: archived, then the unread / snoozed_until / snooze_prompt / indefinite_snooze_at /
+    // archived_at CASE guards,
     // in statement order, with archived_at's instant after its flag.
     setState: (slug, state, at = new Date().toISOString()) =>
       void stateStmt.run(
         state,
+        state === "archived" ? 1 : 0,
         state === "archived" ? 1 : 0,
         state === "archived" ? 1 : 0,
         state === "archived" ? 1 : 0,
@@ -4182,26 +4202,30 @@ export function createStorage(source: string | Database, projectId: string): Sto
         state === "archived" ? 1 : 0,
         state === "archived" ? 1 : 0,
         state === "archived" ? 1 : 0,
+        state === "archived" ? 1 : 0,
         at,
         slug,
         sessionId,
         generation,
       ).changes === 1,
-    // The instant and its follow-up are ONE fact: clearing the snooze (wake-now, archive, and a human
-    // follow-up — see resume.wakeParkedThreadForFollowUp) always disarms the prompt, and a prompt can
-    // never be written without a deadline to fire it.
-    setSnoozedUntil: (slug, until, prompt = null) =>
-      void snoozedUntilStmt.run(until, until === null ? null : prompt, slug),
-    setSnoozedUntilIfCurrent: (slug, sessionId, generation, until) =>
-      snoozedUntilIfCurrentStmt.run(until, slug, sessionId, generation).changes === 1,
+    setSnooze: (slug, snooze, ifCurrent) => snoozeStmt.run({
+      slug,
+      until: snooze?.kind === "until" ? snooze.until : null,
+      prompt: snooze?.kind === "until" ? snooze.prompt ?? null : null,
+      rested_at: snooze?.kind === "activity" ? snooze.restedAt : null,
+      indefinite_at: snooze?.kind === "indefinite" ? snooze.since : null,
+      crashed: snooze?.kind === "indefinite" && snooze.crashed ? 1 : 0,
+      session_id: ifCurrent?.sessionId ?? null,
+      generation: ifCurrent?.generation ?? 0,
+    }).changes === 1,
+    clearClockSnooze: (slug) => void clearClockSnoozeStmt.run(slug),
+    endIndefiniteSnooze: (slug, since) => endIndefiniteSnoozeStmt.run(slug, since).changes === 1,
     setPinnedAt: (slug, at) => void pinnedAtStmt.run(at, slug),
     setRunningSince: (slug, at) => void runningSinceStmt.run(at, slug),
     reorderPinned: (slugs) => reorderPinned(slugs),
     setLeavePinnedAt: (slug, at) => void leavePinnedAtStmt.run(at, slug),
     placePins: (pins) => placePins(pins),
     setLabels: (slug, labels) => void labelsStmt.run(labels.length > 0 ? JSON.stringify(labels) : null, slug),
-    setBgSnoozeRestedAtIfCurrent: (slug, sessionId, generation, restedAt) =>
-      bgSnoozeRestedAtIfCurrentStmt.run(restedAt, slug, sessionId, generation).changes === 1,
     setRecurringPromptIfCurrent: (slug, sessionId, generation, write) =>
       recurringStmt.run(...recurringArgs(write), slug, sessionId, generation).changes === 1,
     setRecurringPromptBySlug: (slug, write) =>

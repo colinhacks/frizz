@@ -57,7 +57,7 @@ test("counts the Active band as running — the rows the sidebar spins below the
         // Not Active: queued (the badge's other half, even with a live child), snoozed by the operator,
         // parked behind an awaiting fence the server honoured, archived, and a terminal the human owns.
         session(true, { runtime: "turn-idle", subAgents: [{ state: "running" }] } as Partial<ThreadView>),
-        session(false, { runtime: "turn-idle", snoozedUntil: future }),
+        session(false, { runtime: "turn-idle", snooze: { kind: "until", until: future } }),
         session(false, { runtime: "turn-idle", lastFence: { kind: "awaiting", body: "", hints: [] } }),
         session(false, { runtime: "exited", state: "archived" }),
         session(false, { runtime: "running", foreign: true }),
@@ -89,7 +89,7 @@ test("counts asks with the board's own rule: waiting on an answer, at rest, in t
         // the operator snoozed, one on an archived thread, and a terminal the human owns.
         session(true, { status: "active", runtime: "turn-idle" }),
         session(false, { status: "active", runtime: "running", questions: question } as Partial<ThreadView>),
-        session(false, { status: "active", runtime: "turn-idle", snoozedUntil: future, questions: question } as Partial<ThreadView>),
+        session(false, { status: "active", runtime: "turn-idle", snooze: { kind: "until", until: future }, questions: question } as Partial<ThreadView>),
         session(false, { status: "active", runtime: "exited", state: "archived", questions: question } as Partial<ThreadView>),
         session(true, { status: "active", runtime: "turn-idle", foreign: true, questions: question } as Partial<ThreadView>),
       ]),

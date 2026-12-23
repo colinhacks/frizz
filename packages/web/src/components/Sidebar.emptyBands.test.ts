@@ -38,7 +38,7 @@ const thread = (id: string, over: Partial<ThreadView>) =>
   }) as unknown as ThreadView
 
 const LATER = new Date(Date.now() + 3_600_000).toISOString()
-const snoozed = (id: string) => thread(id, { snoozedUntil: LATER })
+const snoozed = (id: string) => thread(id, { snooze: { kind: "until", until: LATER } })
 const done = (id: string) => thread(id, { archived: true, state: "archived" })
 const queued = (id: string) => thread(id, { needsYou: true })
 const running = (id: string) => thread(id, { runtime: "running" })

@@ -21,7 +21,7 @@ const base = {
 } as unknown as ThreadView
 const PINNED = { pinnedAt: "2026-12-01T10:00:00.000Z" } as Partial<ThreadView>
 const DONE = { state: "archived", archived: true, needsYou: false } as Partial<ThreadView>
-const SNOOZED = { needsYou: false, snoozedUntil: "2099-01-01T00:00:00.000Z" } as Partial<ThreadView>
+const SNOOZED = { needsYou: false, snooze: { kind: "until", until: "2099-01-01T00:00:00.000Z" } } as Partial<ThreadView>
 
 function wrap(node: ReturnType<typeof createElement>): string {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })

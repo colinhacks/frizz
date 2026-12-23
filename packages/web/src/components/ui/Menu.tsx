@@ -38,6 +38,16 @@ export function MenuContent({
   )
 }
 
+/** A row's icon slot, for a row that draws its icon inside its own hover target (SnoozeMenu.tsx ParkRow)
+ *  as well as for MenuItem itself.
+ *
+ *  Lifted half a pixel onto the label's cap band: `items-center` centers the icon's BOX, and a 13px
+ *  lucide glyph beside 12px sans text read 0.42–0.75px low (Pencil, Trash2, RotateCcw, ImagePlus,
+ *  AlarmClock, AlarmClockOff; dark and light, 2026-11-30). Lifted, every one is within 0.25px. */
+export function MenuItemIcon({ children }: { children: ReactNode }) {
+  return <span className="flex w-3.5 shrink-0 -translate-y-[0.5px] items-center justify-center">{children}</span>
+}
+
 export function MenuItem({
   children,
   onSelect,
@@ -62,10 +72,7 @@ export function MenuItem({
           : "text-muted data-[highlighted]:text-fg"
       }`}
     >
-      {/* Lifted half a pixel onto the label's cap band: `items-center` centers the icon's BOX, and a 13px
-          lucide glyph beside 12px sans text read 0.42–0.75px low (Pencil, Trash2, RotateCcw, ImagePlus,
-          AlarmClock, AlarmClockOff; dark and light, 2026-11-30). Lifted, every one is within 0.25px. */}
-      {icon && <span className="flex w-3.5 shrink-0 -translate-y-[0.5px] items-center justify-center">{icon}</span>}
+      {icon && <MenuItemIcon>{icon}</MenuItemIcon>}
       {children}
     </RadixMenu.Item>
   )

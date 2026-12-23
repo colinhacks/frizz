@@ -17,7 +17,7 @@ import test from "node:test"
 const baseUrl = process.env.FRIZZ_EMPTY_ENTER_E2E_URL?.replace(/\/$/, "")
 const home = process.env.FRIZZ_EMPTY_ENTER_E2E_HOME
 
-type BoardThread = { id: string; sessionId?: string; state?: string; bgSnoozed?: boolean; runtime?: string; needsYou?: boolean; awaitingBackground?: boolean }
+type BoardThread = { id: string; sessionId?: string; state?: string; snooze?: { kind: string }; runtime?: string; needsYou?: boolean; awaitingBackground?: boolean }
 
 test("a clicked thread focuses its prompt box, and Enter there presses Mark as done or Snooze", { skip: !baseUrl || !home, timeout: 400_000 }, async () => {
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
@@ -39,7 +39,7 @@ test("a clicked thread focuses its prompt box, and Enter there presses Mark as d
       if (check(await board())) return
       await new Promise((r) => setTimeout(r, 250))
     }
-    assert.fail(`timed out waiting for ${what}: ${JSON.stringify((await board()).map(({ id, state, bgSnoozed, runtime }) => ({ id, state, bgSnoozed, runtime })))}`)
+    assert.fail(`timed out waiting for ${what}: ${JSON.stringify((await board()).map(({ id, state, snooze, runtime }) => ({ id, state, snooze, runtime })))}`)
   }
   const find = (threads: BoardThread[], slug: string) => threads.find((t) => t.id === slug)
   await until("the seeded rests", (threads) =>
@@ -106,7 +106,7 @@ test("a clicked thread focuses its prompt box, and Enter there presses Mark as d
 
     // The awaiting card's Snooze.
     await open("timer-park", "[data-awaiting-snooze] button")
-    assert.equal(find(await board(), "timer-park")?.bgSnoozed === true, false, "not snoozed before Enter")
+    assert.equal(find(await board(), "timer-park")?.snooze?.kind === "activity", false, "not snoozed before Enter")
     // …BUT NOT WHILE A QUESTION IS OPEN (maintainer 2026-12-07). The worker asks with its timers still armed, so the
     // resting card keeps its Snooze under the question card, and Enter in the empty box leaves both alone.
     const asked = await api.mutate("ask", { slug: "timer-park", questions: [{ question: "Ship the timer change now?", kind: "question", options: [{ label: "Ship it" }, { label: "Hold it" }] }] }) as { registered: { id: string }[] }
@@ -116,7 +116,7 @@ test("a clicked thread focuses its prompt box, and Enter there presses Mark as d
     await page.focus("[data-thread-chat-footer] textarea")
     await page.keyboard.press("Enter")
     await new Promise((r) => setTimeout(r, 1500))
-    assert.notEqual(find(await board(), "timer-park")?.bgSnoozed, true, "Enter over an open question snoozed nothing")
+    assert.notEqual(find(await board(), "timer-park")?.snooze?.kind, "activity", "Enter over an open question snoozed nothing")
     // With nothing to send and nothing to press, Enter is the textarea's own newline, as on any rest.
     await page.keyboard.press("Backspace")
     // Withdrawn, the Snooze is the rest's recommendation again.
@@ -124,7 +124,7 @@ test("a clicked thread focuses its prompt box, and Enter there presses Mark as d
     await page.waitForFunction((id) => !document.querySelector(`[data-question-id='${id}']:not([data-settled-question])`), { timeout: 20_000 }, questionId)
     await page.focus("[data-thread-chat-footer] textarea")
     await page.keyboard.press("Enter")
-    await until("timer-park snoozed until activity", (threads) => find(threads, "timer-park")?.bgSnoozed === true)
+    await until("timer-park snoozed until activity", (threads) => find(threads, "timer-park")?.snooze?.kind === "activity")
 
     // FROM THE TRANSCRIPT. A click on the conversation takes the focus off the box.
     const focusTag = () => page.evaluate(() => document.activeElement?.matches("[data-drawer-transcript-scroll]") ? "transcript" : document.activeElement === document.body ? "page" : document.activeElement?.tagName ?? "none")
@@ -165,11 +165,11 @@ test("a clicked thread focuses its prompt box, and Enter there presses Mark as d
     await until(`${secondDone} filed as done with nothing focused`, (threads) => find(threads, secondDone)?.state === "archived")
     // The awaiting card's Snooze.
     await api.mutate("setThreadSnooze", { slug: "timer-park", sessionId: find(await board(), "timer-park")!.sessionId!, until: null })
-    await until("timer-park back in the queue", (threads) => find(threads, "timer-park")?.bgSnoozed !== true)
+    await until("timer-park back in the queue", (threads) => find(threads, "timer-park")?.snooze === undefined)
     await open("timer-park", "[data-awaiting-snooze] button")
     await clickTranscript()
     await page.keyboard.press("Enter")
-    await until("timer-park snoozed from its transcript", (threads) => find(threads, "timer-park")?.bgSnoozed === true)
+    await until("timer-park snoozed from its transcript", (threads) => find(threads, "timer-park")?.snooze?.kind === "activity")
 
     assert.deepEqual(errors, [], "no page errors")
   } finally {

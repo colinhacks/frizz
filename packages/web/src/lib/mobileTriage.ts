@@ -3,10 +3,10 @@ import { rpc } from "../api/rpc.ts"
 import { closeDrawersById, openThread, showToast, store } from "../store.ts"
 import { appPushedCurrentEntry, boardThreadHref, openInPlace, queueDestination, spaNavigate } from "./router.ts"
 import { standaloneThreadSlug } from "./standaloneThreadRoute.ts"
-import { futureSnoozedUntil, shelfOnly, needsAction, orderQueue, partitionActive, nextAfterDone, sectionThreads, type QueueDirection, type SectionedThreads } from "../groups.ts"
+import { shelfOnly, needsAction, orderQueue, partitionActive, nextAfterDone, sectionThreads, type QueueDirection, type SectionedThreads } from "../groups.ts"
 import { prefs } from "./prefs.ts"
 import { archivingAtNow, clearArchived, markArchived, optimisticallyArchived } from "./optimisticArchive.ts"
-import { activitySnoozed } from "./snooze.ts"
+import { shownSnooze } from "./snooze.ts"
 import { completionArchivesImmediately } from "./threadLifecycle.ts"
 import { settleCompletion } from "./completionPins.ts"
 
@@ -258,7 +258,7 @@ export async function undoMarkDone(slug: string): Promise<void> {
 }
 
 /** What a snooze is bound to, and the park it takes the thread out of (`undoSnoozeAction`). */
-type SnoozedThread = Pick<ThreadView, "id" | "sessionId" | "snoozedUntil" | "snoozePrompt" | "bgSnoozed" | "runtime" | "wakesOnItsOwn">
+type SnoozedThread = Pick<ThreadView, "id" | "sessionId" | "snooze" | "runtime" | "wakesOnItsOwn">
 
 /**
  * The triage loop's event-SNOOZE ("until new activity"), then on to the next thread, as Done does. Three
@@ -289,19 +289,24 @@ export async function snoozeUntilActivityAndAdvance(thread: SnoozedThread): Prom
 /**
  * The Undo a snooze's toast carries once the loop has moved on, as Done's does: a snooze is one tap, and
  * Undo is then the only way back to a thread snoozed by mistake. It puts back the park `thread` was in
- * BEFORE the snooze (its own clock and prompt, or its event-snooze, when the snooze replaced one), else
+ * BEFORE the snooze (its own clock and prompt, or whichever other kind the snooze replaced), else
  * wakes it, and reopens the thread.
  */
 export function undoSnoozeAction(thread: SnoozedThread): { label: string; run: () => void } {
   const slug = thread.id
-  const sessionId = thread.sessionId ?? ""
-  const until = futureSnoozedUntil(thread) ?? null
-  const prompt = until ? thread.snoozePrompt ?? null : null
-  const byActivity = !until && activitySnoozed(thread)
+  const at = { slug, sessionId: thread.sessionId ?? "" }
+  const before = shownSnooze(thread)
+  const putBack = (): Promise<void> => {
+    switch (before?.kind) {
+      case undefined: return rpc.setThreadSnooze({ ...at, until: null, prompt: null })
+      case "until": return rpc.setThreadSnooze({ ...at, until: before.until, prompt: before.prompt ?? null })
+      case "activity": return rpc.snoozeAwaitingBackground(at)
+      case "indefinite": return rpc.snoozeIndefinitely(at)
+    }
+  }
   const undo = async () => {
     try {
-      if (byActivity) await rpc.snoozeAwaitingBackground({ slug, sessionId })
-      else await rpc.setThreadSnooze({ slug, sessionId, until, prompt })
+      await putBack()
       openThread(slug)
     } catch (error) {
       showToast(`Couldn’t undo: ${(error as Error).message.slice(0, 80)}`)

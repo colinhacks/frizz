@@ -45,16 +45,15 @@ function row(extra: Partial<ThreadView>) {
 test("a snoozed row never glosses its park inline, in any band", () => {
   const cases: [string, Partial<ThreadView>][] = [
     // Snoozed: the park has taken effect and the row is a single line already.
-    ["a plain park at rest", { snoozedUntil: UNTIL }],
-    ["a park with an armed bump", { snoozedUntil: UNTIL, snoozePrompt: "Check whether CI went green." }],
+    ["a plain park at rest", { snooze: { kind: "until", until: UNTIL } }],
+    ["a park with an armed bump", { snooze: { kind: "until", until: UNTIL, prompt: "Check whether CI went green." } }],
     // NOT held — isSnoozed excuses a running thread and one with live sub-agents, so these stay in Active
     // wearing their live glyph. They are exactly the rows the label used to sit on.
-    ["a park on a running thread", { snoozedUntil: UNTIL, runtime: "running" }],
+    ["a park on a running thread", { snooze: { kind: "until", until: UNTIL }, runtime: "running" }],
     [
       "a park on a thread still waiting on a sub-agent",
       {
-        snoozedUntil: UNTIL,
-        snoozePrompt: "Check whether CI went green.",
+        snooze: { kind: "until", until: UNTIL, prompt: "Check whether CI went green." },
         subAgents: [{ id: "op-1", label: "verify", state: "running", startedAt: new Date().toISOString() }],
       } as Partial<ThreadView>,
     ],

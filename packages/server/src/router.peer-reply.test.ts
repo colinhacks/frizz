@@ -91,7 +91,7 @@ test("another thread's message leaves the human's snooze in place; the human's o
   f.thread("releaser")
   f.thread("notes")
   const until = new Date(Date.now() + 86_400_000).toISOString()
-  f.storage.setSnoozedUntil("notes", until, "Check the notes tomorrow.")
+  f.storage.setSnooze("notes", { kind: "until", until, prompt: "Check the notes tomorrow." })
 
   await f.router.steerThread.handler({ input: { from: "releaser", to: "notes", message: "0.15.90 is out." } })
   assert.equal(f.sent.length, 1, "delivered")

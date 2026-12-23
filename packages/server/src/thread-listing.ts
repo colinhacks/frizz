@@ -1,7 +1,7 @@
 import {
   childHeldOnHuman,
   displayTitle,
-  futureSnoozedUntil,
+  standingSnooze,
   hasStandingQuestion,
   isDirectSubAgent,
   normalizeThreadLabel,
@@ -78,7 +78,7 @@ export function threadListing(t: ThreadView, nowMs: number, family: BoardFamily 
   // an answer to, and none is a registered row — so they count on top of the registered ones.
   const unregistered = (t.pendingAsk ? 1 : 0) + (t.pendingQuestion && !hasStandingQuestion(t) ? 1 : 0) + (t.runtime === "perm-prompt" ? 1 : 0)
   const lastLine = t.lastAssistantLine?.trim()
-  const snoozedUntil = futureSnoozedUntil(t, nowMs)
+  const snooze = standingSnooze(t, nowMs)
   return {
     slug: t.id,
     title: displayTitle(t),
@@ -103,7 +103,7 @@ export function threadListing(t: ThreadView, nowMs: number, family: BoardFamily 
     ...(t.spawnedAt ? { spawnedAt: t.spawnedAt } : {}),
     ...(t.lastAssistantAt ? { restedAt: t.lastAssistantAt } : {}),
     ...(t.lastActivityAt ? { lastActivityAt: t.lastActivityAt } : {}),
-    ...(snoozedUntil ? { snoozedUntil } : {}),
+    ...(snooze ? { snooze } : {}),
     ...(t.archivedAt ? { archivedAt: t.archivedAt } : {}),
   }
 }

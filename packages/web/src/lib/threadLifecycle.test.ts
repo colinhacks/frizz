@@ -175,8 +175,9 @@ test("completionHoldCanSnooze offers the event-snooze only when the parent is re
   const restingWithShell = hold({ bgShells: [{ label: "Watch CI", state: "running" }], bgShellCount: 1 })
   assert.equal(completionHoldCanSnooze(restingWithSub, thread()), true)
   assert.equal(completionHoldCanSnooze(restingWithShell, thread()), true)
-  // Already event-snoozed: nothing left for the snooze to arm.
-  assert.equal(completionHoldCanSnooze(restingWithSub, thread({ bgSnoozed: true })), false)
+  // Already parked with no clock: nothing left for the snooze to arm, and an indefinite one it would shorten.
+  assert.equal(completionHoldCanSnooze(restingWithSub, thread({ snooze: { kind: "activity" } })), false)
+  assert.equal(completionHoldCanSnooze(restingWithSub, thread({ snooze: { kind: "indefinite", since: "2026-12-23T00:00:00.000Z" } })), false)
   // Executing, cut off, unobservable, or no live background work: the server would reject snoozeAwaitingBackground.
   assert.equal(completionHoldCanSnooze(hold({ ...restingWithSub, turnInFlight: true }), thread()), false)
   assert.equal(completionHoldCanSnooze(hold({ turnInFlight: true }), thread()), false)

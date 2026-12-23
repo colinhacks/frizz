@@ -57,7 +57,7 @@ const watch = (value: string) => ({ kind: "pr" as const, value })
 
 test("a PR-watching thread the human snoozed off its card wears GitHub's mark, not the hourglass", () => {
   const html = row({
-    snoozedUntil: FAR_FUTURE,
+    snooze: { kind: "until", until: FAR_FUTURE },
     lastFence: { kind: "awaiting", body: "PR is open and CI is green.", hints: [watch("acme/app#391")] },
   } as Partial<ThreadView>)
   assert.match(html, GITHUB, "the row says what it is waiting on: the PR")
@@ -105,8 +105,8 @@ test("a PR fence with a co-declared timer backstop also wears GitHub's mark", ()
 // icon name.
 test("each park wears its own shape, and none of them borrows GitHub's mark", () => {
   const cases = [
-    ["a bare user snooze, no fence", { snoozedUntil: FAR_FUTURE }, ALARM],
-    ["a snooze over a declared park", { snoozedUntil: FAR_FUTURE, lastFence: { kind: "awaiting", body: "", hints: [{ kind: "shell", value: "bzvtnt3ig" }] } }, ALARM],
+    ["a bare user snooze, no fence", { snooze: { kind: "until", until: FAR_FUTURE } }, ALARM],
+    ["a snooze over a declared park", { snooze: { kind: "until", until: FAR_FUTURE }, lastFence: { kind: "awaiting", body: "", hints: [{ kind: "shell", value: "bzvtnt3ig" }] } }, ALARM],
     ["a park on its own background work", { lastFence: { kind: "awaiting", body: "", hints: [{ kind: "shell", value: "bzvtnt3ig" }] } }, SHELL_DOT],
     ["a park on a timer", { lastFence: { kind: "awaiting", body: "", hints: [{ kind: "timer", value: "tmr_a1b2c3" }] } }, HOURGLASS],
   ] as [string, Partial<ThreadView>, RegExp][]
@@ -144,7 +144,7 @@ test("a usage-limit kill wears the yellow [!] even when the fence carries a watc
 // sessionIndicatorFor, which is the same derivation the row renders.
 test("a PR-watching thread event-snoozed off its resting card wears GitHub's mark and names its wake", () => {
   const t = {
-    bgSnoozed: true,
+    snooze: { kind: "activity" },
     awaitingBackground: true,
     lastFence: { kind: "awaiting", body: "Approved, CI green.", hints: [watch("acme/app#391")] },
   } as Partial<ThreadView>
@@ -160,7 +160,7 @@ test("a PR-watching thread event-snoozed off its resting card wears GitHub's mar
 // said merely "waiting on something" about the one state the rail already had a specific mark for.
 test("a shell-only rest event-snoozed off its resting card keeps the shell's blue dot, not the hourglass", () => {
   const t = {
-    bgSnoozed: true,
+    snooze: { kind: "activity" },
     awaitingBackground: true,
     bgShells: [{ label: "vite dev", startedAt: "2026-08-28T00:00:00.000Z", state: "running", id: "s1" }],
   } as Partial<ThreadView>
@@ -174,7 +174,7 @@ test("a shell-only rest event-snoozed off its resting card keeps the shell's blu
 // its only way back. The blue dot would claim a live shell there, so it wears the human's alarm clock.
 test("an activity-snoozed rest with nothing running wears the alarm clock, not the shell's dot", () => {
   const t = {
-    bgSnoozed: true,
+    snooze: { kind: "activity" },
     wakesOnItsOwn: true,
     recurringPrompt: { prompt: "Check in.", stopHook: false, heartbeat: true, postCompaction: false, armedAt: "2026-10-19T00:00:00.000Z" },
   } as Partial<ThreadView>
@@ -217,7 +217,7 @@ test("a REGISTERED watch with no fence at all still wears GitHub's mark", () => 
   assert.match(html, /data-rail-glyph="pr"/)
   // …and the same is true once the human snoozes that row: the Snoozed arm reads the registry too now,
   // so it no longer falls back to the hourglass just because there was no fence to read.
-  const snoozed = row({ snoozedUntil: FAR_FUTURE, watches: armedWatch("acme/app#391") } as Partial<ThreadView>)
+  const snoozed = row({ snooze: { kind: "until", until: FAR_FUTURE }, watches: armedWatch("acme/app#391") } as Partial<ThreadView>)
   assert.match(snoozed, GITHUB)
   assert.doesNotMatch(snoozed, HOURGLASS)
   assert.doesNotMatch(snoozed, ALARM, "the PR is the subject of the wait, even under the human's park")

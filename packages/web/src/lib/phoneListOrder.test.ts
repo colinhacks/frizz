@@ -36,9 +36,9 @@ const board: ThreadView[] = [
   row("ask", { pendingAsk, lastAssistantAt: ago(120) }),
   row("handoff-new", { lastAssistantAt: ago(10) }),
   row("running", { runtime: "running", needsYou: false, lastActivityAt: ago(1) }),
-  row("snooze-2d", { needsYou: false, lastAssistantAt: ago(5), snoozedUntil: ahead(2 * 24 * 60) }),
-  row("snooze-40m", { needsYou: false, lastAssistantAt: ago(50), snoozedUntil: ahead(40) }),
-  row("snooze-15h", { needsYou: false, lastAssistantAt: ago(90), snoozedUntil: ahead(15 * 60) }),
+  row("snooze-2d", { needsYou: false, lastAssistantAt: ago(5), snooze: { kind: "until", until: ahead(2 * 24 * 60) } }),
+  row("snooze-40m", { needsYou: false, lastAssistantAt: ago(50), snooze: { kind: "until", until: ahead(40) } }),
+  row("snooze-15h", { needsYou: false, lastAssistantAt: ago(90), snooze: { kind: "until", until: ahead(15 * 60) } }),
   // A worker's own park on a PR: no clock, so it reads nothing and sits after every timed row.
   row("watching-pr", { needsYou: false, lastAssistantAt: ago(2), lastFence: { kind: "awaiting", hints: {} } as ThreadView["lastFence"] }),
   row("done-quiet-for-days", { state: "archived", needsYou: false, lastAssistantAt: ago(3 * 24 * 60), archivedAt: ago(5) }),
@@ -86,6 +86,16 @@ test("the fixture catches the two lists that read out of order before", () => {
 test("Snoozed reads soonest first, its no-clock park last", () => {
   const lists = phoneLists(sectionThreads(board, "fifo"), "fifo", now)
   assert.deepEqual(lists.snoozed.map((t) => t.id), ["snooze-40m", "snooze-15h", "snooze-2d", "watching-pr"])
+})
+
+// "INDEFINITELY" (2026-12-23) is the human's own to-do list, so it leads the soonest wake, latest first.
+test("threads snoozed indefinitely lead Snoozed, the most recently snoozed first", () => {
+  const someday = [
+    row("someday-old", { needsYou: false, lastAssistantAt: ago(1), snooze: { kind: "indefinite", since: ago(600) } }),
+    row("someday-new", { needsYou: false, lastAssistantAt: ago(900), snooze: { kind: "indefinite", since: ago(30) } }),
+  ]
+  const lists = phoneLists(sectionThreads([...board, ...someday], "fifo"), "fifo", now)
+  assert.deepEqual(lists.snoozed.map((t) => t.id), ["someday-new", "someday-old", "snooze-40m", "snooze-15h", "snooze-2d", "watching-pr"])
 })
 
 // The board draws every row's right-hand reading through PHONE_COLUMNS. A reading computed beside it in the

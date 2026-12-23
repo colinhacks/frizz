@@ -167,6 +167,7 @@ import {
   ReorderPinnedThreadsInput,
   PlacePinnedThreadsInput,
   SetThreadSnoozeInput,
+  SnoozeIndefinitelyInput,
   GithubStatus,
   GithubAccount,
   GithubListInput,
@@ -5871,6 +5872,29 @@ export function createRouter(ctx: AppContext) {
       },
     }),
 
+    // "INDEFINITELY" (2026-12-23): the human's to-do list at the top of Snoozed, with no date and nothing to
+    // wait for. THE HUMAN'S ALONE: the pages call this, and no tool or fence does (ControlThreadAction cannot
+    // name it), so an agent that parks a thread keeps saying until when. What ends it: thread-snooze.ts.
+    // Offered on a rested thread, a crashed or stopped one included. A running one has a rest of its own
+    // coming, which would only end the snooze again.
+    snoozeIndefinitely: mutation({
+      input: SnoozeIndefinitelyInput,
+      handler: async ({ input }) => {
+        const row = currentOwnedSession(input.slug, input.sessionId)
+        const thread = (await ctx.board.snapshot()).threads.find((candidate) => candidate.id === input.slug)
+        if (!thread || thread.kind !== "session" || thread.foreign) throw new Error(`thread ${input.slug} is not editable`)
+        if (thread.state === "archived") throw new Error("Reopen this thread before snoozing it")
+        if (thread.runtime === "running" || thread.runtime === "spawning") throw new Error("This thread is working; snooze it once it rests")
+        const since = new Date().toISOString()
+        if (!ctx.storage.setSnooze(input.slug, { kind: "indefinite", since, crashed: thread.crashed === true }, { sessionId: row.session_id, generation: row.runtime_generation ?? 0 })) {
+          throw new Error("This thread changed before it could be snoozed")
+        }
+        ctx.storage.recordHumanInteraction(input.slug, "snooze")
+        ctx.transcriptChange?.emit([input.slug])
+        ctx.board.refresh()
+      },
+    }),
+
     // Durable manual snooze. The client sends one exact UTC instant derived from its local picker;
     // Archive clears it, Wake now (`until: null`) is the explicit un-park, and a follow-up clears it too
     // (see followUp) — Wake now is for un-parking WITHOUT sending a turn. The operator may deliberately
@@ -5883,19 +5907,15 @@ export function createRouter(ctx: AppContext) {
     setThreadSnooze: mutation({
       input: SetThreadSnoozeInput,
       handler: async ({ input }) => {
-        const row = currentOwnedSession(input.slug, input.sessionId)
+        currentOwnedSession(input.slug, input.sessionId)
         const thread = (await ctx.board.snapshot()).threads.find((candidate) => candidate.id === input.slug)
         if (!thread || thread.kind !== "session" || thread.foreign) throw new Error(`thread ${input.slug} is not editable`)
         if (input.until !== null) {
           if (thread.state === "archived") throw new Error("Reopen this thread before snoozing it")
           if (Date.parse(input.until) <= Date.now()) throw new Error("Snooze time must be in the future")
         }
-        // `until: null` is Wake now: setSnoozedUntil clears the instant and the bump it owed together.
-        ctx.storage.setSnoozedUntil(input.slug, input.until, input.prompt ?? null)
-        // …and either way the event-snooze ("Until activity") goes with it: Wake now wakes the thread
-        // from whichever park it is in, and a clock picked over an activity snooze replaces it rather
-        // than sitting beside it (see snoozeAwaitingBackground).
-        if (row.bg_snooze_rested_at != null) ctx.storage.setBgSnoozeRestedAtIfCurrent(input.slug, row.session_id, row.runtime_generation ?? 0, null)
+        // `until: null` is Wake now, from whichever snooze the thread is in. A clock replaces the one that stood.
+        ctx.storage.setSnooze(input.slug, input.until === null ? null : { kind: "until", until: input.until, prompt: input.prompt ?? null })
         if (input.until !== null) {
           ctx.storage.recordHumanInteraction(input.slug, "snooze")
           ctx.transcriptChange?.emit([input.slug])
@@ -7424,6 +7444,9 @@ export function createRouter(ctx: AppContext) {
             return q?.thread_slug === input.slug && q.state === "open"
           })
           if (row && answersOpenRow) reopenArchivedThreadForFollowUp(ctx, row)
+          // …and an answer brings the thread back from an INDEFINITE snooze, as a message does: the human has
+          // come back to it. A dated one keeps its date.
+          if (row?.indefinite_snooze_at && answersOpenRow) ctx.storage.endIndefiniteSnooze(row.slug, row.indefinite_snooze_at)
           const answered = settleQuestionAnswers(input.slug, input.answers, Date.now()).map((answer) => answer.questionId)
           // ANSWERING IS NOT DELIVERING. The row is stored answered-but-undelivered and the scheduler
           // hands it over (evalQuestionAnswers), so an answer given while the worker's process is down
@@ -7569,10 +7592,9 @@ export function createRouter(ctx: AppContext) {
         if (!row.rested_at) throw new Error("This thread is not at rest; nothing to snooze")
         const thread = (await ctx.board.snapshot()).threads.find((candidate) => candidate.id === input.slug)
         if (thread?.wakesOnItsOwn !== true) throw new Error("Nothing can wake this thread on its own")
-        if (!ctx.storage.setBgSnoozeRestedAtIfCurrent(input.slug, row.session_id, row.runtime_generation ?? 0, row.rested_at)) {
+        if (!ctx.storage.setSnooze(input.slug, { kind: "activity", restedAt: row.rested_at }, { sessionId: row.session_id, generation: row.runtime_generation ?? 0 })) {
           throw new Error("This thread changed before it could be snoozed")
         }
-        if (row.snoozed_until) ctx.storage.setSnoozedUntil(input.slug, null)
         ctx.storage.recordHumanInteraction(input.slug, "snooze")
         ctx.transcriptChange?.emit([input.slug])
         ctx.board.refresh()
@@ -8908,6 +8930,13 @@ export function createRouter(ctx: AppContext) {
           }
 
           case "snooze": {
+            // THE HUMAN'S INDEFINITE SNOOZE OUTRANKS AN AGENT'S DATED ONE (2026-12-23). The two are one slot, so
+            // a worker that snoozes itself with nothing left to do would swap "until I come back to it" for
+            // a date, and the thread would drop off the human's list. It is already out of the queue, which
+            // is all such a call is after. Waking it (`--off`) is how the human is obeyed, so that goes through.
+            if (row.indefinite_snooze_at != null && (command.untilActivity || command.until != null)) {
+              return { ok: true, slug: row.slug, title, ...(self ? { self: true } : {}), summary: `Left «${title}» (\`${row.slug}\`) as it is: the human snoozed it indefinitely, so it is already out of their queue.` }
+            }
             if (command.untilActivity) {
               if (self) throw new RpcRefusal("Cannot snooze your own thread until activity mid-turn — use an ```awaiting fence or a timed `--for` snooze instead")
               await wrapRefusal(() => procedures.snoozeAwaitingBackground.handler({ input: { slug: row.slug, sessionId: row.session_id } }))

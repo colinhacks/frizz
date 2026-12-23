@@ -234,7 +234,7 @@ test("workingWithOpenQuestion: a running thread with an open registered question
 // the maintainer's own machine: 3 of the 37 rows marked [?] were in exactly this state, across three
 // projects.
 test("sessionIndicatorKind: a user snooze outranks an ask the server has already dequeued", () => {
-  const parked = { snoozedUntil: "2999-01-01T00:00:00.000Z", needsYou: false, runtime: "turn-idle" as const }
+  const parked = { snooze: { kind: "until" as const, until: "2999-01-01T00:00:00.000Z" }, needsYou: false, runtime: "turn-idle" as const }
   // A ```question fence at the tail (pendingQuestion), a registered row, and a native ask — all three.
   assert.equal(sessionIndicatorKind(thread({ kind: "session", state: "open", ...parked, pendingQuestion: true })), "snoozed")
   assert.equal(sessionIndicatorKind(thread({ kind: "session", state: "open", ...parked, questions: regQuestion })), "snoozed")
@@ -288,14 +288,14 @@ test("sessionIndicatorKind: an open question that no longer stands does not mark
 })
 
 test("needsAction: a user-snoozed ask is not an attention row — the server dequeued it", () => {
-  const parked = { snoozedUntil: "2999-01-01T00:00:00.000Z", runtime: "turn-idle" as const }
+  const parked = { snooze: { kind: "until" as const, until: "2999-01-01T00:00:00.000Z" }, runtime: "turn-idle" as const }
   assert.equal(needsAction(thread({ ...parked, pendingQuestion: true })), false)
   assert.equal(needsAction(thread({ ...parked, questions: regQuestion })), false)
   assert.equal(needsAction(thread({ ...parked, pendingAsk: { questions: [] } })), false)
   // A perm-prompt is parked by the same rule — the server checks futureSnooze ahead of it too.
   assert.equal(needsAction(thread({ ...parked, runtime: "perm-prompt" })), false)
   // The park ELAPSED ⇒ the ask is a queue member again, with nothing to re-derive.
-  assert.equal(needsAction(thread({ runtime: "turn-idle", snoozedUntil: "2020-01-01T00:00:00.000Z", pendingQuestion: true })), true)
+  assert.equal(needsAction(thread({ runtime: "turn-idle", snooze: { kind: "until", until: "2020-01-01T00:00:00.000Z" }, pendingQuestion: true })), true)
 })
 
 // THE SHELL-ONLY REST (2026-08-01). So
@@ -373,7 +373,7 @@ test("partitionActive: NOTHING in the running band has a queue card, and every c
     thread({ ...base, id: "spawning", runtime: "spawning", needsYou: false }),
     thread({ ...base, id: "rested-on-child", runtime: "turn-idle", needsYou: false, awaitingBackground: true, subAgents: liveSub }),
     // Shell-only and EXCUSED from the queue with no card — the shape the server produced for an
-    // event-snoozed shell rest until 2026-08-28. An event-snoozed one now carries `bgSnoozed` and sections
+    // event-snoozed shell rest until 2026-08-28. An event-snoozed one now carries that snooze and sections
     // to Snoozed before partitionActive ever sees it; a cardless one that is NOT snoozed still bands here.
     // Its queued twin is `queued-on-shell` below.
     thread({ ...base, id: "excused-on-shell", runtime: "turn-idle", needsYou: false, awaitingBackground: true, bgShells: liveShell }),
@@ -422,7 +422,7 @@ const RETRY_CONTRACT: { name: string; over: Partial<ThreadView>; kind: string; r
   { name: "exited mid-ask — answered, not retried", over: { needsYou: true, crashed: true, humanBlocked: true, status: "needs-human", runtime: "exited" }, kind: "needs-input", retry: false },
   { name: "exited with a pending question", over: { needsYou: true, pendingQuestion: true, runtime: "exited" }, kind: "needs-input", retry: false },
   { name: "exited after a done fence — finished, not stopped", over: { runtime: "exited", lastFence: { kind: "done", body: "shipped", hints: [] } }, kind: "done", retry: false },
-  { name: "exited but snoozed — held, wakes on its own deadline", over: { runtime: "exited", snoozedUntil: "2999-01-01T00:00:00.000Z" }, kind: "snoozed", retry: false },
+  { name: "exited but snoozed — held, wakes on its own deadline", over: { runtime: "exited", snooze: { kind: "until", until: "2999-01-01T00:00:00.000Z" } }, kind: "snoozed", retry: false },
   { name: "archived", over: { state: "archived", needsYou: true, crashed: true, runtime: "exited" }, kind: "archived", retry: false },
   { name: "foreign (read-only — nothing frizz can restart)", over: { foreign: true, crashed: true, needsYou: true, runtime: "exited" }, kind: "rest", retry: false },
   { name: "registry lost the row (runtime none — not reattachable)", over: { needsYou: true, crashed: true, runtime: "none" }, kind: "rest", retry: false },
@@ -433,13 +433,13 @@ const RETRY_CONTRACT: { name: string; over: Partial<ThreadView>; kind: string; r
   // The mark must not hinge on needsYou arriving: a stale snapshot still reads as a limit kill.
   { name: "killed by a limit, needsYou not yet set — still the limit mark", over: { runtime: "exited", limitPause: { backend: "claude", window: "session", at: "2026-07-23T00:00:00.000Z", autoResume: true } }, kind: "limit", retry: true },
   // The OPERATOR's own snooze outranks the kill: they parked it, so it parks (and Retry stands down).
-  { name: "limit-killed but user-snoozed — the human's park wins", over: { runtime: "exited", snoozedUntil: "2999-01-01T00:00:00.000Z", limitPause: { backend: "claude", window: "session", at: "2026-07-23T00:00:00.000Z", autoResume: true } }, kind: "snoozed", retry: false },
+  { name: "limit-killed but user-snoozed — the human's park wins", over: { runtime: "exited", snooze: { kind: "until", until: "2999-01-01T00:00:00.000Z" }, limitPause: { backend: "claude", window: "session", at: "2026-07-23T00:00:00.000Z", autoResume: true } }, kind: "snoozed", retry: false },
   // A limit pause frizz will NOT auto-resume (an unknown phrasing, an aged-out fault) is STILL a limit
   // kill: same yellow [!], same Retry — there the Retry is the only way back, not a shortcut.
   { name: "limit pause without auto-resume — still the limit mark, retry is the way back", over: { needsYou: true, runtime: "exited", limitPause: { backend: "claude", window: "unknown", at: "2026-07-23T00:00:00.000Z", autoResume: false } }, kind: "limit", retry: true },
   // REFUSED FOR THE NETWORK: the limit's sibling — the yellow [!] and the same Retry.
   { name: "blocked by Anthropic for the network — yellow [!], retry", over: { needsYou: true, runtime: "turn-idle", networkBlock: { backend: "claude", at: "2026-12-04T09:53:11.180Z", autoResume: true } }, kind: "network", retry: true },
-  { name: "network-blocked but user-snoozed — the human's park wins", over: { runtime: "turn-idle", snoozedUntil: "2999-01-01T00:00:00.000Z", networkBlock: { backend: "claude", at: "2026-12-04T09:53:11.180Z", autoResume: true } }, kind: "snoozed", retry: false },
+  { name: "network-blocked but user-snoozed — the human's park wins", over: { runtime: "turn-idle", snooze: { kind: "until", until: "2999-01-01T00:00:00.000Z" }, networkBlock: { backend: "claude", at: "2026-12-04T09:53:11.180Z", autoResume: true } }, kind: "snoozed", retry: false },
   // A FOREIGN read-only session is nothing frizz can restart, so it takes neither yellow mark.
   { name: "foreign killed on a limit — read-only, no retry", over: { foreign: true, runtime: "exited", limitPause: { backend: "claude", window: "session", at: "2026-07-23T00:00:00.000Z", autoResume: true } }, kind: "rest", retry: false },
 ]
@@ -470,8 +470,8 @@ test("every surface shares the ONE offersRetry derivation — the retry verb is 
   }
   // A held row parked by something OTHER than a limit frizz will auto-resume (a user snooze, a timer
   // wait) must NEVER offer Retry — those are intentional parks with no stall to recover.
-  assert.equal(offersRetry(thread({ kind: "session", runtime: "exited", snoozedUntil: "2999-01-01T00:00:00.000Z" })), false, "snooze-snoozed: no retry")
-  assert.equal(sessionIndicatorKind(thread({ kind: "session", runtime: "exited", snoozedUntil: "2999-01-01T00:00:00.000Z" })), "snoozed", "snooze-snoozed: still held")
+  assert.equal(offersRetry(thread({ kind: "session", runtime: "exited", snooze: { kind: "until", until: "2999-01-01T00:00:00.000Z" } })), false, "snooze-snoozed: no retry")
+  assert.equal(sessionIndicatorKind(thread({ kind: "session", runtime: "exited", snooze: { kind: "until", until: "2999-01-01T00:00:00.000Z" } })), "snoozed", "snooze-snoozed: still held")
 })
 
 test("queued: legacy rows NEVER card (only session threads enter the queue)", () => {
@@ -677,7 +677,7 @@ test("sectionThreads: a pin diverts a thread out of EVERY band onto the pinned s
     // future user snooze (Snoozed). The pin outranks all three — that is the feature.
     thread({ id: "pin-running", kind: "session", state: "open", runtime: "running", lastUserAt: "2026-09-02T02:00:00.000Z", pinnedAt: "2026-09-02T02:00:00.000Z" }),
     thread({ id: "pin-done", kind: "session", state: "archived", pinnedAt: "2026-09-01T01:00:00.000Z" }),
-    thread({ id: "pin-snoozed", kind: "session", state: "open", snoozedUntil: "2126-01-01T00:00:00.000Z", pinnedAt: "2026-09-03T03:00:00.000Z" }),
+    thread({ id: "pin-snoozed", kind: "session", state: "open", snooze: { kind: "until", until: "2126-01-01T00:00:00.000Z" }, pinnedAt: "2026-09-03T03:00:00.000Z" }),
     // Foreign never rows, pinnedAt or not — the foreign drop sits ABOVE the pin diversion.
     thread({ id: "term", kind: "session", foreign: true, pinnedAt: "2026-08-01T00:00:00.000Z" }),
   ])
@@ -790,6 +790,33 @@ test("isSnoozed: an awaiting fence the server honoured is Snoozed; anything it d
   assert.equal(isSnoozed(thread({ runtime: "running", lastFence: awaitingShell })), false)
 })
 
+// THE HUMAN'S OWN PARK IS THE THREAD'S BAND, over a shell it left running, a crash and a permission prompt. Only
+// motion of its own outranks it: a turn, or a live sub-agent whose return re-invokes it within seconds.
+test("isSnoozed: a snooze to a time and an indefinite one park a thread whatever it holds, until it moves", () => {
+  for (const snooze of [{ kind: "until", until: "2999-01-01T00:00:00.000Z" }, { kind: "indefinite", since: "2026-12-23T00:00:00.000Z" }] as const) {
+    const parked = (over: Partial<ThreadView>) => sectionOf(thread({ kind: "session", state: "open", runtime: "turn-idle", snooze, ...over }))
+    assert.equal(parked({}), "snoozed", snooze.kind)
+    assert.equal(parked({ awaitingBackground: true, waitStatus: "working", bgShells: liveShell }), "snoozed", `${snooze.kind}: over a shell`)
+    assert.equal(parked({ runtime: "exited", crashed: true }), "snoozed", `${snooze.kind}: over a crash`)
+    assert.equal(parked({ runtime: "perm-prompt" }), "snoozed", `${snooze.kind}: over a prompt`)
+    assert.equal(parked({ subAgents: liveSub }), "active", `${snooze.kind}: not over a live sub-agent`)
+    assert.equal(parked({ runtime: "running" }), "active", `${snooze.kind}: not over its own turn`)
+    assert.equal(parked({ state: "archived" }), "inactive", `${snooze.kind}: not over Done`)
+  }
+})
+
+test("the rail's Snoozed leads with what the human snoozed indefinitely, most recent first; a pin still outranks it", () => {
+  const row = (id: string, over: Partial<ThreadView>) => thread({ id, kind: "session", state: "open", runtime: "turn-idle", ...over })
+  const s = sectionThreads([
+    row("dated", { snooze: { kind: "until", until: "2999-01-01T00:00:00.000Z" }, lastAssistantAt: "2026-12-22T00:00:00.000Z" }),
+    row("someday-old", { snooze: { kind: "indefinite", since: "2026-12-20T00:00:00.000Z" }, lastAssistantAt: "2026-12-19T00:00:00.000Z" }),
+    row("someday-new", { snooze: { kind: "indefinite", since: "2026-12-21T00:00:00.000Z" }, lastAssistantAt: "2026-12-01T00:00:00.000Z" }),
+    row("someday-pinned", { snooze: { kind: "indefinite", since: "2026-12-22T00:00:00.000Z" }, pinnedAt: "2026-12-01T00:00:00.000Z" }),
+  ])
+  assert.deepEqual(s.snoozed.map((t) => t.id), ["someday-new", "someday-old", "dated"])
+  assert.deepEqual(s.pinned.map((t) => t.id), ["someday-pinned"])
+})
+
 // THE SHAPE THE SERVER ACTUALLY EMITS — which is the one thing every isSnoozed fixture above leaves out,
 // and the reason this suite stayed green while the real board got it wrong. `awaitingBackground` is TRUE
 // on a parked ```awaiting fence: for a declared background park, for a registered PR watch (2026-08-13),
@@ -841,13 +868,13 @@ test("isSnoozed: an armed-timer park is Snoozed even though the server flags it 
 test("manual snooze: every parked queue reason is Snoozed until the exact deadline", () => {
   const future = "2099-07-15T17:00:00.000Z"
   const elapsed = "2020-07-15T17:00:00.000Z"
-  const snoozed = thread({ kind: "session", state: "open", runtime: "turn-idle", snoozedUntil: future, needsYou: false })
+  const snoozed = thread({ kind: "session", state: "open", runtime: "turn-idle", snooze: { kind: "until", until: future }, needsYou: false })
   assert.equal(isSnoozed(snoozed), true)
   assert.equal(sectionOf(snoozed), "snoozed")
   assert.equal(sessionIndicatorKind(snoozed), "snoozed")
-  assert.equal(isSnoozed(thread({ ...snoozed, snoozedUntil: elapsed })), false)
-  assert.equal(sectionOf(thread({ ...snoozed, snoozedUntil: elapsed, needsYou: true })), "active")
-  assert.equal(queued(thread({ ...snoozed, snoozedUntil: elapsed, needsYou: true })), true)
+  assert.equal(isSnoozed(thread({ ...snoozed, snooze: { kind: "until", until: elapsed } })), false)
+  assert.equal(sectionOf(thread({ ...snoozed, snooze: { kind: "until", until: elapsed }, needsYou: true })), "active")
+  assert.equal(queued(thread({ ...snoozed, snooze: { kind: "until", until: elapsed }, needsYou: true })), true)
   assert.equal(isSnoozed(thread({ ...snoozed, needsYou: true, pendingQuestion: true })), true)
   assert.equal(sectionOf(thread({ ...snoozed, needsYou: true, pendingQuestion: true })), "snoozed")
   assert.equal(isSnoozed(thread({ ...snoozed, runtime: "perm-prompt", pendingAsk: { questions: [] } })), true)
@@ -1178,7 +1205,7 @@ test("sessionIndicatorKind: a wait on an armed timer wears the hourglass, in the
   assert.equal(sessionIndicatorKind({ ...queued, needsYou: false, subAgents: liveSub }), "working")
   // Parked in Snoozed — the event-snooze off the resting card, or a fenced park the server honoured —
   // the row reads as snoozed; the Sidebar's Snoozed arm draws this same hourglass for it.
-  assert.equal(sessionIndicatorKind({ ...cardless, bgSnoozed: true }), "snoozed")
+  assert.equal(sessionIndicatorKind({ ...cardless, snooze: { kind: "activity" } }), "snoozed")
   // Only an ARMED row is a wait. A fired one is settled, and the row falls through to the bare rest.
   assert.equal(sessionIndicatorKind({ ...queued, awaitingBackground: false, watches: [{ ...timerRow, state: "fired" as const }] }), "rest")
   // A `working` rest whose shell the timer backs up spins for the SHELL: the clock is not the motion.
@@ -1252,7 +1279,7 @@ test("waitStatus bands a rest out of the queue: working is Running, watching is 
   assert.equal(isSnoozed(queuedShell), false)
 })
 
-// THE RESTING CARD'S EVENT-SNOOZE PARKS THE ROW IN SNOOZED. The click sets `bgSnoozed` and takes the queue
+// THE RESTING CARD'S EVENT-SNOOZE PARKS THE ROW IN SNOOZED. The click sets it and takes the queue
 // card away, but the server keeps `awaitingBackground` TRUE across it (the flag states what the thread
 // waits on; a snooze does not change that) — and isSnoozed's first gate read that flag through hasLiveOps,
 // so the snoozed row stayed in the Active band, undimmed, wearing an at-rest mark. Reported 2026-08-28 on
@@ -1260,7 +1287,7 @@ test("waitStatus bands a rest out of the queue: working is Running, watching is 
 // running rail instead of a snoozed rail".
 test("isSnoozed: an event-snoozed rest parks in Snoozed — behind a PR watch, a shell, or nothing fenced at all", () => {
   const greenPr = thread({
-    kind: "session", state: "open", runtime: "turn-idle", needsYou: false, awaitingBackground: true, bgSnoozed: true,
+    kind: "session", state: "open", runtime: "turn-idle", needsYou: false, awaitingBackground: true, snooze: { kind: "activity" },
     lastFence: { kind: "awaiting", body: "Waiting on the merge.", hints: [{ kind: "pr", value: "o/r#1" }] },
     watches: [{
       id: "github:t:o/r#1", kind: "github", target: "o/r#1", state: "armed", createdAt: "2026-08-28T00:00:00.000Z",
@@ -1271,38 +1298,38 @@ test("isSnoozed: an event-snoozed rest parks in Snoozed — behind a PR watch, a
   assert.equal(sectionOf(greenPr), "snoozed")
   assert.equal(sessionIndicatorKind(greenPr), "snoozed", "the park mark, not the dot and not the ellipsis")
   // A shell-only rest cards without a fence, and its snooze is the same click.
-  const shellOnly = thread({ kind: "session", state: "open", runtime: "turn-idle", needsYou: false, awaitingBackground: true, bgSnoozed: true, bgShells: [shell()] })
+  const shellOnly = thread({ kind: "session", state: "open", runtime: "turn-idle", needsYou: false, awaitingBackground: true, snooze: { kind: "activity" }, bgShells: [shell()] })
   assert.equal(sectionOf(shellOnly), "snoozed")
   assert.equal(sessionIndicatorKind(shellOnly), "snoozed")
   // UNSNOOZED, the same two shapes read exactly as before: the queued one below the rule with its own
   // mark, the excused-but-cardless one in the Active band.
-  assert.equal(sectionOf({ ...greenPr, bgSnoozed: undefined, needsYou: true }), "active")
+  assert.equal(sectionOf({ ...greenPr, snooze: undefined, needsYou: true }), "active")
   // The queued PR wears GitHub's mark since 2026-09-04 (it read "rest" before). The SNOOZED twin above
   // still reads "snoozed" — isSnoozed is checked first, so the park keeps the band and its own tooltip,
   // and the Sidebar picks the octocat within that arm from the same waitNamesPr predicate.
-  assert.equal(sessionIndicatorKind({ ...greenPr, bgSnoozed: undefined, needsYou: true }), "pr")
-  assert.equal(sectionOf({ ...shellOnly, bgSnoozed: undefined }), "active")
-  assert.equal(sessionIndicatorKind({ ...shellOnly, bgSnoozed: undefined }), "background")
+  assert.equal(sessionIndicatorKind({ ...greenPr, snooze: undefined, needsYou: true }), "pr")
+  assert.equal(sectionOf({ ...shellOnly, snooze: undefined }), "active")
+  assert.equal(sessionIndicatorKind({ ...shellOnly, snooze: undefined }), "background")
 })
 
 // "UNTIL ACTIVITY" OVER AN OPEN QUESTION (2026-10-19). The server now honours the event-snooze ahead of a
 // question, as it does the wall-clock one, so the row is dequeued — and it must wear the park, not a [?]
 // that advertises a card no surface is drawing. While the server still queues it (needsYou), the ask wins.
 test("sessionIndicatorKind: an event-snoozed thread with an open question wears the park while it is dequeued", () => {
-  const asking = thread({ kind: "session", state: "open", runtime: "turn-idle", needsYou: false, bgSnoozed: true, pendingQuestion: true, wakesOnItsOwn: true })
+  const asking = thread({ kind: "session", state: "open", runtime: "turn-idle", needsYou: false, snooze: { kind: "activity" }, pendingQuestion: true, wakesOnItsOwn: true })
   assert.equal(sessionIndicatorKind(asking), "snoozed")
   assert.equal(sectionOf(asking), "snoozed")
   assert.equal(sessionIndicatorKind({ ...asking, needsYou: true }), "needs-input")
 })
 
 test("isSnoozed: the event-snooze yields to a live sub-agent, a queue reason, and a running turn", () => {
-  const base = { kind: "session" as const, state: "open" as const, runtime: "turn-idle" as const, needsYou: false, awaitingBackground: true, bgSnoozed: true, bgShells: [shell()] }
+  const base = { kind: "session" as const, state: "open" as const, runtime: "turn-idle" as const, needsYou: false, awaitingBackground: true, snooze: { kind: "activity" as const }, bgShells: [shell()] }
   // A child's return re-invokes the parent within seconds: that row spins in Active, snooze or not
   // (maintainer 2026-07-10).
   const withChild = thread({ ...base, subAgents: liveSub })
   assert.equal(isSnoozed(withChild), false)
   assert.equal(sessionIndicatorKind(withChild), "working")
-  // A stale `bgSnoozed` beside a fresh ask never hides the ask.
+  // A stale one beside a fresh ask never hides the ask.
   assert.equal(isSnoozed(thread({ ...base, needsYou: true, pendingQuestion: true })), false)
   // And it never dims a turn that is actually in flight.
   assert.equal(isSnoozed(thread({ ...base, runtime: "running" })), false)
@@ -1398,7 +1425,7 @@ test("a rest on steps the human still owes is an ask: the [?] mark, and counted 
   assert.equal(needsAction(thread({ ...steps, runtime: "running" })), false)
   assert.equal(sessionIndicatorKind(thread({ ...steps, runtime: "running", awaitingBackground: false })), "working")
   // The operator's own snooze still outranks it, as it outranks a question.
-  const snoozed = thread({ ...steps, snoozedUntil: new Date(Date.now() + 3_600_000).toISOString() })
+  const snoozed = thread({ ...steps, snooze: { kind: "until", until: new Date(Date.now() + 3_600_000).toISOString() } })
   assert.equal(needsAction(snoozed), false)
   assert.equal(sessionIndicatorKind(snoozed), "snoozed")
 })

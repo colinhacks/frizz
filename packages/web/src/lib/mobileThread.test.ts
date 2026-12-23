@@ -22,7 +22,7 @@ test("the state word follows the board's mark, not queue membership", () => {
   assert.equal(mobileThreadState(thread({ runtime: "running" })), "working")
   assert.equal(mobileThreadState(thread({ runtime: "spawning" })), "working")
   assert.equal(mobileThreadState(thread({ state: "archived", archived: true })), "done")
-  assert.equal(mobileThreadState(thread({ snoozedUntil: new Date(Date.now() + 3_600_000).toISOString() })), "snoozed")
+  assert.equal(mobileThreadState(thread({ snooze: { kind: "until", until: new Date(Date.now() + 3_600_000).toISOString() } })), "snoozed")
 })
 
 test("the age is the rest time at rest and the turn's length while working", () => {

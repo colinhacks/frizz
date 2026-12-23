@@ -1,5 +1,5 @@
-import type { ThreadView } from "@frizz/shared"
-import { futureSnoozedUntil, lastActiveLabelAt, sessionIndicatorKind } from "../groups.ts"
+import { threadParked, type ThreadView } from "@frizz/shared"
+import { lastActiveLabelAt, sessionIndicatorKind } from "../groups.ts"
 import { ageSpan } from "./activityTime.ts"
 import { formatRuntimeElapsed } from "./durationLabels.ts"
 
@@ -19,9 +19,9 @@ export function mobileThreadState(t: ThreadView): MobileThreadState {
   if (kind === "needs-input") return "needs-you"
   if (t.runtime === "running" || t.runtime === "spawning") return "working"
   if (kind === "archived") return "done"
-  // Only the operator's own wall-clock park. A worker's fenced park and the resting card's event-snooze
+  // Only a park the operator set on the whole thread: a time, or indefinitely. A worker's fenced park and the resting card's event-snooze
   // are rests, and read as one — the same alarm/hourglass split the shared thread mark draws.
-  if (kind === "snoozed" && futureSnoozedUntil(t) !== undefined) return "snoozed"
+  if (kind === "snoozed" && threadParked(t)) return "snoozed"
   return "rested"
 }
 

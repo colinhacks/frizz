@@ -215,12 +215,12 @@ for (const { name, surface, viewport } of SURFACES) {
         // Each of the header's controls, for a delta that changes what it draws: once, and none of the others.
         const only = (control: string) => ({ snooze: 0, done: 0, actions: 0, title: 0, [control]: 1 })
         const header = async (patch: object) => (await after(() => touch(patch))).header
-        assert.deepEqual(await header({ snoozedUntil: new Date(Date.now() + 3_600_000).toISOString() }), only("snooze"), "a snooze set renders the snooze menu")
+        assert.deepEqual(await header({ snooze: { kind: "until", until: new Date(Date.now() + 3_600_000).toISOString() } }), only("snooze"), "a snooze set renders the snooze menu")
         await page.waitForSelector("[data-snooze-menu][data-snoozed='true']", { timeout: 5000 })
         assert.deepEqual(await header({ labels: ["deploy"] }), only("actions"), "a label put on renders the action strip")
         assert.deepEqual(await header({ title: "Retry failed chunks with backoff" }), only("title"), "a new name renders the title")
         // The park "Until activity" is drawn by the menu, and is what the check's dialog offers or not.
-        const parked = await header({ bgSnoozed: true })
+        const parked = await header({ snooze: { kind: "activity" } })
         assert.deepEqual(parked, { ...only("snooze"), done: 1 }, "an event-snooze renders the menu and the check")
         assert.deepEqual((await after(() => touch({}), 3)).header, { snooze: 0, done: 0, actions: 0, title: 0 }, "and the same thread again renders none of them")
 
@@ -248,7 +248,7 @@ for (const { name, surface, viewport } of SURFACES) {
         const armed = () => page.evaluate(() => document.querySelector("[data-snooze-menu]")?.getAttribute("data-snoozed"))
         // A bump whose time has come: the server keeps its deadline until the bump's wake has run, so the board
         // still carries it, and the clock goes back to plain on the next delta.
-        await touch({ bgSnoozed: false, snoozedUntil: new Date((await pageNow()) + 10_000).toISOString(), snoozePrompt: "Check whether CI went green" })
+        await touch({ snooze: { kind: "until", until: new Date((await pageNow()) + 10_000).toISOString(), prompt: "Check whether CI went green" } })
         await settle()
         assert.equal(await armed(), "true", "a bump armed for later draws the clock armed")
         await advanceClock(20_000)
@@ -258,11 +258,11 @@ for (const { name, surface, viewport } of SURFACES) {
         // A session killed by a usage limit and snoozed offers no Retry until the snooze is over; when it
         // wakes, the server clears the deadline, and Retry is offered again.
         const retry = () => page.evaluate(() => document.querySelector("[data-thread-header] [aria-label='Retry exited session']") !== null)
-        await touch({ runtime: "exited", questions: [], snoozePrompt: "", snoozedUntil: new Date((await pageNow()) + 10_000).toISOString(), limitPause: { backend: "claude", window: "session", at: new Date(await pageNow()).toISOString(), autoResume: false } })
+        await touch({ runtime: "exited", questions: [], snooze: { kind: "until", until: new Date((await pageNow()) + 10_000).toISOString() }, limitPause: { backend: "claude", window: "session", at: new Date(await pageNow()).toISOString(), autoResume: false } })
         await settle()
         assert.equal(await retry(), false, "a snoozed session offers no Retry")
         await advanceClock(20_000)
-        await page.evaluate(() => (window as unknown as { __tailFixture: Fixture }).__tailFixture.touch(() => ({ snoozedUntil: undefined, snoozePrompt: undefined })))
+        await page.evaluate(() => (window as unknown as { __tailFixture: Fixture }).__tailFixture.touch(() => ({ snooze: undefined })))
         await settle()
         expect(await retry(), "the session it wakes to offers Retry")
         // A Codex thread just started, named by a guess: its startup placeholder stands for a short grace and
@@ -291,7 +291,7 @@ for (const { name, surface, viewport } of SURFACES) {
           await page.keyboard.press("Escape")
           await page.waitForFunction(() => document.querySelector("[role=menu]") === null, { timeout: 3000 })
         }
-        await touch({ snoozePrompt: "", snoozedUntil: new Date((await pageNow()) + 10_000).toISOString() })
+        await touch({ snooze: { kind: "until", until: new Date((await pageNow()) + 10_000).toISOString() } })
         await settle()
         const beforeDeadline = await openMenu()
         await closeMenu()
@@ -306,7 +306,7 @@ for (const { name, surface, viewport } of SURFACES) {
           return (before > now.getTime() ? before : before + 86_400_000) - now.getTime()
         })
         await advanceClock(toMidnight)
-        await touch({ snoozedUntil: new Date((await pageNow()) + 59 * 60_000 + 10_000).toISOString() })
+        await touch({ snooze: { kind: "until", until: new Date((await pageNow()) + 59 * 60_000 + 10_000).toISOString() } })
         await settle()
         const beforeMidnight = await openMenu()
         await closeMenu()

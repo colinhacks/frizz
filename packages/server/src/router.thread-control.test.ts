@@ -9,7 +9,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { RpcRefusal } from "@frizz/rpc/server"
-import type { AskedQuestion, BoardSnapshot, Settings, ThreadView } from "@frizz/shared"
+import { ControlThreadInput, type AskedQuestion, type BoardSnapshot, type Settings, type ThreadView } from "@frizz/shared"
 import { registeredDoneFence, type BoardManager } from "./board.ts"
 import { Bus, Emitter } from "./bus.ts"
 import type { AppContext } from "./context.ts"
@@ -18,6 +18,7 @@ import { registerProject } from "./project-registry.ts"
 import { createRouter } from "./router.ts"
 import { createStorage, type SessionRow } from "./storage.ts"
 import type { SessionTelemetry, Tailer } from "./tailer.ts"
+import { rowSnooze } from "./thread-snooze.ts"
 
 const FRIZZ = "5d6e7f80-1a2b-4c3d-8e9f-0a1b2c3d4e5f"
 const NUB = "0b1f3a52-58c4-4c6e-9d0e-7f8a2b3c4d5e"
@@ -86,8 +87,7 @@ function tenant(home: string, id: string, name: string) {
         kind: "session",
         state: s.state ?? "open",
         pinnedAt: s.pinned_at ?? undefined,
-        snoozedUntil: s.snoozed_until ?? undefined,
-        snoozePrompt: s.snooze_prompt ?? undefined,
+        snooze: rowSnooze(s, Date.now()),
         ...extra,
       } as ThreadView
     })
@@ -229,6 +229,48 @@ test("bare self-archive refuses open questions/watches unless --force drops them
 
   await frizz.rest("worker", new Date(Date.now() + 1_000))
   assert.equal(frizz.storage.getSession("worker")?.state, "archived")
+})
+
+// "INDEFINITELY" IS THE HUMAN'S (2026-12-23): a page sets it, no thread control can spell it, and an agent's
+// own snooze leaves it standing. It ends when the human answers what the thread asked.
+test("the human snoozes a rested thread indefinitely; an agent can neither set that nor replace it", async (t) => {
+  const home = homeSandbox(t)
+  const frizz = tenant(home, FRIZZ, "frizz")
+  t.after(() => frizz.close())
+  serve(frizz)
+  frizz.thread("orch")
+  frizz.thread("parked")
+  frizz.thread("busy", { turn: "in-flight", exited: 0 })
+  frizz.thread("finished", { state: "archived", archived: 1 })
+  const at = (slug: string) => frizz.storage.getSession(slug)!.indefinite_snooze_at
+  const park = (slug: string) => frizz.router.snoozeIndefinitely.handler({ input: { slug, sessionId: `sid-${slug}` } })
+
+  // Nothing would ever wake this thread, which is what "Until activity" is refused for.
+  await assert.rejects(frizz.router.snoozeAwaitingBackground.handler({ input: { slug: "parked", sessionId: "sid-parked" } }))
+  await park("parked")
+  assert.ok(at("parked"))
+  await assert.rejects(park("busy"), /working/)
+  await assert.rejects(park("finished"), /Reopen/)
+  assert.deepEqual([at("busy"), at("finished")], [null, null])
+
+  const control = (command: Record<string, unknown>) => ({ from: "orch", target: "parked", command: { action: "snooze", ...command } })
+  for (const spelled of [{ indefinitely: true }, { indefinite: true }, { kind: "indefinite" }, { until: "indefinite" }]) {
+    assert.equal(ControlThreadInput.safeParse(control(spelled)).success, false, JSON.stringify(spelled))
+  }
+  const since = at("parked")
+  await frizz.router.controlThread.handler({ input: control({ until: new Date(Date.now() + 3_600_000).toISOString() }) as never })
+  await frizz.router.controlThread.handler({ input: control({ untilActivity: true }) as never })
+  const row = frizz.storage.getSession("parked")!
+  assert.deepEqual([row.indefinite_snooze_at, row.snoozed_until, row.bg_snooze_rested_at ?? null], [since, null, null], "a dated snooze of an agent's leaves the human's standing")
+  await frizz.router.controlThread.handler({ input: control({ until: null }) as never })
+  assert.equal(at("parked"), null, "waking it goes through")
+
+  const q: AskedQuestion = { question: "Ship it?", handle: "ship-it", kind: "question", options: [{ label: "Yes" }, { label: "No" }] }
+  await frizz.router.ask.handler({ input: { slug: "parked", questions: [q] } })
+  await park("parked")
+  const asked = frizz.storage.listThreadQuestions("parked", { openOnly: true })[0]!
+  await frizz.router.answerQuestions.handler({ input: { slug: "parked", answers: [{ questionId: asked.id, question: "Ship it?", chosen: ["Yes"] }] } })
+  assert.equal(at("parked"), null, "answering it is coming back to it")
 })
 
 test("orchestrator archives (with confirmation hold & --force), reopens, pins, renames, snoozes, and sets goals across projects", async (t) => {

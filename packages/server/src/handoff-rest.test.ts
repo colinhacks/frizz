@@ -78,7 +78,7 @@ function world(backend: "claude" | "codex") {
   // …and the rest instant the tailer stamps on the row as the turn ends, which a snooze is pinned to.
   const say = (minute: number, text: string) => { fold(minute, text); storage.setRestedAt(slug, at(minute)) }
   // The resting card's Snooze ("Until activity"): parks the CURRENT rest, as router snoozeAwaitingBackground does.
-  const snooze = () => assert.ok(storage.setBgSnoozeRestedAtIfCurrent(slug, `sid-${slug}`, 0, storage.getSession(slug)!.rested_at))
+  const snooze = () => assert.ok(storage.setSnooze(slug, { kind: "activity", restedAt: storage.getSession(slug)!.rested_at! }, { sessionId: `sid-${slug}`, generation: 0 }))
   const user = backend === "claude"
     ? (minute: number, text: string) => applyRecord(s, { type: "user", timestamp: at(minute), message: { role: "user", content: text } } as never)
     : (minute: number, text: string) => {

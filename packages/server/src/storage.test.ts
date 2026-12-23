@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { randomUUID } from "node:crypto"
 import Database from "./sqlite.ts"
 import { createStorage, ensureStorageSchema, sessionTitleLocked, STORAGE_SCHEMA, workerTaughtMcp, type ProfileHandoffJournal, type Storage, type SessionRow } from "./storage.ts"
+import { rowSnooze, type SnoozeWrite } from "./thread-snooze.ts"
 
 function profileHandoff(
   nativeSessionId: string,
@@ -466,7 +467,7 @@ test("manual snooze persists exactly across restart, expires atomically, and Arc
   const exact = "2026-07-14T08:45:12.345Z"
   let s = createStorage(path, "p")
   s.upsertSession(row({ slug: "snoozed", state: "open" }))
-  s.setSnoozedUntil("snoozed", exact)
+  s.setSnooze("snoozed", { kind: "until", until: exact })
   assert.equal(s.getSession("snoozed")?.snoozed_until, exact)
   s.close()
 
@@ -476,7 +477,7 @@ test("manual snooze persists exactly across restart, expires atomically, and Arc
   assert.equal(s.clearExpiredSnoozes(exact), 1, "the exact deadline is due, not one tick later")
   assert.equal(s.getSession("snoozed")?.snoozed_until, null)
 
-  s.setSnoozedUntil("snoozed", exact)
+  s.setSnooze("snoozed", { kind: "until", until: exact })
   s.setState("snoozed", "archived")
   assert.equal(s.getSession("snoozed")?.snoozed_until, null, "Archive is terminal lifecycle state and drops stale snooze")
   s.setState("snoozed", "open")
@@ -491,8 +492,8 @@ test("a snooze carrying a prompt outlives its deadline for the waker, and the pa
   let s = createStorage(path, "p")
   s.upsertSession(row({ slug: "bumps", state: "open" }))
   s.upsertSession(row({ slug: "reminds", state: "open" }))
-  s.setSnoozedUntil("bumps", exact, "Check whether CI went green.")
-  s.setSnoozedUntil("reminds", exact)
+  s.setSnooze("bumps", { kind: "until", until: exact, prompt: "Check whether CI went green." })
+  s.setSnooze("reminds", { kind: "until", until: exact })
   s.close()
 
   s = createStorage(path, "p")
@@ -503,16 +504,70 @@ test("a snooze carrying a prompt outlives its deadline for the waker, and the pa
   assert.equal(s.getSession("reminds")?.snoozed_until, null)
   assert.equal(s.getSession("bumps")?.snoozed_until, exact, "the armed bump is the scheduler's to settle, not the board's")
 
-  s.setSnoozedUntil("bumps", null)
+  s.setSnooze("bumps", null)
   assert.equal(s.getSession("bumps")?.snooze_prompt, null, "wake-now disarms the prompt with the instant")
 
-  s.setSnoozedUntil("bumps", exact, "Land it.")
+  s.setSnooze("bumps", { kind: "until", until: exact, prompt: "Land it." })
   s.setState("bumps", "archived")
   assert.deepEqual(
     (({ snoozed_until, snooze_prompt }) => ({ snoozed_until, snooze_prompt }))(s.getSession("bumps")!),
     { snoozed_until: null, snooze_prompt: null },
     "Archive can never leave an armed prompt behind a cleared deadline",
   )
+  s.close()
+})
+
+test("an indefinite snooze survives a restart and every sweep of due clocks, and only its own end or Archive takes it off", () => {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-storage-snooze-indefinite-"))
+  const path = join(dir, "ui.db")
+  const since = "2026-07-14T08:45:12.345Z"
+  let s = createStorage(path, "p")
+  s.upsertSession(row({ slug: "parked", state: "open" }))
+  s.setSnooze("parked", { kind: "indefinite", since, crashed: true })
+  s.close()
+
+  s = createStorage(path, "p")
+  const held = () => (({ indefinite_snooze_at, indefinite_snooze_crashed }) => [indefinite_snooze_at, indefinite_snooze_crashed])(s.getSession("parked")!)
+  assert.deepEqual(held(), [since, 1])
+  assert.equal(s.clearExpiredSnoozes("2099-01-01T00:00:00.000Z"), 0, "it has no deadline to pass")
+  s.clearClockSnooze("parked")
+  assert.deepEqual(held(), [since, 1], "a watcher's news ends a clock, not this")
+
+  // A build that read an older snooze cannot end the one taken since.
+  assert.equal(s.endIndefiniteSnooze("parked", "2026-07-14T08:00:00.000Z"), false)
+  assert.deepEqual(held(), [since, 1])
+  assert.equal(s.endIndefiniteSnooze("parked", since), true)
+  assert.deepEqual(held(), [null, 0])
+
+  s.setSnooze("parked", { kind: "indefinite", since, crashed: false })
+  s.setState("parked", "archived")
+  s.setState("parked", "open")
+  assert.deepEqual(held(), [null, 0], "Archive drops it, and reopening never brings it back")
+  s.close()
+})
+
+test("a thread holds one snooze: each kind replaces whichever stood", () => {
+  const s = store()
+  s.upsertSession(row({ slug: "one", state: "open", rested_at: "2026-07-14T08:00:00.000Z" }))
+  const kinds: SnoozeWrite[] = [
+    { kind: "until", until: "2099-01-01T00:00:00.000Z", prompt: "Check the build." },
+    { kind: "activity", restedAt: "2026-07-14T08:00:00.000Z" },
+    { kind: "indefinite", since: "2026-07-14T09:00:00.000Z", crashed: true },
+  ]
+  for (const first of kinds) {
+    for (const next of kinds) {
+      s.setSnooze("one", first)
+      s.setSnooze("one", next)
+      const r = s.getSession("one")!
+      assert.deepEqual(
+        [r.snoozed_until !== null, r.snooze_prompt != null, r.bg_snooze_rested_at != null, r.indefinite_snooze_at != null, r.indefinite_snooze_crashed === 1],
+        [next.kind === "until", next.kind === "until", next.kind === "activity", next.kind === "indefinite", next.kind === "indefinite"],
+        `${first.kind} then ${next.kind}`,
+      )
+    }
+  }
+  s.setSnooze("one", null)
+  assert.equal(rowSnooze(s.getSession("one")!, Date.now()), undefined, "waking takes off whichever it is")
   s.close()
 })
 
@@ -1042,11 +1097,11 @@ test("forgetSession: a fresh re-dispatch of the same slug (NEW session_id) is un
 
 // ── the session-guarded park ────────────────────────────────────────────────────────────────────────
 
-test("setSnoozedUntilIfCurrent parks only the current session+generation and leaves the bump untouched", () => {
+test("a snooze bound to a session and generation lands on no other", () => {
   const s = store()
   s.upsertSession(row({ slug: "aw6", session_id: "sid", state: "open" }))
-  assert.equal(s.setSnoozedUntilIfCurrent("aw6", "stale", 0, "2099-07-14T08:45:00.000Z"), false)
-  assert.equal(s.setSnoozedUntilIfCurrent("aw6", "sid", 0, "2099-07-14T08:45:00.000Z"), true)
+  assert.equal(s.setSnooze("aw6", { kind: "until", until: "2099-07-14T08:45:00.000Z" }, { sessionId: "stale", generation: 0 }), false)
+  assert.equal(s.setSnooze("aw6", { kind: "until", until: "2099-07-14T08:45:00.000Z" }, { sessionId: "sid", generation: 0 }), true)
   assert.equal(s.getSession("aw6")?.snoozed_until, "2099-07-14T08:45:00.000Z")
 })
 

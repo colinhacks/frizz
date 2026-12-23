@@ -1,4 +1,4 @@
-import { boardQueuedThread, boardWatchExpiredWakeMessage, boardWatchWakeMessage, displayTitle, isChildThread, type BoardChange, type ThreadView, type WatchEventClass } from "@frizz/shared"
+import { boardQueuedThread, boardWatchExpiredWakeMessage, boardWatchWakeMessage, displayTitle, isChildThread, threadParked, type BoardChange, type ThreadSnooze, type ThreadView, type WatchEventClass } from "@frizz/shared"
 
 export { boardWatchExpiredWakeMessage, boardWatchWakeMessage, type BoardChange }
 
@@ -142,7 +142,7 @@ export function quietRestClause(t: ThreadView): string {
   if (t.waitStatus === "working") return "parked, waiting on work it started"
   if (t.waitStatus === "watching") return "parked, watching for something outside it"
   if (t.restFenceAlone) return "rested on its fence alone, with nothing new"
-  if (t.snoozedUntil) return "rested while snoozed"
+  if (threadParked(t)) return "rested while snoozed"
   if (t.pinnedAt && t.plainReport) return "handed off a report on its pinned row"
   return "came to rest out of the human's queue"
 }
@@ -175,6 +175,27 @@ function questionName(q: NonNullable<ThreadView["questions"]>[number]): string {
 
 const has = (events: ReadonlySet<WatchEventClass>, ...cs: WatchEventClass[]) => cs.some((c) => events.has(c))
 
+/** The human's snooze as a mark keeps it, and what a watch says when one is taken; undefined for a kind it
+ *  does not report. "Until activity" is one: it ends by itself at the thread's next rest, which a watch
+ *  reports as what it is. */
+function snoozeNews(snooze: ThreadSnooze | undefined): { key: string; said: string } | undefined {
+  if (!snooze) return undefined
+  switch (snooze.kind) {
+    case "until": return { key: snooze.until, said: `it was snoozed until ${snooze.until}` }
+    case "indefinite": return { key: `${INDEFINITE_KEY}${snooze.since}`, said: "it was snoozed indefinitely" }
+    case "activity": return undefined
+  }
+}
+const INDEFINITE_KEY = "indefinite:"
+
+/** Did the HUMAN end the snooze a mark remembers, now that it is gone? A clock's own deadline ends it, and so
+ *  does something new ending an indefinite one (thread-snooze.ts), which is no act of theirs. That leaves a
+ *  trace in the transcript, so an indefinite snooze that ended with nothing said since was theirs to end. */
+function liftedByHuman(key: string, t: ThreadView, nowMs: number): boolean {
+  if (!key.startsWith(INDEFINITE_KEY)) return Date.parse(key) > nowMs
+  return !(Date.parse(t.lastActivityAt ?? "") > Date.parse(key.slice(INDEFINITE_KEY.length)))
+}
+
 /** A thread's mark as it stands, for a watch's first cursor: it reports what changes after it is registered,
  *  never what was already waiting (`frizzctl threads` lists that). */
 function markNow(t: ThreadView, events: ReadonlySet<WatchEventClass>): WatchMark {
@@ -198,7 +219,8 @@ function markNow(t: ThreadView, events: ReadonlySet<WatchEventClass>): WatchMark
     if (t.lastHumanAt) mark.human = t.lastHumanAt
     if (questions.length) mark.asked = Object.fromEntries((t.questions ?? []).map((q) => [q.id, questionName(q)]))
     if (steps.length) mark.todo = steps
-    if (t.snoozedUntil) mark.snooze = t.snoozedUntil
+    const snooze = snoozeNews(t.snooze)
+    if (snooze) mark.snooze = snooze.key
   }
   return mark
 }
@@ -348,6 +370,7 @@ export function diffThreads(
         const human: string[] = []
         if (known && t.lastHumanAt && t.lastHumanAt !== before.human) human.push("the human wrote to it")
         const open = new Map((t.questions ?? []).map((q) => [q.id, questionName(q)]))
+        const snooze = snoozeNews(t.snooze)
         if (known) {
           for (const [id, name] of Object.entries(before.asked ?? {})) {
             if (open.has(id)) continue
@@ -359,14 +382,14 @@ export function diffThreads(
             const step = t.humanTodos?.find((s) => s.id === id)
             if (step?.done) human.push(`the human ticked the step “${step.text.replace(/\s+/g, " ").slice(0, 120)}”`)
           }
-          if (t.snoozedUntil && t.snoozedUntil !== before.snooze) human.push(`it was snoozed until ${t.snoozedUntil}`)
-          else if (!t.snoozedUntil && before.snooze && Date.parse(before.snooze) > opts.nowMs) human.push("its snooze was lifted early")
+          if (snooze && snooze.key !== before.snooze) human.push(snooze.said)
+          else if (!snooze && before.snooze && liftedByHuman(before.snooze, t, opts.nowMs)) human.push("its snooze was lifted early")
         }
         if (t.lastHumanAt) mark.human = t.lastHumanAt
         if (open.size) mark.asked = Object.fromEntries(open)
         const todo = (t.humanTodos ?? []).filter((s) => !s.done).map((s) => s.id)
         if (todo.length) mark.todo = todo
-        if (t.snoozedUntil) mark.snooze = t.snoozedUntil
+        if (snooze) mark.snooze = snooze.key
         if (human.length) {
           classes.add("human")
           change.human = human

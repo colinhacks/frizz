@@ -29,7 +29,7 @@ import { showsSnoozeCard } from "./SnoozeCard.tsx"
 // decides which rung wins, and everything else is derived from that answer rather than re-deriving it.
 /** The fields the ladder reads, so a caller holding part of a thread (the resting card's own Snooze rule,
  *  restSnoozeSlot) can ask it too. */
-export type RungThread = Pick<ThreadView, "providerError" | "providerFault" | "foreign" | "limitPause" | "networkBlock" | "runtime" | "pendingAsk" | "pendingInteraction" | "actionableInteraction" | "snoozedUntil" | "awaitingBackground" | "bgSnoozed" | "lastFence">
+export type RungThread = Pick<ThreadView, "providerError" | "providerFault" | "foreign" | "limitPause" | "networkBlock" | "runtime" | "pendingAsk" | "pendingInteraction" | "actionableInteraction" | "snooze" | "awaitingBackground" | "lastFence">
 
 export type RuntimeStatusRung = "provider-fault" | "provider-error" | "limit-pause" | "network-block" | "pending-ask" | "working" | "snooze" | "resting" | "registered-done" | "rested"
 
@@ -72,7 +72,7 @@ export function runtimeStatusRung({ thread, showWorking, registeredDone, restedC
 
 /** IS THE RESTING CARD THE RUNG THAT WINS? The shell's question (ThreadSurface): it moves a kept sign-off's
  *  words into the resting card (lib/restatedFences restingCardFence), and those words must not go with the
- *  card when a rung above it takes the slot instead: a wall-clock snooze, a provider fault or error, a
+ *  card when a rung above it takes the slot instead: the human's snooze, a provider fault or error, a
  *  limit pause, a frozen ask, a turn running. Then the sign-off keeps its own card (pullfrog on
  *  colinhacks/frizz#166, 2026-12-02).
  *

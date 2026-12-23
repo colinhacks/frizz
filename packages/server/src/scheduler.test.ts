@@ -1096,7 +1096,7 @@ test("pr-watch: 'Arm watcher' — a new-activity bump CLEARS the user snooze so 
 
   // The human parked the card via "Arm watcher" — a user snooze with a far-future safety timeout.
   const safety = iso(h.clock.ms + 24 * 3600_000)
-  h.storage.setSnoozedUntil("r", safety)
+  h.storage.setSnooze("r", { kind: "until", until: safety })
   assert.equal(h.storage.getSession("r")?.snoozed_until, safety)
 
   // A real human review lands well before the safety instant. The scheduler keeps polling the snoozed
@@ -2896,7 +2896,7 @@ test("snooze: waking now before delivery supersedes the queued bump", async () =
   await s.tick()
   assert.deepEqual(h.resumes, [], "a mid-turn thread is not stepped on")
 
-  h.storage.setSnoozedUntil("s", null) // the human hit "Wake now" (or sent a follow-up)
+  h.storage.setSnooze("s", null) // the human hit "Wake now" (or sent a follow-up)
   h.tele.set("s", tele())
   await s.tick()
   assert.deepEqual(h.resumes, [], "the human already said something newer than the message we held")
@@ -2914,7 +2914,7 @@ test("snooze: re-snoozing before delivery keeps the NEW deadline and mints its o
   await s.tick() // enqueued, undeliverable (busy)
 
   const second = iso(h.clock.ms + 3_600_000)
-  h.storage.setSnoozedUntil("s", second, "new prompt")
+  h.storage.setSnooze("s", { kind: "until", until: second, prompt: "new prompt" })
   h.tele.set("s", tele())
   await s.tick()
   assert.equal(h.resumes.length, 0, "the superseded bump must not deliver")

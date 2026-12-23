@@ -114,7 +114,7 @@ test("a new wait between them stops the walk", () => {
 // The thread the transcript is at rest on, its resting fence the re-rest's or the pasted-back copy's.
 const restingOn = (body: string, patch: Record<string, unknown> = {}) =>
   ({ id: "t", kind: "session", foreign: false, runtime: "turn-idle", awaitingBackground: true, lastFence: { kind: "awaiting", ...parsed(body) }, ...patch }) as unknown as ThreadView
-const snoozed = { snoozedUntil: new Date(Date.now() + 3_600_000).toISOString() }
+const snoozed = { snooze: { kind: "until", until: new Date(Date.now() + 3_600_000).toISOString() } }
 
 // What the shell hides for the thread at rest, as ThreadSurface asks it.
 const hides = (messages: Parameters<typeof restingStatement>[0], thread: ThreadView) => {

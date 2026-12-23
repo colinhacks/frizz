@@ -58,12 +58,12 @@ const timerThread = {
   lastFence: { kind: "awaiting", hints: [{ kind: "timer", value: timerAt }] },
 } as unknown as ThreadView
 
-// Row B — the human hit Snooze on the thread (snoozedUntil set by rpc.setThreadSnooze).
+// Row B — the human hit Snooze on the thread (a clock set by rpc.setThreadSnooze).
 const snoozeThread = {
   ...base,
   id: "dependabot-nub-ecosystem",
   title: "dependabot-nub-ecosystem",
-  snoozedUntil: snoozeAt,
+  snooze: { kind: "until", until: snoozeAt },
 } as unknown as ThreadView
 
 // Row C — a worker whose turn was CUT OFF by the subscription SESSION limit; frizz will auto-resume it
@@ -91,7 +91,7 @@ const watchThread = {
   ...base,
   id: "watch-the-resolver-pr",
   title: "Fix the cache collision in the resolver",
-  snoozedUntil: snoozeAt,
+  snooze: { kind: "until", until: snoozeAt },
   lastFence: { kind: "awaiting", body: "PR is open and CI is green. Watching for review.", hints: [{ kind: "pr", value: "acme/app#391" }] },
 } as unknown as ThreadView
 
@@ -102,7 +102,7 @@ const runningSnoozed = {
   id: "seed-the-buried-question-queue",
   title: "Seed the buried-question queue",
   runtime: "running",
-  snoozedUntil: snoozeAt,
+  snooze: { kind: "until", until: snoozeAt },
 } as unknown as ThreadView
 
 // Row E — snoozed with a BUMP armed (a follow-up frizz sends at the deadline), still waiting on a live
@@ -111,8 +111,7 @@ const bumpingSnoozed = {
   ...base,
   id: "watch-the-release-workflow",
   title: "Watch the release workflow",
-  snoozedUntil: snoozeAt,
-  snoozePrompt: "Check whether the release job went green and cut the tag if so.",
+  snooze: { kind: "until", until: snoozeAt, prompt: "Check whether the release job went green and cut the tag if so." },
   subAgents: [{ id: "op-1", label: "verify:release", state: "running", startedAt: new Date().toISOString() }],
 } as unknown as ThreadView
 

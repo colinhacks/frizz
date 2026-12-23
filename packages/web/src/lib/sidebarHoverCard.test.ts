@@ -121,7 +121,7 @@ test("buildSidebarHoverCardData falls back to rowSecondLine for open questions a
   const snoozedThread = {
     ...base,
     needsYou: false,
-    snoozedUntil: new Date(NOW + 12 * 3_600_000).toISOString(),
+    snooze: { kind: "until", until: new Date(NOW + 12 * 3_600_000).toISOString() },
   } as unknown as ThreadView
   const snoozed = buildSidebarHoverCardData(snoozedThread, { indicatorTip: "Snoozed until tomorrow at 9:00 AM", nowMs: NOW })
   assert.equal(snoozed.headline, "Snoozed until tomorrow at 9:00 AM")

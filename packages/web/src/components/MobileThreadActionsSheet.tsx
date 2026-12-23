@@ -3,22 +3,25 @@ import { flushSync } from "react-dom"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSnapshot } from "valtio"
 import { AlarmClock, ChevronRight, Copy, ExternalLink, FileText, GitFork, ListTodo, Loader2, Pencil, Pin, PinOff, RefreshCw, RotateCcw, RotateCw, Tag } from "lucide-react"
-import { isChildThread, SNOOZE_PROMPT_MAX, type ThreadLinkView, type ThreadView } from "@frizz/shared"
+import { isChildThread, SNOOZE_PROMPT_MAX, standingSnooze, type ThreadLinkView, type ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast, store, threadBySlug } from "../store.ts"
 import type { BoardSnapshot } from "@frizz/shared"
-import { futureSnoozedUntil, isPinned, offersRetry } from "../groups.ts"
+import { isPinned, offersRetry } from "../groups.ts"
 import { renameThread, useShownTitle } from "../lib/pendingRename.ts"
 import { setPinned } from "../lib/optimisticPin.ts"
 import {
   DEFAULT_SNOOZE_PRESET,
   SNOOZE_PRESETS,
   activitySnoozeRow,
-  activitySnoozed,
   formatSnoozeWake,
+  indefiniteSnoozeRow,
   localDateTimeInputValue,
   parseLocalSnooze,
+  shownSnooze,
+  snoozeLength,
   snoozePresetInstant,
+  snoozeState,
   type SnoozePreset,
 } from "../lib/snooze.ts"
 import { undoSnoozeAction } from "../lib/mobileTriage.ts"
@@ -165,7 +168,7 @@ function ActionsList({ thread, title, underHeader, setView, startRename, dismiss
   const pinned = isPinned(thread)
   // A child thread drawn under its parent is a row of no band, so the shelf could never show it.
   const pinnable = owned && !isChildThread(thread)
-  const snoozedUntil = futureSnoozedUntil(thread)
+  const snooze = shownSnooze(thread)
   const goalOn = thread.recurringPrompt?.stopHook === true || thread.recurringPrompt?.heartbeat === true || thread.recurringPrompt?.postCompaction === true
   const links = thread.links ?? []
   const todos = thread.humanTodos ?? []
@@ -200,7 +203,7 @@ function ActionsList({ thread, title, underHeader, setView, startRename, dismiss
           label="Snooze"
           // Only a snooze the thread HAS. The phone's default length (Settings → Snooze length) stood here
           // until 2026-12-03, and "1d" beside Goal's "off" read as a state: snoozed for a day.
-          value={snoozedUntil ? formatSnoozeWake(snoozedUntil) : activitySnoozed(thread) ? "Until activity" : undefined}
+          value={snooze && snoozeLength(snooze)}
           chevron
           onClick={() => setView("snooze")}
         />
@@ -334,7 +337,7 @@ export function SnoozeView({ thread, back, custom, dismiss, onFiled }: Omit<Snoo
   back: (() => void) | undefined
   custom: () => void
 }) {
-  const snoozedUntil = futureSnoozedUntil(thread)
+  const snooze = shownSnooze(thread)
   const { busy, apply } = useSnoozeApply({ thread, dismiss, onFiled })
   const pick = (preset: SnoozePreset) => {
     void apply(snoozePresetInstant(preset))
@@ -345,26 +348,27 @@ export function SnoozeView({ thread, back, custom, dismiss, onFiled }: Omit<Snoo
   // phone has no hover, and a greyed row with its reason spelled out under it is a caption for a control
   // that does nothing, so here the row is simply absent.
   const activity = activitySnoozeRow(thread)
-  // Parked until activity — by this row, the bar's Snooze or the card's — reads as a park here too, with
-  // the Wake now that clears it (setThreadSnooze's `until: null` clears either park), as the desktop's
-  // menu does. A clock outranks it, as there: it is the one with a time to show.
-  const byActivity = !snoozedUntil && activitySnoozed(thread)
-  const [activityBusy, setActivityBusy] = useState(false)
-  const snoozeUntilActivity = async () => {
-    setActivityBusy(true)
+  // "INDEFINITELY" (2026-12-23), on every rested thread, dead worker or not. Absent, like the row above, only
+  // while a turn runs.
+  const indefinite = indefiniteSnoozeRow(thread)
+  // Whichever snooze the thread is in — set here, by the bar's Snooze or the card's — is stated above the
+  // rows, with the Wake now that clears it (setThreadSnooze's `until: null` clears any), as the desktop's
+  // menu does.
+  const [parkBusy, setParkBusy] = useState(false)
+  const park = async (call: (at: { slug: string; sessionId: string }) => Promise<void>, message: string) => {
+    setParkBusy(true)
     try {
-      await rpc.snoozeAwaitingBackground({ slug: thread.id, sessionId: thread.sessionId ?? "" })
-      snoozeLanded({ thread, dismiss, onFiled }, "Snoozed until activity")
+      await call({ slug: thread.id, sessionId: thread.sessionId ?? "" })
+      snoozeLanded({ thread, dismiss, onFiled }, message)
     } catch (error) {
       showToast((error instanceof Error ? error.message : "Snooze failed").slice(0, 100))
-      setActivityBusy(false)
+      setParkBusy(false)
     }
   }
   return (
     <div data-thread-actions-snooze>
       {back ? <SheetPageTitle back={back}>Snooze</SheetPageTitle> : <SheetTitle>Snooze</SheetTitle>}
-      {snoozedUntil && <p className="px-[18px] pb-2 text-[13px] text-muted">Snoozed until {formatSnoozeWake(snoozedUntil).replace(/^(Today|Tomorrow)/, (d) => d.toLowerCase())}</p>}
-      {byActivity && <p data-thread-actions-snoozed-activity className="px-[18px] pb-2 text-[13px] text-muted">Snoozed until activity</p>}
+      {snooze && <p data-thread-actions-snoozed={snooze.kind} className="px-[18px] pb-2 text-[13px] text-muted">{snoozeState(snooze)}</p>}
       {SNOOZE_PRESETS.map((preset) => (
         <ActionRow
           key={preset.value}
@@ -379,25 +383,34 @@ export function SnoozeView({ thread, back, custom, dismiss, onFiled }: Omit<Snoo
       {activity.enabled && (
         <ActionRow
           data="snooze-activity"
-          disabled={busy || activityBusy}
+          disabled={busy || parkBusy}
           icon={<AlarmClock size={19} />}
           label="Until activity"
-          onClick={() => void snoozeUntilActivity()}
+          onClick={() => void park(rpc.snoozeAwaitingBackground, "Snoozed until activity")}
+        />
+      )}
+      {indefinite.enabled && (
+        <ActionRow
+          data="snooze-indefinitely"
+          disabled={busy || parkBusy}
+          icon={<AlarmClock size={19} />}
+          label="Indefinitely"
+          onClick={() => void park(rpc.snoozeIndefinitely, "Snoozed indefinitely")}
         />
       )}
       <div className="my-1 h-px bg-border" />
       <ActionRow data="snooze-custom" disabled={busy} icon={<Pencil size={19} />} label="Custom time & prompt…" chevron onClick={custom} />
-      {(snoozedUntil || byActivity) && <ActionRow data="snooze-wake" disabled={busy} icon={<RotateCcw size={19} />} label="Wake now" onClick={() => void apply(null)} />}
+      {snooze && <ActionRow data="snooze-wake" disabled={busy} icon={<RotateCcw size={19} />} label="Wake now" onClick={() => void apply(null)} />}
     </div>
   )
 }
 
 export function CustomSnoozeView({ thread, back, dismiss, onFiled }: SnoozePageProps) {
-  const snoozedUntil = futureSnoozedUntil(thread)
   const { busy, error, setError, apply } = useSnoozeApply({ thread, dismiss, onFiled })
-  // Opens on the snooze already set, else a day out — the desktop dialog's seed.
-  const [value, setValue] = useState(() => localDateTimeInputValue(new Date(snoozedUntil ?? snoozePresetInstant(DEFAULT_SNOOZE_PRESET))))
-  const [prompt, setPrompt] = useState(thread.snoozePrompt ?? "")
+  // Opens on the clock already set, else a day out — the desktop dialog's seed.
+  const [clock] = useState(() => { const snooze = standingSnooze(thread); return snooze?.kind === "until" ? snooze : undefined })
+  const [value, setValue] = useState(() => localDateTimeInputValue(new Date(clock?.until ?? snoozePresetInstant(DEFAULT_SNOOZE_PRESET))))
+  const [prompt, setPrompt] = useState(clock?.prompt ?? "")
   const min = useMemo(() => localDateTimeInputValue(new Date(Date.now() + 60_000)), [])
   const timeId = useId()
   const promptId = useId()

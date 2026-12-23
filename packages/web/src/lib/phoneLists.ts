@@ -1,4 +1,4 @@
-import type { ThreadView } from "@frizz/shared"
+import { indefiniteFirst, type ThreadView } from "@frizz/shared"
 import { doneAt, lastActiveLabelAt, restIsWorking, sessionIndicatorKind, type QueueDirection, type SectionedThreads } from "../groups.ts"
 import { ageSpan, wakeReading } from "./activityTime.ts"
 import { wakeAt } from "./mobileBoardRow.ts"
@@ -31,7 +31,9 @@ export type PhoneList = "pinned" | "queue" | "running" | "snoozed" | "done"
  * What a list's order says about its column.
  *
  * - `soonest`: the list is sorted HERE by the column's instant, soonest first, rows with no reading last
- *   (in the order they arrived). Order and column are one function, so they cannot disagree.
+ *   (in the order they arrived). Order and column are one function, so they cannot disagree. The threads
+ *   snoozed indefinitely go ahead of all of them: they have no reading either, and they are the human's own
+ *   to-do list (shared indefiniteFirst).
  * - `newest`: the band's own sort reads the same instant, newest first (Done: `doneAt`, which orderDone
  *   sorts by and the column reads).
  * - `queue`: the queue's time order, either direction (`orderQueue` sorts by the rest instant the column
@@ -108,7 +110,8 @@ export function phoneLineReading(list: PhoneList, t: ThreadView, nowMs: number, 
 
 /**
  * `rows` in `list`'s order. Only a `soonest` list is sorted here; every other list arrives in its band's
- * order (see ColumnOrder), and comes back as it came. Stable, so rows with no reading keep their order.
+ * order (see ColumnOrder), and comes back as it came. Stable, so rows with no reading keep their order,
+ * after the rows that have one. A thread snoozed indefinitely has none either, and goes ahead of them all.
  */
 export function phoneListOrder(list: PhoneList, rows: readonly ThreadView[], nowMs: number): ThreadView[] {
   const column = PHONE_COLUMNS[list]
@@ -118,7 +121,7 @@ export function phoneListOrder(list: PhoneList, rows: readonly ThreadView[], now
     if (a.at === undefined || b.at === undefined) return a.at === b.at ? a.i - b.i : a.at === undefined ? 1 : -1
     return a.at - b.at || a.i - b.i
   })
-  return keyed.map((k) => k.t)
+  return indefiniteFirst(keyed.map((k) => k.t))
 }
 
 /**

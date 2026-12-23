@@ -123,7 +123,6 @@ export function threadReading(
     ...(view.effort ? { effort: view.effort } : {}),
     ...(view.permissionMode ? { permissionMode: view.permissionMode } : {}),
     ...(view.recurringPrompt ? { goal: view.recurringPrompt } : {}),
-    ...(view.snoozePrompt ? { snoozePrompt: view.snoozePrompt } : {}),
     ...(interactions.length ? { interactions } : {}),
     ...(start?.lastHuman ? { lastHuman: start.lastHuman } : {}),
     ...(start?.openedBy ? { openedBy: start.openedBy } : {}),

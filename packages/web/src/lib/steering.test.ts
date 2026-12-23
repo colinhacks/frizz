@@ -82,7 +82,7 @@ test("a message to a thread already running keeps its place in the running band"
 })
 
 test("a steered row leaves the dimmed Snoozed band, exactly as a real turn start would", () => {
-  const snoozed = queued({ needsYou: false, pendingQuestion: false, snoozedUntil: new Date(SENT + 6 * 3_600_000).toISOString() })
+  const snoozed = queued({ needsYou: false, pendingQuestion: false, snooze: { kind: "until", until: new Date(SENT + 6 * 3_600_000).toISOString() } })
   assert.equal(isSnoozed(snoozed, SENT + 200), true)
   assert.equal(isSnoozed(optimisticallySteered(snoozed, SENT, SENT + 200), SENT + 200), false)
 })

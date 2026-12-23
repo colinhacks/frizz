@@ -90,10 +90,10 @@ test("swiping further left scrubs every hour through 1w, locks on release, and s
       el.parentElement!.parentElement!.querySelector<HTMLButtonElement>("[data-mobile-swipe-snooze]")!.click(),
     )
     await page.waitForFunction((slug) => !document.querySelector(`[data-mobile-thread-row="${slug}"]`), { timeout: 10_000 }, firstSlug)
-    const boardAfter1h = (await rpc.query("board")) as { threads: { id: string; snoozedUntil?: string }[] }
+    const boardAfter1h = (await rpc.query("board")) as { threads: { id: string; snooze?: { kind: string; until?: string } }[] }
     const snoozed1h = boardAfter1h.threads.find((t) => t.id === firstSlug)
-    assert.ok(snoozed1h?.snoozedUntil, "first thread got a snoozedUntil timestamp")
-    const delta1h = Date.parse(snoozed1h.snoozedUntil) - before1h
+    assert.ok(snoozed1h?.snooze?.until, "first thread got a clock snooze")
+    const delta1h = Date.parse(snoozed1h.snooze.until) - before1h
     assert.ok(delta1h > 50 * 60_000 && delta1h < 70 * 60_000, `1h swipe snoozed ~1h out (got ${Math.round(delta1h / 60_000)}m)`)
 
     // 2. Pulling further left scrubs through every hour (1h..23h) and day through 1w with zero seam gap,
@@ -140,10 +140,10 @@ test("swiping further left scrubs every hour through 1w, locks on release, and s
       el.parentElement!.parentElement!.querySelector<HTMLButtonElement>("[data-mobile-swipe-snooze]")!.click(),
     )
     await page.waitForFunction((slug) => !document.querySelector(`[data-mobile-thread-row="${slug}"]`), { timeout: 10_000 }, secondSlug)
-    const boardAfter7h = (await rpc.query("board")) as { threads: { id: string; snoozedUntil?: string }[] }
+    const boardAfter7h = (await rpc.query("board")) as { threads: { id: string; snooze?: { kind: string; until?: string } }[] }
     const snoozed7h = boardAfter7h.threads.find((t) => t.id === secondSlug)
-    assert.ok(snoozed7h?.snoozedUntil, "second thread got a snoozedUntil timestamp")
-    const delta7h = Date.parse(snoozed7h.snoozedUntil) - before7h
+    assert.ok(snoozed7h?.snooze?.until, "second thread got a clock snooze")
+    const delta7h = Date.parse(snoozed7h.snooze.until) - before7h
     const sevenHoursMs = 7 * 60 * 60_000
     assert.ok(Math.abs(delta7h - sevenHoursMs) < 5 * 60_000, `7h swipe snoozed ~7h out (off by ${Math.round((delta7h - sevenHoursMs) / 1000)}s)`)
 

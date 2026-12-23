@@ -1,24 +1,27 @@
 import { createContext, memo, useCallback, useContext, useId, useMemo, useRef, useState, type ReactNode } from "react"
 import { AlarmClock, AlarmClockOff, ChevronDown, Loader2 } from "lucide-react"
-import { SNOOZE_PROMPT_MAX, type ThreadView } from "@frizz/shared"
+import { SNOOZE_PROMPT_MAX, standingSnooze, type ThreadSnooze, type ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
-import { futureSnoozedUntil } from "../groups.ts"
 import {
   DEFAULT_SNOOZE_PRESET,
   SNOOZE_PRESETS,
   activitySnoozeRow,
-  activitySnoozed,
   formatSnoozeWake,
+  indefiniteSnoozeRow,
   localDateTimeInputValue,
   parseLocalSnooze,
+  sameSnooze,
+  shownSnooze,
   snoozePresetInstant,
+  snoozeState,
+  type ActivitySnoozeRow,
 } from "../lib/snooze.ts"
 import { HEADER_ICON_CLASS } from "../lib/headerIcon.ts"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { showToast } from "../store.ts"
 import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
 import { Dialog } from "./ui/Dialog.tsx"
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./ui/Menu.tsx"
+import { Menu, MenuContent, MenuItem, MenuItemIcon, MenuSeparator, MenuTrigger } from "./ui/Menu.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { sameFields, sameProps } from "../lib/sameWhileEqual.ts"
 
@@ -35,10 +38,12 @@ import { sameFields, sameProps } from "../lib/sameWhileEqual.ts"
 // also the presence marker the footer's grey alarm glyph used to be: a thread opened with a bump armed
 // for Friday says so in its header, and the menu then leads with when it wakes and Wake now.
 //
-// One row is not a clock: "Until activity" (2026-10-19), the resting card's event-snooze offered on any
-// rested thread — back at its next rest. It sits under the clock times and is greyed out, with the reason
-// on hover, where nothing but a person could end it (lib/snooze.ts activitySnoozeRow). Armed, it takes
-// the same amber clock and the same Wake now, which clears either park.
+// Two rows are not a clock, and sit under the clock times. "Until activity" (2026-10-19) is the resting card's
+// event-snooze offered on any rested thread — back at its next rest — greyed out, with the reason on hover,
+// where nothing but a person could end it (lib/snooze.ts activitySnoozeRow). "Indefinitely" (2026-12-23) has no
+// end of its own and is offered on every rested thread: it goes to the top of Snoozed until its human wakes it
+// or something new needs them. Armed, each takes the same amber clock and the same Wake now, which clears
+// whichever snooze stands.
 //
 // IT RENDERS ONLY WHEN WHAT IT DRAWS OR ACTS ON CHANGES (2026-12-18). A running thread gets several board
 // deltas a second (its last line, its activity time), and the header re-renders for each; the menu took
@@ -47,32 +52,32 @@ import { sameFields, sameProps } from "../lib/sameWhileEqual.ts"
 // type, so a field it starts to read and the list leaves out is a type error, not a stale menu. Its
 // `onSnoozed` is held by its header (lib/heldCallback.ts useHeldCallback).
 //
-// WHAT IT DRAWS FROM THE CLOCK COMES IN AS PROPS (snoozeMenuClock): whether a snooze is still ahead, and the
-// words for when it wakes. A snooze whose time has passed is no snooze, with no field changing (a bump keeps
+// WHAT IT SAYS OF THE SNOOZE COMES IN AS PROPS (snoozeMenuState): the snooze still standing, and the words
+// for it, which name when a clock wakes. A snooze whose time has passed is no snooze, with no field changing (a bump keeps
 // its deadline on the board until its wake has run), so a comparison or a field list cannot see it; the
-// parent works these out as it renders, and the memo compares the answers. The deadline itself is not in
+// parent works these out as it renders, and the memo compares the answers. The thread's `snooze` is not in
 // SNOOZE_MENU_FIELDS, so the menu cannot read it any other way.
 //
 // THE SAME TIMES HANG OFF THE AWAITING CARD'S SNOOZE (SnoozeCaret, 2026-12-22): one list of rows
 // (SnoozeRows), one set of calls (useSnoozeActions) and one custom dialog (CustomSnoozeProvider), so what the
 // two menus offer and what a pick does cannot drift.
 //
-// …AND THE MENU READS THE CLOCK AGAIN EACH TIME IT RENDERS, from the deadline it was handed. The props are
+// …AND THE MENU READS THE CLOCK AGAIN EACH TIME IT RENDERS, from the snooze it was handed. The props are
 // what the parent read at the last delta, and opening the menu is a render with no delta: a deadline that
 // passed since, or a midnight that turned tomorrow's wake into today's, would otherwise open on the old
 // answer, offering Wake now for a snooze that is over or naming the wrong day, until the next delta came.
-// `snoozedWake` is the memo's alone: it tells the memo the words changed at a delta (2026-12-18).
-export const SNOOZE_MENU_FIELDS = ["id", "sessionId", "snoozePrompt", "bgSnoozed", "runtime", "wakesOnItsOwn"] as const
+// `snoozeWords` is the memo's alone: it tells the memo the words changed at a delta (2026-12-18).
+export const SNOOZE_MENU_FIELDS = ["id", "sessionId", "runtime", "wakesOnItsOwn"] as const
 type SnoozeMenuProps = {
   thread: Pick<ThreadView, (typeof SNOOZE_MENU_FIELDS)[number]>
   onSnoozed?: () => void
-} & SnoozeMenuClock
+} & SnoozeMenuState
 
-/** What the snooze menu draws from the clock, worked out by its parent at every render (see above). */
-export type SnoozeMenuClock = { snoozedUntil: string | undefined; snoozedWake: string | undefined }
-export function snoozeMenuClock(thread: Pick<ThreadView, "snoozedUntil">): SnoozeMenuClock {
-  const until = futureSnoozedUntil(thread)
-  return { snoozedUntil: until, snoozedWake: until ? formatSnoozeWake(until) : undefined }
+/** What the snooze menu says of the thread's snooze, worked out by its parent at every render (see above). */
+export type SnoozeMenuState = { snooze: ThreadSnooze | undefined; snoozeWords: string | undefined }
+export function snoozeMenuState(thread: Pick<ThreadView, "snooze" | "runtime" | "wakesOnItsOwn">): SnoozeMenuState {
+  const snooze = shownSnooze(thread)
+  return { snooze, snoozeWords: snooze && snoozeState(snooze) }
 }
 
 // ---- WHAT A PICK DOES ------------------------------------------------------------------------------
@@ -85,7 +90,7 @@ export interface SnoozeExit {
   onSnoozeCancel?: () => void
 }
 
-/** The two parks, with their toasts and the surface's exit. Each resolves to what went wrong, or null. */
+/** The parks, with their toasts and the surface's exit. Each resolves to what went wrong, or null. */
 export function useSnoozeActions(thread: Pick<ThreadView, "id" | "sessionId">, { onSnoozed, onSnoozeCancel }: SnoozeExit) {
   const [busy, setBusy] = useState(false)
   const at = { slug: thread.id, sessionId: thread.sessionId ?? "" }
@@ -112,16 +117,40 @@ export function useSnoozeActions(thread: Pick<ThreadView, "id" | "sessionId">, {
     // The event-snooze: hidden until the thread's next rest. The server refuses it where nothing can wake the
     // thread, and it replaces a clock snooze rather than stacking on one.
     untilActivity: () => run(() => rpc.snoozeAwaitingBackground(at), "Snoozed until activity", true),
+    // The park with no end of its own, on any rested thread. It ends when its human wakes the thread, or when
+    // something new needs them (server thread-snooze.ts).
+    indefinitely: () => run(() => rpc.snoozeIndefinitely(at), "Snoozed indefinitely", true),
     // `bump` is what upgrades a park into a scheduled BUMP: the server arms a durable wake that resumes this
     // thread with exactly that text at `until`. null keeps the historical reminder behavior.
     until: (until: string, bump: string | null = null) =>
       run(() => rpc.setThreadSnooze({ ...at, until, prompt: bump }), `${bump ? "Bump scheduled" : "Snoozed"} · ${formatSnoozeWake(until)}`, true),
-    // Clears either park, and leaves the reader where they are.
+    // Clears whichever park stands, and leaves the reader where they are.
     wake: () => run(() => rpc.setThreadSnooze({ ...at, until: null, prompt: null }), "Snooze cleared", false),
   }
 }
 
 // ---- THE ROWS --------------------------------------------------------------------------------------
+
+/** A row that is not a clock time, under the same alarm clock as the times. Greyed out where it is not offered,
+ *  with the reason on HOVER only. The icon is drawn inside the hover target, not in MenuItem's own slot, and
+ *  the target takes back the item's padding, so the whole row answers the pointer rather than the words alone. */
+function ParkRow({ label, row, dataAttr, onSelect }: {
+  label: string
+  row: ActivitySnoozeRow
+  dataAttr: "data-snooze-activity" | "data-snooze-indefinitely"
+  onSelect: () => void
+}) {
+  return (
+    <MenuItem onSelect={onSelect} disabled={!row.enabled}>
+      <Tooltip label={row.enabled ? "" : row.reason} side="left" disabled={row.enabled}>
+        <span {...{ [dataAttr]: "" }} className="-mx-2.5 -my-1.5 flex min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5">
+          <MenuItemIcon><AlarmClock size={12} /></MenuItemIcon>
+          <span>{label}</span>
+        </span>
+      </Tooltip>
+    </MenuItem>
+  )
+}
 
 /** The rows of every snooze menu. Mounted by the menu opening, so each wake time, and whether "Until
  *  activity" is offered, is read at the moment the row is. */
@@ -130,7 +159,6 @@ function SnoozeRows({ thread, actions, onCustom }: {
   actions: ReturnType<typeof useSnoozeActions>
   onCustom: () => void
 }) {
-  const activityRow = activitySnoozeRow(thread)
   return (
     <>
       {SNOOZE_PRESETS.map((preset) => {
@@ -145,18 +173,11 @@ function SnoozeRows({ thread, actions, onCustom }: {
           </MenuItem>
         )
       })}
-      {/* UNDER THE CLOCK TIMES, under the same alarm clock (2026-10-19). Greyed out where nothing but a person could
-          end it — a park nothing ends would hide the thread for good — with the reason on HOVER only.
-          The icon is drawn inside the hover target, not in MenuItem's own slot, and the target takes
-          back the item's padding, so the whole row answers the pointer rather than the words alone. */}
-      <MenuItem onSelect={() => void actions.untilActivity()} disabled={!activityRow.enabled}>
-        <Tooltip label={activityRow.enabled ? "" : activityRow.reason} side="left" disabled={activityRow.enabled}>
-          <span data-snooze-activity className="-mx-2.5 -my-1.5 flex min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5">
-            <span className="flex w-3.5 shrink-0 items-center justify-center"><AlarmClock size={12} /></span>
-            <span>Until activity</span>
-          </span>
-        </Tooltip>
-      </MenuItem>
+      {/* UNDER THE CLOCK TIMES (2026-10-19), and greyed out where nothing but a person could end it: a thread told
+          to come back on activity that cannot happen would be lost lower down the band. "Indefinitely" makes no such
+          promise, and keeps its threads at the top where they are found (2026-12-23). */}
+      <ParkRow label="Until activity" row={activitySnoozeRow(thread)} dataAttr="data-snooze-activity" onSelect={() => void actions.untilActivity()} />
+      <ParkRow label="Indefinitely" row={indefiniteSnoozeRow(thread)} dataAttr="data-snooze-indefinitely" onSelect={() => void actions.indefinitely()} />
       <MenuSeparator />
       <MenuItem onSelect={onCustom}><span data-snooze-custom>Custom time &amp; prompt…</span></MenuItem>
     </>
@@ -165,8 +186,8 @@ function SnoozeRows({ thread, actions, onCustom }: {
 
 // ---- THE HEADER'S ALARM CLOCK ----------------------------------------------------------------------
 
-export const SnoozeMenu = memo(function SnoozeMenu({ thread, onSnoozed, snoozedUntil: handedUntil }: SnoozeMenuProps) {
-  const { snoozedUntil, snoozedWake } = snoozeMenuClock({ snoozedUntil: handedUntil })
+export const SnoozeMenu = memo(function SnoozeMenu({ thread, onSnoozed, snooze: handed }: SnoozeMenuProps) {
+  const snooze = standingSnooze({ snooze: handed })
   const actions = useSnoozeActions(thread, { onSnoozed })
   const openCustom = useContext(CustomSnoozeContext)
   const [open, setOpen] = useState(false)
@@ -175,16 +196,13 @@ export const SnoozeMenu = memo(function SnoozeMenu({ thread, onSnoozed, snoozedU
   // tooltip nobody asked for, instead of leaving fullscreen. It stays quiet until focus or the pointer
   // leaves the clock; focus itself still returns, which is the menu's keyboard contract.
   const [tooltipQuiet, setTooltipQuiet] = useState(false)
-  const prompt = thread.snoozePrompt?.trim()
-  // The menu never sets both parks (each RPC clears the other), but a clock armed by another tab is the
-  // one with a time to show, so it wins the state line.
-  const byActivity = !snoozedUntil && activitySnoozed(thread)
-  const armed = Boolean(snoozedUntil) || byActivity
-  // Two shapes: a plain park only re-surfaces the card, while an armed one resumes the agent with that
-  // text — so naming the follow-up IS the detail.
-  const state = snoozedUntil
-    ? (prompt ? `Bumps ${snoozedWake}` : `Snoozed until ${snoozedWake}`)
-    : byActivity ? "Snoozed until activity" : null
+  const armed = snooze !== undefined
+  // A clock comes in two shapes: a plain park only re-surfaces the card, while one with a prompt resumes the
+  // agent with that text — so naming the follow-up IS the detail.
+  const prompt = snooze?.kind === "until" ? snooze.prompt?.trim() : undefined
+  const state = !snooze ? null
+    : snooze.kind === "until" && prompt ? `Bumps ${formatSnoozeWake(snooze.until)}`
+    : snoozeState(snooze)
   const label = state ? (prompt ? `${state}\n${prompt}` : state) : "Snooze"
 
   return (
@@ -206,7 +224,7 @@ export const SnoozeMenu = memo(function SnoozeMenu({ thread, onSnoozed, snoozedU
             aria-label={state ?? "Snooze"}
             // The armed follow-up is the tooltip's second line; a screen reader hears it here, since the
             // name stays the short state that the menu's own first line repeats.
-            aria-description={snoozedUntil && prompt ? prompt : undefined}
+            aria-description={prompt}
             // Focus must not leave the composer: same discipline as every other header verb.
             onMouseDown={(event) => event.preventDefault()}
             onBlur={() => setTooltipQuiet(false)}
@@ -229,7 +247,7 @@ export const SnoozeMenu = memo(function SnoozeMenu({ thread, onSnoozed, snoozedU
       </MenuContent>
     </Menu>
   )
-}, sameProps<SnoozeMenuProps>({ thread: sameFields(SNOOZE_MENU_FIELDS), onSnoozed: Object.is, snoozedUntil: Object.is, snoozedWake: Object.is }))
+}, sameProps<SnoozeMenuProps>({ thread: sameFields(SNOOZE_MENU_FIELDS), onSnoozed: Object.is, snooze: sameSnooze, snoozeWords: Object.is }))
 
 // ---- THE AWAITING CARD'S CARET ---------------------------------------------------------------------
 
@@ -289,10 +307,11 @@ export function CustomSnoozeProvider({ thread, children }: { thread: ThreadView 
 
 function CustomSnoozeDialog({ thread, onSnoozed, onClose }: { thread: ThreadView; onSnoozed?: () => void; onClose: () => void }) {
   const actions = useSnoozeActions(thread, { onSnoozed })
-  // An existing snooze re-opens as itself so editing the follow-up never silently moves the deadline;
+  // An existing clock re-opens as itself so editing the follow-up never silently moves the deadline;
   // otherwise the dialog starts a day out.
-  const [customValue, setCustomValue] = useState(() => localDateTimeInputValue(new Date(futureSnoozedUntil(thread) ?? snoozePresetInstant(DEFAULT_SNOOZE_PRESET))))
-  const [promptValue, setPromptValue] = useState(thread.snoozePrompt ?? "")
+  const [clock] = useState(() => { const snooze = standingSnooze(thread); return snooze?.kind === "until" ? snooze : undefined })
+  const [customValue, setCustomValue] = useState(() => localDateTimeInputValue(new Date(clock?.until ?? snoozePresetInstant(DEFAULT_SNOOZE_PRESET))))
+  const [promptValue, setPromptValue] = useState(clock?.prompt ?? "")
   const [customError, setCustomError] = useState("")
   const customInputId = useId()
   const promptInputId = useId()

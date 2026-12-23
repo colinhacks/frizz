@@ -9,7 +9,7 @@ import { restingCardWins, runtimeStatusRung } from "./runtimeStatusRung.ts"
 // then go with a card nobody draws.
 
 const resting = {
-  id: "t", kind: "session", foreign: false, runtime: "turn-idle", awaitingBackground: true, bgSnoozed: false,
+  id: "t", kind: "session", foreign: false, runtime: "turn-idle", awaitingBackground: true, snooze: undefined,
   lastFence: { kind: "awaiting", body: "", hints: [{ kind: "title", value: "Waits on the merge" }] },
 } as unknown as ThreadView
 const at = (patch: Record<string, unknown>) => ({ ...resting, ...patch }) as unknown as ThreadView
@@ -22,7 +22,7 @@ test("a thread at rest on its fence, with nothing above it, draws the resting ca
 
 test("every rung above the resting card takes the slot from it", () => {
   const above: [string, ThreadView, boolean][] = [
-    ["snooze", at({ snoozedUntil: new Date(Date.now() + 3_600_000).toISOString() }), false],
+    ["snooze", at({ snooze: { kind: "until", until: new Date(Date.now() + 3_600_000).toISOString() } }), false],
     ["pending-ask", at({ foreign: true, pendingAsk: { questions: [] } }), false],
     ["limit-pause", at({ limitPause: { backend: "claude", window: "five_hour", at: new Date().toISOString() } }), false],
     ["provider-fault", at({ providerFault: { backend: "claude", category: "authentication_required" } }), false],
@@ -34,5 +34,5 @@ test("every rung above the resting card takes the slot from it", () => {
     assert.equal(restingCardWins(thread, running), false, `${name}: no resting card, so nothing is carried into it`)
   }
   // A snooze that has already run out is no snooze.
-  assert.equal(restingCardWins(at({ snoozedUntil: new Date(Date.now() - 60_000).toISOString() }), false), true)
+  assert.equal(restingCardWins(at({ snooze: { kind: "until", until: new Date(Date.now() - 60_000).toISOString() } }), false), true)
 })

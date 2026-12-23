@@ -80,7 +80,7 @@ const thread = {
   context: { tokens: 124_000, window: 200_000 },
   // Draws the header's alarm clock in its amber "a snooze is set" tone. Far enough out that it stays in
   // the future for any run.
-  snoozedUntil: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
+  snooze: { kind: "until", until: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString() },
   // NO `watches`, and that is not an omission. This carried one to draw ArmedWatches' eye — the Goal
   // mark's right-hand neighbour. That readout was
   // removed on 2026-08-14 (it duplicated the rows under the prompt box), so the Goal is the last mark in

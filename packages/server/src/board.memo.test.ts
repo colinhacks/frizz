@@ -108,7 +108,7 @@ function fixture() {
       storage.upsertSession(row)
       storage.setBackend(slug, "claude")
       storage.setClaudeRuntime(slug, "broker")
-      if (over.snoozed_until) storage.setSnoozedUntil(slug, over.snoozed_until)
+      if (over.snoozed_until) storage.setSnooze(slug, { kind: "until", until: over.snoozed_until })
       writeFileSync(join(logDir, `${row.session_id}.jsonl`), lines.map((line) => line + "\n").join(""))
     },
     append(slug: string, line: string) {
@@ -201,7 +201,7 @@ test("golden: a warm, memoized board is the cold derivation at every step — da
     // The same with a wake prompt riding the snooze: the expiry sweep leaves a prompted snooze to the
     // scheduler, so its row does NOT change at the instant — only the clock says the snooze has passed.
     f.thread("prompted-archived", [prompt(1), reply(3, "parked")], { rested_at: at(3) })
-    f.storage.setSnoozedUntil("prompted-archived", iso(T0 + 10 * 60_000), "time to look again")
+    f.storage.setSnooze("prompted-archived", { kind: "until", until: iso(T0 + 10 * 60_000), prompt: "time to look again" })
     // An archived thread with a background sub-agent, live by its transcript's mtime until the clock
     // runs past its quiet window.
     f.thread("helper", [
@@ -293,9 +293,9 @@ test("golden: a warm, memoized board is the cold derivation at every step — da
     await step("time passes, nothing due", () => { f.clock.ms += 60_000 })
     await step("the open snooze expires", () => { f.clock.ms = T0 + 8 * 60_000 + 1 })
     const beforeExpiry = f.board.refresh().threads.find((t) => t.id === "prompted-archived")
-    assert.ok(beforeExpiry?.snoozedUntil, "the prompted archived snooze really is visible before its instant")
+    assert.ok(beforeExpiry?.snooze, "the prompted archived snooze really is visible before its instant")
     const expired = await step("the archived snooze expires", () => { f.clock.ms = T0 + 10 * 60_000 + 1 })
-    assert.equal(expired.threads.find((t) => t.id === "prompted-archived")?.snoozedUntil, undefined, "…and the clock alone ends it")
+    assert.equal(expired.threads.find((t) => t.id === "prompted-archived")?.snooze, undefined, "…and the clock alone ends it")
     await step("the sub-agent goes quiet past its window", () => { f.clock.ms = T0 + 4_000 + 16 * 60_000 })
     const late = await step("the limit pause goes stale", () => {
       f.clock.ms = T0 + 7 * 24 * 60 * 60_000

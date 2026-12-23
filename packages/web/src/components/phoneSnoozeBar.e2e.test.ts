@@ -182,7 +182,7 @@ test("a phone snoozes a resting thread from its bottom bar", {
     // Parked, the thread draws no resting card (showsRestingCard), so the page is up once its header is.
     await open("watch=one&phone=1&activity=1", "[data-mobile-thread-more]")
     await page.tap("[data-phone-bar-menu]")
-    await page.waitForSelector("[data-thread-actions-snoozed-activity]")
+    await page.waitForSelector("[data-thread-actions-snoozed='activity']")
     await tapSettled("[data-thread-action='snooze-wake']")
     await page.waitForFunction(() => (window as unknown as { __sent: Sent[] }).__sent.some((s) => s.rpc === "setThreadSnooze"))
     const woke = (await sent()).find((s) => s.rpc === "setThreadSnooze")! as unknown as { body: { slug: string; until: string | null } }

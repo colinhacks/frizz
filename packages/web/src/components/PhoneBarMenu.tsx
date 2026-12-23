@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react"
 import { AlarmClock, Check } from "lucide-react"
 import { useThreadSnapshot } from "../hooks.ts"
-import { futureSnoozedUntil } from "../groups.ts"
 import { useBackDismiss } from "../lib/backDismiss.ts"
 import type { SendMode } from "../lib/sendMode.ts"
-import { activitySnoozed, formatSnoozeWake } from "../lib/snooze.ts"
+import { shownSnooze, snoozeLength } from "../lib/snooze.ts"
 import { threadLifecycleAvailability } from "../lib/threadLifecycle.ts"
 import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
 import { ActionRow, CustomSnoozeView, SnoozeView } from "./MobileThreadActionsSheet.tsx"
@@ -46,7 +45,7 @@ export function PhoneBarMenu({ slug, verb, send, onMarkDone, onClose, onFiled }:
   }, [gone, dismiss])
   if (!thread) return null
   const lifecycle = threadLifecycleAvailability(thread)
-  const snoozedUntil = futureSnoozedUntil(thread)
+  const snooze = shownSnooze(thread)
   const page = { thread, dismiss, onFiled }
   return (
     <MobileBottomSheet title={view === "menu" ? "More actions" : "Snooze"} onRequestClose={() => dismiss()} dataAttr="data-phone-bar-sheet" scrollKey={view}>
@@ -86,7 +85,7 @@ export function PhoneBarMenu({ slug, verb, send, onMarkDone, onClose, onFiled }:
               icon={<AlarmClock size={19} />}
               // Beside a white Snooze, which waits for activity, this one is for a length of time.
               label={verb === "snooze" ? "Snooze for…" : "Snooze"}
-              value={snoozedUntil ? formatSnoozeWake(snoozedUntil) : activitySnoozed(thread) ? "Until activity" : undefined}
+              value={snooze && snoozeLength(snooze)}
               chevron
               onClick={() => setView("snooze")}
             />

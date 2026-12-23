@@ -1,6 +1,7 @@
-import { HEAD_MARKERS, awaitingFenceTitle, futureSnoozedUntil, type ThreadView } from "@frizz/shared"
+import { HEAD_MARKERS, awaitingFenceTitle, standingSnooze, type ThreadView } from "@frizz/shared"
 import type { SessionIndicatorKind } from "../groups.ts"
 import { awaitingProse, awaitingWaitClause, hintGloss } from "./awaitingPresentation.ts"
+import { snoozeState } from "./snooze.ts"
 import { toolActivityLabel } from "./toolActivity.ts"
 import { limitResumeWhen, limitWindowName, networkBlockShortLabel, networkResumeWhen, stallReason } from "./stopReason.ts"
 
@@ -140,10 +141,13 @@ function armedMonitorName(t: Pick<ThreadView, "watches">): string | undefined {
 /**
  * When a parked thread comes back, if anything says so: the human's own snooze instant, else the
  * earliest armed timer. Undefined for a park with no clock behind it (a PR watch, the resting card's
- * event-snooze) — those wake on an event, and inventing a time for them would be a promise nobody made.
+ * event-snooze, a thread snoozed indefinitely) — those wake on an event, and inventing a time for them would be a promise nobody made.
  */
-export function wakeAt(t: Pick<ThreadView, "snoozedUntil" | "watches">, nowMs = Date.now()): string | undefined {
-  return futureSnoozedUntil(t, nowMs) ?? armedTimerFireAt(t, nowMs)
+export function wakeAt(t: Pick<ThreadView, "snooze" | "watches">, nowMs = Date.now()): string | undefined {
+  const snooze = standingSnooze(t, nowMs)
+  if (snooze?.kind === "until") return snooze.until
+  // A timer still wakes the worker of a thread snoozed indefinitely, but it does not bring the thread back.
+  return snooze?.kind === "indefinite" ? undefined : armedTimerFireAt(t, nowMs)
 }
 
 /** How many sub-agents are running under the thread right now, at any depth — the count that replaced
@@ -184,7 +188,7 @@ export function rowSecondLine(
   wake?: string | null,
 ): RowLine | null {
   if (!wake) return ownLine(t, kind, inMotion, nowMs, projectDir)
-  if (kind === "snoozed" && !inMotion && futureSnoozedUntil(t, nowMs) !== undefined) return { text: capitalized(wake) }
+  if (kind === "snoozed" && !inMotion && standingSnooze(t, nowMs)?.kind === "until") return { text: capitalized(wake) }
   const line = ownLine(t, kind, inMotion, nowMs, projectDir)
   return line ? { ...line, tail: wake } : { text: capitalized(wake) }
 }
@@ -268,7 +272,12 @@ function ownLine(
     if (t.liveTool) return { text: toolActivityLabel(t.liveTool, projectDir) }
     return t.activity ? { text: t.activity } : handoff()
   }
-  if (kind === "snoozed" && futureSnoozedUntil(t, nowMs) !== undefined) return { text: "Snoozed by you" }
+  if (kind === "snoozed") {
+    const snooze = standingSnooze(t, nowMs)
+    if (snooze?.kind === "until") return { text: "Snoozed by you" }
+    // The desktop says which snooze in the mark's tooltip; a phone has no hover, so the line does.
+    if (snooze?.kind === "indefinite") return { text: snoozeState(snooze, nowMs) }
+  }
   const gloss = t.lastFence?.kind === "awaiting" ? hintGloss(t.lastFence.hints, t.watches) : null
   if (gloss) return { text: gloss }
   // A monitor the worker registered and rested on without naming it in a fence: its name is still the

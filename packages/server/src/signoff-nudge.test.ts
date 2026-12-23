@@ -555,7 +555,7 @@ test("a snoozed thread is not reminded until its snooze runs out", async () => {
   let nowMs = Date.parse("2026-08-12T00:00:30.000Z")
   const h = nudger({}, { now: () => nowMs })
   try {
-    h.storage.setSnoozedUntil(h.slug, "2026-08-12T01:00:00.000Z")
+    h.storage.setSnooze(h.slug, { kind: "until", until: "2026-08-12T01:00:00.000Z" })
     await h.s.tick()
     assert.deepEqual(h.delivered, [])
     nowMs = Date.parse("2026-08-12T01:00:01.000Z")

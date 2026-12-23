@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router"
 import { proxy, useSnapshot } from "valtio"
 import type { ThreadView } from "@frizz/shared"
 import { activeBandThread, boardQueuedThread } from "@frizz/shared"
-import { isPinned, orderByInteraction, orderDone, orderQueue, orderRunning, sectionOf, shelfOnly } from "../groups.ts"
+import { isPinned, orderDone, orderQueue, orderRunning, orderSnoozed, sectionOf, shelfOnly } from "../groups.ts"
 import type { QueueDirection } from "../groups.ts"
 import { CONSOLE_BAND_SCOPE, readBandFolds, setBandFolded, type FoldingBand } from "./sidebarBands.ts"
 import type { PendingDispatchEntry } from "./pendingDispatch.ts"
@@ -200,9 +200,10 @@ export function consoleRunning(threads: readonly ThreadView[]): ThreadView[] {
 // Classified as a project board classifies them (groups.ts sectionThreads): sectionOf's "snoozed" and
 // "inactive", foreign sessions never.
 
-/** "By status"'s Snoozed band: every project's snoozed threads, the most recently active first. */
+/** "By status"'s Snoozed band: every project's snoozed threads, the ones snoozed indefinitely first
+ *  and then the most recently active. */
 export function consoleSnoozed(threads: readonly ThreadView[]): ThreadView[] {
-  return orderByInteraction(partitionBoard(threads).live.filter((t) => t.foreign !== true && !isPinned(t) && sectionOf(t) === "snoozed"))
+  return orderSnoozed(partitionBoard(threads).live.filter((t) => t.foreign !== true && !isPinned(t) && sectionOf(t) === "snoozed"))
 }
 
 // The settled threads are nearly all of Done, and their list is the SAME array from one delta to the next

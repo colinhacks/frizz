@@ -6,8 +6,8 @@ import { overlayEach, plainEntries } from "./steering.ts"
 // OPTIMISTIC SNOOZE: a row swiped to Snooze on the phone leaves the Queue on the swipe, rather than when
 // the server's board update arrives (2026-12-01). Done had this already (lib/optimisticArchive.ts) and
 // Snooze did not, so a snoozed row slid shut, sat in the Queue for a beat with nothing changed, then
-// vanished. The same shape as the archive overlay: assert the field the server will report itself
-// (`snoozedUntil`), so every predicate that bands a thread (isSnoozed, sectionOf) moves the row into
+// vanished. The same shape as the archive overlay: assert the value the server will report itself
+// (`snooze`), so every predicate that bands a thread (isSnoozed, sectionOf) moves the row into
 // Snoozed by the same rule truth will use, and yield the moment the server says the same thing.
 
 const snoozing = proxy({ until: {} as Record<string, { until: string; at: number }> })
@@ -34,18 +34,23 @@ export function clearSnoozed(slug: string): void {
   delete snoozing.until[slug]
 }
 
+/** Does the board carry the very snooze this stamp asked for? */
+function reports(t: ThreadView, stamp: { until: string }): boolean {
+  return t.snooze?.kind === "until" && t.snooze.until === stamp.until
+}
+
 export function optimisticallySnoozed(t: ThreadView, stamp: { until: string; at: number } | undefined, nowMs = Date.now()): ThreadView {
   if (!stamp || nowMs - stamp.at > SNOOZE_OPTIMISM_MS) return t
   // Server truth has landed: return BY IDENTITY so memoized rows skip the re-render.
-  if (t.snoozedUntil === stamp.until) return t
-  return { ...t, snoozedUntil: stamp.until }
+  if (reports(t, stamp)) return t
+  return { ...t, snooze: { kind: "until", until: stamp.until } }
 }
 
 /** The stamps whose snooze the board now reports itself: from here on the board is the truth, so a wake or an
  *  unsnooze that follows is never covered up by the stamp. */
 export function echoedSnoozes(threads: readonly ThreadView[], stamps: Readonly<Record<string, { until: string }>>): string[] {
   const echoed: string[] = []
-  for (const t of threads) if (stamps[t.id] && t.snoozedUntil === stamps[t.id]!.until) echoed.push(t.id)
+  for (const t of threads) if (stamps[t.id] && reports(t, stamps[t.id]!)) echoed.push(t.id)
   return echoed
 }
 

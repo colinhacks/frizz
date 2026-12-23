@@ -66,7 +66,7 @@ test("no Retry on threads that are live, answered, finished, held, or read-only"
     ["live at rest (turn-idle)", { runtime: "turn-idle" }],
     ["exited mid-ask (answer it, don't retry)", { runtime: "exited", crashed: true, humanBlocked: true, status: "needs-human" }],
     ["exited after a done fence", { runtime: "exited", lastFence: { kind: "done", hints: [] } }],
-    ["exited but snoozed (held)", { runtime: "exited", snoozedUntil: "2999-01-01T00:00:00.000Z" }],
+    ["exited but snoozed (held)", { runtime: "exited", snooze: { kind: "until", until: "2999-01-01T00:00:00.000Z" } }],
     ["foreign (read-only)", { runtime: "exited", crashed: true, needsYou: true, foreign: true }],
   ] as [string, Partial<ThreadView>][]) {
     assert.doesNotMatch(header(extra), RETRY, `a ${name} thread must not offer Retry`)
@@ -85,7 +85,7 @@ test("the header's Retry is DEFINITIONALLY offersRetry — one predicate, no sur
     { runtime: "running" },
     { runtime: "exited", foreign: true },
     { runtime: "exited", limitPause: { backend: "claude", window: "session", at: "2026-07-23T00:00:00.000Z", autoResume: true } },
-    { runtime: "exited", snoozedUntil: "2999-01-01T00:00:00.000Z" },
+    { runtime: "exited", snooze: { kind: "until", until: "2999-01-01T00:00:00.000Z" } },
   ] as Partial<ThreadView>[]) {
     const t = { ...base, id: "t", ...extra } as ThreadView
     assert.equal(RETRY.test(header(extra)), offersRetry(t), `${JSON.stringify(extra)}: header Retry must equal offersRetry`)

@@ -83,7 +83,7 @@ const STATES: { kind: string; t: ThreadView }[] = [
   // THE HUMAN'S OWN SNOOZE (2026-09-19): a wall-clock park the operator set, no fence. It resolves to the
   // same `snoozed` kind as the slot above but draws the alarm clock (Sidebar.tsx alarmMark) rather than
   // the worker's hourglass, so it needs its own slot to be measured at all.
-  { kind: "user-snoozed", t: { ...base, id: "user-snoozed", runtime: "turn-idle", needsYou: false, snoozedUntil: "2099-09-19T16:00:00.000Z" } as unknown as ThreadView },
+  { kind: "user-snoozed", t: { ...base, id: "user-snoozed", runtime: "turn-idle", needsYou: false, snooze: { kind: "until", until: "2099-09-19T16:00:00.000Z" } } as unknown as ThreadView },
   // AWAITING A TIMER, IN THE QUEUE (2026-09-07). A REGISTERED armed timer, queued, no fence — the shape
   // a worker that armed `frizzctl timer` and rested leaves behind, and the row that wore the blue dot.
   // It draws the same hourglass as the `snoozed` slot (Sidebar.tsx hourglassMark), so the two measure

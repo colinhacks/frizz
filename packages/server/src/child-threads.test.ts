@@ -258,7 +258,7 @@ test("liftParentsOfHeldChildren leaves an archived, snoozed or already queued pa
   const threads = [
     view("open", { deliveryInFlight: true }), heldUnder("open"),
     view("archived", { state: "archived" }), heldUnder("archived"),
-    view("snoozed", { snoozedUntil: T2 as ThreadView["snoozedUntil"] }), heldUnder("snoozed"),
+    view("snoozed", { snooze: { kind: "until", until: T2 } }), heldUnder("snoozed"),
     view("queued", { needsYou: true }), heldUnder("queued"),
     view("unheld"), view("unheld-child", { parentSlug: "unheld", needsYou: true, state: "archived" }),
   ]
@@ -272,6 +272,19 @@ test("liftParentsOfHeldChildren leaves an archived, snoozed or already queued pa
   assert.equal(before[0]!.needsYou, false, "the lift replaces a view and never mutates it (the archived-view memo may hold it)")
   for (const id of ["archived", "snoozed", "queued", "unheld"]) assert.equal(byId.get(id), before[threads.findIndex((v) => v.id === id)], `${id} is untouched`)
   assert.equal(byId.get("queued")!.queuedByChild, undefined, "a parent queued for its own rest is not marked as queued for its child")
+})
+
+test("a child that comes to its gate after its parent was snoozed indefinitely brings the parent back; one already held does not", () => {
+  const snooze = { kind: "indefinite", since: T1 } as const
+  const view = (id: string, over: Partial<ThreadView> = {}) => ({ id, kind: "session", state: "open", runtime: "turn-idle", needsYou: false, ...over }) as ThreadView
+  const threads = [
+    view("old-gate", { snooze }), view("old-gate-child", { parentSlug: "old-gate", needsYou: true, lastActivityAt: T0 }),
+    view("new-gate", { snooze }), view("new-gate-child", { parentSlug: "new-gate", needsYou: true, lastActivityAt: T2 }),
+  ]
+  liftParentsOfHeldChildren(threads, Date.parse(T2) + 1_000)
+  const read = (id: string) => (({ needsYou, snooze: held }) => ({ needsYou, held }))(threads.find((v) => v.id === id)!)
+  assert.deepEqual(read("old-gate"), { needsYou: false, held: snooze })
+  assert.deepEqual(read("new-gate"), { needsYou: true, held: undefined })
 })
 
 test("a child's last words are waited for, and a child that spoke again meanwhile is reported at its new rest", async (t) => {
@@ -380,7 +393,7 @@ test("a parent resting on a working child can be snoozed until activity, and the
 
   await router.snoozeAwaitingBackground.handler({ input: { slug: "parent", sessionId: "sid-parent" } })
   const snoozed = await parent()
-  assert.equal(snoozed.bgSnoozed, true)
+  assert.deepEqual(snoozed.snooze, { kind: "activity" })
   assert.equal(snoozed.needsYou, false, "out of the queue while the child works")
 
   // The child rests and its handoff is reported: nothing of the parent's is out any more, so the snooze

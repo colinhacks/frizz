@@ -129,12 +129,21 @@ const archived = (id: string, archivedAt: string, over: Partial<ThreadView> = {}
 test("Snoozed holds every project's snoozed threads, most recently active first; a pin lifts one out", () => {
   const threads = [
     session("a~resting"),
-    session("a~old", { snoozedUntil: later, lastAssistantAt: "2026-10-01T00:00:00.000Z" }),
-    session("b~new", { snoozedUntil: later, lastAssistantAt: "2026-10-03T00:00:00.000Z" }),
-    session("b~pinned", { snoozedUntil: later, lastAssistantAt: "2026-10-02T00:00:00.000Z", pinnedAt: "2026-10-02T00:00:00.000Z" }),
-    session("c~foreign", { snoozedUntil: later, foreign: true }),
+    session("a~old", { snooze: { kind: "until", until: later }, lastAssistantAt: "2026-10-01T00:00:00.000Z" }),
+    session("b~new", { snooze: { kind: "until", until: later }, lastAssistantAt: "2026-10-03T00:00:00.000Z" }),
+    session("b~pinned", { snooze: { kind: "until", until: later }, lastAssistantAt: "2026-10-02T00:00:00.000Z", pinnedAt: "2026-10-02T00:00:00.000Z" }),
+    session("c~foreign", { snooze: { kind: "until", until: later }, foreign: true }),
   ]
   assert.deepEqual(consoleSnoozed(threads).map((x) => x.id), ["b~new", "a~old"])
+})
+
+test("threads snoozed indefinitely lead Snoozed, the most recently snoozed first, whichever project they are in", () => {
+  const threads = [
+    session("a~dated", { snooze: { kind: "until", until: later }, lastAssistantAt: "2026-10-09T00:00:00.000Z" }),
+    session("a~someday-old", { snooze: { kind: "indefinite", since: "2026-10-04T00:00:00.000Z" }, lastAssistantAt: "2026-10-03T00:00:00.000Z" }),
+    session("b~someday-new", { snooze: { kind: "indefinite", since: "2026-10-05T00:00:00.000Z" }, lastAssistantAt: "2026-10-01T00:00:00.000Z" }),
+  ]
+  assert.deepEqual(consoleSnoozed(threads).map((x) => x.id), ["b~someday-new", "a~someday-old", "a~dated"])
 })
 
 test("Done holds every project's finished unpinned threads, most recently finished first, and none still running", () => {

@@ -343,10 +343,10 @@ function monitorDescription(watch: ThreadWatchView): string | undefined {
  *  - NOT A FENCE THAT NAMES QUESTIONS (2026-10-08, lib/awaitingPresentation awaitingDefersToQuestions):
  *    the question cards at this rest are the ending, and the live work is in the ops summary. */
 export function showsRestingCard(
-  thread: Pick<ThreadView, "awaitingBackground" | "runtime" | "bgSnoozed" | "lastFence"> | undefined,
+  thread: Pick<ThreadView, "awaitingBackground" | "runtime" | "snooze" | "lastFence"> | undefined,
 ): boolean {
   if (thread?.lastFence?.kind === "awaiting" && awaitingDefersToQuestions(thread.lastFence.hints)) return false
-  return thread?.awaitingBackground === true && thread.runtime === "turn-idle" && thread.bgSnoozed !== true
+  return thread?.awaitingBackground === true && thread.runtime === "turn-idle" && thread.snooze?.kind !== "activity"
 }
 
 /** Does the transcript's tail carry the to-do list forward from an earlier rest? The thread is at rest, its

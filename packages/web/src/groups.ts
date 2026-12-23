@@ -1,10 +1,10 @@
 import {
   atRest,
-  futureSnoozedUntil,
   hasLiveOps,
   hasLiveSubAgents,
   hasStandingQuestion,
   inActiveBand,
+  indefiniteFirst,
   isActivelyRunning,
   isChildThread,
   isDeclaredAwaiting,
@@ -13,6 +13,7 @@ import {
   restsOnOwedSteps,
   queuedThread,
   sectionOf,
+  standingSnooze,
   type AwaitingHint,
   type SectionKey,
   type ThreadView,
@@ -24,7 +25,7 @@ import {
 // The band predicates live in @frizz/shared so the server counts the rail's running badge with the
 // same rule the sidebar bands on. Re-exported here, where every web caller already imports them.
 // `needsAction` (the queue's ask definition) moved there too, so the server can count a project's asks.
-export { doneAt, futureSnoozedUntil, isActivelyRunning, isSnoozed, needsAction, sectionOf, type SectionKey }
+export { doneAt, isActivelyRunning, isSnoozed, needsAction, sectionOf, type SectionKey }
 import { canRetry } from "./lib/status.ts"
 import { partitionBoard, settledThread } from "./lib/boardPartition.ts"
 
@@ -294,7 +295,7 @@ function restedQueueHandoff(t: ThreadView): boolean {
 //
 // The MARK outlived the band. Since 2026-08-04 such a thread carries a queue card again (maintainer), so `needsYou` drops its row below the rule into the rested band — and the dot stays, because
 // it is the one thing that tells that row apart from an ordinary bare rest at a glance. Snoozing the
-// card parks it in the dimmed Snoozed band (isSnoozed reads `bgSnoozed`). Until 2026-08-28 the snooze
+// card parks it in the dimmed Snoozed band (isSnoozed reads that snooze). Until 2026-08-28 the snooze
 // sent it back to the running band with the same dot — "still alive, no longer asking" — and the
 // maintainer read that as a row the snooze had not touched at all.
 //
@@ -517,7 +518,7 @@ export function sessionIndicatorKind(t: ThreadView): SessionIndicatorKind {
   if (t.state === "archived" && !activelyRunning) return "archived"
 
   // A PARK THE OPERATOR SET OUTRANKS EVERY ASK MARK BELOW IT — the order the SERVER already derives the
-  // queue in (deriveNeedsYou checks futureSnooze before pendingAsk, pendingQuestion and the registered
+  // queue in (deriveNeedsYou checks the snooze before pendingAsk, pendingQuestion and the registered
   // rows), and the order isSnoozed itself states in prose: "a user-owned snooze deliberately wins over a
   // concrete ask, permission prompt, or crash". Only the MARK disagreed, and the disagreement was
   // visible: a snoozed thread carrying an unanswered ```question sat in the dimmed Snoozed band wearing
@@ -530,7 +531,7 @@ export function sessionIndicatorKind(t: ThreadView): SessionIndicatorKind {
   // server-side, where the ask is reachable and the [?] is true. The event-snooze joined the wall-clock
   // one on 2026-10-19, when "Until activity" put it in the header menu and the server started honouring
   // it ahead of a question too (deriveNeedsYou) — until then it left the asking thread queued as well.
-  if ((futureSnoozedUntil(t) !== undefined || t.bgSnoozed === true) && isSnoozed(t)) return "snoozed"
+  if (standingSnooze(t) !== undefined && isSnoozed(t)) return "snoozed"
 
   const explicitlyNeedsInput = Boolean(
     t.actionableInteraction ||
@@ -708,7 +709,7 @@ export function partitionActive(active: readonly ThreadView[]): { running: Threa
 
 // Partition threads into the thread-derived sidebar sections. `active` is the Active+Rested section and
 // is banded by orderActive (the queue's own order, then the Running band newest entry first); Snoozed
-// is plain interaction recency and Done is newest marked done first (orderDone).
+// is orderSnoozed's and Done is newest marked done first (orderDone).
 // The shelf is independent of the bands. Only an opted-in waiting thread also gets a Queue row.
 export type SectionedThreads = Record<SectionKey, ThreadView[]> & { pinned: ThreadView[] }
 export function sectionThreads(threads: readonly ThreadView[], direction: QueueDirection = "fifo"): SectionedThreads {
@@ -737,9 +738,16 @@ export function sectionThreads(threads: readonly ThreadView[], direction: QueueD
     out.inactive = threads.filter((t) => liveDone.has(t) || settledThread(t))
   }
   out.active = orderActive(out.active, direction)
-  out.snoozed = orderByInteraction(out.snoozed)
+  out.snoozed = orderSnoozed(out.snoozed)
   out.inactive = orderDone(out.inactive)
   return out
+}
+
+/** THE SNOOZED BAND'S ORDER, on a project's rail and on the Console: the threads snoozed indefinitely, most
+ *  recent first, then interaction recency. (The phone's list keeps the first half and sorts the rest by wake
+ *  time, lib/phoneLists phoneListOrder.) */
+export function orderSnoozed(rows: readonly ThreadView[]): ThreadView[] {
+  return indefiniteFirst(orderByInteraction(rows))
 }
 
 // THE DONE BAND'S ORDER, KEPT while its members are the same objects. The band holds every thread the

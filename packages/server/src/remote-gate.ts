@@ -108,6 +108,7 @@ export const REMOTE_ACCESS = {
   markRead: "allow",
   threadSeen: "allow",
   snoozeAwaitingBackground: "allow",
+  snoozeIndefinitely: "allow",
   setThreadPinned: "allow",
   // A thread's labels, the human's filing like the pin. `frizzctl label` calls it too, from this machine.
   editThreadLabels: "allow",

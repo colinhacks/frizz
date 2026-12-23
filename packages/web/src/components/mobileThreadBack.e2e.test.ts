@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import type { ThreadSnooze } from "@frizz/shared"
 
 // The phone thread header's ← is the platform's Back (MobileThreadHeader): it pops when the router
 // pushed the thread's entry and closes to the board when the thread arrived by a cold link. Real server,
@@ -506,7 +507,7 @@ test("a snooze from the phone bar's caret opens the next thread, and Undo puts t
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
   const api = createRpcClient(`${new URL(url!).origin}/`)
-  type Row = { id: string; sessionId: string; snoozedUntil?: string }
+  type Row = { id: string; sessionId: string; snooze?: ThreadSnooze }
   const thread = async (slug: string) => (await api.query("board") as { threads: Row[] }).threads.find((t) => t.id === slug)!
   const snooze = async (slug: string, until: string | null) => api.mutate("setThreadSnooze", { slug, sessionId: (await thread(slug)).sessionId, until, prompt: null })
   const browser = await launchHeadless()
@@ -541,7 +542,7 @@ test("a snooze from the phone bar's caret opens the next thread, and Undo puts t
       await tap("[data-phone-bar-menu]")
       await pick()
       await onThread("done-thread", `${how}: the snooze stayed on the thread it put away`)
-      assert.ok((await thread("open-thread")).snoozedUntil, `${how}: the thread is not snoozed`)
+      assert.ok((await thread("open-thread")).snooze, `${how}: the thread is not snoozed`)
       await tap("[data-mobile-thread-back]")
       await page.waitForFunction(path => location.pathname === path && location.search === "" && !document.querySelector("[data-mobile-thread-back]"), { timeout: 10_000 }, boardPath)
         .catch(() => assert.fail(`${how}: one ← did not land on the board`))
@@ -553,10 +554,10 @@ test("a snooze from the phone bar's caret opens the next thread, and Undo puts t
     await tap("[data-phone-bar-menu]")
     await tap("[data-thread-action='snooze-1w']")
     await onThread("done-thread", "a new time for a snoozed thread did not move on")
-    assert.notEqual((await thread("open-thread")).snoozedUntil, earlier)
+    assert.notDeepEqual((await thread("open-thread")).snooze, { kind: "until", until: earlier })
     await tap("[data-toast-action]")
     await onThread("open-thread", "Undo did not reopen the thread")
-    assert.equal((await thread("open-thread")).snoozedUntil, earlier, "Undo put back the time the snooze replaced")
+    assert.deepEqual((await thread("open-thread")).snooze, { kind: "until", until: earlier }, "Undo put back the time the snooze replaced")
 
     // Wake now is no snooze: it stays on the thread it woke.
     await tap("[data-phone-bar-menu]")

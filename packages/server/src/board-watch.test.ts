@@ -260,7 +260,7 @@ test("`human` reports what the human did to a thread the watch knew, at once and
 
   // A snooze set, then lifted before its time.
   const until = new Date(NOW + 3600_000).toISOString()
-  const snoozed = pass(one(thread("t", { runtime: "turn-idle", lastHumanAt: at(1_000), snoozedUntil: until })), next, events)
+  const snoozed = pass(one(thread("t", { runtime: "turn-idle", lastHumanAt: at(1_000), snooze: { kind: "until", until } })), next, events)
   assert.deepEqual(snoozed.changes.map((c) => c.human), [[`it was snoozed until ${until}`]])
   const woken = pass(one(thread("t", { runtime: "turn-idle", lastHumanAt: at(1_000) })), snoozed.cursor, events)
   assert.deepEqual(woken.changes.map((c) => c.human), [["its snooze was lifted early"]])

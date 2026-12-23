@@ -143,9 +143,9 @@ test("a row resting on a persistent monitor names it, fenced or not", () => {
 })
 
 test("a parked row says who parked it, and when it wakes", () => {
-  const snoozed = thread({ snoozedUntil: ahead(3 * 3_600_000), lastAssistant: "whatever" })
+  const snoozed = thread({ snooze: { kind: "until", until: ahead(3 * 3_600_000) }, lastAssistant: "whatever" })
   assert.deepEqual(rowSecondLine(snoozed, "snoozed", false, now), { text: "Snoozed by you" })
-  assert.equal(wakeAt(snoozed, now), snoozed.snoozedUntil)
+  assert.equal(wakeAt(snoozed, now), ahead(3 * 3_600_000))
   const timer = thread({
     watches: [
       { id: "w1", kind: "timer", target: "tmr_1", state: "armed", createdAt: ahead(0), timer: { fireAt: ahead(6 * 3_600_000), prompt: "p" } },
@@ -155,12 +155,17 @@ test("a parked row says who parked it, and when it wakes", () => {
   })
   assert.equal(wakeAt(timer, now), ahead(2 * 3_600_000), "the earliest ARMED timer")
   assert.equal(wakeAt(thread({}), now), undefined, "no clock, no promise")
-  assert.equal(wakeAt(thread({ snoozedUntil: ahead(-60_000) }), now), undefined)
+  assert.equal(wakeAt(thread({ snooze: { kind: "until", until: ahead(-60_000) } }), now), undefined)
+})
+
+test("an indefinite snooze promises no wake, whatever timer its worker holds", () => {
+  const timer = [{ id: "w1", kind: "timer", target: "tmr_1", state: "armed", createdAt: ahead(0), timer: { fireAt: ahead(2 * 3_600_000), prompt: "p" } }] as ThreadView["watches"]
+  assert.equal(wakeAt(thread({ snooze: { kind: "indefinite", since: ahead(-60_000) }, watches: timer }), now), undefined)
 })
 
 // On the Snoozed list the wake is the line (lib/phoneLists `place: "line"`), so the title has the row's width.
 test("a Snoozed row's wake replaces the generic snooze line, and follows a named wait", () => {
-  const snoozed = thread({ snoozedUntil: ahead(3 * 3_600_000), lastAssistant: "whatever" })
+  const snoozed = thread({ snooze: { kind: "until", until: ahead(3 * 3_600_000) }, lastAssistant: "whatever" })
   assert.deepEqual(rowSecondLine(snoozed, "snoozed", false, now, undefined, "wakes Sat 10:42 PM"), { text: "Wakes Sat 10:42 PM" })
   const timer = thread({
     watches: [{ id: "w1", kind: "timer", target: "tmr_1", state: "armed", createdAt: ahead(0), timer: { fireAt: ahead(2 * 3_600_000), prompt: "p" } }] as ThreadView["watches"],

@@ -145,9 +145,9 @@ test("the chat shows the resting card only for a thread that has ACTUALLY come t
 })
 
 test("an event-snoozed thread does not show it again in the chat", () => {
-  assert.equal(showsRestingCard(chat({ bgSnoozed: true })), false)
+  assert.equal(showsRestingCard(chat({ snooze: { kind: "activity" } })), false)
   // …and an older server that does not send the flag behaves exactly as it did before.
-  assert.equal(showsRestingCard(chat({ bgSnoozed: undefined })), true)
+  assert.equal(showsRestingCard(chat({ snooze: undefined })), true)
 })
 
 test("no wait, no card — whatever else is true", () => {

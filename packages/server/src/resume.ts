@@ -126,8 +126,9 @@ export function reopenArchivedThreadForFollowUp(
  * empty — and re-arming it is the same two clicks that armed it. `Wake now` remains the un-park verb for
  * an operator who wants the card back WITHOUT sending a turn.
  *
- * Cleared through `setSnoozedUntil(slug, null, null)`, the same call Wake now makes: the instant and the
- * prompt it armed are ONE fact, so dropping the deadline drops the bump with it. Unlike the un-archive
+ * The clock and the prompt it armed are ONE fact, so dropping the deadline drops the bump with it, and an
+ * indefinite snooze ends the same way. "Until activity" is left alone: it is bound to the rest this message
+ * is about to end, and it records that the human reached that rest (board.ts reachedSince). Unlike the un-archive
  * above this needs no CAS and aborts nothing — the caller has already proved it owns this session, and
  * refusing a steer over stale park bookkeeping would be worse than the stale row itself.
  *
@@ -136,12 +137,14 @@ export function reopenArchivedThreadForFollowUp(
  * on the fence id it armed — see scheduler.ts SOURCE 3).
  */
 export function wakeParkedThreadForFollowUp(
-  deps: { storage: Pick<Storage, "setSnoozedUntil">; board: Pick<BoardManager, "refresh"> },
-  row: Pick<SessionRow, "slug" | "snoozed_until" | "snooze_prompt">,
+  deps: { storage: Pick<Storage, "clearClockSnooze" | "endIndefiniteSnooze">; board: Pick<BoardManager, "refresh"> },
+  row: Pick<SessionRow, "slug" | "snoozed_until" | "snooze_prompt" | "indefinite_snooze_at">,
 ): void {
   // Touch the row only when something is actually parked, so an ordinary steer emits no needless delta.
-  if (!row.snoozed_until && !row.snooze_prompt) return
-  deps.storage.setSnoozedUntil(row.slug, null, null)
+  const { indefinite_snooze_at: since } = row
+  if (!row.snoozed_until && !row.snooze_prompt && !since) return
+  deps.storage.clearClockSnooze(row.slug)
+  if (since) deps.storage.endIndefiniteSnooze(row.slug, since)
   deps.board.refresh()
 }
 

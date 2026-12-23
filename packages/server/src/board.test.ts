@@ -1073,7 +1073,7 @@ test("board arms the exact durable snooze deadline, clears it, and requeues ordi
     await board.start()
     const first = (await board.snapshot()).threads.find((thread) => thread.id === "snooze-wake")!
     assert.equal(first.needsYou, false)
-    assert.equal(first.snoozedUntil, until)
+    assert.deepEqual(first.snooze, { kind: "until", until })
     const deadline = Date.now() + 1_500
     let woke = first
     while (Date.now() < deadline && !woke.needsYou) {
@@ -1081,7 +1081,7 @@ test("board arms the exact durable snooze deadline, clears it, and requeues ordi
       woke = (await board.snapshot()).threads.find((thread) => thread.id === "snooze-wake")!
     }
     assert.equal(woke.needsYou, true, "the otherwise-resting thread re-enters Queue at its deadline")
-    assert.equal(woke.snoozedUntil, undefined)
+    assert.equal(woke.snooze, undefined)
     assert.equal(storage.getSession("snooze-wake")?.snoozed_until, null)
   } finally {
     await board.stop()
@@ -1130,7 +1130,7 @@ test("board immediately expires a snooze whose deadline passes between assembly 
     const woke = (await board.snapshot()).threads.find((thread) => thread.id === "snooze-race")!
     assert.ok(clockReads >= 3, "deadline crossing queues a second assembly immediately")
     assert.equal(woke.needsYou, true)
-    assert.equal(woke.snoozedUntil, undefined)
+    assert.equal(woke.snooze, undefined)
     assert.equal(storage.getSession("snooze-race")?.snoozed_until, null)
   } finally {
     await board.stop()
@@ -1812,7 +1812,7 @@ test("the External band lists only RESTED foreign sessions, and drops one the mo
     assert.equal(rested?.awaitingBackground, false)
     assert.equal(rested?.pendingQuestion, false)
     assert.equal(rested?.state, undefined)
-    assert.equal(rested?.snoozedUntil, undefined)
+    assert.equal(rested?.snooze, undefined)
     assert.deepEqual(rested?.subAgents, [])
     assert.deepEqual(rested?.watches, [])
 

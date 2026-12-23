@@ -3,7 +3,7 @@ import { QueryClientContext, useQueryClient } from "@tanstack/react-query"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { useSnapshot } from "valtio"
 import { AlarmClock, Check, ChevronRight, CircleDashed, Ellipsis, Github, Hourglass, Loader2, Pin, PinOff, Radio, Reply, RotateCcw, Timer } from "lucide-react"
-import { boardQueuedThread, hasLiveSubAgents, hasOpenAsk, type BoardSnapshot, type ThreadView } from "@frizz/shared"
+import { boardQueuedThread, hasLiveSubAgents, hasOpenAsk, snoozeParksThread, standingSnooze, type BoardSnapshot, type ThreadView } from "@frizz/shared"
 import { store, pushSubAgentDrawer, showToast } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
 import { useBoardThreads, useChildThreads, warmTranscript } from "../hooks.ts"
@@ -12,7 +12,7 @@ import { prefs } from "../lib/prefs.ts"
 import { BAND_FOLD, setBandFolded, useBandFolds } from "../lib/sidebarBands.ts"
 import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
 import { useThreadRename, type ThreadRename } from "../hooks/useThreadRename.ts"
-import { sectionThreads, externalThreads, orderByInteraction, partitionActive, needsAction, titleIsProvisional, SPINNING_UP_TITLE, isPinned, shelfOnly, rowDimmed, parkedAwaitingHint, sessionIndicatorKind, offersRetry, futureSnoozedUntil, lastActiveLabelAt, waitNamesPr, awaitingMonitor, prChecksRunning, restingOnSubAgents, restIsWorking, workingWithOpenQuestion, isActivelyRunning } from "../groups.ts"
+import { sectionThreads, externalThreads, orderByInteraction, partitionActive, needsAction, titleIsProvisional, SPINNING_UP_TITLE, isPinned, shelfOnly, rowDimmed, parkedAwaitingHint, sessionIndicatorKind, offersRetry, lastActiveLabelAt, waitNamesPr, awaitingMonitor, prChecksRunning, restingOnSubAgents, restIsWorking, workingWithOpenQuestion, isActivelyRunning } from "../groups.ts"
 import { ageSpan, relativeAge } from "../lib/activityTime.ts"
 import { limitPauseLabel, limitResumeWhen, networkBlockLabel, networkResumeWhen, stallReason } from "../lib/stopReason.ts"
 import { useNowMs } from "../lib/liveClock.ts"
@@ -30,7 +30,7 @@ import { Tooltip } from "./Tooltip.tsx"
 import { ProviderMark } from "./ProviderMark.tsx"
 import { STATUS_CHIP } from "../lib/status.ts"
 import { retrySession } from "../lib/retrySession.ts"
-import { formatSnoozedUntil, formatAutoSnoozedUntil, formatUserSnooze } from "../lib/snooze.ts"
+import { formatAutoSnoozedUntil, snoozeSentence, snoozeState } from "../lib/snooze.ts"
 import { formatRuntimeElapsed } from "../lib/durationLabels.ts"
 import { awaitingProse, awaitingWaitClause } from "../lib/awaitingPresentation.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
@@ -1549,10 +1549,10 @@ export function sessionIndicatorFor(t: ThreadView): { node: ReactElement; tip: s
   // [?] pointed at a card that did not exist on any surface (2026-08-31 — see sessionIndicatorKind). It
   // takes the alarm clock now, and that arm names the ask the park is holding.
   if (sessionIndicatorKind(t) === "snoozed") return base
-  const snoozedUntil = futureSnoozedUntil(t)
-  const parked = snoozedUntil ? formatUserSnooze(snoozedUntil, t.snoozePrompt) : null
-  if (!parked) return base
-  return { node: base.node, tip: stackParked(base.tip, parked) }
+  // "Until activity" is not among them: it ends at the very rest this turn is heading for.
+  const snooze = standingSnooze(t)
+  if (!snooze || !snoozeParksThread(snooze)) return base
+  return { node: base.node, tip: stackParked(base.tip, snoozeSentence(snooze)) }
 }
 
 /** A snooze stacks under the row's STATE, never under the worker's own prose.
@@ -1658,8 +1658,7 @@ const hourglassMark = <StatusBox><Hourglass size={9} className="text-muted-70" /
 const stoppedMark = <StatusBox accent><Glyph ch="!" /></StatusBox>
 
 // THE ONE MARK FOR "THE HUMAN SNOOZED THIS" — the muted alarm clock, on the row whose park the OPERATOR
-// set on a wall clock (futureSnoozedUntil), whether it re-surfaces the card or resumes the worker with a
-// prompt. Until 2026-09-19 it wore the hourglass above, which made the operator's own park read as one
+// set: to a time, whether it re-surfaces the card or resumes the worker with a prompt, or indefinitely. Until 2026-09-19 it wore the hourglass above, which made the operator's own park read as one
 // more of the worker's timer waits (maintainer). An alarm is the snooze metaphor everyone already carries, and
 // lucide has no Zs. Size 9, like the hourglass: the box's content is 13px, so only an ODD size centres
 // on a whole pixel, and 11 would put the clock's bells and feet — which reach its viewBox edge — over
@@ -1815,7 +1814,7 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
     // until the 2026-08-15 grammar deleted the kind, one whose worker co-declared a `human:` gate
     // beside the watch — and, since 2026-08-28, one the human snoozed off the RESTING card (the
     // event-snooze that replaced the awaiting card's own "PR watcher armed" Snooze on 2026-08-13; it
-    // dropped the queue card without parking the thread until isSnoozed learned to read `bgSnoozed`).
+    // dropped the queue card without parking the thread until isSnoozed learned to read that snooze).
     // All were previously indistinguishable from a plain timer park.
     // ONE answer to "does this wait name a PR", shared with the queued arm below (groups.waitNamesPr).
     // It reads the REGISTERED watch as well as the fence, so a row parked on a watch it never fenced
@@ -1829,15 +1828,17 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
     //   • a user snooze re-surfaces the CARD for you  → "Snoozed until <wake>"       (you act next)
     //   • an ```awaiting park naming a timer / blocked+timer status auto-resumes the agent → "Auto-snoozed until <wake>"
     // A user snooze that carries a PROMPT crosses that line by design — frizz resumes the agent with it —
-    // so formatUserSnooze reads it as the auto variant and names the follow-up it will send.
-    const snoozedUntil = futureSnoozedUntil(t)
-    if (snoozedUntil) {
-      const parked = formatUserSnooze(snoozedUntil, t.snoozePrompt) ?? "Snoozed until a scheduled check"
+    // so snoozeSentence reads it as the auto variant and names the follow-up it will send.
+    const snooze = standingSnooze(t)
+    if (snooze && snoozeParksThread(snooze)) {
+      const parked = snoozeSentence(snooze)
       // …AND WHAT THE PARK IS HOLDING, when it is holding an ask. A user snooze takes this row out of the
       // queue server-side, so its card — the only surface that renders a question — is gone until the
       // wake. The mark can no longer say [?] (it would advertise a card nobody can open), so the tooltip
       // is where the unanswered ask stays legible until then.
-      return { node: parkMark, tip: popover(t, hasOpenAsk(t) ? `${parked}\nA question is unanswered behind this park` : parked) }
+      // A thread snoozed indefinitely wears the alarm clock whatever it waits on: a watch that fires wakes its
+      // worker, and only something new for the human brings the row back, so no watch is what the park is about.
+      return { node: snooze.kind === "indefinite" ? alarmMark : parkMark, tip: popover(t, hasOpenAsk(t) ? `${parked}\nA question is unanswered behind this park` : parked) }
     }
     // A usage-limit park is NOT in this family any more (2026-08-31): a limit kill queues as a failed
     // thread and wears the yellow "limit" mark above. What still reaches this arm with a limitPause set
@@ -1851,7 +1852,7 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
     // "Snoozed until activity" since 2026-10-19, when the header's snooze menu began arming the same park
     // on any rested thread under that name — one park, one name in the header and here. It read "until
     // the background work returns" before, which a thread parked on a Goal alone has none of.
-    const eventSnoozed = t.bgSnoozed === true ? "Snoozed until activity" : null
+    const eventSnoozed = snooze ? snoozeState(snooze) : null
     // Canonical blocked+timer status can arrive from an older/pre-session snapshot without a fence.
     if (t.lastFence?.kind !== "awaiting") {
       // The event-snooze reaches here for a rest on a shell, a timer, a registered PR watch OR — from the

@@ -76,7 +76,7 @@ const thread = {
   }],
   questions: [],
   lastFence: { kind: "awaiting", body: RE_BODY, hints },
-  ...(PARAMS.has("snooze") ? { snoozedUntil: new Date(Date.now() + 3 * 3_600_000).toISOString() } : {}),
+  ...(PARAMS.has("snooze") ? { snooze: { kind: "until", until: new Date(Date.now() + 3 * 3_600_000).toISOString() } } : {}),
   lastActivityAt: ago(19),
   spawnedAt: ago(91),
 } as unknown as ThreadViewModel

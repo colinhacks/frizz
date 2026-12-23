@@ -44,15 +44,15 @@ test("a thread at rest opens on the human's latest message and the first sign-of
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
   try {
-    const want: Record<string, (t: { runtime: string; needsYou?: boolean; archived?: boolean; snoozedUntil?: string | null }) => boolean> = {
+    const want: Record<string, (t: { runtime: string; needsYou?: boolean; archived?: boolean; snooze?: object }) => boolean> = {
       "land-queued": (t) => t.needsYou === true,
       "land-long-steer": (t) => t.needsYou === true,
       "land-short": (t) => t.needsYou === true,
       "land-unsigned": (t) => t.needsYou === true,
-      "land-snoozed": (t) => !t.needsYou && !!t.snoozedUntil,
+      "land-snoozed": (t) => !t.needsYou && !!t.snooze,
       "land-done": (t) => t.archived === true,
       "land-running": (t) => t.runtime === "running",
-      "land-clamped": (t) => !t.needsYou && !!t.snoozedUntil,
+      "land-clamped": (t) => !t.needsYou && !!t.snooze,
     }
     let ready = false
     for (let i = 0; i < 120 && !ready; i++) {

@@ -96,7 +96,7 @@ test("the Snoozed band dates each row; a spinning row in Active does not", async
     id: "watch-the-resolver-pr",
     title: "Watch the resolver pull request",
     needsYou: false,
-    snoozedUntil: new Date(Date.now() + 24 * 60 * 60_000).toISOString(),
+    snooze: { kind: "until", until: new Date(Date.now() + 24 * 60 * 60_000).toISOString() },
     lastAssistantAt: ago(5 * 24 * 60 * 60_000),
   }
   const running = { ...base, id: "port-the-drivers", title: "Port the drivers", needsYou: false, runtime: "running", lastActivityAt: ago(60_000) }

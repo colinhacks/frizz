@@ -52,7 +52,7 @@ const childShapes: ThreadView[] = [
   thread("c-running", { parentSlug: "parent", runtime: "running" }),
   thread("c-handoff", { parentSlug: "parent", handoffToParent: true, needsYou: false }),
   thread("c-quiet-park", { parentSlug: "parent", waitStatus: "watching", awaitingBackground: true }),
-  thread("c-snoozed", { parentSlug: "parent", snoozedUntil: "2026-11-05T00:00:00.000Z" as ThreadView["snoozedUntil"] }),
+  thread("c-snoozed", { parentSlug: "parent", snooze: { kind: "until", until: "2026-11-05T00:00:00.000Z" } }),
   thread("c-pinned", { parentSlug: "parent", pinnedAt: "2026-11-04T09:00:00.000Z" }),
   thread("c-archived", { parentSlug: "parent", state: "archived", archived: true, archivedAt: "2026-11-04T11:00:00.000Z" }),
   thread("c-archived-pinned", { parentSlug: "parent", state: "archived", archived: true, pinnedAt: "2026-11-04T09:00:00.000Z" }),

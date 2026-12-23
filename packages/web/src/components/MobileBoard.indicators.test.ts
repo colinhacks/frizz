@@ -30,7 +30,7 @@ const cases: { name: string; over: Partial<ThreadView>; glyph: string; spins: bo
   { name: "stalled", over: { runtime: "exited" }, glyph: ">!</span>", spins: false },
   { name: "done", over: { lastFence: { kind: "done", body: "Done", hints: [] } }, glyph: "lucide-check", spins: false },
   { name: "archived", over: { state: "archived" }, glyph: "lucide-check", spins: false },
-  { name: "operator snooze", over: { needsYou: false, snoozedUntil: "2099-01-01T00:00:00Z" }, glyph: "lucide-alarm-clock", spins: false },
+  { name: "operator snooze", over: { needsYou: false, snooze: { kind: "until", until: "2099-01-01T00:00:00Z" } }, glyph: "lucide-alarm-clock", spins: false },
   { name: "worker timer", over: { awaitingBackground: true, watches: [{ kind: "timer", state: "armed", timer: { fireAt: "2099-01-01T00:00:00Z" } }] as never }, glyph: "lucide-hourglass", spins: false },
   { name: "usage limit", over: { runtime: "exited", limitPause: { backend: "claude", autoResume: true } as never }, glyph: ">!</span>", spins: false },
 ]
@@ -61,7 +61,7 @@ for (const name of ["background shell", "running PR checks", "worker timer"]) {
 }
 
 test("mobile label keeps the state and park line", () => {
-  const t = { ...base, runtime: "running", needsYou: false, snoozedUntil: "2099-01-01T00:00:00Z" } as ThreadView
+  const t = { ...base, runtime: "running", needsYou: false, snooze: { kind: "until", until: "2099-01-01T00:00:00Z" } } as ThreadView
   const tip = sessionIndicatorFor(t).tip!
   assert.match(tip, /^Working\nSnoozed until/)
   const mobile = renderToStaticMarkup(createElement(MobileThreadMark, { t }))

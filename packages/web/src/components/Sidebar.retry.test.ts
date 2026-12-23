@@ -82,7 +82,7 @@ test("a usage-limit-HELD row gets the Retry button and the stall's yellow [!]", 
 
 test("a HELD row parked by something other than a limit (a user snooze) gets NO retry button", () => {
   // Only the usage-limit park earns the widened verb; an intentional snooze has no stall to recover.
-  assert.doesNotMatch(row({ runtime: "exited", snoozedUntil: "2999-01-01T00:00:00.000Z" }), /data-sidebar-retry/)
+  assert.doesNotMatch(row({ runtime: "exited", snooze: { kind: "until", until: "2999-01-01T00:00:00.000Z" } }), /data-sidebar-retry/)
 })
 
 test("on a STALLED row the Retry verb and the yellow [!] mark always ship together", () => {

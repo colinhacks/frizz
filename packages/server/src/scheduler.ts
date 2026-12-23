@@ -26,6 +26,7 @@ import { ASK_END_GRACE_MS, ASK_REMINDER_MAX, askThreadTitle, claimThreadAsk, nev
 import { parseDeliveryLedger } from "./delivery-ledger.ts"
 import { DELIVERY_IN_FLIGHT_SPIN_MS, answersInFlight, answersReceivedAt, codexEffectiveTelemetry, deriveChildStopState, doneEndsAt, registeredDoneFence, safeQuestionSpec, wakeQuestionAnswer, wakeQuestionName } from "./board.ts"
 import { ProducerStoppedError } from "./shutdown.ts"
+import { rowParked } from "./thread-snooze.ts"
 import { completionsDueForRelay, relayMessage } from "./completion-relay.ts"
 import {
   createGithubReviewFetcher,
@@ -729,12 +730,6 @@ interface ArmedSnooze {
 }
 // A row's CURRENT scheduled bump, if it has one. A snooze without a prompt is the historical reminder
 // (the board owns its expiry) and never reaches the waker.
-// Any wall-clock snooze still in the future, with or without a prompt: the operator parked the thread.
-function snoozedNow(row: Pick<SessionRow, "snoozed_until">, nowMs: number): boolean {
-  const untilMs = row.snoozed_until ? Date.parse(row.snoozed_until) : NaN
-  return Number.isFinite(untilMs) && untilMs > nowMs
-}
-
 function armedSnooze(row: Pick<SessionRow, "snoozed_until" | "snooze_prompt">): ArmedSnooze | undefined {
   const until = row.snoozed_until
   const prompt = row.snooze_prompt?.trim()
@@ -2086,7 +2081,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // the probe cannot follow: the continue no longer holds. Selection offers the block again once it is
       // eligible (networkFenceId's generations), so a snooze with no prompt of its own cannot cancel
       // recovery. The route is read FRESH here: a proxy set while the probe was out must stop this send.
-      if (snoozedNow(row, now()) || deps.networkRouteUnverifiable?.(true) === true) return "superseded"
+      if (rowParked(row, now()) || deps.networkRouteUnverifiable?.(true) === true) return "superseded"
       // The operator STOPPED the thread (killAgent marks it exited): a continue would start what they ended.
       // Only an explicit stop sets the flag, and resuming the thread clears it.
       if (row.exited === 1) return "superseded"
@@ -2113,7 +2108,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // count: selection re-offers only what never went out, and cannot at all once the failed cold start
       // has written a record after the boot, so superseding it here would end the restart for good. Tried
       // is read from the attempts, not `sentAt`, which the claim of its retry clears; that claim counts one.
-      const snoozed = snoozedNow(row, now())
+      const snoozed = rowParked(row, now())
       const tried = item.attempts > (item.state === "leased" ? 1 : 0)
       if (snoozed && !tried) return "superseded"
       // Any newer record supersedes it before Frizz has tried it. After an attempt, a newer record may be
@@ -2629,7 +2624,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // continue refused again writes a new block without renewing either.
       if (!networkBlockAutoResumes(block, nowMs) || nowMs < networkContinueNotBefore(block)) continue
       // The operator snoozed it: their park holds, and its own wake picks the thread up. Or they stopped it.
-      if (snoozedNow(row, nowMs) || row.exited === 1) continue
+      if (rowParked(row, nowMs) || row.exited === 1) continue
       // One live continue per block. A generation that was SUPERSEDED before it reached the worker (a
       // snooze, a proxy) leaves the block standing, so the next generation may go; any other state means
       // this block already has its continue.
@@ -2690,7 +2685,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // Died after this boot: a crash, not a shutdown (see CUTOFF_FENCE_PREFIX).
       if (!Number.isFinite(atMs) || atMs >= bootedAtMs || cutOffIsStale(cutAt, nowMs)) continue
       // The operator snoozed it: their park holds.
-      if (snoozedNow(row, nowMs)) continue
+      if (rowParked(row, nowMs)) continue
       if (deps.wakeRuntimeState(row.slug, row.session_id) !== "dead") continue
       // One live continue per cut-off; a generation superseded before it went out (a snooze) leaves the
       // cut-off standing, so the next may go.
@@ -3032,10 +3027,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const markedFromMs = typeof markedFrom === "string" ? Date.parse(markedFrom) : Number.NaN
     for (const row of deps.storage.allSessions()) {
       if (row.state === "archived" || row.archived === 1) continue
-      // A SNOOZED THREAD IS ALREADY OUT OF THE QUEUE, with the instant it comes back on its row, so there is
+      // A SNOOZED THREAD IS ALREADY OUT OF THE QUEUE, with what brings it back on its row, so there is
       // nothing to triage. A worker told to snooze itself when it has nothing left to do (`frizzctl snooze
       // self`) was reminded in the same second, and spent a turn on a thread nobody was looking at.
-      if (snoozedNow(row, nowMs)) continue
+      if (rowParked(row, nowMs)) continue
       const tele = deps.tailer.get(row.slug)
       if (!tele || tele.turn !== "idle") continue
       // THE AGENT MUST HAVE SPOKEN LAST, and this is the load-bearing guard rather than a nicety.
@@ -5039,7 +5034,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // exactly the thing it was hiding UNTIL — so clear it here, the moment we enqueue, and the card
       // re-surfaces. A no-op when nothing was snoozed. (Ported from the fence poller this replaced.)
       // A re-mint that only takes a verdict off is not news, and leaves a snooze standing.
-      if (news) deps.storage.setSnoozedUntil(row.slug, null)
+      if (news) deps.storage.clearClockSnooze(row.slug)
       // WHAT THIS REPORT SAYS: the fresh news on top of whatever the waiting report it replaces was going
       // to say (nothing, when no report waits). The newest REVIEW_STEER_CAP items are named and the rest
       // counted, exactly as one poll's own burst is.
@@ -5174,7 +5169,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }
       return
     }
-    deps.storage.setSnoozedUntil(row.slug, null)
+    deps.storage.clearClockSnooze(row.slug)
     const held = waiting ? cursor.held : undefined
     const items = [...(held?.items ?? []), ...freshItems]
     const mergedChanges = [...new Set([...(held?.changes ?? []), ...changes])]
@@ -5326,7 +5321,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (cursor.noRun || nowMs - w.created_at < RUN_WATCH_NO_RUN_MS || !w.run_sha || !w.run_workflow) return
       const report = nextReport(cursor)
       const target = runCommitTarget(w.owner, w.repo, w.run_sha)
-      deps.storage.setSnoozedUntil(row.slug, null)
+      deps.storage.clearClockSnooze(row.slug)
       enqueuePrWatchWake(row, w.id, report, runWatchWakeMessage({
         target, owner: w.owner, repo: w.repo, runId: 0, watchId: w.id,
         noRun: { workflow: w.run_workflow, sha: w.run_sha, minutes: Math.round(RUN_WATCH_NO_RUN_MS / 60_000) },
@@ -5393,7 +5388,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const green = runConclusionGreen(conclusion)
       if (green) deps.storage.settlePrWatch(w.id, nowMs)
       if (waiting) outbox.supersede(waiting.id, nowMs, `replaced by the watcher's end-of-run report`)
-      deps.storage.setSnoozedUntil(row.slug, null)
+      deps.storage.clearClockSnooze(row.slug)
       const report = nextReport(cursor)
       enqueuePrWatchWake(row, w.id, report, runWatchWakeMessage({
         target, ...common,
@@ -5436,7 +5431,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         ...newHolds.map((d) => ({ environment: d.environment, ...(d.environmentId !== undefined ? { environmentId: d.environmentId } : {}), reviewers: d.reviewers, canApprove: d.canApprove })),
       ],
     }
-    if (news) deps.storage.setSnoozedUntil(row.slug, null)
+    if (news) deps.storage.clearClockSnooze(row.slug)
     const report = nextReport(cursor)
     if (waiting) outbox.supersede(waiting.id, nowMs, `folded into report ${report}, which says this and everything since`)
     enqueuePrWatchWake(row, w.id, report, runWatchWakeMessage({
@@ -6521,7 +6516,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const row = deps.storage.getSession(item.slug)
     if (!row || row.session_id !== item.sessionId) return
     if (armedSnooze(row)?.fenceId !== item.fenceId) return
-    deps.storage.setSnoozedUntil(item.slug, null)
+    deps.storage.clearClockSnooze(item.slug)
   }
 
   function reconcileOutbox(nowMs: number): void {

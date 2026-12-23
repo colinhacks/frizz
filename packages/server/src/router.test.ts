@@ -731,7 +731,7 @@ test("followUp wakes a snoozed thread and disarms the bump it owed", async () =>
   h.storage.upsertSession(row(slug))
   h.storage.setBackend(slug, "codex")
   h.storage.setCodexRuntime(slug, "app-server")
-  h.storage.setSnoozedUntil(slug, until, bump)
+  h.storage.setSnooze(slug, { kind: "until", until, prompt: bump })
 
   const sent: string[] = []
   ;(h.ctx as { codexAppServer?: unknown }).codexAppServer = {
@@ -802,6 +802,28 @@ test("steerThread delivers a wrapped, attributed message through the follow-up p
   h.storage.close()
 })
 
+test("a message from the human ends an indefinite snooze, and one from another thread does not", async () => {
+  const h = harness({ ...noopTailer, get: () => ({ lastAssistantAt: "2026-01-01T00:00:00.000Z", turn: "idle" }) } as unknown as Tailer)
+  const slug = "someday-thread"
+  const since = "2026-07-14T08:45:00.000Z"
+  h.storage.upsertSession(row("sender-thread"))
+  h.storage.upsertSession(row(slug))
+  h.storage.setBackend(slug, "codex")
+  h.storage.setCodexRuntime(slug, "app-server")
+  h.storage.setSnooze(slug, { kind: "indefinite", since, crashed: false })
+  ;(h.ctx as { codexAppServer?: unknown }).codexAppServer = {
+    binding: () => ({ state: "active", currentTurnId: null }),
+    turnLiveness: () => undefined,
+    resumeOwnedSession: async () => {},
+    followUp: async () => {},
+  }
+  await h.router.steerThread.handler({ input: { from: "sender-thread", to: slug, message: "The archive is ready for you." } })
+  assert.equal(h.storage.getSession(slug)?.indefinite_snooze_at, since)
+  await h.router.followUp.handler({ input: { slug, sessionId: `sid-${slug}`, message: "Picking this back up." } })
+  assert.equal(h.storage.getSession(slug)?.indefinite_snooze_at, null)
+  h.storage.close()
+})
+
 // A PEER'S MESSAGE TO A SNOOZED THREAD LEAVES IT PARKED (2026-12-17). It used to un-park it the way a
 // human's message does, and the board then had to read the un-parked row as a delivery in flight rather
 // than a rest waiting on the human, or the delta the un-park published fired a "needs you" notification
@@ -818,7 +840,7 @@ test("steerThread to a snoozed thread leaves it parked, and never reads it as aw
   h.storage.upsertSession(row(slug))
   h.storage.setBackend(slug, "codex")
   h.storage.setCodexRuntime(slug, "app-server")
-  h.storage.setSnoozedUntil(slug, "2099-07-14T08:45:00.000Z", null)
+  h.storage.setSnooze(slug, { kind: "until", until: "2099-07-14T08:45:00.000Z" })
   ;(h.ctx as { codexAppServer?: unknown }).codexAppServer = {
     binding: () => ({ state: "active", currentTurnId: null }),
     turnLiveness: () => undefined,

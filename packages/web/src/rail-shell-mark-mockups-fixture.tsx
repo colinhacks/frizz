@@ -84,7 +84,7 @@ function Dot({ pulse = true, dim = 0, size = 0.31 }: { pulse?: boolean; dim?: nu
         background: "var(--color-shell)",
         opacity: dim ? 1 - dim : undefined,
         ...(pulse ? {} : { display: "block" }),
-      }}
+     } }
     />
   )
 }
@@ -100,7 +100,7 @@ function Ring({ dim = 0 }: { dim?: number }) {
         borderRadius: 9999,
         border: "1.5px solid var(--color-shell)",
         opacity: dim ? 1 - dim : undefined,
-      }}
+     } }
     />
   )
 }
@@ -234,10 +234,10 @@ const shipped = {
 } as unknown as ThreadView
 
 // ACTIVE: resting on the live shell, undimmed. SNOOZED: the very same thread after the human clicked
-// Snooze on its resting card (`bgSnoozed` — the server's own bg_snooze_rested_at verdict).
+// Snooze on its resting card (`snooze` — the server's own bg_snooze_rested_at verdict).
 const SHIPPED_ROWS: { id: string; band: string; t: ThreadView }[] = [
   { id: "active", band: "Active", t: { ...shipped, id: "shipped-active", title: "Typebox validator bench" } as ThreadView },
-  { id: "snoozed", band: "Snoozed", t: { ...shipped, id: "shipped-snoozed", title: "Schemabenchmarks", bgSnoozed: true } as unknown as ThreadView },
+  { id: "snoozed", band: "Snoozed", t: { ...shipped, id: "shipped-snoozed", title: "Schemabenchmarks", snooze: { kind: "activity" } } as unknown as ThreadView },
 ]
 
 createRoot(document.getElementById("root")!).render(

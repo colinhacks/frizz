@@ -1321,8 +1321,8 @@ export { showsRestingCard }
  *  `lastFence`, the fence the resting card states; the card's comment on `slot` gives each exclusion.
  *
  *  restingCardWins, not showsRestingCard: the resting card must be the rung that HOLDS the slot, not merely
- *  one that would draw if nothing outranked it. A thread snoozed on the clock draws the snooze card there
- *  instead, and the bar offered a second Snooze over it that would swap the wake time for "until activity"
+ *  one that would draw if nothing outranked it. A thread snoozed for a time or indefinitely draws the snooze card there
+ *  instead, and the bar offered a second Snooze over it that would swap that park for "until activity"
  *  (colinhacks/frizz#165). The card itself only renders on that rung, so this changes nothing for it. */
 type RestSnoozeThread = RungThread & Pick<ThreadView, "kind" | "state" | "archived" | "waitStatus" | "humanTodos" | "queuedByChild">
 
@@ -1447,7 +1447,7 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
   // `kind`/`foreign`/`state`/`archived`/`sessionId` joined the Pick on 2026-08-31, when the card took
   // ownership of its own Snooze: the control renders for an actionable owned thread and for nothing
   // else, on the SAME test the header's lifecycle verbs use (threadLifecycleAvailability).
-  // `awaitingBackground`/`runtime`/`bgSnoozed` joined on 2026-09-04, when the card took ownership of
+  // `awaitingBackground`/`runtime`/`snooze` joined on 2026-09-04, when the card took ownership of
   // WHETHER to draw the Snooze at all rather than being drawn only where one applied (showsRestingCard).
   //
   // OPTIONAL since 2026-09-04: a fence card in a SUB-AGENT's own transcript has no owning thread, so it
