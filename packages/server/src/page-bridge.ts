@@ -192,6 +192,19 @@ const BRIDGE = String.raw`(() => {
   pickingSheet.replaceSync("*:not([data-feedback]) { cursor: crosshair !important }")
   const adopt = () => { document.adoptedStyleSheets = [...document.adoptedStyleSheets.filter((s) => s !== sheet && s !== pickingSheet), sheet, ...(picking ? [pickingSheet] : [])] }
 
+  // A phone's sheet and its keyboard stand over the foot of the page. What is being written about scrolls clear of
+  // them, and the end of a page gets the room to: a box in this root, which moves nothing of the page's own.
+  let covered = 0
+  function uncover() {
+    const place = places.get(draft ? "" : focus)
+    if (!covered || !place) return
+    const rect = place.getBoundingClientRect()
+    const room = innerHeight - covered
+    const top = rect.height > room - 32 ? 16 : Math.min(rect.top, room - rect.height - 16)
+    const by = rect.top - Math.max(16, top)
+    if (Math.abs(by) > 1) scrollBy({ top: by, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" })
+  }
+
   // Outlines over commented and pointed-at elements, in a root of their own so no style of the page's reaches them.
   const host = document.createElement("frizz-page-comments")
   host.style.cssText = "all: initial; position: absolute; top: 0; left: 0; width: 0; height: 0; z-index: 2147483647; pointer-events: none"
@@ -205,11 +218,17 @@ const BRIDGE = String.raw`(() => {
   }
 
   let places = new Map()
+  let pageHeight = 0
   function paint() {
     const soft = []
     const active = []
     places = new Map()
     root.replaceChildren()
+    if (covered) {
+      const room = document.createElement("div")
+      room.style.cssText = "position: absolute; left: 0; width: 1px; height: 1px; top: " + (pageHeight + covered) + "px"
+      root.append(room)
+    }
     const all = draft ? [...comments, { id: "", anchor: draft }] : comments
     for (const { id, anchor } of all) {
       const place = resolve(anchor)
@@ -324,6 +343,15 @@ const BRIDGE = String.raw`(() => {
     const id = hit(event.clientX, event.clientY, event.target)
     if (id) post({ type: "hit", id })
   }, true)
+  // A page's own sections are places on it, not visits: followed as the browser would, each one took a history
+  // entry of the tab's, and a phone's Back went through them all before it left the page. Last, so a page that
+  // handles its own link has.
+  addEventListener("click", (event) => {
+    const link = !event.defaultPrevented && !event.metaKey && !event.ctrlKey && event.target instanceof Element ? event.target.closest('a[href^="#"]') : null
+    if (!link) return
+    event.preventDefault()
+    location.replace(link.getAttribute("href"))
+  })
   addEventListener("keydown", (event) => {
     if (event.key === "Escape") post({ type: "escape" })
     if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "i") {
@@ -425,6 +453,12 @@ const BRIDGE = String.raw`(() => {
         element?.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })
         return
       }
+      case "covered": {
+        if (!covered) pageHeight = document.documentElement.scrollHeight
+        covered = message.height
+        paint()
+        return uncover()
+      }
       case "clear-selection": return window.getSelection()?.removeAllRanges()
       case "reset-field": {
         const field = fields.get(message.name)
@@ -449,7 +483,12 @@ const BRIDGE = String.raw`(() => {
       post({ type: "scroll", x: scrollX, y: scrollY })
       repaint()
     }, { capture: true, passive: true })
-    addEventListener("resize", repaint)
+    addEventListener("resize", () => {
+      repaint()
+      // A phone's keyboard shortens the frame under the box being typed in.
+      const at = document.activeElement
+      if (at && isField(at)) at.scrollIntoView({ block: "nearest" })
+    })
     addEventListener("load", repaint)
     new MutationObserver((records) => {
       if (records.every((r) => host.contains(r.target))) return
@@ -463,7 +502,8 @@ const BRIDGE = String.raw`(() => {
       if (event.source !== window.parent || event.data?.frizz !== "page-port" || port) return
       port = event.ports[0]
       port.onmessage = (e) => take(e.data)
-      post({ type: "ready", title: document.title })
+      const wanted = document.querySelector('meta[name="frizz-comments" i]')
+      post({ type: "ready", title: document.title, comments: !wanted || wanted.content.trim().toLowerCase() !== "off" })
     })
     window.parent.postMessage({ frizz: "page-hello" }, "*")
   }

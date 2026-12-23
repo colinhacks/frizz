@@ -51,7 +51,8 @@ import {
 } from "../lib/transcriptComments.ts"
 import { askAside } from "../lib/aside.ts"
 import type { LocalPathBase } from "../lib/localPathBase.ts"
-import { threadPageHref } from "../lib/pageRoute.ts"
+import { openPageInPlace, threadPageHref } from "../lib/pageRoute.ts"
+import { isPlainLeftClick } from "../lib/standaloneThreadRoute.ts"
 import { contextDisplayPath } from "../lib/composerContext.ts"
 import { openLocalPath } from "../lib/local-file-links.ts"
 import { isLocalHtmlFile } from "../lib/markdownTargets.ts"
@@ -118,7 +119,6 @@ export interface TranscriptComments {
   /** A passage is selected that a comment can be taken on. The phone's bar offers the button for it. */
   selectionReady: boolean
   /** Start a comment on the selected passage. */
-  commentOnSelection(): void
   /** How to start a comment on the passage selected NOW: held by a press, so the comment is still taken on
    *  that passage when a tap clears the selection on its way up. */
   holdSelection(): (() => void) | null
@@ -243,7 +243,6 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
     },
     reveal,
     selectionReady,
-    commentOnSelection: () => startRef.current?.(),
     holdSelection: () => startRef.current,
     bindSelection: (start) => {
       startRef.current = start
@@ -1017,7 +1016,7 @@ export function SelectionCommentButton({ open, anchor, chord = true, onClose, on
  * through that entry (lib/backDismiss). A tap on the scrim closes it only while its words are as they
  * were: Cancel throws changes away, never a stray tap, as the desktop card does.
  */
-export function CommentSheet({ quote, lines, subject, saved, onSave, onDelete, onAskAside, onClose }: {
+export function CommentSheet({ quote, lines, subject, saved, onSave, onDelete, onAskAside, onHeight, onClose }: {
   /** The passage, or for a comment on an edit's lines its location, with the rows under it. */
   quote: string
   lines?: readonly Pick<DiffCommentLine, "sign" | "text">[]
@@ -1027,12 +1026,25 @@ export function CommentSheet({ quote, lines, subject, saved, onSave, onDelete, o
   onDelete?: () => void
   /** Ask the new comment aside instead (CommentCard). */
   onAskAside?: (text: string) => Promise<boolean>
+  /** How tall the sheet stands, its keyboard's strip included, as it opens and whenever that changes; 0 once it goes. */
+  onHeight?: (height: number) => void
   /** The sheet has closed. Unmount it. */
   onClose: () => void
 }): ReactElement {
   const dismiss = useBackDismiss(onClose)
   const dirty = useRef(false)
   const isNew = !onDelete
+  // Its laid-out height, which its slide into place does not change.
+  const watchHeight = useCallback((body: HTMLElement | null) => {
+    const sheet = onHeight && body?.closest<HTMLElement>("[data-comment-sheet]")
+    if (!sheet) return
+    const watch = new ResizeObserver(() => onHeight(sheet.offsetHeight))
+    watch.observe(sheet)
+    return () => {
+      watch.disconnect()
+      onHeight(0)
+    }
+  }, [onHeight])
   return (
     <MobileBottomSheet
       title={isNew ? "New comment" : "Comment"}
@@ -1043,7 +1055,7 @@ export function CommentSheet({ quote, lines, subject, saved, onSave, onDelete, o
       dataAttr="data-comment-sheet"
       scrollKey="comment"
     >
-      <div {...{ [COMMENT_UI_ATTR]: "" }}>
+      <div ref={watchHeight} {...{ [COMMENT_UI_ATTR]: "" }}>
         {/* No heading: the quote and the box say what the sheet is, as the desktop card's do. */}
         {lines ? (
           // An edit's lines: the location, then the first three rows in mono, as a sent comment shows them.
@@ -1252,7 +1264,10 @@ export const GHOST_BUTTON = "rounded-md px-2 py-1 text-[12px] text-muted outline
  *  the thread, which has no address. */
 function CommentedFile({ slug, path, children, ...rest }: { slug: string; path: string; className: string; title?: string; children: ReactNode } & Record<`data-${string}`, string | undefined>): ReactElement {
   return isLocalHtmlFile(path)
-    ? <a {...rest} href={threadPageHref(slug, path)} target="_blank" rel="noopener" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>{children}</a>
+    ? <a {...rest} href={threadPageHref(slug, path)} target="_blank" rel="noopener" onClick={(event) => {
+        event.stopPropagation()
+        if (isPlainLeftClick(event) && openPageInPlace(threadPageHref(slug, path))) event.preventDefault()
+      }} onKeyDown={(event) => event.stopPropagation()}>{children}</a>
     : <button {...rest} type="button" onClick={(event) => { event.stopPropagation(); openLocalPath(path) }} onKeyDown={(event) => event.stopPropagation()}>{children}</button>
 }
 
@@ -1356,43 +1371,21 @@ function takeOnTap(down: PointerEvent, act: () => void): void {
   window.addEventListener("pointercancel", cancel, true)
 }
 
-// ── the phone's line above the prompt box ──────────────────────────────────────────────────────────────
-// What the phone bar shows for comments (ThreadComposerBox). A touch screen gets thumb-sized controls: the
-// Comment button for a selected passage, at the thumb and clear of the browser's own menu over the
-// selection and its handles; and the pending comments as one pill that opens them all in a list, in place
-// of the desktop line's 20×14 arrows and 20px Discard. A mouse at phone width keeps the desktop line.
+// ── a touch screen's Comment and Cancel, over a selected passage ───────────────────────────────────────
+// Floated over the transcript (PhoneCommentsLine) and over an agent's HTML page (PageFeedbackPage), at the thumb
+// and clear of the browser's own menu over the selection. The layer it is drawn in pads by `p-4`.
 
-export function PhoneCommentsLine(): ReactElement | null {
-  const coarse = useTouchPrimary()
-  const controller = useTranscriptComments()
-  const overlay = useContext(TranscriptOverlayContext)
-  const [listOpen, setListOpen] = useState(false)
-  const mount = controller?.mountSelectionBar
-  useEffect(() => (coarse && mount && overlay ? mount() : undefined), [coarse, mount, overlay])
-  const n = controller?.comments.length ?? 0
-  const selection = usePresence(coarse && overlay && controller?.selectionReady ? ["selection"] : [], (key) => key)
-  // The pill keeps its last count while it leaves, rather than reading "0 comments" on its way out.
-  const lastCount = useRef(n)
-  if (n > 0) lastCount.current = n
-  const pending = usePresence(coarse && n > 0 ? ["pending"] : [], (key) => key)
-  if (!controller) return null
-  if (!coarse) {
-    if (n === 0) return null
-    return (
-      <div className="-mb-1 flex h-8 items-baseline px-2.5">
-        <span aria-hidden className="h-[calc(16px_+_0.5cap)] w-0 shrink-0" />
-        <PendingCommentsCount />
-      </div>
-    )
-  }
-  const shown = lastCount.current
+export function PhoneSelectionBar({ ready, hold, onCancel }: {
+  /** A passage is selected, and nobody is writing on it yet. */
+  ready: boolean
+  /** Hold the passage as the finger lands; what it returns opens the comment on it. */
+  hold: () => (() => void) | null
+  onCancel: () => void
+}): ReactElement {
+  const selection = usePresence(ready ? ["selection"] : [], (key) => key)
   return (
     <>
-      {/* THE COMMENT BAR FLOATS OVER THE TRANSCRIPT, in its overlay layer, rather than standing above the
-          prompt box. Standing there it took its height from the transcript, which moved a reader at the
-          end off it: "Jump to latest" came up, and a tap on that cleared the selection, so the bar went
-          and the jump did nothing. */}
-      {overlay && selection.entries.map(({ key, phase }) => createPortal(
+      {selection.entries.map(({ key, phase }) => (
         // LAST in the layer's column, whatever mounted first: "Jump to latest" always stands above it, never
         // under it, so neither moves when the other comes or goes.
         // NO DEAD GAP AROUND EITHER BUTTON. A tap that missed a pill landed on the transcript and cleared the
@@ -1414,11 +1407,11 @@ export function PhoneCommentsLine(): ReactElement | null {
             // bar, and on its wider target since, opened the sheet before the finger had moved.
             onPointerDown={(event) => {
               event.preventDefault()
-              const start = controller.holdSelection()
+              const start = hold()
               if (start) takeOnTap(event.nativeEvent, start)
             }}
             onClick={(event) => {
-              if (event.detail === 0) controller.commentOnSelection()
+              if (event.detail === 0) hold()?.()
             }}
             className={`${SHEET_BUTTON} relative flex-1 gap-2 rounded-full bg-fg text-bg shadow-lg shadow-shadow-ink/30 before:absolute before:-bottom-4 before:-left-4 before:-right-1 before:-top-2 before:content-[''] active:opacity-90`}
           >
@@ -1429,15 +1422,56 @@ export function PhoneCommentsLine(): ReactElement | null {
           <button
             type="button"
             onPointerDown={(event) => event.preventDefault()}
-            onClick={() => window.getSelection()?.removeAllRanges()}
+            onClick={onCancel}
             className={`${SHEET_BUTTON} relative rounded-full border border-border-strong bg-elevated px-[18px] font-medium text-fg/80 shadow-lg shadow-shadow-ink/30 before:absolute before:-bottom-[17px] before:-left-[5px] before:-right-[17px] before:-top-[9px] before:content-[''] active:bg-panel-2`}
           >
             Cancel
           </button>
-        </PresenceFrame>,
-        overlay,
-        key,
+        </PresenceFrame>
       ))}
+    </>
+  )
+}
+
+// ── the phone's line above the prompt box ──────────────────────────────────────────────────────────────
+// What the phone bar shows for comments (ThreadComposerBox). A touch screen gets thumb-sized controls: the
+// Comment button for a selected passage, at the thumb and clear of the browser's own menu over the
+// selection and its handles; and the pending comments as one pill that opens them all in a list, in place
+// of the desktop line's 20×14 arrows and 20px Discard. A mouse at phone width keeps the desktop line.
+
+export function PhoneCommentsLine(): ReactElement | null {
+  const coarse = useTouchPrimary()
+  const controller = useTranscriptComments()
+  const overlay = useContext(TranscriptOverlayContext)
+  const [listOpen, setListOpen] = useState(false)
+  const mount = controller?.mountSelectionBar
+  useEffect(() => (coarse && mount && overlay ? mount() : undefined), [coarse, mount, overlay])
+  const n = controller?.comments.length ?? 0
+  // The pill keeps its last count while it leaves, rather than reading "0 comments" on its way out.
+  const lastCount = useRef(n)
+  if (n > 0) lastCount.current = n
+  const pending = usePresence(coarse && n > 0 ? ["pending"] : [], (key) => key)
+  if (!controller) return null
+  if (!coarse) {
+    if (n === 0) return null
+    return (
+      <div className="-mb-1 flex h-8 items-baseline px-2.5">
+        <span aria-hidden className="h-[calc(16px_+_0.5cap)] w-0 shrink-0" />
+        <PendingCommentsCount />
+      </div>
+    )
+  }
+  const shown = lastCount.current
+  return (
+    <>
+      {/* THE COMMENT BAR FLOATS OVER THE TRANSCRIPT, in its overlay layer, rather than standing above the
+          prompt box. Standing there it took its height from the transcript, which moved a reader at the
+          end off it: "Jump to latest" came up, and a tap on that cleared the selection, so the bar went
+          and the jump did nothing. */}
+      {overlay && createPortal(
+        <PhoneSelectionBar ready={coarse && controller.selectionReady} hold={() => controller.holdSelection()} onCancel={() => window.getSelection()?.removeAllRanges()} />,
+        overlay,
+      )}
       {pending.entries.map(({ key, phase }) => (
         <PresenceFrame key={key} phase={phase} onSettled={() => pending.settle(key)} className="mb-2 flex items-center px-2.5">
           <button

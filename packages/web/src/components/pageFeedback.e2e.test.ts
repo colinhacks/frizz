@@ -28,7 +28,8 @@ const pageHtml = (above = "") => `<!doctype html><html><head><meta charset="utf-
 <label><input type="radio" name="pick" value="Option B" data-feedback="pick">B</label>
 <p data-feedback="copy">Pay $42.00</p>
 <textarea data-feedback="notes" aria-label="Notes"></textarea></section>
-<a href="https://example.com/">out</a>
+<a class="jump" href="#a">Option A again</a>
+<a class="out" href="https://example.com/">out</a>
 <script>document.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { b.textContent = "Paid" }))</script></body></html>`
 
 test("comments and feedback boxes on a linked page survive its rewrite and reach the worker in one send", { skip: !baseUrl, timeout: 240_000 }, async () => {
@@ -278,24 +279,45 @@ test("comments and feedback boxes on a linked page survive its rewrite and reach
     assert.equal(await frame.$eval('input[value="Option B"]', (el) => (el as HTMLInputElement).checked), true, "deleting it puts the box back")
     assert.deepEqual(errors, [])
 
-    // 10. A PHONE: the same page, its bar, and the thumb's sheets in place of the cards.
+    // 10. A PHONE opens it in place, and Back is the thread, whatever sections of the page were visited.
     const phone: Page = await browser.newPage()
     await phone.setViewport({ width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, hasTouch: true })
     await watch(phone)
-    await phone.goto(tab.url(), { waitUntil: "networkidle2" })
-    const small = (await (await phone.waitForSelector("[data-page-feedback] iframe"))!.contentFrame())!
-    await small.waitForSelector("frizz-page-comments")
-    // As a long press leaves it.
+    await phone.goto(threadUrl, { waitUntil: "networkidle2" })
+    const openOnPhone = async () => {
+      const row = await phone.waitForSelector(`a[href*="/page?path="]`, { visible: true, timeout: 30_000 })
+      await row!.tap()
+      const inner = (await (await phone.waitForSelector("[data-page-feedback] iframe", { timeout: 15_000 }))!.contentFrame())!
+      await inner.waitForSelector("frizz-page-comments")
+      return inner
+    }
+    const tabs = (await browser.pages()).length
+    let small = await openOnPhone()
+    assert.equal((await browser.pages()).length, tabs, "no second tab on a phone")
+    await small.evaluate(() => (document.querySelector("a.jump") as HTMLElement).click())
+    await small.waitForFunction(() => location.hash === "#a")
+    await phone.tap("[data-page-bar] a")
+    await phone.waitForFunction((url) => location.href === url, { timeout: 5000 }, threadUrl)
+    small = await openOnPhone()
+
+    // A passage at the foot of the screen, held as a long press leaves it: the thread's own pair comes up for it, and
+    // the sheet the comment is written in leaves it in sight.
     await small.evaluate(() => {
+      const last = document.querySelector("a.out")!
+      scrollBy({ top: last.getBoundingClientRect().bottom - innerHeight + 90, behavior: "instant" })
       const range = document.createRange()
-      range.selectNodeContents(document.querySelector("#a")!)
+      range.selectNodeContents(last)
       getSelection()!.removeAllRanges()
       getSelection()!.addRange(range)
     })
-    await phone.waitForSelector("[data-page-pick].text-attention", { timeout: 5000 })
+    await phone.waitForSelector("[data-comment-selection-bar][data-presence]", { visible: true, timeout: 5000 })
+    await new Promise((r) => setTimeout(r, 400))
     if (shots) await phone.screenshot({ path: `${shots}/phone-selection.png` })
-    await phone.tap("[data-page-pick]")
+    await phone.tap("[data-comment-selection]")
     await phone.waitForSelector("[role=dialog] textarea", { visible: true, timeout: 5000 })
+    await new Promise((r) => setTimeout(r, 700))
+    const sheetTop = await phone.$eval("[data-comment-sheet]", (el) => el.getBoundingClientRect().top)
+    assert.ok(await small.$eval("a.out", (el) => el.getBoundingClientRect().bottom) <= sheetTop, "what is being commented on stands above the sheet")
     await phone.keyboard.type("Shorter on a phone")
     await new Promise((r) => setTimeout(r, 400))
     if (shots) await phone.screenshot({ path: `${shots}/phone-sheet.png` })
@@ -310,6 +332,14 @@ test("comments and feedback boxes on a linked page survive its rewrite and reach
     await new Promise((r) => setTimeout(r, 500))
     if (shots) await phone.screenshot({ path: `${shots}/phone-list.png` })
     assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth), 390, "nothing runs off the phone's edge")
+
+    // 11. A PAGE THAT ASKED FOR NO COMMENTS has nothing around it.
+    const quiet = join(dir, "demo.html")
+    writeFileSync(quiet, pageHtml().replace("<title>", '<meta name="frizz-comments" content="off"><title>'))
+    await tab.bringToFront()
+    await tab.goto(tab.url().replace(encodeURIComponent(file), encodeURIComponent(quiet)), { waitUntil: "networkidle2" })
+    await framed()
+    await tab.waitForSelector("[data-page-bar]", { hidden: true, timeout: 5000 })
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

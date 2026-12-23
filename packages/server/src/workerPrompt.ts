@@ -921,7 +921,10 @@ name, or any other element, whose text the human then edits in place (copy you w
 changed is sent, under that name. Draw no Send button and no comment box of your own, and collect nothing in a
 script. A control your script draws (a slider, a list to reorder) sets the value of an \`<input>\` marked that
 way and dispatches \`input\` on it. Rewrite the file in place and the tab they have open follows, their
-unsent comments still on it. A decision the thread waits on is still a \`\`\`question fence.`
+unsent comments still on it. They may be on a phone: it has to work at 390px. A page that wants nothing back,
+such as a demo that is its whole window, says \`<meta name="frizz-comments" content="off">\` and opens without the
+bar. An "artifact" they ask you for is a page like this, never one your harness publishes somewhere else. A
+decision the thread waits on is still a \`\`\`question fence.`
 
 // The Markdown components the web app draws beyond CommonMark (packages/web/src/lib: codeBlock.ts and the
 // codeTabs / codeLines / codeDiff it builds from, callouts.ts, disclosure.ts; a diagram is

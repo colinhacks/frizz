@@ -101,8 +101,9 @@ export function strayPan({ scrollY, home, visual, page }: {
   return Math.abs(scrollY - home) > 0.5 || (visual !== null && visual.offsetTop > 0.5)
 }
 
-/** Scroll the page back to where it stood whenever iOS pans it while a field inside `ref` has the focus. */
-export function useUndoKeyboardPan(ref: RefObject<HTMLElement | null>, enabled: boolean): void {
+/** Scroll the page back to where it stood whenever iOS pans it while a field inside `ref` has the focus. `fields`
+ *  says what counts as one: a page framed there has its own, and the frame is what has the focus here. */
+export function useUndoKeyboardPan(ref: RefObject<HTMLElement | null>, enabled: boolean, fields = "textarea, input"): void {
   useLayoutEffect(() => {
     if (!enabled || typeof window === "undefined") return
     let frame = 0
@@ -111,7 +112,7 @@ export function useUndoKeyboardPan(ref: RefObject<HTMLElement | null>, enabled: 
     let stood = window.scrollY
     const fieldFocused = () => {
       const active = document.activeElement
-      return active instanceof HTMLElement && ref.current?.contains(active) === true && active.matches("textarea, input")
+      return active instanceof HTMLElement && ref.current?.contains(active) === true && active.matches(fields)
     }
     const check = () => {
       cancelAnimationFrame(frame)
@@ -147,7 +148,7 @@ export function useUndoKeyboardPan(ref: RefObject<HTMLElement | null>, enabled: 
       window.removeEventListener("scroll", check)
       window.removeEventListener("focusin", check)
     }
-  }, [ref, enabled])
+  }, [ref, enabled, fields])
 }
 
 /**

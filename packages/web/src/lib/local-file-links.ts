@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { fileRpc, localFileUrl } from "./consoleProjects.ts"
-import { threadPageHref } from "./pageRoute.ts"
+import { isPlainLeftClick } from "./standaloneThreadRoute.ts"
+import { isThreadPageAddress, openPageInPlace, threadPageHref } from "./pageRoute.ts"
 import { standaloneThreadSlug } from "./standaloneThreadRoute.ts"
 import { openLightbox, pushMarkdownDrawer, showToast, store, topThreadSlug } from "../store.ts"
 import { copyTextToClipboard } from "./clipboard.ts"
@@ -25,8 +26,11 @@ export function installLocalFileLinkInterceptor(client?: QueryClient): () => voi
     if (!source || !path) return
     // A link to an HTML page is the browser's to follow (lib/markdown.ts mints it with the served
     // page's href and `target="_blank"`), like any other link: the same tab opening on a click as on
-    // ⌘-click or the context menu's "Open link in new tab".
-    if (source instanceof HTMLAnchorElement && source.dataset.localImage !== "true" && isLocalHtmlFile(path)) return
+    // ⌘-click or the context menu's "Open link in new tab". On a phone a tap opens it in place.
+    if (source instanceof HTMLAnchorElement && source.dataset.localImage !== "true" && isLocalHtmlFile(path)) {
+      if (isPlainLeftClick(event) && isThreadPageAddress(source.pathname) && openPageInPlace(`${source.pathname}${source.search}${source.hash}`)) event.preventDefault()
+      return
+    }
     event.preventDefault()
     event.stopPropagation()
     if (source.dataset.localImage === "true") openPicture(source, path)
@@ -192,6 +196,7 @@ export function openLocalPath(path: string, image = false): void {
     // like the Markdown link's `rel="noopener noreferrer"`: the page's script would read the thread's
     // URL off `document.referrer`.
     const thread = topThreadSlug() ?? standaloneThreadSlug()
+    if (thread && openPageInPlace(threadPageHref(thread, path))) return
     window.open(thread ? threadPageHref(thread, path) : localFileUrl(path), "_blank", "noopener,noreferrer")
     return
   }

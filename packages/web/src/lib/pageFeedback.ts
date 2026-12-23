@@ -11,7 +11,8 @@ export interface Rect { x: number; y: number; width: number; height: number }
 export type PagePlace = Omit<PageAnchor, "path" | "file"> & { quote: string; start: number; end: number }
 
 export type FromPage =
-  | { type: "ready"; title: string }
+  /** `comments` false: the page asked for no bar (`<meta name="frizz-comments" content="off">`). */
+  | { type: "ready"; title: string; comments: boolean }
   | { type: "press" }
   | { type: "escape" }
   | { type: "scroll"; x: number; y: number }
@@ -28,6 +29,8 @@ export type FromPage =
 export type ToPage =
   | { type: "state"; comments: { id: string; anchor: PagePlace }[]; draft: PagePlace | null; focus: string | null; picking: boolean }
   | { type: "reveal"; id: string }
+  /** This much of the frame's foot is under a phone's sheet: what the sheet is about scrolls clear of it. */
+  | { type: "covered"; height: number }
   | { type: "clear-selection" }
   | { type: "reset-field"; name: string }
   | { type: "restore"; fields: Record<string, string>; scroll: { x: number; y: number } | null }
@@ -62,7 +65,7 @@ function readPlace(value: unknown): PagePlace | null {
 export function readFromPage(data: unknown): FromPage | null {
   const m = data as Record<string, unknown> | null
   switch (m?.type) {
-    case "ready": return { type: "ready", title: (str(m.title) ?? "").slice(0, 300) }
+    case "ready": return { type: "ready", title: (str(m.title) ?? "").slice(0, 300), comments: m.comments !== false }
     case "press":
     case "escape": return { type: m.type }
     case "scroll": {

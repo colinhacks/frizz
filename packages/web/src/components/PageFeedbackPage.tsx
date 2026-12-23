@@ -18,18 +18,19 @@ import { useKeyboardInset, useUndoKeyboardPan } from "../lib/keyboardInset.ts"
 import { basename } from "../lib/paths.ts"
 import { useSendMode } from "../lib/sendMode.ts"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
-import { standaloneThreadHref } from "../lib/standaloneThreadRoute.ts"
+import { appPushedCurrentEntry } from "../lib/router.ts"
+import { isPlainLeftClick, standaloneThreadHref } from "../lib/standaloneThreadRoute.ts"
 import { fitTextareaHeight } from "../lib/textareaHeight.ts"
 import { useTouchPrimary } from "../lib/touch.ts"
 import { buildMessageWithComments, inTranscriptOrder, pageSourceId, parseStoredComments, serializeStoredComments, type PageAnchor, type TranscriptComment } from "../lib/transcriptComments.ts"
 import { BoxSpinner } from "./BoxSpinner.tsx"
 import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
-import { CommentCard, CommentSheet, newCommentId, SelectionCommentButton, type Subject } from "./TranscriptComments.tsx"
+import { CommentCard, CommentSheet, newCommentId, PhoneSelectionBar, SelectionCommentButton, type Subject } from "./TranscriptComments.tsx"
 import { PageFrame } from "./PageFrame.tsx"
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "./ui/Popover.tsx"
 
 // AN AGENT'S HTML PAGE, OPENED TO BE COMMENTED ON (maintainer 2026-12-22, who picked a tab of its own over a
-// column beside the thread): the page at the full width of the window, and one bar under it. A passage is
+// column beside the thread; a phone opens it in place, lib/pageRoute.ts openPageInPlace): the page at the full width of the window, and one bar under it. A passage is
 // selected or an element pointed at, a comment written on it, a feedback box on the page filled in, and Send
 // takes all of it to the thread as one message, with the bar's note on top.
 //
@@ -40,6 +41,9 @@ import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "./ui/Pop
 // THE PAGE IS IN A SANDBOXED FRAME this origin cannot read (server local-file.ts HTML_FEEDBACK_CSP), so a script
 // the server appends to it (page-bridge.ts) says what is selected and where things stand, over one port. The
 // bar and the cards are drawn out here, over the frame, and only they can send anything.
+//
+// A PAGE CAN SAY IT WANTS NO COMMENTS (`<meta name="frizz-comments" content="off">`): a finished thing, a demo that
+// is its whole window. It opens with nothing of ours around it.
 
 type Page = TranscriptComment & { page: PageAnchor }
 interface Frame { key: number; src: string }
@@ -66,6 +70,7 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
   const [focus, setFocus] = useState<string | null>(null)
   const [picking, setPicking] = useState(false)
   const [selected, setSelected] = useState<PagePlace | null>(null)
+  const [plain, setPlain] = useState(false)
   const dirty = useRef(false)
   const rects = useRef<{ draft: Rect | null; focus: Rect | null; selection: Rect | null }>({ draft: null, focus: null, selection: null })
 
@@ -73,7 +78,7 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
     switch (message.type) {
       case "ready":
         document.title = message.title || basename(path)
-        return
+        return setPlain(!message.comments)
       case "press":
         // The frame has the pointer, so no press inside it reaches this document: a card whose words are as
         // they were closes on one, and one being changed stays, as the transcript's cards do.
@@ -171,14 +176,25 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
   } as const
   const onDirty = useCallback((next: boolean) => { dirty.current = next }, [])
 
-  // A phone's keyboard covers the bottom of the page rather than shrinking it: the bar rises onto it.
+  // A phone's keyboard covers the bottom of the page rather than shrinking it: the bar rises onto it. Under a sheet
+  // the bar is out of sight and the page stays as it is, so nothing in it moves for a keyboard it never sees.
   const rootRef = useRef<HTMLDivElement>(null)
   const keyboard = useKeyboardInset(rootRef, coarse)
-  useUndoKeyboardPan(rootRef, coarse)
+  useUndoKeyboardPan(rootRef, coarse, "textarea, input, iframe")
+  useSteadyZoom(coarse)
+  const sheet = coarse && Boolean(draft || open)
+  // The sheet stands on the window's foot, and the page ends above the bar.
+  const covered = useCallback((height: number) => {
+    const root = rootRef.current
+    const page = root?.firstElementChild
+    if (!root || !page) return
+    const bar = root.getBoundingClientRect().bottom - page.getBoundingClientRect().bottom
+    post({ type: "covered", height: Math.max(0, Math.round(height - bar)) })
+  }, [post])
 
   return (
     <PageFrame className="fixed inset-0">
-      <div ref={rootRef} data-page-feedback={path} className="flex h-full flex-col bg-bg" style={keyboard ? { paddingBottom: keyboard } : undefined}>
+      <div ref={rootRef} data-page-feedback={path} className="flex h-full flex-col bg-bg" style={keyboard && !sheet ? { paddingBottom: keyboard } : undefined}>
         <div className="relative min-h-0 flex-1">
           {failed ? (
             <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-[13px] text-muted">This page was moved or deleted.</p>
@@ -186,8 +202,22 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
             // A rewritten page loads behind the one being read, and takes its place once it is ready.
             <FramedPage key={frame.key} frame={frame} title={basename(path)} hidden={i > 0} mount={mount} />
           ))}
+          {/* As over a phone thread's transcript: one floated by the selection would sit under the browser's own
+              menu over it. */}
+          {coarse && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col p-4 [&>*]:pointer-events-auto">
+              <PhoneSelectionBar
+                ready={Boolean(selected && !draft && !plain)}
+                hold={() => {
+                  const rect = rects.current.selection
+                  return selected && (() => startDraft(selected, rect))
+                }}
+                onCancel={() => post({ type: "clear-selection" })}
+              />
+            </div>
+          )}
         </div>
-        <PageBar
+        {!plain && <PageBar
           slug={slug}
           path={path}
           comments={comments}
@@ -204,19 +234,17 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
           onShow={show}
           onRemove={remove}
           write={write}
-        />
+        />}
 
-        {/* A touch screen's Comment button is the bar's: one floated by the selection would sit under the
-            browser's own menu over it. */}
-        {!coarse && <SelectionCommentButton open={Boolean(selected && !draft)} anchor={anchorOf.selection} onClose={() => setSelected(null)} onStart={() => selected && startDraft(selected, rects.current.selection)} />}
+        {!coarse && <SelectionCommentButton open={Boolean(selected && !draft && !plain)} anchor={anchorOf.selection} onClose={() => setSelected(null)} onStart={() => selected && startDraft(selected, rects.current.selection)} />}
 
         {coarse ? (
           <>
             <SheetPresence>
-              {draft && <CommentSheet key={`${draft.selector}:${draft.start}`} quote={draft.quote || `<${draft.tag}>`} subject={NEW_COMMENT[draft.kind as "text" | "element"]} saved="" onClose={() => setDraft(null)} onSave={(text) => add(draft, text)} />}
+              {draft && <CommentSheet key={`${draft.selector}:${draft.start}`} quote={draft.quote || `<${draft.tag}>`} subject={NEW_COMMENT[draft.kind as "text" | "element"]} saved="" onHeight={covered} onClose={() => setDraft(null)} onSave={(text) => add(draft, text)} />}
             </SheetPresence>
             <SheetPresence>
-              {open && <CommentSheet key={open.id} quote={open.quote || `<${open.page.tag}>`} saved={open.text} onClose={() => setFocus(null)} onSave={(text) => write((list) => list.map((c) => (c.id === open.id ? { ...c, text } : c)))} onDelete={() => remove(open)} />}
+              {open && <CommentSheet key={open.id} quote={open.quote || `<${open.page.tag}>`} saved={open.text} onHeight={covered} onClose={() => setFocus(null)} onSave={(text) => write((list) => list.map((c) => (c.id === open.id ? { ...c, text } : c)))} onDelete={() => remove(open)} />}
             </SheetPresence>
           </>
         ) : (
@@ -262,6 +290,19 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
       </div>
     </PageFrame>
   )
+}
+
+/** iOS zooms the whole page into a field whose type is under 16px, which a page's own boxes often are, and leaves it
+ *  zoomed with the bar off the screen. A cap on the scale stops that, and iOS alone still lets a pinch past one, so
+ *  no other browser is given it. */
+function useSteadyZoom(enabled: boolean): void {
+  useEffect(() => {
+    const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]')
+    if (!enabled || !viewport || !CSS.supports("-webkit-touch-callout", "none")) return
+    const was = viewport.content
+    viewport.content = `${was}, maximum-scale=1`
+    return () => { viewport.content = was }
+  }, [enabled])
 }
 
 function FramedPage({ frame, title, hidden, mount }: { frame: Frame; title: string; hidden: boolean; mount: (key: number, element: HTMLIFrameElement | null) => void }): ReactElement {
@@ -318,7 +359,7 @@ function usePageFrames(path: string, comments: readonly Page[], onMessage: (mess
   const shown = useRef<number | null>(null)
   // The frame that has loaded and is waiting, and whether the reader's caret is in a box of the one it replaces:
   // taking over then would drop the caret mid-word.
-  const ready = useRef<{ key: number; title: string } | null>(null)
+  const ready = useRef<{ key: number; title: string; comments: boolean } | null>(null)
   const typing = useRef(false)
   const takeOver = useRef(() => {
     const next = ready.current
@@ -330,7 +371,7 @@ function usePageFrames(path: string, comments: readonly Page[], onMessage: (mess
     shown.current = next.key
     setFrames((list) => list.filter((frame) => frame.key >= next.key))
     setCurrent(next.key)
-    handle.current({ type: "ready", title: next.title })
+    handle.current({ type: "ready", ...next })
   })
 
   useEffect(() => {
@@ -345,7 +386,7 @@ function usePageFrames(path: string, comments: readonly Page[], onMessage: (mess
         const message = readFromPage(e.data)
         if (!message) return
         if (message.type === "ready") {
-          ready.current = { key, title: message.title }
+          ready.current = { key, title: message.title, comments: message.comments }
           return typing.current ? undefined : takeOver.current()
         }
         // The frame loading behind the one being read says nothing yet but that it is ready.
@@ -478,12 +519,22 @@ function PageBar({ slug, path, comments, picking, selected, onComment, onShow, o
   )
   return (
     <div data-page-bar className="flex shrink-0 items-end gap-1.5 border-t border-border bg-panel px-2 py-2 pb-[max(8px,env(safe-area-inset-bottom))]">
-      <a href={standaloneThreadHref(slug)} title={thread?.title} aria-label={thread?.title ?? "Thread"} className={`${BAR_BUTTON} ${size} text-muted hover:bg-hover hover:text-fg ${phone ? "-ml-1 -mr-1.5 w-10" : "min-w-0 max-w-[320px] shrink pl-1 pr-2.5 text-[12.5px]"}`}>
+      <a
+        href={standaloneThreadHref(slug)}
+        title={thread?.title}
+        aria-label={thread?.title ?? "Thread"}
+        onClick={(event) => {
+          // Opened from the thread in this tab, as a phone does: Back is the thread as it was left.
+          if (!isPlainLeftClick(event) || !appPushedCurrentEntry()) return
+          event.preventDefault()
+          history.back()
+        }}
+        className={`${BAR_BUTTON} ${size} text-muted hover:bg-hover hover:text-fg ${phone ? "-ml-1 -mr-1.5 w-9" : "min-w-0 max-w-[320px] shrink pl-1 pr-2.5 text-[12.5px]"}`}>
         <ChevronLeft size={16} aria-hidden className="shrink-0" />
         {/* Clipped sideways alone: `truncate` would cut the descenders off a box that ends at the baseline. */}
         {!phone && <span className={`${BAR_LABEL} min-w-0 text-ellipsis whitespace-nowrap [overflow-x:clip]`}>{thread?.title ?? slug}</span>}
       </a>
-      {!phone && <span aria-hidden className={`flex ${size} w-[15px] shrink-0 items-center`}>{running && <BoxSpinner />}</span>}
+      <span aria-hidden className={`flex ${size} w-[15px] shrink-0 items-center`}>{running && <BoxSpinner />}</span>
       <span className={phone ? "hidden" : "min-w-0 flex-1"} />
       <button
         type="button"
