@@ -7511,9 +7511,8 @@ export function createTailer(deps: TailerDeps): Tailer {
   // while frizz was down" the ordinary case every time the server bounces, not an edge.
   //
   // The consequences are all downstream of the column simply being WRONG:
-  //   • `snoozeAwaitingBackground` refuses the thread outright — "This thread is not at rest; nothing
-  //     to snooze" (router.ts) — on a thread that is plainly at rest, so the card's own Snooze throws;
-  //   • `bgSnoozeArmed` (board.ts) requires a non-null `rested_at`, so that snooze can never arm;
+  //   • until 2026-12-23 the resting card's Snooze was refused on a thread plainly at rest, because that
+  //     snooze was pinned to this column;
   //   • the stored answer to "when did this agent last come to rest" is null for a thread whose
   //     transcript answers it precisely.
   // Measured 2026-08-25 on the maintainer's own board: `examine-the-tickets-in-this-issue` ended its
@@ -7534,11 +7533,9 @@ export function createTailer(deps: TailerDeps): Tailer {
   //
   // `onTurnDone` reads `lastActivityAt` and gets away with it because it fires on the EDGE, where the
   // turn-ending record is the last record there is. Prime has no such luck: it folds the WHOLE file,
-  // so any trailing activity-advancing record would be baked into the stamp. That is not a cosmetic
-  // drift — the monotonic guard below only blocks writes BACKWARDS, so a spuriously later value would
-  // overwrite a stamp that was already correct, and `bgSnoozeArmed` (board.ts) holds only while
-  // `bg_snooze_rested_at === rested_at`. A restart could then silently un-arm a snooze the operator
-  // set on an awaiting-background card, re-surfacing it for a condition that has not occurred.
+  // so any trailing activity-advancing record would be baked into the stamp. The monotonic guard below
+  // only blocks writes BACKWARDS, so a spuriously later value would overwrite a stamp that was already
+  // correct.
   //
   // Reading the turn-ending record instead makes a bounce IDEMPOTENT, and by CONSTRUCTION rather than
   // by luck. `lastAssistantAt` moves on a strict SUBSET of the records `lastActivityAt` moves on, so a

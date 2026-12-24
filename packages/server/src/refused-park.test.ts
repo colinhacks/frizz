@@ -154,7 +154,7 @@ test("a steer to a thread here that was archived or deleted is no wait; one to a
   assert.deepEqual([...awaitedThreads(new Set(), steers, 2)].sort(), ["archived-one", "deleted-one", "open-one"], "without the filter every unanswered steer counts")
 })
 
-test("a steer the fence does not name is no wait: it cannot hold an until-activity snooze", async (t) => {
+test("a steer the fence does not name is no wait: it cannot hold an agent's until-activity snooze", async (t) => {
   const h = harness(t)
   // One-way news ("the commit landed") expects no reply, so nothing will come back to wake the thread.
   h.storage.recordThreadSteer({ slug: WAITER, toProject: "reylo", toSlug: COPYWRITER, sentAtMs: Date.parse(h.restedAt) - 1_000 })

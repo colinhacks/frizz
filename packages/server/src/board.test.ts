@@ -630,33 +630,7 @@ test("deriveNeedsYou: a live sub-agent excuses the rest only while the worker de
   assert.equal(deriveNeedsYou(row({ rested_at: T0 }), tele({ subAgents: child, lastFence: unverifiable, lastActivityAt: LATER }), "turn-idle"), true)
 })
 
-// THE EVENT-SNOOZE, WHICH THE SHELL-ONLY REST PUT BACK IN REACH. It hides the awaiting-background QUEUE
-// CARD until the parent comes to a NEW rest — the exact promise the button's caption makes to the human
-// (maintainer 2026-08-04). It was stranded for three days while a shell-only
-// rest had no queue card to snooze; the whole mechanism — RPC, column, branch — survived intact, which is
-// why re-queueing shells needed nothing new.
-test("deriveNeedsYou: the event-snooze parks a shell-only rest for exactly the current rest", () => {
-  const shell = tele({ bgShells: [{ label: "watch", startedAt: T0, state: "running" }], lastActivityAt: LATER })
-  assert.equal(deriveNeedsYou(row({ rested_at: T0 }), shell, "turn-idle"), true, "unsnoozed, a shell-only rest queues")
-  assert.equal(deriveNeedsYou(row({ rested_at: T0, bg_snooze_rested_at: T0 }), shell, "turn-idle"), false, "snoozed for this rest")
-  // THE SELF-CLEARING HALF, and it is the whole promise: rested_at only advances when the top-level turn
-  // comes to a NEW rest, i.e. the shell finished, notified its worker and the worker acted on it. The
-  // card is back in the queue at that exact moment, with no scheduler and no reaper.
-  assert.equal(deriveNeedsYou(row({ rested_at: LATER, bg_snooze_rested_at: T0 }), shell, "turn-idle"), true, "a NEW rest re-surfaces the card")
-  // A row with no rest instant at all cannot match a captured one, so an armed snooze cannot leak onto it.
-  assert.equal(deriveNeedsYou(row({ rested_at: null, bg_snooze_rested_at: T0 }), shell, "turn-idle"), true)
-
-  // The other branch bgSnoozeArmed governs: a non-done FENCE with live work of either kind. A fenced
-  // thread is never excused, so it keeps its card — and an armed snooze still parks that card.
-  const prWatch = { kind: "awaiting" as const, body: "", hints: [{ kind: "pr" as const, value: "acme/app#1" }] }
-  const fenced = tele({ bgShells: [{ label: "watch", startedAt: T0, state: "running" }], lastFence: prWatch, lastActivityAt: LATER })
-  assert.equal(deriveNeedsYou(row({ rested_at: T0 }), fenced, "turn-idle"), true, "a pr-watch handoff stays visible")
-  assert.equal(deriveNeedsYou(row({ rested_at: T0, bg_snooze_rested_at: T0 }), fenced, "turn-idle"), false, "…unless snoozed for this exact rest")
-})
-
-// "UNTIL ACTIVITY" (2026-10-19): the same event-snooze, armed from the header's snooze menu on ANY rested
-// thread — not only the shapes whose resting card carries the button — and honoured for exactly as long
-// as something of the thread's own can still end it.
+// What an agent's `--until-activity` is refused without, and ended without (thread-snooze.ts).
 test("wakesOnItsOwn: a running shell or sub-agent, an armed watch or timer, or a goal that fires — and nothing else", () => {
   const none = new Set<string>()
   assert.equal(wakesOnItsOwn(row(), tele(), none, none), false, "a bare rest has nothing out")
@@ -671,39 +645,6 @@ test("wakesOnItsOwn: a running shell or sub-agent, an armed watch or timer, or a
   assert.equal(wakesOnItsOwn(row({ ...goal, recurring_on_schedule: 1 }), tele(), none, none), true, "a heartbeat goal")
   assert.equal(wakesOnItsOwn(row({ ...goal, recurring_on_rest: 1 }), tele(), none, none), true, "a stop-hook goal")
   assert.equal(wakesOnItsOwn(row({ ...goal, recurring_on_compact: 1 }), tele(), none, none), false, "post-compaction alone never fires at rest")
-})
-
-test("deriveNeedsYou: the activity snooze parks any rest something can still end, ahead of a question", () => {
-  const timer = new Set(["tmr_1"])
-  const atRest = (over: Partial<SessionRow> = {}) => row({ rested_at: T0, ...over })
-  // A bare rest whose only way back is an armed timer — a shape the resting card never offered a snooze on.
-  assert.equal(deriveNeedsYou(atRest(), tele(), "turn-idle", false, Date.now(), undefined, true, false, {}, new Set(), timer), true, "unsnoozed, it queues")
-  assert.equal(deriveNeedsYou(atRest({ bg_snooze_rested_at: T0 }), tele(), "turn-idle", false, Date.now(), undefined, true, false, {}, new Set(), timer), false, "snoozed until activity")
-  // …and a goal heartbeat is a way back too.
-  const goal = { recurring_prompt: "keep going", recurring_armed_at: T0, recurring_on_schedule: 1 }
-  assert.equal(deriveNeedsYou(atRest({ ...goal, bg_snooze_rested_at: T0 }), tele(), "turn-idle"), false)
-  // …and so is a child thread whose handoff is still to come: a parent that signed off while its child
-  // works parks until the child reports.
-  const child = new Set(["child-slug"])
-  const parentArgs = [false, Date.now(), undefined, true, false, {}, new Set<string>(), new Set<string>(), [], 0, false, undefined, child] as const
-  assert.equal(deriveNeedsYou(atRest(), tele(), "turn-idle", ...parentArgs), true, "unsnoozed, the sign-off queues")
-  assert.equal(deriveNeedsYou(atRest({ bg_snooze_rested_at: T0 }), tele(), "turn-idle", ...parentArgs), false, "snoozed until the child reports")
-  // THE NEXT REST ENDS IT, as it always did.
-  assert.equal(deriveNeedsYou(atRest({ rested_at: LATER, bg_snooze_rested_at: T0 }), tele(), "turn-idle", false, Date.now(), undefined, true, false, {}, new Set(), timer), true)
-  // NOTHING LEFT TO END IT ⇒ NOT HONOURED: the last way back went away (the timer fired into a dead
-  // worker, the goal was stopped), so the thread comes back rather than hiding until someone looks.
-  assert.equal(deriveNeedsYou(atRest({ bg_snooze_rested_at: T0 }), tele(), "turn-idle"), true, "a bare rest cannot be parked this way")
-  assert.equal(deriveNeedsYou(atRest({ bg_snooze_rested_at: T0 }), tele(), "exited", false, Date.now(), undefined, true, false, {}, new Set(), timer), true, "a dead worker wakes for nothing")
-  // AHEAD OF A QUESTION, like the wall-clock snooze: the human parked it knowingly, the ask stays answerable.
-  assert.equal(deriveNeedsYou(atRest({ bg_snooze_rested_at: T0 }), tele({ pendingQuestion: true }), "turn-idle", false, Date.now(), undefined, true, false, {}, new Set(), timer), false)
-  assert.equal(deriveNeedsYou(atRest({ bg_snooze_rested_at: T0 }), tele(), "turn-idle", false, Date.now(), undefined, true, false, {}, new Set(), timer, [], 1), false, "a registered question too")
-  // …but not ahead of the asks that hold the turn itself.
-  assert.equal(deriveNeedsYou(atRest({ bg_snooze_rested_at: T0 }), tele(), "turn-idle", true, Date.now(), undefined, true, false, {}, new Set(), timer), true, "an actionable interaction still queues")
-  // A DONE handoff with a server it left running: the resting card never offered the snooze there, the
-  // header does, and it holds.
-  const done = tele({ lastFence: { kind: "done", body: "", hints: [] }, bgShells: [{ label: "dev", startedAt: T0, state: "running" }] })
-  assert.equal(deriveNeedsYou(atRest(), done, "turn-idle"), true)
-  assert.equal(deriveNeedsYou(atRest({ bg_snooze_rested_at: T0 }), done, "turn-idle"), false)
 })
 
 test("deriveAwaitingBackground: true only when own-work rest is the SOLE reason for the card", () => {
@@ -765,10 +706,8 @@ test("deriveAwaitingBackground: true only when own-work rest is the SOLE reason 
   assert.equal(deriveAwaitingBackground(row({ rested_at: T0, snoozed_until: LATER }), child, "turn-idle", false, Date.parse(T0)), false)
 })
 
-// The queue's event-Snooze must NOT blank the drawer / full-screen page. `awaitingBackground` states a
-// FACT about the thread and drives all three surfaces; only the QUEUE honours the snooze, and it does so
-// through needsYou (groups.ts `queued`). Inheriting it here meant one queue click left the drawer showing
-// nothing at rest — the "reads as if the agent died" state this card exists to prevent.
+// "Until activity" hides the thread from the QUEUE, through needsYou. `awaitingBackground` states a FACT about
+// the thread, what it rests on, which stays true while it is snoozed.
 // A TIMER PARK CARDS LIKE A PR PARK (2026-08-24). Until this, a timer-only park had NO resting card at all, so the fence card fell back to
 // reading its machinery footer at the human — "a timer   for 2h".
 test("deriveAwaitingBackground: a timer park cards, checked against the armed registry", () => {
@@ -788,18 +727,12 @@ test("deriveAwaitingBackground: a timer park cards, checked against the armed re
   // …and the thread still QUEUES — a timer park is a visible handoff, never an auto-park.
   const armed = new Set(["tmr_1"])
   assert.equal(deriveNeedsYou(row({ rested_at: T0 }), timerPark, "turn-idle", false, Date.parse(LATER), undefined, true, false, {}, new Set(), armed), true, "the timer park still queues")
-  // …and, queued like a PR park, it takes the resting card's event-Snooze like one: the click used to be
-  // recorded and ignored, leaving the card in the queue with the fence card un-hidden above it
-  // (2026-08-25). The snooze hides the QUEUE card only — the fact still cards.
-  const snoozed = row({ rested_at: T0, bg_snooze_rested_at: T0 })
+  const snoozed = row({ rested_at: T0, indefinite_snooze_at: T0 })
   assert.equal(deriveNeedsYou(snoozed, timerPark, "turn-idle", false, Date.parse(LATER), undefined, true, false, {}, new Set(), armed), false, "snoozed → out of the queue")
-  assert.equal(deriveAwaitingBackground(snoozed, timerPark, "turn-idle", false, Date.parse(LATER), undefined, false, {}, new Set(), armed), true, "…but the card still states the wait")
-  // A NEW rest re-surfaces it, and a dead timer is a bare rest, which the event-snooze never hides.
-  assert.equal(deriveNeedsYou(row({ rested_at: LATER, bg_snooze_rested_at: T0 }), timerPark, "turn-idle", false, Date.parse(LATER), undefined, true, false, {}, new Set(), armed), true, "a new rest re-surfaces the card")
-  assert.equal(deriveNeedsYou(snoozed, timerPark, "turn-idle", false, Date.parse(LATER), undefined, true, false, {}, new Set(), new Set()), true, "a dead timer is a bare rest — not snoozable")
+  assert.equal(deriveAwaitingBackground(snoozed, timerPark, "turn-idle", false, Date.parse(LATER), undefined, false, {}, new Set(), armed), true, "…but the thread still states its wait")
 })
 
-test("deriveAwaitingBackground: the event-snooze hides the QUEUE card, never the fact", () => {
+test("deriveAwaitingBackground: until activity hides the QUEUE card, never the fact", () => {
   const child = tele({ subAgents: [{ label: "c", startedAt: T0, state: "running", id: "a1" }], lastActivityAt: LATER })
   const shell = tele({ bgShells: [{ label: "Poll CI to terminal", startedAt: T0, state: "running" }], lastActivityAt: LATER })
   // The SHELL case now needs a declaration to card at all (see the note in the test above), so the
@@ -812,7 +745,7 @@ test("deriveAwaitingBackground: the event-snooze hides the QUEUE card, never the
   })
   void shell
   for (const [what, t] of [["sub-agent", child], ["declared shell", declared]] as const) {
-    const snoozed = row({ rested_at: T0, bg_snooze_rested_at: T0 })
+    const snoozed = row({ rested_at: T0, indefinite_snooze_at: T0 })
     assert.equal(deriveNeedsYou(snoozed, t, "turn-idle"), false, `${what}: snoozed → out of the queue`)
     assert.equal(
       deriveAwaitingBackground(snoozed, t, "turn-idle", false, Date.parse(LATER) + 1000),
@@ -2559,17 +2492,6 @@ test("an open registered question is a hard queue member, and the awaiting card 
   // is in the sign-off that asked it, and the card at the bottom of a queued thread lost only its Snooze
   // when it stood down. The flag no longer takes the question count at all.
   assert.equal(deriveAwaitingBackground(row(), live, "turn-idle", false, NOW, undefined, false, {}, new Set(), new Set(), watches), true)
-})
-
-test("an event-snooze takes a thread queued on a question out of the queue while its park can wake it", () => {
-  // What the card's Snooze does to the thread above. The click stamps the rest instant; the queue honours
-  // it ahead of the question (deriveNeedsYou's event-snooze line), so the thread leaves the queue and
-  // comes back on the park's own wake. Without a wake to come back on it would stay snoozed for good,
-  // which is why the router refuses that click (snoozeAwaitingBackground's wakesOnItsOwn).
-  const live = tele({ turn: "idle", bgShells: [LIVE_SHELL], lastAssistantAt: FENCE_AT })
-  const watches = [registeredWatch()]
-  const snoozed = row({ rested_at: FENCE_AT, bg_snooze_rested_at: FENCE_AT })
-  assert.equal(deriveNeedsYou(snoozed, live, "turn-idle", false, NOW, undefined, true, false, {}, new Set(), new Set(), watches, 1), false)
 })
 
 test("a registered question does NOT degrade a running thread to turn-idle", () => {

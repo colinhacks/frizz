@@ -112,10 +112,8 @@ function world(backend: "claude" | "codex", github: GithubWatchStatus) {
   return {
     say, user,
     atMinute: (minute: number) => { boardMinute = minute },
-    // The resting card's "until activity" (router snoozeAwaitingBackground): the snooze captures the rest.
-    snoozeUntilActivity: () => {
-      storage.setRestedAt(slug, s.lastAssistantAt!)
-      assert.equal(storage.setSnooze(slug, { kind: "activity", restedAt: s.lastAssistantAt! }, { sessionId: `sid-${slug}`, generation: 0 }), true)
+    snoozeUntilActivity: (minute: number) => {
+      assert.equal(storage.setSnooze(slug, { kind: "activity", since: at(minute), crashed: false }, { sessionId: `sid-${slug}`, generation: 0 }), true)
     },
     view: () => board.refresh().threads.find((x) => x.id === slug)!,
     close: () => { board.stop(); storage.close(); rmSync(dir, { recursive: true, force: true }) },
@@ -156,7 +154,7 @@ for (const backend of ["claude", "codex"] as const) {
       w.user(0, "own acme/app#412")
       w.say(1, PR_PARK)
       assert.equal(w.view().needsYou, true)
-      w.snoozeUntilActivity()
+      w.snoozeUntilActivity(2)
       assert.equal(w.view().needsYou, false)
     } finally { w.close() }
   })

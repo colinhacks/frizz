@@ -1,4 +1,4 @@
-// WHAT ENDS AN INDEFINITE SNOOZE (thread-snooze.ts, 2026-12-23), read off a real storage, tailer and board over
+// WHAT ENDS "UNTIL ACTIVITY" (thread-snooze.ts, 2026-12-23), read off a real storage, tailer and board over
 // real transcripts: the human parked the thread knowing what it held, so only something NEWER that needs them
 // brings it back, and a wake that asks nothing of them leaves it where it was. Each case is one thread: what
 // it held when it was snoozed, and what happened since.
@@ -101,7 +101,7 @@ const CASES: Case[] = [
 ]
 
 async function withBoard(run: (f: { storage: Storage; board: BoardManager; settle: () => void; fixture: (slug: string) => Fixture; reopen: () => Promise<BoardManager> }) => Promise<void>): Promise<void> {
-  const root = mkdtempSync(join(tmpdir(), "frizz-indefinite-snooze-"))
+  const root = mkdtempSync(join(tmpdir(), "frizz-activity-snooze-"))
   const dir = join(root, "project")
   mkdirSync(join(dir, ".frizz"), { recursive: true })
   const logDir = join(root, "-a-project")
@@ -119,7 +119,7 @@ async function withBoard(run: (f: { storage: Storage; board: BoardManager; settl
   }
   const open = (on: Storage): { tailer: Tailer; board: BoardManager } => {
     const tailer = createTailer({ project, storage: on, bus: new Bus(), onChange: () => {}, sessionLogDir: logDir, now, brokerDaemonAlive: alive, shellAlive: () => true })
-    const board = createBoard(project, on, new Bus(), tailer, "indefinite-snooze", { now, claudeBrokerDaemonAlive: alive, subscribe: (async () => ({ unsubscribe: async () => {} })) as never })
+    const board = createBoard(project, on, new Bus(), tailer, "activity-snooze", { now, claudeBrokerDaemonAlive: alive, subscribe: (async () => ({ unsubscribe: async () => {} })) as never })
     return { tailer, board }
   }
   const settle = (tailer: Tailer, on: Storage) => {
@@ -161,14 +161,14 @@ async function withBoard(run: (f: { storage: Storage; board: BoardManager; settl
 }
 
 const viewsOf = async (board: BoardManager) => new Map((await board.rebuild()).threads.map((t) => [t.id, t] as const))
-const parkedView = (t: ThreadView | undefined) => t?.snooze?.kind === "indefinite" && t.needsYou !== true
+const parkedView = (t: ThreadView | undefined) => t?.snooze?.kind === "activity" && t.needsYou !== true
 
-test("an indefinite snooze parks whatever a thread holds, and only something newer that needs the human ends it", async () => {
+test("until activity parks whatever a thread holds, and only something newer that needs the human ends it", async () => {
   await withBoard(async ({ storage, board, settle, fixture, reopen }) => {
     settle()
     for (const { slug, before } of CASES) before?.(fixture(slug), slug)
     const held = await viewsOf(board)
-    for (const { slug } of CASES) storage.setSnooze(slug, { kind: "indefinite", since: at(SNOOZED), crashed: held.get(slug)!.crashed === true })
+    for (const { slug } of CASES) storage.setSnooze(slug, { kind: "activity", since: at(SNOOZED), crashed: held.get(slug)!.crashed === true })
 
     const parked = await viewsOf(board)
     for (const { slug, name } of CASES) {
@@ -189,5 +189,27 @@ test("an indefinite snooze parks whatever a thread holds, and only something new
       // Written down in the same build, so the thread stays back whatever becomes of what ended it.
       assert.equal(storage.getSession(slug)!.indefinite_snooze_at, ends ? null : at(SNOOZED), `${name}: the row says the same`)
     }
+  })
+})
+
+// WHOSE IT IS decides the one other thing that ends it. The human looks for theirs at the top of Snoozed, so it
+// waits for them with nothing left to wake the thread; an agent's is not put there, and would be lost.
+test("an agent's until activity lasts while something of the thread's own can wake it, and the human's outlasts that", async () => {
+  await withBoard(async ({ storage, board, settle }) => {
+    settle()
+    const [human, agent] = ["report", "done-held"] as const
+    for (const slug of [human, agent]) {
+      storage.armThreadTimer({ id: `tmr_${slug}`, slug, fireAtMs: T0 + 600_000, prompt: "Look again.", createdAtMs: T0 + 5_000 })
+      storage.setSnooze(slug, { kind: "activity", since: at(SNOOZED), crashed: false, byAgent: slug === agent })
+    }
+    const waiting = await viewsOf(board)
+    assert.deepEqual([human, agent].map((slug) => waiting.get(slug)!.snooze), [{ kind: "activity", since: at(SNOOZED) }, { kind: "activity", since: at(SNOOZED), byAgent: true }])
+    assert.ok([human, agent].every((slug) => parkedView(waiting.get(slug)) && isSnoozed(waiting.get(slug)!)))
+
+    for (const slug of [human, agent]) storage.cancelThreadTimer(slug, `tmr_${slug}`, T0 + 60_000)
+    const stranded = await viewsOf(board)
+    assert.ok(parkedView(stranded.get(human)), "the human's still holds")
+    assert.deepEqual([stranded.get(agent)!.snooze, stranded.get(agent)!.needsYou], [undefined, true], "the agent's hands the thread back")
+    assert.equal(storage.getSession(agent)!.indefinite_snooze_at, null)
   })
 })

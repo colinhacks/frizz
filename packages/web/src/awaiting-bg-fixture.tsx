@@ -25,7 +25,7 @@ import "./styles.css"
 const SLUG = "awaiting-bg-demo"
 const params = new URLSearchParams(location.search)
 // ?watch=1 — the PR-WATCH PARK, which reaches this card as of 2026-08-13: its awaiting fence no longer
-// offers a park action, so this card is where the wait is stated and its event-snooze is the one control.
+// offers a park action, so this card is where the wait is stated and its Snooze is the one control.
 // ?watch=both — a thread holding a shell AND a watcher, so the sentence has to name both kinds.
 // ?watch=one — ONE green, mergeable PR and nothing else. The shape the maintainer actually meets on a
 // real board, and the one they were looking at when they called the old three-line row busy (2026-08-14).
@@ -69,7 +69,7 @@ const wantSteps = stepsMode !== null
 // ?remote=1 — A READ-AND-ANSWER SESSION (the supervisor's `remoteAccess`): its prompt box is the read-only
 // one, with no Done and no bar Snooze, so the card keeps its own Snooze on a phone too.
 const wantRemote = params.get("remote") === "1"
-// ?activity=1 — the thread already parked UNTIL ACTIVITY (the card's event-snooze), so the ⋯ sheet's Snooze
+// ?activity=1 — the thread already snoozed UNTIL ACTIVITY, so the ⋯ sheet's Snooze
 // states that park and offers Wake now.
 const wantActivityPark = params.get("activity") === "1"
 // ?until=1 — the thread already snoozed on the CLOCK, an hour out: the snooze rung holds the slot, so the
@@ -109,7 +109,7 @@ const thread = {
   humanBlocked: false,
   needsYou: !wantWatching,
   awaitingBackground: true,
-  snooze: wantActivityPark ? { kind: "activity" } : undefined,
+  snooze: wantActivityPark ? { kind: "activity", since: new Date().toISOString() } : undefined,
   ...(wantClockPark ? { snooze: { kind: "until", until: new Date(Date.now() + 3_600_000).toISOString() } } : {}),
   ...(wantWatching ? { waitStatus: "watching" } : {}),
   ready: false,
@@ -121,10 +121,6 @@ const thread = {
   // `turn-idle` — the state showsRestingCard actually gates on. A plain "idle" renders the queue card
   // with NO resting card at all, which is what this fixture exists to show.
   runtime: "turn-idle",
-  // The server's reading of whether anything but a person can end a park (board.wakesOnItsOwn): true for
-  // every shape here with live work, which is what offers "Until activity" in the phone's ⋯ snooze sheet.
-  // A steps rest waits on the reader alone.
-  wakesOnItsOwn: !wantSteps,
   sessionId: "aaaaaaaa-bbbb-cccc-dddd-000000000001",
   unread: false,
   archived: false,

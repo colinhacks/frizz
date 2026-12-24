@@ -75,10 +75,10 @@ function world(backend: "claude" | "codex") {
         applyEvent(s, { kind: "assistant-text", at: at(minute), text, final: true })
         applyEvent(s, { kind: "turn-end", at: at(minute), finalText: text })
       }
-  // …and the rest instant the tailer stamps on the row as the turn ends, which a snooze is pinned to.
+  // …and the rest instant the tailer stamps on the row as the turn ends.
   const say = (minute: number, text: string) => { fold(minute, text); storage.setRestedAt(slug, at(minute)) }
-  // The resting card's Snooze ("Until activity"): parks the CURRENT rest, as router snoozeAwaitingBackground does.
-  const snooze = () => assert.ok(storage.setSnooze(slug, { kind: "activity", restedAt: storage.getSession(slug)!.rested_at! }, { sessionId: `sid-${slug}`, generation: 0 }))
+  // "Until activity", taken as the human reads what it rested on, as router snoozeUntilActivity does.
+  const snooze = (minute: number) => assert.ok(storage.setSnooze(slug, { kind: "activity", since: at(minute), crashed: false }, { sessionId: `sid-${slug}`, generation: 0 }))
   const user = backend === "claude"
     ? (minute: number, text: string) => applyRecord(s, { type: "user", timestamp: at(minute), message: { role: "user", content: text } } as never)
     : (minute: number, text: string) => {
@@ -232,7 +232,7 @@ for (const backend of ["claude", "codex"] as const) {
         w.todo(1, "Approve the staging deploy")
         w.say(2, QUIET)
         assert.equal(w.view().needsYou, true, reach)
-        if (reach === "snoozed") w.snooze()
+        if (reach === "snoozed") w.snooze(4)
         else {
           w.user(5, reach === "typed" ? "I'll get to it tonight" : reach === "done" ? "Done" : "Done 1 of 1:\n- [x] Approve the staging deploy")
           w.say(6, QUIET)
@@ -277,14 +277,18 @@ for (const backend of ["claude", "codex"] as const) {
     try {
       w.user(0, `own ${PR} and park it for my evaluation when it is ready`)
       w.say(1, MERGE)
-      w.snooze()
+      w.snooze(2)
       assert.equal(w.view().needsYou, false, "the snooze parks the handoff")
-      // The snooze held for that one rest; the wake's quiet park is a new rest, which is the worker's to place.
       w.user(5, WAKE)
       w.say(6, QUIET)
       const v = w.view()
       assert.equal(v.needsYou, false, "a handoff the human snoozed is not put back by a no-news park")
-      assert.equal(v.waitStatus, "watching")
+      assert.equal(v.snooze?.kind, "activity", "and the wake that brought nothing leaves the snooze")
+      // A question ends the snooze; withdrawn, it leaves the worker's quiet park, not the handoff they reached.
+      w.ask("qst_1", 7)
+      assert.deepEqual([w.view().needsYou, w.view().snooze], [true, undefined])
+      w.withdraw("qst_1", 8)
+      assert.deepEqual([w.view().needsYou, w.view().waitStatus], [false, "watching"])
     } finally { w.close() }
   })
 
@@ -293,7 +297,7 @@ for (const backend of ["claude", "codex"] as const) {
     try {
       w.user(0, `own ${PR}`)
       w.say(1, QUIET)
-      w.snooze()
+      w.snooze(2)
       w.user(3, WAKE)
       w.say(4, MERGE)
       assert.equal(w.view().needsYou, true, "the handoff queues")

@@ -3,7 +3,7 @@ import { QueryClientContext, useQueryClient } from "@tanstack/react-query"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { useSnapshot } from "valtio"
 import { AlarmClock, Check, ChevronRight, CircleDashed, Ellipsis, Github, Hourglass, Loader2, Pin, PinOff, Radio, Reply, RotateCcw, Timer } from "lucide-react"
-import { boardQueuedThread, hasLiveSubAgents, hasOpenAsk, snoozeParksThread, standingSnooze, type BoardSnapshot, type ThreadView } from "@frizz/shared"
+import { boardQueuedThread, hasLiveSubAgents, hasOpenAsk, standingSnooze, type BoardSnapshot, type ThreadView } from "@frizz/shared"
 import { store, pushSubAgentDrawer, showToast } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
 import { useBoardThreads, useChildThreads, warmTranscript } from "../hooks.ts"
@@ -1549,9 +1549,8 @@ export function sessionIndicatorFor(t: ThreadView): { node: ReactElement; tip: s
   // [?] pointed at a card that did not exist on any surface (2026-08-31 — see sessionIndicatorKind). It
   // takes the alarm clock now, and that arm names the ask the park is holding.
   if (sessionIndicatorKind(t) === "snoozed") return base
-  // "Until activity" is not among them: it ends at the very rest this turn is heading for.
   const snooze = standingSnooze(t)
-  if (!snooze || !snoozeParksThread(snooze)) return base
+  if (!snooze) return base
   return { node: base.node, tip: stackParked(base.tip, snoozeSentence(snooze)) }
 }
 
@@ -1658,7 +1657,7 @@ const hourglassMark = <StatusBox><Hourglass size={9} className="text-muted-70" /
 const stoppedMark = <StatusBox accent><Glyph ch="!" /></StatusBox>
 
 // THE ONE MARK FOR "THE HUMAN SNOOZED THIS" — the muted alarm clock, on the row whose park the OPERATOR
-// set: to a time, whether it re-surfaces the card or resumes the worker with a prompt, or indefinitely. Until 2026-09-19 it wore the hourglass above, which made the operator's own park read as one
+// set: to a time, whether it re-surfaces the card or resumes the worker with a prompt, or until activity. Until 2026-09-19 it wore the hourglass above, which made the operator's own park read as one
 // more of the worker's timer waits (maintainer). An alarm is the snooze metaphor everyone already carries, and
 // lucide has no Zs. Size 9, like the hourglass: the box's content is 13px, so only an ODD size centres
 // on a whole pixel, and 11 would put the clock's bells and feet — which reach its viewBox edge — over
@@ -1812,10 +1811,8 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
     // never parks itself — parkedAwaitingHint excludes it so a watch stays a visible queue handoff — so
     // the rows that reach here are the ones parked ANYWAY: one the human snoozed on a wall clock, and,
     // until the 2026-08-15 grammar deleted the kind, one whose worker co-declared a `human:` gate
-    // beside the watch — and, since 2026-08-28, one the human snoozed off the RESTING card (the
-    // event-snooze that replaced the awaiting card's own "PR watcher armed" Snooze on 2026-08-13; it
-    // dropped the queue card without parking the thread until isSnoozed learned to read that snooze).
-    // All were previously indistinguishable from a plain timer park.
+    // beside the watch. (One snoozed until activity wears the alarm clock instead, below.) Both were
+    // previously indistinguishable from a plain timer park.
     // ONE answer to "does this wait name a PR", shared with the queued arm below (groups.waitNamesPr).
     // It reads the REGISTERED watch as well as the fence, so a row parked on a watch it never fenced
     // stops wearing the clock — the fence-only reading was why the mark looked like a property of the
@@ -1830,39 +1827,21 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
     // A user snooze that carries a PROMPT crosses that line by design — frizz resumes the agent with it —
     // so snoozeSentence reads it as the auto variant and names the follow-up it will send.
     const snooze = standingSnooze(t)
-    if (snooze && snoozeParksThread(snooze)) {
+    if (snooze) {
       const parked = snoozeSentence(snooze)
       // …AND WHAT THE PARK IS HOLDING, when it is holding an ask. A user snooze takes this row out of the
       // queue server-side, so its card — the only surface that renders a question — is gone until the
       // wake. The mark can no longer say [?] (it would advertise a card nobody can open), so the tooltip
       // is where the unanswered ask stays legible until then.
-      // A thread snoozed indefinitely wears the alarm clock whatever it waits on: a watch that fires wakes its
+      // A thread snoozed until activity wears the alarm clock whatever it waits on: a watch that fires wakes its
       // worker, and only something new for the human brings the row back, so no watch is what the park is about.
-      return { node: snooze.kind === "indefinite" ? alarmMark : parkMark, tip: popover(t, hasOpenAsk(t) ? `${parked}\nA question is unanswered behind this park` : parked) }
+      return { node: snooze.kind === "activity" ? alarmMark : parkMark, tip: popover(t, hasOpenAsk(t) ? `${parked}\nA question is unanswered behind this park` : parked) }
     }
     // A usage-limit park is NOT in this family any more (2026-08-31): a limit kill queues as a failed
     // thread and wears the yellow "limit" mark above. What still reaches this arm with a limitPause set
     // is only a row the OPERATOR also snoozed, and their park is the story the row tells.
-    // THE RESTING CARD'S EVENT-SNOOZE (isSnoozed, 2026-08-28). No instant to name: it expires by itself
-    // the moment the thread next comes to rest, which is when the work it hid has reported back — so
-    // the state reads the way the card's own toast did when it was clicked. A fence, when there is
-    // one, still supplies the clause and the glyph below; a shell-only rest has no fence, and its snooze
-    // wears the shell's blue dot rather than the hourglass, because nothing here is on a clock.
-    //
-    // "Snoozed until activity" since 2026-10-19, when the header's snooze menu began arming the same park
-    // on any rested thread under that name — one park, one name in the header and here. It read "until
-    // the background work returns" before, which a thread parked on a Goal alone has none of.
-    const eventSnoozed = snooze ? snoozeState(snooze) : null
     // Canonical blocked+timer status can arrive from an older/pre-session snapshot without a fence.
     if (t.lastFence?.kind !== "awaiting") {
-      // The event-snooze reaches here for a rest on a shell, a timer, a registered PR watch OR — from the
-      // header — a Goal alone, and only the first of those is live work. The dot is for a running shell or
-      // sub-agent; anything else that will end the park is a wake frizz delivers, and the row wears the
-      // human's own alarm clock rather than a dot claiming something is running.
-      if (eventSnoozed) {
-        const live = (t.bgShells ?? []).some((s) => s.state === "running") || hasLiveSubAgents(t)
-        return { node: waitNamesPr(t) ? github : awaitingMonitor(t) ? monitorMark : live ? restingShellDot : alarmMark, tip: eventSnoozed }
-      }
       // A REPLY TO ANOTHER THREAD (2026-12-17): parked by the board, with no watch of its own to show.
       if (t.peerReply === true) return { node: replyMark, tip: "Replied to another thread" }
       // A `watching` REST WITH NO FENCE TO READ (2026-10-05): a worker that rested behind a watch it
@@ -1902,7 +1881,7 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
         : hk === "shell" || hk === "agent"
           ? restingShellDot
           : hourglass
-    return { node: mark, tip: popover(t, eventSnoozed ?? "Snoozed", hk === "timer" ? timerWake(t) : null) }
+    return { node: mark, tip: popover(t, "Snoozed", hk === "timer" ? timerWake(t) : null) }
   }
   // At rest (no fence, nothing pending) with the process still ALIVE — a worker that came to rest
   // WITHOUT declaring done or a machine-wait, and with NOTHING it launched still running (that is the

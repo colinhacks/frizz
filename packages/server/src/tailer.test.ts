@@ -3305,11 +3305,8 @@ test("tailer: in-flight → idle fires exactly one turn-done + sets unread", () 
 // per session per process. A worker is a detached broker daemon that keeps working across a frizz
 // restart by design, so this is the ordinary case on every bounce, not an edge.
 //
-// The column being wrong is not cosmetic: `snoozeAwaitingBackground` (router.ts) refuses a row with a
-// null `rested_at` — "This thread is not at rest; nothing to snooze" — and `bgSnoozeArmed` (board.ts)
-// can never arm one. Found 2026-08-25 on the maintainer's own board: a thread that ended its turn with
-// a ```question fence carried `turn: "idle"` and `rested_at: NULL` after a restart, alone among eleven
-// live threads.
+// Found 2026-08-25 on the maintainer's own board: a thread that ended its turn with a ```question fence
+// carried `turn: "idle"` and `rested_at: NULL` after a restart, alone among eleven live threads.
 test("tailer: a prime that lands on a finished turn stamps rested_at (the rest is a FACT, not an event)", () => {
   const h = harness()
   h.storage.upsertSession(row())
@@ -4261,8 +4258,8 @@ test("tailer: a bind retires the discovery throttle, so the next relocation is c
 // only because it fires on the EDGE, where the turn-ending record is the last one there is; prime folds
 // the whole file, so the stamp has to come from `lastAssistantAt` or a trailing sidecar inflates it.
 // That matters beyond tidiness: the guard blocks BACKWARD writes only, so an inflated stamp overwrites a
-// correct one, and `bgSnoozeArmed` holds only while `bg_snooze_rested_at === rested_at` — a restart
-// could silently un-arm an operator's snooze (raised in review of #24).
+// correct one, and whatever is keyed to the rest (a fence id, a handoff the human reached) reads a new rest
+// after a restart (raised in review of #24).
 test("tailer: a trailing system record does not inflate the rest stamp a prime writes", () => {
   const h = harness()
   const trailing = JSON.stringify({ type: "system", timestamp: "2026-07-01T00:00:09.000Z", content: "a background child reported in" })
@@ -4280,21 +4277,17 @@ test("tailer: a trailing system record does not inflate the rest stamp a prime w
   )
 })
 
-test("tailer: re-priming the same rest is idempotent — the stamp an operator's snooze is pinned to holds", () => {
+test("tailer: re-priming the same rest is idempotent", () => {
   const h = harness()
   h.storage.upsertSession(row())
-  // The rest was already observed live and stamped; a snooze is armed against that exact instant.
+  // The rest was already observed live and stamped.
   h.storage.setRestedAt("t", "2026-07-01T00:00:02.000Z")
   const trailing = JSON.stringify({ type: "system", timestamp: "2026-07-01T00:00:09.000Z", content: "still chattering" })
   fixture(h.logDir, "sid", [IN_FLIGHT, TOOL, DONE, trailing])
   const t = makeTailer(h)
 
   t.tick() // the bounce
-  assert.equal(
-    h.storage.getSession("t")?.rested_at,
-    "2026-07-01T00:00:02.000Z",
-    "unchanged — so bg_snooze_rested_at still matches and the snooze stays armed",
-  )
+  assert.equal(h.storage.getSession("t")?.rested_at, "2026-07-01T00:00:02.000Z")
 })
 
 test("tailer: a replacement during transcript discovery cannot inherit or transiently expose the stale transcript", () => {

@@ -81,12 +81,11 @@ test("false on a park frizz can honour keeps the thread out of the queue — and
   assert.equal(deriveAwaitingBackground(row(), t, "turn-idle", false, NOW), true)
 })
 
-test("true queues it while the work keeps running, and the card's event-snooze still hides it for this rest", () => {
+test("true queues it while the work keeps running, and the human's snooze still hides it", () => {
   const t = tele({ subAgents: [LIVE_AGENT], ...agentPark("true") })
   assert.equal(needsYou(row(), t), true)
   assert.equal(deriveAwaitingBackground(row(), t, "turn-idle", false, NOW), true, "it cards as the wait, with the live work listed")
-  assert.equal(needsYou(row({ bg_snooze_rested_at: AT }), t), false, "the human's snooze for this rest")
-  assert.equal(needsYou(row({ bg_snooze_rested_at: "2026-01-01T00:00:00.000Z" }), t), true, "a snooze from an earlier rest has expired")
+  assert.equal(needsYou(row({ indefinite_snooze_at: AT }), t), false)
 })
 
 test("no answer, or one that is neither true nor false, queues — it is never a park", () => {

@@ -237,7 +237,7 @@ const shipped = {
 // Snooze on its resting card (`snooze` — the server's own bg_snooze_rested_at verdict).
 const SHIPPED_ROWS: { id: string; band: string; t: ThreadView }[] = [
   { id: "active", band: "Active", t: { ...shipped, id: "shipped-active", title: "Typebox validator bench" } as ThreadView },
-  { id: "snoozed", band: "Snoozed", t: { ...shipped, id: "shipped-snoozed", title: "Schemabenchmarks", snooze: { kind: "activity" } } as unknown as ThreadView },
+  { id: "snoozed", band: "Snoozed", t: { ...shipped, id: "shipped-snoozed", title: "Schemabenchmarks", snooze: { kind: "activity", since: "2026-12-23T00:00:00.000Z" } } as unknown as ThreadView },
 ]
 
 createRoot(document.getElementById("root")!).render(

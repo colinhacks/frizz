@@ -1443,25 +1443,36 @@ export const SnoozePrompt = z.string().trim().min(1).max(SNOOZE_PROMPT_MAX)
 export type SnoozePrompt = z.infer<typeof SnoozePrompt>
 
 // ---- THE HUMAN'S SNOOZE ON A THREAD ----------------------------------------------------------------
-// ONE VALUE, THREE KINDS (2026-12-23). A thread holds at most one:
+// ONE VALUE, TWO KINDS (2026-12-23). A thread holds at most one, and either parks the whole thread, whatever
+// it asks:
 //
-//   until       a wall clock. The thread comes back at `until`; with a `prompt` the worker is resumed with
-//               that text instead of the card just coming back.
-//   activity    "Until activity", on the rest it was taken on. It ends at the thread's next rest, which only
-//               something of the thread's own can cause, so it is refused where nothing can (wakesOnItsOwn).
-//   indefinite  no date and nothing to wait for: the human's to-do list, at the top of Snoozed, most recent
-//               `since` first (indefiniteFirst). Only the human sets one. It ends when they wake the thread,
-//               message it, answer it or mark it done, and when something NEWER than `since` needs them
-//               (server/src/thread-snooze.ts).
+//   until     a wall clock. The thread comes back at `until`; with a `prompt` the worker is resumed with that
+//             text instead of the card just coming back.
+//   activity  "Until activity": no date. It ends when the human wakes the thread, messages it, answers it or
+//             marks it done, and when something NEWER than `since` needs them: a question or steps, finished
+//             work, a crash or a failure (server/src/thread-snooze.ts). A wake that asks nothing of them
+//             leaves it standing. The human's own are their to-do list, at the top of Snoozed, most recent
+//             `since` first (activityFirst).
+//
+// TWO UNDATED KINDS WERE ONE BUTTON (maintainer 2026-12-23). "Until activity" ended at the thread's next rest of
+// any sort and was refused where nothing could cause one; "Indefinitely" stood beside it in the menu for a few
+// hours with the rule above. The human read them as the same choice, and the second does everything they
+// pressed the first for, so its rule is the one that stayed.
 //
 // It was three fields until 2026-12-23 (`snoozedUntil`, `snoozePrompt`, `bgSnoozed`), and "is this thread
 // snoozed" was worked out from them by hand in some twenty places, each free to forget one: the two kinds
-// had already drifted on the row's mark, its band and its dimming. A new kind had to find them all. Now a
-// reader asks `standingSnooze` and switches on `kind`, and one that leaves a kind out does not compile.
+// had already drifted on the row's mark, its band and its dimming. Now a reader asks `standingSnooze`, and one
+// that switches on `kind` and leaves a kind out does not compile.
 export const ThreadSnooze = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("until"), until: SnoozeUntil, prompt: z.string().optional() }).strict(),
-  z.object({ kind: z.literal("activity") }).strict(),
-  z.object({ kind: z.literal("indefinite"), since: z.string() }).strict(),
+  z.object({
+    kind: z.literal("activity"),
+    since: z.string(),
+    /** Not the human's own act: an agent set it (`frizzctl snooze <thread> --until-activity`), or it was taken
+     *  before the row said who. It stays out of the human's to-do list at the top of Snoozed, so it lasts only
+     *  while something of the thread's own can wake it (board wakesOnItsOwn) rather than being lost there. */
+    byAgent: z.literal(true).optional(),
+  }).strict(),
 ])
 export type ThreadSnooze = z.infer<typeof ThreadSnooze>
 
@@ -1473,26 +1484,11 @@ export function standingSnooze(t: { snooze?: ThreadSnooze }, nowMs = Date.now())
   return Number.isFinite(at) && at > nowMs ? t.snooze : undefined
 }
 
-/** Does this snooze park the whole THREAD, whatever it asks? A time and "Indefinitely" do, over a question,
- *  a crash or a permission prompt; "Until activity" parks one rest, and an ask that holds the turn wins. */
-export function snoozeParksThread(snooze: ThreadSnooze): boolean {
-  switch (snooze.kind) {
-    case "until":
-    case "indefinite": return true
-    case "activity": return false
-  }
-}
-
-/** Is the whole thread parked by its human at `nowMs`? (snoozeParksThread) */
-export function threadParked(t: { snooze?: ThreadSnooze }, nowMs = Date.now()): boolean {
-  const snooze = standingSnooze(t, nowMs)
-  return snooze !== undefined && snoozeParksThread(snooze)
-}
-
-/** THE ORDER OF EVERY SNOOZED LIST (the rail, the Console, the phone): threads snoozed indefinitely first,
- *  the most recently snoozed at the top, then the rest in the order they came in. */
-export function indefiniteFirst<T extends { snooze?: ThreadSnooze }>(rows: readonly T[]): T[] {
-  const since = (t: T): number => (t.snooze?.kind === "indefinite" ? Date.parse(t.snooze.since) || 0 : Number.NEGATIVE_INFINITY)
+/** THE ORDER OF EVERY SNOOZED LIST (the rail, the Console, the phone): the threads the human snoozed until
+ *  activity first, the most recently snoozed at the top, then the rest in the order they came in. */
+export function activityFirst<T extends { snooze?: ThreadSnooze }>(rows: readonly T[]): T[] {
+  const since = (t: T): number =>
+    t.snooze?.kind === "activity" && !t.snooze.byAgent ? Date.parse(t.snooze.since) || 0 : Number.NEGATIVE_INFINITY
   // Array#sort is stable, so two rows with no `since` keep the list's own order.
   return [...rows].sort((a, b) => {
     const [x, y] = [since(a), since(b)]
@@ -5244,8 +5240,8 @@ export const ThreadView = z.object({
   handoffRestAt: z.string().optional(),
   /** Something of the thread's own can wake it without a person — a running sub-agent or shell, an
    *  armed watch or timer, a child thread whose handoff is still to come, a Goal that fires on rest or on
-   *  a clock (board.wakesOnItsOwn). The snooze menu greys out "Until activity" without it, and the server
-   *  stops honouring that snooze once it goes false. Absent on a dead worker and on an archived thread. */
+   *  a clock (board.wakesOnItsOwn). An agent's `--until-activity` is refused without it, and ends once it goes
+   *  false. The human's own needs no such thing. Absent on a dead worker and on an archived thread. */
   wakesOnItsOwn: z.boolean().optional(),
   /** A QUIET PARK THE BOARD REFUSED because an earlier `needs_input` handoff still stands: the human has
    *  neither typed to the thread nor snoozed a rest since it (board handoffStands). The surfaces keep that
@@ -5281,9 +5277,9 @@ export const ThreadView = z.object({
   plainReport: z.boolean().optional(),
   // The queued reason is "resting while its OWN background work (sub-agents / shells) is still live,
   // with no human ask": the agent came to rest awaiting results it dispatched, not awaiting the human.
-  // The card renders the informational awaiting-background banner + an event-Snooze that hides it until
-  // the work returns (the parent re-rests). True only when this is the SOLE queue reason (no question /
-  // ask / native input / done fence outranks it) and no event-snooze is armed for the current rest.
+  // The card renders the informational awaiting-background banner + a Snooze, "until activity". True only when
+  // this is the SOLE queue reason (no question / ask / native input / done fence outranks it). A snooze does not
+  // change it: it states what the thread waits on.
   // Optional like needsYou/crashed: absent ⇒ a pre-restart server or a non-session row; the client
   // treats absence as false.
   awaitingBackground: z.boolean().optional(),
@@ -5569,29 +5565,21 @@ export function parkedOnArmedTimerAlone(t: ThreadView): boolean {
 export function isSnoozed(t: ThreadView, nowMs = Date.now()): boolean {
   if (t.state === "archived") return false
   const snooze = standingSnooze(t, nowMs)
-  // THE RESTING CARD'S EVENT-SNOOZE IS A PARK THE HUMAN MADE, and it parks into Snoozed exactly as the
-  // wall-clock snooze does. It arrives as `kind: "activity"` (server truth: bg_snooze_rested_at equals the
-  // current rest) on a thread resting behind a shell, a PR watch or a timer — the three shapes whose
-  // queue card carries that snooze. Until 2026-08-28 the gate below read `hasLiveOps` alone, and that
-  // predicate reads `awaitingBackground`, which the server keeps TRUE across the snooze (the flag states
-  // what the thread waits on, and a snooze does not change that) — so the click took the card away and
-  // left the row in the Active band, undimmed, wearing an at-rest mark. Reported on a thread parked on a
-  // green PR (maintainer 2026-08-28). A live SUB-AGENT still wins, as it does over every park:
-  // a child's return re-invokes the parent within seconds, so that row keeps spinning in Active
-  // (maintainer 2026-07-10)
+  // A SNOOZE OUTRANKS THE THREAD'S OWN LIVE WORK, a shell, a PR watch or a timer (2026-08-28, for the resting
+  // card's Snooze; every snooze since 2026-12-23). `hasLiveOps` reads `awaitingBackground`, which the server
+  // keeps TRUE across a snooze (the flag states what the thread waits on, and a snooze does not change that),
+  // so the click took the card away and left the row in the Active band, undimmed, wearing an at-rest mark.
+  // Reported on a thread parked on a green PR (maintainer 2026-08-28). A live SUB-AGENT still wins, as it does
+  // over every park: a child's return re-invokes the parent within seconds, so that row keeps spinning in
+  // Active (maintainer 2026-07-10)
   // — unless the worker itself called the rest `watching` (see hasLiveOps).
-  //
-  // THE OTHER TWO KINDS OUTRANK IT TOO (2026-12-23). A thread resting `status: working` on a shell stayed in
-  // Active when its human snoozed it to a time, drawing the busy row they had just put away; and a thread
-  // snoozed indefinitely would have left the top of Snoozed at every quiet park on a shell of its own.
-  const parked = snooze !== undefined && (snoozeParksThread(snooze) || t.runtime === "turn-idle")
   const watching = watchingRest(t)
-  if (!watching && (hasLiveSubAgents(t) || (hasLiveOps(t) && !parked))) return false
+  if (!watching && (hasLiveSubAgents(t) || (hasLiveOps(t) && !snooze))) return false
   // A user-owned snooze deliberately wins over a concrete ask, permission prompt, or crash. Those
   // states still exist in the transcript/runtime and re-enter Queue when the snooze ends; it merely parks
   // their presentation until then. Mid-turn work keeps spinning in the Active band,
   // while a provider permission prompt is itself parked and may therefore move to Snoozed.
-  if (snooze && snoozeParksThread(snooze)) return t.runtime !== "running" && t.runtime !== "spawning"
+  if (snooze) return t.runtime !== "running" && t.runtime !== "spawning"
   // A LIMIT KILL OUTRANKS EVERY PARK BELOW (2026-08-31). The fault postdates any ```awaiting fence the
   // worker left at its LAST rest, so letting `declaredWait` below claim the row would park a killed
   // thread on a stale story. The server already queues it (needsYou, next line), but the mark and the
@@ -5606,11 +5594,8 @@ export function isSnoozed(t: ThreadView, nowMs = Date.now()): boolean {
   if (!atRest(t)) return false
   // (A limit pause used to return true here — "parked on the clock with a wake already armed" — until
   // 2026-08-31. It is now the hard NON-snooze gate above, and the queue's problem: see deriveNeedsYou.)
-  // The event-snooze, the one kind left by this line, needs no fence behind it: a shell-only rest cards without one and its snooze is the
-  // same click. It expires by itself at the thread's next rest, which is the wake the human asked for.
-  if (parked) return true
   // THE WORKER'S OWN PARK (2026-10-05): `status: watching`, honoured by the server. It is the same
-  // "parked until something wakes it" as the click above, said by the one party that knows the wait is
+  // "parked until something wakes it" as a snooze, said by the one party that knows the wait is
   // on the world — and it needs no fence check, because a registered watch with no fence is banded too.
   if (watching) return true
   // THE SERVER ALREADY DECIDED THIS, and the client must not re-derive it. A park is honoured only when
@@ -5966,7 +5951,7 @@ export function needsAction(t: ThreadView): boolean {
   // already dequeued — a snoozed thread with an unanswered ask sorted to the top of the attention order
   // and was counted among the board's asks, with no card behind it to open. Same pair of guards as
   // sessionIndicatorKind, for the same reasons.
-  if (threadParked(t) && isSnoozed(t)) return false
+  if (standingSnooze(t) && isSnoozed(t)) return false
   // Paused on an interactive permission prompt: the process is parked waiting on the human's answer.
   if (t.runtime === "perm-prompt") return true
   // Frozen at a native AskUserQuestion TUI dialog (safety net for pre-contract / adopted sessions that
@@ -7200,15 +7185,6 @@ export const SetThreadSnoozeInput = z.object({
   prompt: SnoozePrompt.nullable().optional(),
 }).strict()
 export type SetThreadSnoozeInput = z.infer<typeof SetThreadSnoozeInput>
-
-// "Indefinitely": the human's snooze with no date (ThreadSnooze). ITS OWN PROCEDURE, and not a mode of the
-// one above, because only the human may set it: `frizzctl snooze` reaches a thread through
-// ControlThreadAction, which cannot spell it.
-export const SnoozeIndefinitelyInput = z.object({
-  slug: ThreadSlug,
-  sessionId: z.string().min(1),
-}).strict()
-export type SnoozeIndefinitelyInput = z.infer<typeof SnoozeIndefinitelyInput>
 
 // Pin/unpin a thread out of the rail's band system (the pinned band at the very top of the rail).
 // Session-guarded like the snooze: the verb lives on a row a stale tab may still be showing.

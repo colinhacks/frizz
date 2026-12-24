@@ -54,7 +54,7 @@ test("the to-do count is left out while a card at the tail lists the steps, and 
   assert.equal(todoCount(rest({ lastFence: parkOnPr, humanTodos: [todo(true, true)] } as Partial<ThreadView>)), 0, "or a tick not yet sent")
   assert.equal(todoCount(rest({ lastFence: { kind: "awaiting", body: "", hints: [{ kind: "step", value: "Do it" }] }, humanTodos: [todo(false)] } as Partial<ThreadView>)), 0, "a rest on its own steps")
 
-  assert.equal(todoCount(rest({ lastFence: parkOnPr, humanTodos: [todo(false)], snooze: { kind: "activity" } } as Partial<ThreadView>)), 0, "a rest the human snoozed carries it too")
+  assert.equal(todoCount(rest({ lastFence: parkOnPr, humanTodos: [todo(false)], snooze: { kind: "activity", since: "2026-12-23T00:00:00.000Z" } } as Partial<ThreadView>)), 0, "a rest the human snoozed carries it too")
   assert.equal(todoCount(rest({ humanTodos: [todo(false)], awaitingBackground: false } as Partial<ThreadView>)), 0, "and a sign-off in words")
   assert.equal(todoCount(rest({ lastFence: { kind: "done", body: "", hints: [] }, humanTodos: [todo(true, true)], awaitingBackground: false } as Partial<ThreadView>)), 1, "but a done sign-off keeps an unsent tick as the record, counted")
 

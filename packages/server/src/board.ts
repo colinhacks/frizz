@@ -9,7 +9,7 @@ import { dirname, join } from "node:path"
 import watcher from "@parcel/watcher"
 import type { AwaitingItemKind, BoardDelta, BoardSnapshot, ClaudeModel, ThreadView, RuntimeState, ThreadRecurringPrompt, ProviderError } from "@frizz/shared"
 import { standingQuestions, type QuestionFenceFault } from "./question-fences.ts"
-import { AskedQuestionSchema, BoardDiffer, boardLabelCatalog, childHeldOnHuman, normalizeThreadLabel, sortThreadLabels, catchUpDeltas, activeBandThreadAt, doneBandThread, githubReadingStale, PermissionMode, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, restsOnOwedSteps, isDirectSubAgent, hasLiveSubAgents, splitDoneFrontmatter, threadParked, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
+import { AskedQuestionSchema, BoardDiffer, boardLabelCatalog, childHeldOnHuman, normalizeThreadLabel, sortThreadLabels, catchUpDeltas, activeBandThreadAt, doneBandThread, githubReadingStale, PermissionMode, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, restsOnOwedSteps, isDirectSubAgent, hasLiveSubAgents, splitDoneFrontmatter, standingSnooze, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
 import type { Project } from "./project.ts"
 import { isHeadlessRow, isBrokerClaudeRow, sessionTitleLocked, type ThreadQuestionRow } from "./storage.ts"
@@ -33,7 +33,7 @@ import { adoptedAt, awaitedThreads, childAwaitsAnswer, childStopAt, childrenByPa
 import { codexLimitFault } from "./backend/codex-usage-limit.ts"
 import { effectivePermissionMode, fallbackTitle, resolveLegacyThreadFile } from "./dispatch.ts"
 import { ProducerStoppedError } from "./shutdown.ts"
-import { bgSnoozeArmed, indefiniteSnoozeEnds, rowParked, rowSnooze } from "./thread-snooze.ts"
+import { activitySnoozeEnds, rowSnooze } from "./thread-snooze.ts"
 import { log as frizzLog } from "./logging.ts"
 import { adoptionRuntimeBinding } from "./adoption-recovery.ts"
 import { resolveLimitAutoResume } from "./backend/usage-limit.ts"
@@ -120,8 +120,8 @@ function deriveRuntime(
     // `claude` (orphan-reaper.ts: "a worker's only OS-level agent process is its session root — Agent
     // sub-agents are in-process"), so those children died with it, and the worker is parked forever on a
     // wake that can never arrive. Reading `turn === "idle"` first made this thread `turn-idle`, which
-    // satisfied deriveNeedsYou's `runtime !== "exited"` guard while the phantom child kept hasLiveOwnWork
-    // true — so it was EXCUSED from the queue and, needing "exited", never carded as crashed either.
+    // satisfied deriveNeedsYou's `runtime !== "exited"` guard while the phantom child still read
+    // as live work — so it was EXCUSED from the queue and, needing "exited", never carded as crashed either.
     // Neither queued nor carded: invisible. The sub-agent twin of the shell phantom fixed in a24d5ec.
     if (headlessLostWork) return "exited"
     if (turn === "idle") return "turn-idle"
@@ -356,12 +356,9 @@ function stampStoppableShells(shells: ThreadView["bgShells"], row: SessionRow): 
   return shells.map((shell) => (shell.stoppable ? { ...shell, stoppable: false } : shell))
 }
 
-// The thread's OWN dispatched work is still live — a sub-agent OR a launched background shell. It drives
-// the resting CARD (deriveAwaitingBackground) and its event-snooze, and deliberately NOT the queue
-// excusal: hasLiveBackgroundWork (sub-agents only) is what excuses a rest from the queue, because a
-// detached shell leaves a thread that is a handoff in substance (see deriveNeedsYou). Shells were folded
-// into the excusal on 2026-08-01 and taken back out on 2026-08-04; the CARD spanned both kinds
-// throughout, which is why the two predicates exist side by side.
+// hasLiveBackgroundWork (sub-agents only) is what excuses a rest from the queue, because a detached shell
+// leaves a thread that is a handoff in substance (see deriveNeedsYou). Shells were folded into the excusal on
+// 2026-08-01 and taken back out on 2026-08-04; the resting CARD (deriveAwaitingBackground) spans both kinds.
 //
 // hasLiveBackgroundWork also owns the CRASH bit, where the same distinction is real: a dead worker with
 // a child still reading "running" died mid-work, while a dead worker with a shell behind it is just a
@@ -850,19 +847,6 @@ function ciInMotion(status: GithubStatusBook[string] | undefined): boolean {
  *  handoff still stands (handoffStands). */
 export interface QueuedBy { heldHandoff?: boolean }
 
-function hasLiveOwnWork(tele: SessionTelemetry | undefined, registeredPrWatches: ReadonlySet<string>): boolean {
-  return Boolean(
-    tele?.subAgents?.some((agent) => isDirectSubAgent(agent) && agent.state === "running") ||
-    tele?.bgShells?.some((shell) => shell.state === "running") ||
-    // A PARKED PR WATCHER COUNTS (2026-08-13). It is the same shape of thing as a detached shell: the
-    // worker left it running, it will re-invoke the thread on its own, and until it does there is
-    // nothing for the human to do. That makes it eligible for the resting card and — the point of
-    // counting it — for that card's event-snooze, which is now the ONE control for hiding a parked
-    // watcher (maintainer).
-    hasParkedPrWatch(tele, registeredPrWatches),
-  )
-}
-
 /** A standing PR park the scheduler will actually fire. DECLARED AND REGISTERED, both — the rule
  *  heldByRunningChecks and hasParkedTimerWatch already spell out: the declaration says the thread is
  *  waiting, the registration is what will actually wake it. Until 2026-08-26 this read the declaration
@@ -901,23 +885,19 @@ export function githubWithRunReadings(
   return entries.length ? { ...github, ...Object.fromEntries(entries) } : github
 }
 
-/** CAN ANYTHING BUT A PERSON WAKE THIS THREAD? The same event-snooze is also the header's "Until
- *  activity" (2026-10-19), offered on ANY rested thread rather than only on the resting card, and its
- *  promise — back at the next rest — only holds while something of the thread's own is still out to
- *  cause that rest: a running sub-agent or shell, an armed PR or issue watch, an armed timer or command
- *  watch, a CHILD THREAD still working or holding a handoff not yet delivered (liveChildThreads), or a
- *  Goal that fires on rest or on a clock. A steer from another thread can wake it too, but nothing can
- *  know one is coming, so it never counts.
+/** CAN ANYTHING BUT A PERSON WAKE THIS THREAD? A running sub-agent or shell of its own, an armed PR or issue
+ *  watch, an armed timer or command watch, a CHILD THREAD still working or holding a handoff not yet delivered
+ *  (liveChildThreads), or a Goal that fires on rest or on a clock. A steer from another thread can wake it
+ *  too, but nothing can know one is coming, so it never counts.
  *
- *  A child thread counts because its handoff is delivered to this thread as a wake, which ends in the
- *  rest this snooze waits for. It was left out until 2026-11-24, so a parent resting on a child it had
- *  spawned read "Nothing can wake it", and the human had to ask the worker to park itself instead.
+ *  Asked for an AGENT's "until activity" alone (shared ThreadSnooze.byAgent): `frizzctl snooze <thread>
+ *  --until-activity` is refused when this is false, and the snooze ends the moment it turns false
+ *  (thread-snooze.ts). The human's own needs no way back, because it keeps the thread at the top of Snoozed where
+ *  they look for it; until 2026-12-23 it was held to the same rule, and the menu grayed the row out.
+ *  `registeredWatches` and `armedTimerIds` are the board's per-thread sets (both GitHub kinds; timers and
+ *  command watches).
  *
- *  Three readers, one answer: the snooze menu greys the option out when this is false (maintainer
- *  2026-10-19: grey it out rather than warn), the RPC refuses it, and deriveNeedsYou stops honouring an
- *  armed snooze the moment it turns false — a thread that lost its last way back returns to the queue
- *  rather than staying hidden until someone happens to look. `registeredWatches` and `armedTimerIds` are
- *  the board's per-thread sets (both GitHub kinds; timers and command watches). */
+ *  A child thread counts because its handoff is delivered to this thread as a wake (2026-11-24). */
 export function wakesOnItsOwn(
   row: Pick<SessionRow, "recurring_prompt" | "recurring_armed_at" | "recurring_on_rest" | "recurring_on_schedule">,
   tele: SessionTelemetry | undefined,
@@ -1244,8 +1224,8 @@ export function cardsWithHuman(input: {
  *
  * Two parents are left where they are, for the reasons they would be with an ask of their own: an
  * archived one (the queue never holds a finished thread; the child's row still wears its mark under it)
- * and one the operator snoozed (their own park outranks every ask, as deriveNeedsYou orders it), unless the
- * snooze is indefinite and the child came to its gate since. A parent already queued for its own rest needs
+ * and one the operator snoozed (their own park outranks every ask, as deriveNeedsYou orders it), unless they
+ * snoozed it until activity and the child came to its gate since. A parent already queued for its own rest needs
  * nothing.
  *
  * Runs over the whole build, after every view is derived, and replaces each lifted view rather than
@@ -1264,19 +1244,20 @@ export function liftParentsOfHeldChildren(threads: ThreadView[], nowMs: number, 
   for (let i = 0; i < threads.length; i++) {
     const t = threads[i]!
     if (!held.has(t.id) || t.needsYou === true || t.state === "archived") continue
-    // An indefinite snooze ends on a child the human was not yet holding when they took it, as it does on a
-    // gate of the thread's own (thread-snooze.ts). One that was already held is part of what they put away.
-    if (threadParked(t, nowMs) && !heldSinceSnoozed(t, held.get(t.id)!)) continue
-    // A queued row is never one whose message is on its way (deriveDeliveryInFlight), so that goes.
-    const { deliveryInFlight: _queuedNow, snooze, ...view } = t
-    threads[i] = { ...view, ...(snooze && snooze.kind !== "indefinite" ? { snooze } : {}), needsYou: true, queuedByChild: true, ...(queuePinnedThreads ? { queuePinnedThreads: true as const } : {}) }
+    // "Until activity" ends on a child the human was not yet holding when they took it, as it does on a gate of
+    // the thread's own (thread-snooze.ts). One that was already held is part of what they put away.
+    if (standingSnooze(t, nowMs) && !heldSinceSnoozed(t, held.get(t.id)!)) continue
+    // A queued row is never one whose message is on its way (deriveDeliveryInFlight), so that goes. Nor is it
+    // snoozed: past the line above, all that can be left is a clock that has run out.
+    const { deliveryInFlight: _queuedNow, snooze: _over, ...view } = t
+    threads[i] = { ...view, needsYou: true, queuedByChild: true, ...(queuePinnedThreads ? { queuePinnedThreads: true as const } : {}) }
   }
 }
 
-/** Did one of these held children move after the human snoozed their parent indefinitely? A gate carries no
+/** Did one of these held children move after the human snoozed their parent until activity? A gate carries no
  *  instant of its own, but the child was working up to it, so its newest record is when it got there. */
 function heldSinceSnoozed(parent: ThreadView, children: readonly ThreadView[]): boolean {
-  if (parent.snooze?.kind !== "indefinite") return false
+  if (parent.snooze?.kind !== "activity") return false
   const sinceMs = Date.parse(parent.snooze.since)
   return children.some((child) => Date.parse(child.lastActivityAt ?? "") > sinceMs)
 }
@@ -1339,9 +1320,9 @@ export function deriveNeedsYou(
   deliveryProcessGone = false,
   github: GithubStatusBook = {},
   registeredPrWatches: ReadonlySet<string> = new Set(),
-  // The scheduler's armed timer rows, so a TIMER park can take the event-snooze below exactly as a PR
-  // park does. Supplied by the caller for the same reason `registeredPrWatches` is: only it has the
-  // registry, and a declaration alone is not a wait (hasParkedTimerWatch).
+  // The scheduler's armed timer rows, which a quiet park may name. Supplied by the caller for the same reason
+  // `registeredPrWatches` is: only it has the registry, and a declaration alone is not a wait
+  // (hasParkedTimerWatch).
   armedTimerIds: ReadonlySet<string> = new Set(),
   // This thread's ARMED `thread_watch` rows. Same reason as the two above — the caller holds storage.
   armedWatches: readonly RegisteredWatch[] = [],
@@ -1368,9 +1349,9 @@ export function deriveNeedsYou(
 ): boolean {
   // Snooze is explicit operator lifecycle state. It must be checked before provider/question/crash
   // gates so choosing Snooze from any queue card actually parks that card until the snooze ends.
-  // The underlying telemetry remains intact and is re-derived when it does. What ENDS an indefinite one is
+  // The underlying telemetry remains intact and is re-derived when it does. What ENDS "until activity" is
   // decided before this is asked (sessionThreadView), so here it is a park like any other.
-  if (rowParked(row, nowMs)) return false
+  if (rowSnooze(row, nowMs)) return false
   // A typed request is already scoped to this exact registered session by the interaction journal.
   // It is a hard human gate even when the provider is mid-turn: the turn cannot advance until the
   // advertised response is delivered, so at-rest transcript heuristics do not apply.
@@ -1402,13 +1383,6 @@ export function deriveNeedsYou(
   // set back to work (maintainer 2026-09-25). The human has responded; nothing here
   // is theirs to do until the worker has read it.
   if (answerInFlight) return false
-  // THE EVENT-SNOOZE, ON ANY REST (2026-10-19). It was honoured only inside the per-wait branches below,
-  // on the shapes whose resting card carried the button; the header's "Until activity" offers it on
-  // every rested thread, so it is honoured here, once, for as long as something can still end it
-  // (wakesOnItsOwn). Ahead of a question for the reason the wall-clock snooze is: the human parked the
-  // thread knowingly, and the ask stays answerable behind the park. The asks that hold the TURN itself —
-  // an actionable interaction, a permission prompt, a native ask — are checked above and still win.
-  if (runtime !== "exited" && bgSnoozeArmed(row) && wakesOnItsOwn(row, tele, registeredPrWatches, armedTimerIds, liveChildren)) return false
   if (tele?.providerError && !tele.providerError.retrying) return true
   // An unanswered ```question fence in the last assistant message is an EXPLICIT ask — a hard queue
   // member exactly like a native pendingAsk, NOT subject to interaction-clearance. VIEWING a question
@@ -1431,7 +1405,7 @@ export function deriveNeedsYou(
   // and delivering that continue — or any human follow-up — clears the fault (tailer), which is what
   // dequeues the card; merely viewing it never does. Ahead of hasParkedExternalWait on purpose: a
   // stale ```awaiting fence from the rest BEFORE the kill must not bury it. The operator's own snooze
-  // still wins (rowParked, checked first), so a card can be parked deliberately.
+  // still wins (rowSnooze, checked first), so a card can be parked deliberately.
   if (limitPause) return true
   // A NETWORK BLOCK QUEUES THE SAME WAY, for the same reason: every turn this thread takes is refused until
   // the network changes, and only the human can change it. The scheduler continues it once the API
@@ -1501,22 +1475,16 @@ export function deriveNeedsYou(
   // (deriveAwaitingBackground drops any fenced thread, so the client reads it as a rested-band row),
   // which is exactly why it must keep its card — the invariant above cuts both ways.
   if (excuseLiveOwnWork && runtime !== "exited" && hasLiveBackgroundWork(tele) && !tele?.lastFence) return false
-  // THE CARD, AND ITS EVENT-SNOOZE. Three shapes reach here: a SHELL-ONLY rest (the common one since
-  // 2026-08-04 — no fence, no live child, a launched shell still going), a fenced thread with live work
-  // of either kind, and deriveAwaitingBackground asking for the FACT rather than the queue
-  // (excuseLiveOwnWork false, which must never consult the queue-owned snooze — hence the nulled column
-  // at its call site). All three card, and all three honour an armed event-snooze for the current rest.
+  // THE CARD. Three shapes reach here: a SHELL-ONLY rest (the common one since 2026-08-04 — no fence, no live
+  // child, a launched shell still going), a fenced thread with live work of either kind, and
+  // deriveAwaitingBackground asking for the FACT rather than the queue (excuseLiveOwnWork false).
   //
-  // An EXITED parent with "running" children is a crash, not this card — the runtime!=="exited" guard
-  // drops it to the crash/bare-rest net below (a dead worker's children keep reading "running" until their
-  // transcript goes stale; the parent cannot actually still be waiting on them). A done fence outranks
-  // this too: respect the worker's completion signal (show the done card).
   // A DECLARED PARK KEEPS THE THREAD OUT OF THE QUEUE. The worker named what it is waiting on and every
   // name still matches something live, so there is nothing for the human to do until one of them reports
-  // — which is the difference between this and the line below, where frizz merely NOTICED something
-  // running. See `hasDeclaredBackgroundPark`.
+  // — which is the difference between this and a rest where frizz merely NOTICED something running, which
+  // queues. See `hasDeclaredBackgroundPark`.
   //
-  // It rides `excuseLiveOwnWork` for the same reason the line below does: this is a QUEUE rule, and
+  // It rides `excuseLiveOwnWork` because this is a QUEUE rule, and
   // deriveAwaitingBackground opts out of it so the card can still state the fact. Without the opt-out the
   // card would be false for exactly the threads it exists to describe — the drawer and the full-screen
   // page would blank out at rest and read as "the agent died".
@@ -1524,22 +1492,13 @@ export function deriveNeedsYou(
   // A REGISTERED park is the same rule with a durable row behind it instead of a sentence: it excuses
   // the thread for as long as the row is armed and its target is live, whether or not any fence says so.
   if (excuseLiveOwnWork && runtime !== "exited" && (hasDeclaredBackgroundPark(tele, nowMs) || hasRegisteredBackgroundPark(tele, armedWatches, nowMs))) return false
-  // CI STILL RUNNING ON EVERY WATCHED PR. Ahead of the live-own-work line below, which would otherwise
-  // queue the same thread on the strength of the watcher being armed at all. Rides `excuseLiveOwnWork`
+  // CI STILL RUNNING ON EVERY WATCHED PR. Rides `excuseLiveOwnWork`
   // for the reason that flag exists: the CARD must still state the wait (deriveAwaitingBackground opts
   // out), or the drawer blanks at rest and reads as "the agent died".
   if (excuseLiveOwnWork && runtime !== "exited" && heldByRunningChecks(github, registeredPrWatches)) return false
-  // A TIMER PARK TAKES THE SAME SNOOZE (2026-08-25). It queues like a PR park — a visible handoff, never
-  // an auto-park — and since 2026-08-24 it cards like one too, with the resting card's event-Snooze as
-  // its one control. But it is not "live own work" (nothing of the thread's is running; the clock is),
-  // so it fell straight past this line to the bare-rest handoff below, which never reads the snooze:
-  // the click was recorded (bg_snooze_rested_at set), the card stayed in the queue, and the client —
-  // reading the snooze — un-hid the fence card above the still-showing resting card, so the same wait
-  // rendered twice on one queue card (maintainer 2026-08-25). Checked against the registry, not the declaration: a fence naming a fired
-  // timer is a bare rest, and a bare rest is not snoozable.
-  if (runtime !== "exited" && (hasLiveOwnWork(tele, registeredPrWatches) || hasParkedTimerWatch(tele, armedTimerIds))) return !bgSnoozeArmed(row)
-  // Bare rest is itself the handoff. It remains queued until the human explicitly sends more work,
-  // snoozes it, or archives it; merely opening/seeing the thread cannot silently clear the card.
+  // Every other rest is itself the handoff, a bare one and one on running work alike. It remains queued until
+  // the human explicitly sends more work, snoozes it, or archives it; merely opening/seeing the thread cannot
+  // silently clear the card.
   return true
 }
 
@@ -1552,7 +1511,7 @@ export function deriveNeedsYou(
 //     deriveWaitStatus's verdict. "Honour" is the scheduler's own reading (awaiting.needsInputParkHolds):
 //     every named item live and the `for:` not yet run out — so a wrong answer cannot hide a thread that
 //     nothing will wake.
-//  2. Any other rest on running work QUEUES, with the resting card and its event-snooze: `needs_input`, a
+//  2. Any other rest on running work QUEUES, with the resting card and its Snooze: `needs_input`, a
 //     fence with no answer (the scheduler bumps it), and a rest with work out and no fence at all (the
 //     sign-off nudge teaches the fence). This is where a live sub-agent, a registered watch and a PR whose
 //     CI is still running used to excuse the thread on frizz's guess; the worker says so now, or it queues.
@@ -1564,7 +1523,7 @@ export function deriveNeedsYou(
 // across), by snoozing it or by settling a question (handoffStands). A later quiet park does not: a PR
 // watcher's wake for news the worker had already read made it re-park `status: watching`, and its "ready,
 // unmerged" handoff sat in Snoozed with green CI (reported 2026-10-27). The thread
-// falls through to rule 2 instead, so the card keeps its event-snooze.
+// falls through to rule 2 instead, so the card keeps its Snooze.
 //
 // A PLAIN `status: needs_input` REPORT IS NOT HELD (2026-11-06). It was until then, and most reports said
 // "nothing needed from you right now": each one held every CI and shell park after it in the queue until
@@ -1608,11 +1567,8 @@ function needsInputQueues(
   // the scheduler is correcting it. Out of the queue while that correction is owed — unless an earlier
   // handoff the human has not reached is standing, which a refused fence never takes back.
   if (excuseLiveOwnWork && !holds && !handoffStands(row, tele, questionSettledAt) && !todoHandoffStands(row, tele, questionSettledAt, todoHandoffAt) && deriveParkInCorrection(row, tele, runtime, nowMs, registeredPrWatches, armedTimerIds, github, liveChildren, wakeDueAt)) return false
-  const queued = runtime !== "exited" && tele?.lastFence?.kind !== "done" && (hasLiveOwnWork(tele, registeredPrWatches) || hasParkedTimerWatch(tele, armedTimerIds))
-    ? !bgSnoozeArmed(row)
-    : true
-  if (fenceHeld && queued && queuedBy) queuedBy.heldHandoff = true
-  return queued
+  if (fenceHeld && queuedBy) queuedBy.heldHandoff = true
+  return true
 }
 
 /** Rule 1 short of a standing handoff: a working/watching park frizz could honour. */
@@ -1670,7 +1626,7 @@ export function parkedOnLiveThread(tele: SessionTelemetry | undefined, liveChild
 
 /** The steers a thread's current ```awaiting fence names under `threads:`. A steer is a wait only where the
  *  worker says it waits on the reply: one-way news ("the commit landed") expects none, so an unnamed steer
- *  must not count as something that will wake the thread (wakesOnItsOwn, the "until activity" snooze). */
+ *  must not count as something that will wake the thread (wakesOnItsOwn, an agent's "until activity" snooze). */
 function steersNamedByFence<T extends { to_slug: string }>(steers: readonly T[], tele: SessionTelemetry | undefined): T[] {
   if (steers.length === 0 || tele?.lastFence?.kind !== "awaiting") return []
   const named = new Set(readAwaitingPark(tele.lastFence.hints).items.filter((i) => i.kind === "thread").map((i) => threadFenceKey(i.value)))
@@ -1731,13 +1687,13 @@ export function peerReplyRest(
 }
 
 // Whether the newest handoff is still unreached: the human has not typed to the thread since it
-// (`restFromAt`), snoozed a rest at or after it (`bg_snooze_rested_at`, stamped by the resting card's
-// Snooze and the header's "Until activity"), settled a question since it (`questionSettledAt`) or
-// reported every step done (`stepsDoneAt`, which is not typing either, for the same reason).
+// (`restFromAt`), snoozed the thread until activity since it (`bg_snooze_rested_at`, which outlives the
+// snooze), settled a question since it (`questionSettledAt`) or reported every step done (`stepsDoneAt`, which
+// is not typing either, for the same reason).
 //
-// The snooze counts because it is the human's own answer to the card. Without it, a snooze pressed on the
-// handoff lasted one rest (bgSnoozeArmed), and the next no-news park put the card straight back, on every
-// wake after it, until the human typed something.
+// The snooze counts because it is the human's own answer to the card. Without it, a snooze on the handoff that
+// something else ended later put the old card straight back at the next no-news park, and on every wake after
+// it, until the human typed something.
 //
 // A settled question counts for the same reason. `restFromAt` cannot say so, because an answer must not
 // retire the OTHER questions that stand beside it (shared isHumanTypedMessage). This rule can, since a
@@ -1768,7 +1724,7 @@ function reachedSince(row: Pick<SessionRow, "bg_snooze_rested_at">, tele: Sessio
   return [...reached, questionSettledAt ?? Number.NaN].some((ms) => ms >= handoffMs)
 }
 
-/** The newest rest that told the human something, for an indefinite snooze to end on (thread-snooze.ts). Not
+/** The newest rest that told the human something, for "until activity" to end on (thread-snooze.ts). Not
  *  one the worker itself said is not for them (`status: working` or `watching`), whether or not the board
  *  could honor that park: the moment its shell ends and before its wake lands, it cannot. Not one on its
  *  fence alone, which points back at the rest before. And a registered done stands through later wakes, so
@@ -1799,21 +1755,10 @@ function finiteMs(iso: string | undefined): number | undefined {
 // remain the only places this state is stated in words — which is why the card must keep rendering
 // without a queue card behind it, and why the snooze below is dropped.
 //
-// The queue's event-Snooze is deliberately NOT inherited (bg_snooze_rested_at is nulled out below).
-// Snoozing is a QUEUE VERB — "stop showing me this card in the queue" — while this flag states a FACT
-// about the thread, and AwaitingBackgroundCard renders that fact on the drawer and the standalone page
-// too, where there is no Snooze affordance and nothing to dismiss. Inheriting the snooze let one queue
-// click blank all three surfaces at once: the drawer then showed NOTHING at rest — the shimmer stops and
-// the transcript just ends — which is exactly the "reads as if the agent died" failure the card exists to
-// prevent (found 2026-07-29 on a shell-only thread; the report was "there's no card for it in the UI —
-// when I click it, it opens it in a drawer"). The queue card itself stays hidden regardless, because the
-// queue list gates on needsYou (groups.ts `queued`), which still honours the snooze.
-//
-// SHELL-ONLY is why this went unnoticed at the time: the client's hasLiveOps then read raw sub-agents,
-// so a snoozed thread with a live child kept its spinner in the running band and stayed legibly alive,
-// while a snoozed shell-only one fell all the way through to a rested-band row with nothing behind it
-// anywhere. hasLiveOps now reads THIS flag, which is what makes a snoozed shell-only rest legible again:
-// no queue card, but a running-band row wearing the pulsing dot until the shell returns.
+// "UNTIL ACTIVITY" IS DELIBERATELY NOT INHERITED (its column is nulled out below). A snooze parks the thread;
+// this flag states a FACT about it, which `frizzctl` and the bands read whether or not the human has looked away.
+// Until 2026-07-29 one click on the queue card's Snooze blanked the drawer and the full page with it: nothing
+// was drawn at rest, which reads as if the agent died. Those surfaces draw the snooze's own card there now.
 export function deriveAwaitingBackground(
   row: SessionRow,
   tele: SessionTelemetry | undefined,
@@ -1847,7 +1792,7 @@ export function deriveAwaitingBackground(
   // went incremental: the question's card stays in the sign-off that asked it, and the park's awaiting
   // card is drawn at the bottom of the thread either way, through the transcript's fence block. All the
   // rule still withheld was the card's Snooze, on a thread the question keeps in the queue, while the
-  // server already honours that event-snooze ahead of a question (deriveNeedsYou, 2026-10-19). Reported
+  // server already honours that snooze ahead of a question (deriveNeedsYou, 2026-10-19). Reported
   // on a quiet park on a PR and a timer under a question asked one sign-off earlier.
   // The asks below still win: each holds the turn itself, or is a legacy worker's last-message fence.
   if (hasActionableInteraction || tele?.pendingAsk || tele?.pendingQuestion) return false
@@ -1873,14 +1818,14 @@ export function deriveAwaitingBackground(
   // the worker's last word.)
   if (tele?.lastFence?.kind === "awaiting" && !fenceParkStands(tele, { nowMs, armedTimerIds, registeredPrWatches, armedWatches, liveChildren })) return false
   // Every OTHER excusal deriveNeedsYou applies still outranks the card (a user wall-clock snooze, a
-  // delivered-but-unobserved follow-up); only the queue-owned event-snooze is dropped,
+  // delivered-but-unobserved follow-up); only "until activity" is dropped,
   // and the queue's live-OWN-WORK excusal is opted out of (excuseLiveOwnWork: false). That opt-out is
   // what keeps this flag meaningful at all: the very threads it describes are precisely the ones that
   // excusal removes from the queue, so inheriting it would make this function always false and blank the
   // drawer and full-screen page for a healthy thread resting on its children or on a shell. Since
   // 2026-08-01 that covers a shell-only rest too — it now has NO queue card at all, so this card in the
   // drawer and on the standalone page is the only place that state is stated in words.
-  return deriveNeedsYou({ ...row, bg_snooze_rested_at: null }, tele, runtime, hasActionableInteraction, nowMs, limitPause, false, deliveryProcessGone, {}, new Set(), armedTimerIds, armedWatches)
+  return deriveNeedsYou({ ...row, indefinite_snooze_at: null }, tele, runtime, hasActionableInteraction, nowMs, limitPause, false, deliveryProcessGone, {}, new Set(), armedTimerIds, armedWatches)
 }
 
 // WHICH BAND A REST OUT OF THE QUEUE SITS IN (2026-10-05) — ThreadView.waitStatus. deriveNeedsYou answers
@@ -1902,7 +1847,7 @@ export function deriveAwaitingBackground(
 // moves the reported thread, a 23h shell watcher on a pre-cut fence, into Snoozed with no fence change.
 //
 // ABSENT for every other shape, which the client reads as the old placement: a queued rest (it never
-// spins), a rest that is not at rest, an archived row, a declared `needs_input` the human event-snoozed
+// spins), a rest that is not at rest, an archived row, a declared `needs_input` the human snoozed
 // (the click parks it, not this), and a message on its way to the worker — a follow-up or an answer the
 // transcript has not shown yet, whose row keeps its Running placement until the turn starts.
 export function deriveWaitStatus(
@@ -2715,7 +2660,7 @@ function sessionThreadView(
   // carded as a stall and then silently become an ordinary bare rest — same lost work, no longer
   // mentioned. See hasUnretiredOwnAgents.
   const crashed = runtime === "exited" && (tele?.turn === "in-flight" || hasLiveBackgroundWork(tele) || headlessLostWork)
-  // AN INDEFINITE SNOOZE ENDS ON SOMETHING NEW, decided here and nowhere else, before anything below reads the
+  // "UNTIL ACTIVITY" ENDS ON SOMETHING NEW, decided here and nowhere else, before anything below reads the
   // row: from this line on the thread is simply not snoozed, and `assemble` writes that down in the same
   // build. The queue rule itself says whether the thread would queue, asked of the row with the snooze off
   // and with what the human had already been handed left out: a question asked by then does not count, and
@@ -2728,7 +2673,8 @@ function sessionThreadView(
     const newQuestions = questions.filter((q) => q.standing && Date.parse(q.askedAt) > sinceMs).length
     const newInteraction = interactionPresence.needsUser && (interactionPresence.needsUserSinceMs ?? finiteMs(tele.lastActivityAt) ?? 0) > sinceMs
     const queues = deriveNeedsYou(awake, tele, runtime, newInteraction, nowMs, limitPause, true, deliveryProcessGone, github, registeredPrWatches, armedTimerIds, armedWatches, newQuestions, answerInFlight, undefined, liveChildren, Math.max(questionSettledAt ?? sinceMs, sinceMs), todoHandoffAt, wakeDueAt)
-    if (indefiniteSnoozeEnds({
+    if (activitySnoozeEnds({
+      strandedByAgent: row.undated_snooze_by_agent === 1 && (runtime === "exited" || (runtime === "turn-idle" && !wakesOnItsOwn(row, tele, registeredPrWatches, armedTimerIds, liveChildren))),
       sinceMs,
       queues,
       asksAnew: newInteraction || newQuestions > 0,
@@ -2760,7 +2706,7 @@ function sessionThreadView(
   const needsYou = queuesForHuman && (!handoffToParent || (heldCards !== undefined && (heldCards.steps > 0 || standingCount > 0)))
   // A REFUSED QUIET PARK FRIZZ IS CORRECTING is a wake on its way, like an answer's: the row spins, in the
   // Running band, until the worker's next turn starts (deriveParkInCorrection).
-  const parkInCorrection = !archived && !needsYou && !bgSnoozeArmed(row) && deriveParkInCorrection(row, tele, runtime, nowMs, registeredPrWatches, armedTimerIds, github, liveChildren, wakeDueAt)
+  const parkInCorrection = !archived && !needsYou && !rowSnooze(row, nowMs) && deriveParkInCorrection(row, tele, runtime, nowMs, registeredPrWatches, armedTimerIds, github, liveChildren, wakeDueAt)
   const deliveryInFlight = !archived && deriveDeliveryInFlight(row, runtime, needsYou, deliveryProcessGone, answerInFlight || parkInCorrection, nowMs)
   const awaitingBackground = archived ? false : deriveAwaitingBackground(row, tele, runtime, interactionPresence.needsUser, nowMs, limitPause, deliveryProcessGone, github, registeredPrWatches, armedTimerIds, armedWatches, liveChildren)
   // hasFreshDelivery rather than deliveryInFlight: the spin stops after a minute, and a message still on
@@ -2865,8 +2811,7 @@ function sessionThreadView(
     archivedAt: state === "archived" ? row.archived_at ?? undefined : undefined,
     runningSince: row.running_since ?? undefined,
     // The human's snooze, whichever kind. `awaitingBackground` still ignores "Until activity" — that flag
-    // states whether the thread is waiting, which the snooze does not change — so hiding the resting card
-    // behind it is a presentation rule the client applies, not a second opinion about the thread's state.
+    // states whether the thread is waiting, which the snooze does not change.
     snooze: rowSnooze(row, nowMs),
     pinnedAt: row.pinned_at ?? undefined,
     leavePinned: row.leave_pinned_at ? true as const : undefined,
@@ -2878,7 +2823,7 @@ function sessionThreadView(
     handoffToParent: handoffToParent ? true as const : undefined,
     cardsWithHuman: heldCards,
     handoffRestAt: handoffToParent ? childStopAt(row, tele, { crashed, exited: runtime === "exited" }) : undefined,
-    // Whether "Until activity" can be offered: see wakesOnItsOwn. False on a dead worker and on an archived
+    // Whether an agent may snooze it until activity: see wakesOnItsOwn. False on a dead worker and on an archived
     // thread, which nothing wakes.
     wakesOnItsOwn: (!archived && runtime !== "exited" && wakesOnItsOwn(row, tele, registeredPrWatches, armedTimerIds, liveChildren)) || undefined,
     // Only where the handoff is what queued it: the park would otherwise have held (QueuedBy).
@@ -3416,14 +3361,14 @@ export function createBoard(
     runningPrimed = true
   }
 
-  // The indefinite snoozes this build found over (sessionThreadView, liftParentsOfHeldChildren), written to
+  // The "until activity" snoozes this build found over (sessionThreadView, liftParentsOfHeldChildren), written to
   // their rows. The view already ships without the snooze, so the row and what is drawn agree from here on,
   // and the thread stays back even once whatever ended the snooze has been dealt with.
   function recordEndedSnoozes(threads: readonly ThreadView[]): void {
     for (const row of validRowsOf.valid) {
       if (row.indefinite_snooze_at == null) continue
       const view = threads.find((t) => t.id === row.slug)
-      if (view && view.snooze?.kind !== "indefinite" && view.state !== "archived") storage.endIndefiniteSnooze(row.slug, row.indefinite_snooze_at)
+      if (view && view.snooze?.kind !== "activity" && view.state !== "archived") storage.endActivitySnooze(row.slug, row.indefinite_snooze_at)
     }
   }
 

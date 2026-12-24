@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react"
 import { AlarmClock, Check } from "lucide-react"
+import { standingSnooze } from "@frizz/shared"
 import { useThreadSnapshot } from "../hooks.ts"
 import { useBackDismiss } from "../lib/backDismiss.ts"
 import type { SendMode } from "../lib/sendMode.ts"
-import { shownSnooze, snoozeLength } from "../lib/snooze.ts"
+import { snoozeLength } from "../lib/snooze.ts"
 import { threadLifecycleAvailability } from "../lib/threadLifecycle.ts"
 import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
 import { ActionRow, CustomSnoozeView, SnoozeView } from "./MobileThreadActionsSheet.tsx"
@@ -45,7 +46,7 @@ export function PhoneBarMenu({ slug, verb, send, onMarkDone, onClose, onFiled }:
   }, [gone, dismiss])
   if (!thread) return null
   const lifecycle = threadLifecycleAvailability(thread)
-  const snooze = shownSnooze(thread)
+  const snooze = standingSnooze(thread)
   const page = { thread, dismiss, onFiled }
   return (
     <MobileBottomSheet title={view === "menu" ? "More actions" : "Snooze"} onRequestClose={() => dismiss()} dataAttr="data-phone-bar-sheet" scrollKey={view}>

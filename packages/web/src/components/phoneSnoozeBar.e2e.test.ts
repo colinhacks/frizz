@@ -13,7 +13,7 @@ const baseUrl = process.env.FRIZZ_PHONE_SNOOZE_BAR_E2E_URL
 // answers are stubbed, in the fixture:
 //
 //   1. On a phone the bar reads [keyboard] [Snooze | ⌃], with no Mark done, fits a 360px screen, and the card
-//      has no Snooze. Tapping it sends the card's own event-snooze for this thread's session.
+//      has no Snooze. Tapping it snoozes this thread's session until activity.
 //   2. The Snooze is the resting row's alone: the keyboard button turns the bar into a prompt without it, and
 //      without a Mark done. The caret stays, so both are still a menu away.
 //   3. It is offered exactly where the card would offer it: not on a worker's own `watching` park (the
@@ -23,8 +23,8 @@ const baseUrl = process.env.FRIZZ_PHONE_SNOOZE_BAR_E2E_URL
 //      The card drops its button only while the bar carries one, so a read-and-answer session's phone,
 //      whose prompt box has no bar verbs, keeps the card's (pullfrog on colinhacks/frizz#162).
 //   4. The caret's Snooze offers "Until activity" under the clock times, as the desktop's menu does, and a
-//      thread parked that way reads as parked there, with the Wake now that clears it. Where nothing can
-//      wake the thread, the row is absent.
+//      thread parked that way reads as parked there, with the Wake now that clears it. A thread nothing can
+//      wake has the row too.
 //   5. The caret's menu carries whatever the button beside it does not: Mark done beside a Snooze, and on a
 //      finished thread the times alone. The header's ⋯ carries neither, unless the bar has no caret.
 //   6. A message just sent is not a finished thread: Mark done never takes the place of the Send under the
@@ -111,7 +111,7 @@ test("a phone snoozes a resting thread from its bottom bar", {
     await page.waitForFunction(() => (window as unknown as { __sent: Sent[] }).__sent.some((s) => s.rpc === "setThreadSnooze"))
     const woken = (await sent()).find((s) => s.rpc === "setThreadSnooze")!.body as Sent["body"] & { until?: string | null }
     assert.equal(woken.slug, "awaiting-bg-demo", "Undo wakes the thread it snoozed")
-    assert.equal(woken.until, null, "with no time, which clears the event-snooze too")
+    assert.equal(woken.until, null, "with no time, which clears either snooze")
 
     // ---- 2. the open field is a prompt, without the Snooze ----
     await phone(390)
@@ -166,17 +166,14 @@ test("a phone snoozes a resting thread from its bottom bar", {
     await open("watch=one&phone=1")
     await page.tap("[data-phone-bar-menu]")
     await tapSettled("[data-thread-action='snooze']")
-    await page.waitForSelector("[data-thread-action='snooze-activity']")
-    assert.equal(await page.$eval("[data-thread-action='snooze-activity']", (b) => (b as HTMLButtonElement).disabled), false, "a thread with its own work out can be parked until activity")
     await tapSettled("[data-thread-action='snooze-activity']")
     await page.waitForFunction(() => (window as unknown as { __sent: Sent[] }).__sent.some((s) => s.rpc === "snoozeAwaitingBackground"))
     await page.waitForFunction(() => !document.querySelector("[data-thread-action='snooze-activity']"))
-    // Where nothing but the reader can end the park (a steps rest), the row is absent, not greyed.
+    // A steps rest waits on the reader alone, and can be put off the same way.
     await open("steps=1&phone=1")
     await page.tap("[data-phone-bar-menu]")
     await tapSettled("[data-thread-action='snooze']")
-    await page.waitForSelector("[data-thread-action='snooze-custom']")
-    assert.equal(await present("[data-thread-action='snooze-activity']"), false, "nothing can wake it, so the sheet offers no such park")
+    await page.waitForSelector("[data-thread-action='snooze-activity']:not(:disabled)")
 
     // A thread parked until activity reads as parked on the times the caret opens on, and Wake now clears it.
     // Parked, the thread draws no resting card (showsRestingCard), so the page is up once its header is.
@@ -191,7 +188,9 @@ test("a phone snoozes a resting thread from its bottom bar", {
 
     // ---- 5. the caret's menu carries what the button beside it does not, and the ⋯ carries neither ----
     const actions = (sheet: string) => page.$$eval(`${sheet} [data-thread-action]`, (rows) => rows.map((row) => row.getAttribute("data-thread-action")))
-    // Wake now above is still moving the page (it reopens the thread), so leave it before the next load.
+    // Wake now closes its sheet by stepping back in history, and says so once it has. A load begun before that
+    // is aborted by it. Then leave the page, which the wake is still moving (it reopens the thread).
+    await page.waitForFunction(() => document.body.innerText.includes("Snooze cleared"))
     await page.goto("about:blank")
     await open("watch=one&phone=1")
     await page.tap("[data-phone-bar-menu]")

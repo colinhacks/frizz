@@ -1,4 +1,4 @@
-import { SnoozeUntil, snoozeParksThread, type ThreadSnooze } from "@frizz/shared"
+import { SnoozeUntil, type ThreadSnooze } from "@frizz/shared"
 import type { SessionRow } from "./storage.ts"
 
 // THE HUMAN'S SNOOZE ON A THREAD, READ OFF ITS ROW. The row stores each kind in its own columns (one
@@ -9,12 +9,11 @@ import type { SessionRow } from "./storage.ts"
 /** What Storage.setSnooze writes: a kind, with what the row has to remember about it. */
 export type SnoozeWrite =
   | { kind: "until"; until: string; prompt?: string | null }
-  /** Bound to the rest it was taken on: `restedAt` is the row's `rested_at`. */
-  | { kind: "activity"; restedAt: string }
-  /** `crashed`: the thread had already crashed, so that crash is not news (indefiniteSnoozeEnds). */
-  | { kind: "indefinite"; since: string; crashed: boolean }
+  /** `crashed`: the thread had already crashed, so that crash is not news (activitySnoozeEnds). `byAgent`: an
+   *  agent's, not the human's own (shared ThreadSnooze). */
+  | { kind: "activity"; since: string; crashed: boolean; byAgent?: boolean }
 
-export type SnoozeColumns = Pick<SessionRow, "snoozed_until" | "snooze_prompt" | "bg_snooze_rested_at" | "rested_at" | "indefinite_snooze_at">
+export type SnoozeColumns = Pick<SessionRow, "snoozed_until" | "snooze_prompt" | "indefinite_snooze_at" | "undated_snooze_by_agent">
 
 // THE INSTANT, PARSED ONCE PER VALUE. Every open thread's view is derived on every build, and this schema
 // ran on every one of them: zod's failure path builds an issue list, so a row with no snooze (nearly every
@@ -33,35 +32,28 @@ function snoozeInstantOf(value: string | null | undefined): number | undefined {
   return at ?? undefined
 }
 
-// The event-snooze ("Until activity") is armed for the CURRENT rest iff the captured rested_at still
-// equals the row's rested_at. rested_at only advances when the top-level turn comes to a NEW rest, so
-// any advance — the exact event of a sub-agent/shell returning and the worker acting on it — auto-clears
-// the snooze and re-surfaces the card. No scheduler, no reaper: the snooze expires itself on next rest.
-// That self-clearing IS the promise the card's Snooze button makes to the human ("until one of the
-// background shells completes, in which case the agent will resume automatically" — maintainer
-// 2026-08-04): a Claude/Codex worker is re-invoked by its own completion notification, and the card comes
-// back the moment that turn ends. A shell that never finishes therefore stays snoozed, which is the point.
-export function bgSnoozeArmed(row: Pick<SessionRow, "bg_snooze_rested_at" | "rested_at">): boolean {
-  return row.bg_snooze_rested_at != null && row.rested_at != null && row.bg_snooze_rested_at === row.rested_at
-}
-
-/** The snooze standing on this row at `nowMs`. The writer leaves at most one kind; the order only settles a
- *  row an older Frizz wrote, where a clock can sit beside an event-snooze. */
+/** The snooze standing on this row at `nowMs`. The writer leaves at most one kind. */
 export function rowSnooze(row: SnoozeColumns, nowMs: number): ThreadSnooze | undefined {
-  if (row.indefinite_snooze_at != null) return { kind: "indefinite", since: row.indefinite_snooze_at }
+  if (row.indefinite_snooze_at != null) {
+    return { kind: "activity", since: row.indefinite_snooze_at, ...(row.undated_snooze_by_agent === 1 ? { byAgent: true as const } : {}) }
+  }
   const at = snoozeInstantOf(row.snoozed_until)
-  if (at !== undefined && at > nowMs) return { kind: "until", until: row.snoozed_until!, ...(row.snooze_prompt ? { prompt: row.snooze_prompt } : {}) }
-  return bgSnoozeArmed(row) ? { kind: "activity" } : undefined
+  if (at === undefined || at <= nowMs) return undefined
+  return { kind: "until", until: row.snoozed_until!, ...(row.snooze_prompt ? { prompt: row.snooze_prompt } : {}) }
 }
 
-/** Has the human parked this whole thread, whatever it asks (shared snoozeParksThread)? */
-export function rowParked(row: SnoozeColumns, nowMs: number): boolean {
-  const snooze = rowSnooze(row, nowMs)
-  return snooze !== undefined && snoozeParksThread(snooze)
+/** DOES THE SNOOZE ALSO HOLD WHAT FRIZZ WOULD SEND BY ITSELF to a thread that was cut off: the continue after a
+ *  network block, the resume after a restart? One with a date does, because its own end picks the thread up.
+ *  "Until activity" has no such end: the work it hides goes on, and a cut-off left where it is would come back to
+ *  the human as a crash Frizz could have resumed. */
+export function snoozeHoldsResume(row: SnoozeColumns, nowMs: number): boolean {
+  return rowSnooze(row, nowMs)?.kind === "until"
 }
 
-/** What a thread holds beside an indefinite snooze, as the board just derived it. */
+/** What a thread holds beside its "Until activity" snooze, as the board just derived it. */
 export interface SinceSnoozed {
+  /** An agent's snooze whose thread is at rest with nothing left of its own that could wake it. */
+  strandedByAgent: boolean
   /** The snooze's own instant. */
   sinceMs: number
   /** Would the thread queue if it were not snoozed, leaving out what the human had already been handed when they
@@ -84,7 +76,7 @@ export interface SinceSnoozed {
 }
 
 /**
- * DOES SOMETHING NEW END AN INDEFINITE SNOOZE? (2026-12-23) The human parked the thread knowing what it held,
+ * WHAT ENDS "UNTIL ACTIVITY" (2026-12-23). The human parked the thread knowing what it held,
  * so everything already waiting at that instant stays parked: an open question, a done card, a crash.
  * Only something NEWER that needs them brings the thread back to the queue: a question or steps, finished
  * work, a crash or a failure. A wake that asks nothing of them changes nothing, and the thread keeps its
@@ -92,8 +84,12 @@ export interface SinceSnoozed {
  * thread's message, a rest on its signal fence alone.
  *
  * Each reason is compared by its OWN instant, because `queues` cannot say which one queued the thread.
+ *
+ * An AGENT's ends as well once nothing of the thread's own can wake it. The human's is kept where they look for
+ * it, at the top of Snoozed; an agent's is not, so a thread nothing will wake would be lost behind it.
  */
-export function indefiniteSnoozeEnds(t: SinceSnoozed): boolean {
+export function activitySnoozeEnds(t: SinceSnoozed): boolean {
+  if (t.strandedByAgent) return true
   if (!t.queues) return false
   const after = (ms: number | undefined): boolean => ms !== undefined && ms > t.sinceMs
   if (t.asksAnew || after(t.handedOverMs)) return true

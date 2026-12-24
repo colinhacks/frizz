@@ -88,11 +88,11 @@ test("Snoozed reads soonest first, its no-clock park last", () => {
   assert.deepEqual(lists.snoozed.map((t) => t.id), ["snooze-40m", "snooze-15h", "snooze-2d", "watching-pr"])
 })
 
-// "INDEFINITELY" (2026-12-23) is the human's own to-do list, so it leads the soonest wake, latest first.
-test("threads snoozed indefinitely lead Snoozed, the most recently snoozed first", () => {
+// "UNTIL ACTIVITY" is the human's own to-do list (2026-12-23), so it leads the soonest wake, latest first.
+test("threads snoozed until activity lead Snoozed, the most recently snoozed first", () => {
   const someday = [
-    row("someday-old", { needsYou: false, lastAssistantAt: ago(1), snooze: { kind: "indefinite", since: ago(600) } }),
-    row("someday-new", { needsYou: false, lastAssistantAt: ago(900), snooze: { kind: "indefinite", since: ago(30) } }),
+    row("someday-old", { needsYou: false, lastAssistantAt: ago(1), snooze: { kind: "activity", since: ago(600) } }),
+    row("someday-new", { needsYou: false, lastAssistantAt: ago(900), snooze: { kind: "activity", since: ago(30) } }),
   ]
   const lists = phoneLists(sectionThreads([...board, ...someday], "fifo"), "fifo", now)
   assert.deepEqual(lists.snoozed.map((t) => t.id), ["someday-new", "someday-old", "snooze-40m", "snooze-15h", "snooze-2d", "watching-pr"])

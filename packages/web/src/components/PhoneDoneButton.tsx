@@ -121,7 +121,7 @@ export function phoneRestVerb(thread: ThreadView): "done" | "snooze" | null {
 /**
  * THE BAR OF A THREAD AT REST: [keyboard] [its one verb | ⌃] (phoneRestVerb, PhoneBarControls).
  *
- * The Snooze is the resting awaiting card's own event-snooze, "until new activity" (AwaitingBackgroundCard),
+ * The Snooze is the resting awaiting card's own Snooze, "until activity" (AwaitingBackgroundCard),
  * carried by the bar on a phone instead of by the card. In the card it sat mid-transcript and scrolled away
  * with it. It leaves the thread as Done does, with the same Undo in its toast (lib/mobileTriage
  * snoozeUntilActivityAndAdvance), and as the desktop's Snooze leaves the drawer: both take the thread off the

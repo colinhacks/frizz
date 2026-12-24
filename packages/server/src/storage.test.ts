@@ -517,13 +517,13 @@ test("a snooze carrying a prompt outlives its deadline for the waker, and the pa
   s.close()
 })
 
-test("an indefinite snooze survives a restart and every sweep of due clocks, and only its own end or Archive takes it off", () => {
-  const dir = mkdtempSync(join(tmpdir(), "frizz-storage-snooze-indefinite-"))
+test("until activity survives a restart and every sweep of due clocks, and only its own end or Archive takes it off", () => {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-storage-snooze-activity-"))
   const path = join(dir, "ui.db")
   const since = "2026-07-14T08:45:12.345Z"
   let s = createStorage(path, "p")
   s.upsertSession(row({ slug: "parked", state: "open" }))
-  s.setSnooze("parked", { kind: "indefinite", since, crashed: true })
+  s.setSnooze("parked", { kind: "activity", since, crashed: true })
   s.close()
 
   s = createStorage(path, "p")
@@ -534,15 +534,47 @@ test("an indefinite snooze survives a restart and every sweep of due clocks, and
   assert.deepEqual(held(), [since, 1], "a watcher's news ends a clock, not this")
 
   // A build that read an older snooze cannot end the one taken since.
-  assert.equal(s.endIndefiniteSnooze("parked", "2026-07-14T08:00:00.000Z"), false)
+  assert.equal(s.endActivitySnooze("parked", "2026-07-14T08:00:00.000Z"), false)
   assert.deepEqual(held(), [since, 1])
-  assert.equal(s.endIndefiniteSnooze("parked", since), true)
+  assert.equal(s.endActivitySnooze("parked", since), true)
   assert.deepEqual(held(), [null, 0])
 
-  s.setSnooze("parked", { kind: "indefinite", since, crashed: false })
+  s.setSnooze("parked", { kind: "activity", since, crashed: false })
   s.setState("parked", "archived")
   s.setState("parked", "open")
   assert.deepEqual(held(), [null, 0], "Archive drops it, and reopening never brings it back")
+  s.close()
+})
+
+// The snooze this replaced stood on ONE rest, and no server writes it any more. An update that dropped it would
+// put every thread the human had parked that way back in their queue at once.
+test("the threads the older until-activity was holding carry over to the new one, once", () => {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-storage-snooze-carry-"))
+  const path = join(dir, "ui.db")
+  const rest = "2026-07-14T08:00:00.000Z"
+  let s = createStorage(path, "p")
+  for (const slug of ["held", "moved-on", "dated", "finished", "plain"]) {
+    s.upsertSession(row({ slug, session_id: `sid-${slug}`, state: "open" }))
+    s.setRestedAt(slug, rest)
+  }
+  s.setSnooze("dated", { kind: "until", until: "2099-01-01T00:00:00.000Z" })
+  s.setState("finished", "archived")
+  s.close()
+  const older = new Database(path)
+  older.exec("ALTER TABLE session DROP COLUMN undated_snooze_by_agent")
+  const stamp = older.prepare("UPDATE session SET bg_snooze_rested_at = ? WHERE slug = ?")
+  for (const slug of ["held", "dated", "finished"]) stamp.run(rest, slug)
+  stamp.run("2026-07-14T07:00:00.000Z", "moved-on")
+  older.close()
+
+  const kinds = () => s.allSessions().filter((r) => rowSnooze(r, Date.now())).map((r) => { const z = rowSnooze(r, Date.now())!; return [r.slug, z.kind, z.kind === "activity" && z.byAgent === true] }).sort()
+  s = createStorage(path, "p")
+  assert.deepEqual(kinds(), [["dated", "until", false], ["held", "activity", true]])
+  // Woken since, it stays woken: a later boot carries nothing over.
+  s.endActivitySnooze("held", s.getSession("held")!.indefinite_snooze_at!)
+  s.close()
+  s = createStorage(path, "p")
+  assert.deepEqual(kinds(), [["dated", "until", false]])
   s.close()
 })
 
@@ -551,8 +583,8 @@ test("a thread holds one snooze: each kind replaces whichever stood", () => {
   s.upsertSession(row({ slug: "one", state: "open", rested_at: "2026-07-14T08:00:00.000Z" }))
   const kinds: SnoozeWrite[] = [
     { kind: "until", until: "2099-01-01T00:00:00.000Z", prompt: "Check the build." },
-    { kind: "activity", restedAt: "2026-07-14T08:00:00.000Z" },
-    { kind: "indefinite", since: "2026-07-14T09:00:00.000Z", crashed: true },
+    { kind: "activity", since: "2026-07-14T09:00:00.000Z", crashed: true },
+    { kind: "activity", since: "2026-07-14T09:30:00.000Z", crashed: false, byAgent: true },
   ]
   for (const first of kinds) {
     for (const next of kinds) {
@@ -560,9 +592,9 @@ test("a thread holds one snooze: each kind replaces whichever stood", () => {
       s.setSnooze("one", next)
       const r = s.getSession("one")!
       assert.deepEqual(
-        [r.snoozed_until !== null, r.snooze_prompt != null, r.bg_snooze_rested_at != null, r.indefinite_snooze_at != null, r.indefinite_snooze_crashed === 1],
-        [next.kind === "until", next.kind === "until", next.kind === "activity", next.kind === "indefinite", next.kind === "indefinite"],
-        `${first.kind} then ${next.kind}`,
+        [r.snoozed_until, r.snooze_prompt, r.indefinite_snooze_at, r.indefinite_snooze_crashed === 1, r.undated_snooze_by_agent === 1],
+        next.kind === "until" ? [next.until, next.prompt, null, false, false] : [null, null, next.since, next.crashed, next.byAgent === true],
+        `${JSON.stringify(first)} then ${JSON.stringify(next)}`,
       )
     }
   }

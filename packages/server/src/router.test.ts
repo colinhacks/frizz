@@ -619,13 +619,11 @@ test("Snooze and Mark as done RPCs record human interactions and notify transcri
   h.storage.upsertSession(row(slug))
   h.storage.setRestedAt(slug, "2026-12-01T10:00:00.000Z")
   h.addExitedThread(slug)
-  const thread = h.snapshot.threads.at(-1)!
-  thread.wakesOnItsOwn = true
 
   const emitted: string[][] = []
   h.ctx.transcriptChange.on((slugs) => emitted.push(slugs))
 
-  // 1. Event-snooze ("Until activity")
+  // 1. "Until activity"
   await h.router.snoozeAwaitingBackground.handler({ input: { slug, sessionId: `sid-${slug}` } })
   assert.deepEqual(h.storage.listHumanInteractions(slug).map((x) => x.kind), ["snooze"])
   assert.deepEqual(emitted.at(-1), [slug])
@@ -802,7 +800,7 @@ test("steerThread delivers a wrapped, attributed message through the follow-up p
   h.storage.close()
 })
 
-test("a message from the human ends an indefinite snooze, and one from another thread does not", async () => {
+test("a message from the human ends until activity, and one from another thread does not", async () => {
   const h = harness({ ...noopTailer, get: () => ({ lastAssistantAt: "2026-01-01T00:00:00.000Z", turn: "idle" }) } as unknown as Tailer)
   const slug = "someday-thread"
   const since = "2026-07-14T08:45:00.000Z"
@@ -810,7 +808,7 @@ test("a message from the human ends an indefinite snooze, and one from another t
   h.storage.upsertSession(row(slug))
   h.storage.setBackend(slug, "codex")
   h.storage.setCodexRuntime(slug, "app-server")
-  h.storage.setSnooze(slug, { kind: "indefinite", since, crashed: false })
+  h.storage.setSnooze(slug, { kind: "activity", since, crashed: false })
   ;(h.ctx as { codexAppServer?: unknown }).codexAppServer = {
     binding: () => ({ state: "active", currentTurnId: null }),
     turnLiveness: () => undefined,

@@ -326,27 +326,23 @@ function monitorDescription(watch: ThreadWatchView): string | undefined {
   return watch.command?.description || watch.command?.monitor?.description || undefined
 }
 
-/** Does the CHAT show the resting card at the bottom of this thread?
-
+/** Does the CHAT have a resting card to show at the bottom of this thread? Whether it is the card that holds the
+ *  slot is the ladder's (components/runtimeStatusRung restingCardWins), where a snooze outranks it.
  *
- *  Three conditions, and the last two were added on 2026-08-14 after the maintainer found it on threads
- *  it had no business being on
+ *  Three conditions, and the last two were added after the maintainer found it on threads it had no business
+ *  being on
  *
  *  - `awaitingBackground` — the server says the thread is waiting on something it NAMED.
  *  - AT REST, checked here rather than inferred. The card's slot already loses to the working indicator,
  *    but that indicator keys on `running`/`spawning` alone, so every other non-resting runtime — a
  *    permission prompt, an exited pane — fell through to a card claiming a rest that is not happening.
- *  - NOT EVENT-SNOOZED. This one reverses a dated decision rather than extending it: the snooze was
- *    deliberately confined to the queue, because the drawer showing NOTHING at rest reads as "the agent
- *    died". That argument is about a thread nobody has parked. Once the human has parked THIS rest, the
- *    same card with the same button one surface over is not information.
  *  - NOT A FENCE THAT NAMES QUESTIONS (2026-10-08, lib/awaitingPresentation awaitingDefersToQuestions):
  *    the question cards at this rest are the ending, and the live work is in the ops summary. */
 export function showsRestingCard(
-  thread: Pick<ThreadView, "awaitingBackground" | "runtime" | "snooze" | "lastFence"> | undefined,
+  thread: Pick<ThreadView, "awaitingBackground" | "runtime" | "lastFence"> | undefined,
 ): boolean {
   if (thread?.lastFence?.kind === "awaiting" && awaitingDefersToQuestions(thread.lastFence.hints)) return false
-  return thread?.awaitingBackground === true && thread.runtime === "turn-idle" && thread.snooze?.kind !== "activity"
+  return thread?.awaitingBackground === true && thread.runtime === "turn-idle"
 }
 
 /** Does the transcript's tail carry the to-do list forward from an earlier rest? The thread is at rest, its

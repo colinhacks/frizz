@@ -15,10 +15,8 @@ import {
   SNOOZE_PRESETS,
   activitySnoozeRow,
   formatSnoozeWake,
-  indefiniteSnoozeRow,
   localDateTimeInputValue,
   parseLocalSnooze,
-  shownSnooze,
   snoozeLength,
   snoozePresetInstant,
   snoozeState,
@@ -168,7 +166,7 @@ function ActionsList({ thread, title, underHeader, setView, startRename, dismiss
   const pinned = isPinned(thread)
   // A child thread drawn under its parent is a row of no band, so the shelf could never show it.
   const pinnable = owned && !isChildThread(thread)
-  const snooze = shownSnooze(thread)
+  const snooze = standingSnooze(thread)
   const goalOn = thread.recurringPrompt?.stopHook === true || thread.recurringPrompt?.heartbeat === true || thread.recurringPrompt?.postCompaction === true
   const links = thread.links ?? []
   const todos = thread.humanTodos ?? []
@@ -337,20 +335,16 @@ export function SnoozeView({ thread, back, custom, dismiss, onFiled }: Omit<Snoo
   back: (() => void) | undefined
   custom: () => void
 }) {
-  const snooze = shownSnooze(thread)
+  const snooze = standingSnooze(thread)
   const { busy, apply } = useSnoozeApply({ thread, dismiss, onFiled })
   const pick = (preset: SnoozePreset) => {
     void apply(snoozePresetInstant(preset))
   }
-  // "UNTIL ACTIVITY", under the clock times as the desktop's alarm-clock menu has it (SnoozeMenu,
-  // lib/snooze activitySnoozeRow): the park with no clock, the resting card's own event-snooze. Where
-  // nothing but a person could end that park, the desktop greys the row and gives the reason on hover; a
-  // phone has no hover, and a greyed row with its reason spelled out under it is a caption for a control
-  // that does nothing, so here the row is simply absent.
+  // "UNTIL ACTIVITY", under the clock times as the desktop's alarm-clock menu has it (SnoozeMenu, lib/snooze
+  // activitySnoozeRow). While a turn runs the desktop grays the row and gives the reason on hover; a phone has no
+  // hover, and a grayed row with its reason spelled out under it is a caption for a control that does nothing,
+  // so here the row is simply absent.
   const activity = activitySnoozeRow(thread)
-  // "INDEFINITELY" (2026-12-23), on every rested thread, dead worker or not. Absent, like the row above, only
-  // while a turn runs.
-  const indefinite = indefiniteSnoozeRow(thread)
   // Whichever snooze the thread is in — set here, by the bar's Snooze or the card's — is stated above the
   // rows, with the Wake now that clears it (setThreadSnooze's `until: null` clears any), as the desktop's
   // menu does.
@@ -387,15 +381,6 @@ export function SnoozeView({ thread, back, custom, dismiss, onFiled }: Omit<Snoo
           icon={<AlarmClock size={19} />}
           label="Until activity"
           onClick={() => void park(rpc.snoozeAwaitingBackground, "Snoozed until activity")}
-        />
-      )}
-      {indefinite.enabled && (
-        <ActionRow
-          data="snooze-indefinitely"
-          disabled={busy || parkBusy}
-          icon={<AlarmClock size={19} />}
-          label="Indefinitely"
-          onClick={() => void park(rpc.snoozeIndefinitely, "Snoozed indefinitely")}
         />
       )}
       <div className="my-1 h-px bg-border" />

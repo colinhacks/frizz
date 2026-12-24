@@ -2,15 +2,12 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import {
   DEFAULT_SNOOZE_PRESET,
-  NOTHING_CAN_WAKE_IT,
   activitySnoozeRow,
   formatSnoozedUntil,
   formatSnoozeWake,
   formatAutoSnoozedUntil,
   formatUserSnooze,
-  indefiniteSnoozeRow,
   sameSnooze,
-  shownSnooze,
   snoozePromptPreview,
   isSnoozePreset,
   localDateTimeInputValue,
@@ -132,47 +129,19 @@ test("a snooze prompt preview collapses to one line and truncates without spilli
   assert.equal(snoozePromptPreview("abcde", 5), "abcde", "exactly at the cap is not truncated")
 })
 
-// "UNTIL ACTIVITY" — the snooze menu's one row that is not a clock (2026-10-19). Offered only where the
-// server says something can end it; greyed out where nothing can, with the reason kept for the hover
-// (maintainer).
-test("activitySnoozeRow: offered on a rest something can end, greyed out with a hover reason otherwise", () => {
-  assert.deepEqual(activitySnoozeRow({ runtime: "turn-idle", wakesOnItsOwn: true }), { enabled: true })
-  assert.deepEqual(activitySnoozeRow({ runtime: "turn-idle", wakesOnItsOwn: undefined }), { enabled: false, reason: NOTHING_CAN_WAKE_IT })
-  assert.deepEqual(activitySnoozeRow({ runtime: "exited", wakesOnItsOwn: true }), { enabled: false, reason: NOTHING_CAN_WAKE_IT }, "a dead worker wakes for nothing")
-  // A turn in flight rests by itself; there is no rest to park yet.
-  assert.deepEqual(activitySnoozeRow({ runtime: "running", wakesOnItsOwn: true }), { enabled: false, reason: "Working now" })
-})
-
-test("\"Until activity\" shows as a snooze only while it holds: at rest, with something still to end it", () => {
-  const t = { snooze: { kind: "activity" }, runtime: "turn-idle", wakesOnItsOwn: true } as const
-  assert.deepEqual(shownSnooze(t), { kind: "activity" })
-  assert.equal(shownSnooze({ ...t, wakesOnItsOwn: undefined }), undefined, "the server no longer honours it")
-  assert.equal(shownSnooze({ ...t, runtime: "running" }), undefined, "its own turn is the activity")
-  assert.equal(shownSnooze({ ...t, snooze: undefined }), undefined)
-})
-
-// "INDEFINITELY" (2026-12-23): the one park offered on a thread nothing will ever wake, a dead worker included.
-test("indefiniteSnoozeRow: offered on every rest, whatever could end it", () => {
-  assert.equal(indefiniteSnoozeRow({ runtime: "turn-idle" }).enabled, true)
-  assert.equal(indefiniteSnoozeRow({ runtime: "exited" }).enabled, true)
-  assert.equal(indefiniteSnoozeRow({ runtime: "perm-prompt" }).enabled, true)
-  assert.equal(indefiniteSnoozeRow({ runtime: "running" }).enabled, false)
-  assert.equal(indefiniteSnoozeRow({ runtime: "spawning" }).enabled, false)
-})
-
-test("shownSnooze: an indefinite snooze needs nothing to end it, and a clock that ran out is none", () => {
-  const indefinite = { kind: "indefinite", since: "2026-12-23T09:00:00.000Z" } as const
-  assert.deepEqual(shownSnooze({ snooze: indefinite, runtime: "exited" }), indefinite)
-  const until = { kind: "until", until: "2026-12-23T09:00:00.000Z" } as const
-  assert.deepEqual(shownSnooze({ snooze: until, runtime: "exited" }, Date.parse("2026-12-23T08:59:59.000Z")), until)
-  assert.equal(shownSnooze({ snooze: until, runtime: "exited" }, Date.parse(until.until)), undefined)
+// "UNTIL ACTIVITY": the one snooze with no date, offered on a thread nothing will ever wake, a dead worker included.
+test("activitySnoozeRow: offered on every rest, whatever could end it", () => {
+  for (const runtime of ["turn-idle", "exited", "perm-prompt"] as const) assert.equal(activitySnoozeRow({ runtime }).enabled, true, runtime)
+  for (const runtime of ["running", "spawning"] as const) assert.equal(activitySnoozeRow({ runtime }).enabled, false, runtime)
 })
 
 test("sameSnooze: by content, since the board hands over a new object on every delta", () => {
   const until = "2026-12-23T09:00:00.000Z"
   assert.equal(sameSnooze({ kind: "until", until }, { kind: "until", until }), true)
   assert.equal(sameSnooze({ kind: "until", until }, { kind: "until", until, prompt: "Check CI" }), false)
-  assert.equal(sameSnooze({ kind: "indefinite", since: until }, { kind: "until", until }), false)
-  assert.equal(sameSnooze({ kind: "activity" }, undefined), false)
+  assert.equal(sameSnooze({ kind: "activity", since: until }, { kind: "until", until }), false)
+  assert.equal(sameSnooze({ kind: "activity", since: until }, { kind: "activity", since: until }), true)
+  assert.equal(sameSnooze({ kind: "activity", since: until }, { kind: "activity", since: until, byAgent: true }), false)
+  assert.equal(sameSnooze({ kind: "activity", since: until }, undefined), false)
   assert.equal(sameSnooze(undefined, undefined), true)
 })

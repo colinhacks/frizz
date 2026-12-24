@@ -154,7 +154,6 @@ import type {
   ReorderPinnedThreadsInput,
   PlacePinnedThreadsInput,
   SetThreadSnoozeInput,
-  SnoozeIndefinitelyInput,
   TranscriptMessage,
   TranscriptPage,
   ThreadFiles,
@@ -386,7 +385,6 @@ export interface Api {
   // than completing whatever now owns the slug.
   completeThread(input: { slug: string; sessionId: string; terminateLive?: boolean }): Promise<{ needsConfirmation: boolean; hold?: CompletionHold }>
   setThreadSnooze(input: SetThreadSnoozeInput): Promise<void>
-  snoozeIndefinitely(input: SnoozeIndefinitelyInput): Promise<void>
   // Pin/unpin the thread out of the rail's band system (the pinned band at the top of the rail).
   setThreadPinned(input: SetThreadPinnedInput): Promise<void>
   editThreadLabels(input: EditThreadLabelsInput): Promise<EditThreadLabelsResult>
@@ -504,9 +502,8 @@ export interface Api {
   addOwnThreadWatch(input: AddOwnThreadWatchInput): Promise<AddOwnThreadWatchResult>
   dropOwnThreadWatch(input: DropOwnThreadWatchInput): Promise<DropOwnThreadWatchResult>
   listOwnThreadWatches(input: ListOwnThreadWatchesInput): Promise<OwnThreadWatchesResult>
-  // Event-snooze the awaiting-background card: hide it until the thread's own background work returns
-  // (the parent comes to a NEW rest). No deadline and no scheduler — the board re-surfaces it the moment
-  // rested_at advances. `sessionId` binds the click to the session the tab was looking at.
+  // Snooze until activity: out of the queue until something new on the thread needs its human, or they come
+  // back to it. `sessionId` binds the click to the session the tab was looking at.
   snoozeAwaitingBackground(input: { slug: string; sessionId: string }): Promise<void>
   // One box on the human's to-do list. Sends nothing to the worker.
   setHumanTodo(input: SetHumanTodoInput): Promise<void>
@@ -713,7 +710,6 @@ export const PROCEDURES = {
   setThreadState: "mutation",
   completeThread: "mutation",
   setThreadSnooze: "mutation",
-  snoozeIndefinitely: "mutation",
   setThreadPinned: "mutation",
   editThreadLabels: "mutation",
   reorderPinnedThreads: "mutation",

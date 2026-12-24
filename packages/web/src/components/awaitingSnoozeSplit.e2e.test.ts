@@ -5,7 +5,7 @@ import test from "node:test"
 // SnoozeCaret): the word parks the thread until activity, and the caret opens the header alarm clock's own
 // rows. Against the real thread view (awaiting-bg-fixture.html), with only the RPC answers stubbed:
 //
-//   1. The word still sends the event-snooze, and a time off the caret's menu sends the clock snooze.
+//   1. The word still snoozes until activity, and a time off the caret's menu sends the clock snooze.
 //   2. The custom dialog outlives the card. The card leaves when the work it waits on comes back, and what
 //      was typed into the dialog by then is kept and sent.
 //   3. A phone's card has no caret: a snooze's times are a page of its ⋯ sheet.

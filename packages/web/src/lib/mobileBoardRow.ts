@@ -140,14 +140,14 @@ function armedMonitorName(t: Pick<ThreadView, "watches">): string | undefined {
 
 /**
  * When a parked thread comes back, if anything says so: the human's own snooze instant, else the
- * earliest armed timer. Undefined for a park with no clock behind it (a PR watch, the resting card's
- * event-snooze, a thread snoozed indefinitely) — those wake on an event, and inventing a time for them would be a promise nobody made.
+ * earliest armed timer. Undefined for a park with no clock behind it (a PR watch, a thread snoozed until
+ * activity) — those wake on an event, and inventing a time for them would be a promise nobody made.
  */
 export function wakeAt(t: Pick<ThreadView, "snooze" | "watches">, nowMs = Date.now()): string | undefined {
   const snooze = standingSnooze(t, nowMs)
   if (snooze?.kind === "until") return snooze.until
-  // A timer still wakes the worker of a thread snoozed indefinitely, but it does not bring the thread back.
-  return snooze?.kind === "indefinite" ? undefined : armedTimerFireAt(t, nowMs)
+  // A timer still wakes the worker of a thread snoozed until activity, but by itself it does not bring the thread back.
+  return snooze?.kind === "activity" ? undefined : armedTimerFireAt(t, nowMs)
 }
 
 /** How many sub-agents are running under the thread right now, at any depth — the count that replaced
@@ -276,7 +276,7 @@ function ownLine(
     const snooze = standingSnooze(t, nowMs)
     if (snooze?.kind === "until") return { text: "Snoozed by you" }
     // The desktop says which snooze in the mark's tooltip; a phone has no hover, so the line does.
-    if (snooze?.kind === "indefinite") return { text: snoozeState(snooze, nowMs) }
+    if (snooze?.kind === "activity") return { text: snoozeState(snooze, nowMs) }
   }
   const gloss = t.lastFence?.kind === "awaiting" ? hintGloss(t.lastFence.hints, t.watches) : null
   if (gloss) return { text: gloss }

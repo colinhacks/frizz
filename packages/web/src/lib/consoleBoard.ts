@@ -200,7 +200,7 @@ export function consoleRunning(threads: readonly ThreadView[]): ThreadView[] {
 // Classified as a project board classifies them (groups.ts sectionThreads): sectionOf's "snoozed" and
 // "inactive", foreign sessions never.
 
-/** "By status"'s Snoozed band: every project's snoozed threads, the ones snoozed indefinitely first
+/** "By status"'s Snoozed band: every project's snoozed threads, the ones snoozed until activity first
  *  and then the most recently active. */
 export function consoleSnoozed(threads: readonly ThreadView[]): ThreadView[] {
   return orderSnoozed(partitionBoard(threads).live.filter((t) => t.foreign !== true && !isPinned(t) && sectionOf(t) === "snoozed"))

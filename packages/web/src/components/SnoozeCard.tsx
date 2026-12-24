@@ -4,33 +4,31 @@
 // 2026-08-24). This
 // card sits at the bottom of the transcript, in the same runtime-status slot as the resting card, and
 // it reads as a COUNTDOWN (same maintainer, same day): the remaining time is the headline, ticking
-// live, with the wake instant and the one useful verb under it. A thread snoozed indefinitely has no time
-// to count (2026-12-23), so its headline is the word, and the line under it says what brings it back.
+// live, with the wake instant and the one useful verb under it. One snoozed until activity has no time
+// to count (2026-12-23), so its headline says so, and the line under it says what brings it back.
 //
-// It renders whenever the human has parked the whole THREAD, and it loses the slot to every harder state
+// It renders whenever the human has snoozed the thread, and it loses the slot to every harder state
 // above it in ChatView's chain (a provider fault, a limit pause, a pending ask, a permission prompt,
 // the working indicator) — a snooze on a running thread has not taken effect yet, and a snoozed thread
 // holding an answerable question should show the question. It WINS the slot over the resting card: once
-// the human has parked the thread, "awaiting background work" is not the state the park is about
-// (same rule showsRestingCard already applies to the event-snooze).
+// the human has parked the thread, "awaiting background work" is not the state the park is about.
 import { useEffect, useState } from "react"
 import { AlarmClock } from "lucide-react"
-import { standingSnooze, threadParked, type ThreadView } from "@frizz/shared"
+import { standingSnooze, type ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { formatCountdown } from "../lib/durationLabels.ts"
 import { formatSnoozeWake, snoozeLength, snoozePromptPreview } from "../lib/snooze.ts"
 import { showToast } from "../store.ts"
 import { CARD_BODY, CARD_PRIMARY_ACTION, CardActions, TranscriptCard } from "./TranscriptCard.tsx"
 
-/** Does the CHAT show the snooze card at the bottom of this thread? A park on the whole thread, to a time or
- *  indefinitely, is the whole gate — precedence against the working indicator, the ask cards and the resting
- *  card is the chain's job (ChatView), so this stays one fact both render paths and the row builder agree on.
- *  "Until activity" parks one rest, and hides that rest's own card instead (showsRestingCard). */
+/** Does the CHAT show the snooze card at the bottom of this thread? A snooze is the whole gate — precedence
+ *  against the working indicator, the ask cards and the resting card is the chain's job (ChatView), so this
+ *  stays one fact both render paths and the row builder agree on. */
 export function showsSnoozeCard(
   thread: Pick<ThreadView, "snooze"> | undefined,
   nowMs = Date.now(),
 ): boolean {
-  return thread !== undefined && threadParked(thread, nowMs)
+  return thread !== undefined && standingSnooze(thread, nowMs) !== undefined
 }
 
 // The card's own 1s clock. The shared useNowMs ticks at 30s, which is right for "4m ago" captions and

@@ -23,6 +23,7 @@ test("a thread at rest on its fence, with nothing above it, draws the resting ca
 test("every rung above the resting card takes the slot from it", () => {
   const above: [string, ThreadView, boolean][] = [
     ["snooze", at({ snooze: { kind: "until", until: new Date(Date.now() + 3_600_000).toISOString() } }), false],
+    ["snooze", at({ snooze: { kind: "activity", since: new Date().toISOString() } }), false],
     ["pending-ask", at({ foreign: true, pendingAsk: { questions: [] } }), false],
     ["limit-pause", at({ limitPause: { backend: "claude", window: "five_hour", at: new Date().toISOString() } }), false],
     ["provider-fault", at({ providerFault: { backend: "claude", category: "authentication_required" } }), false],

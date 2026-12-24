@@ -158,9 +158,9 @@ test("a parked row says who parked it, and when it wakes", () => {
   assert.equal(wakeAt(thread({ snooze: { kind: "until", until: ahead(-60_000) } }), now), undefined)
 })
 
-test("an indefinite snooze promises no wake, whatever timer its worker holds", () => {
+test("until activity promises no wake, whatever timer its worker holds", () => {
   const timer = [{ id: "w1", kind: "timer", target: "tmr_1", state: "armed", createdAt: ahead(0), timer: { fireAt: ahead(2 * 3_600_000), prompt: "p" } }] as ThreadView["watches"]
-  assert.equal(wakeAt(thread({ snooze: { kind: "indefinite", since: ahead(-60_000) }, watches: timer }), now), undefined)
+  assert.equal(wakeAt(thread({ snooze: { kind: "activity", since: ahead(-60_000) }, watches: timer }), now), undefined)
 })
 
 // On the Snoozed list the wake is the line (lib/phoneLists `place: "line"`), so the title has the row's width.

@@ -137,11 +137,11 @@ test("Snoozed holds every project's snoozed threads, most recently active first;
   assert.deepEqual(consoleSnoozed(threads).map((x) => x.id), ["b~new", "a~old"])
 })
 
-test("threads snoozed indefinitely lead Snoozed, the most recently snoozed first, whichever project they are in", () => {
+test("threads snoozed until activity lead Snoozed, the most recently snoozed first, whichever project they are in", () => {
   const threads = [
     session("a~dated", { snooze: { kind: "until", until: later }, lastAssistantAt: "2026-10-09T00:00:00.000Z" }),
-    session("a~someday-old", { snooze: { kind: "indefinite", since: "2026-10-04T00:00:00.000Z" }, lastAssistantAt: "2026-10-03T00:00:00.000Z" }),
-    session("b~someday-new", { snooze: { kind: "indefinite", since: "2026-10-05T00:00:00.000Z" }, lastAssistantAt: "2026-10-01T00:00:00.000Z" }),
+    session("a~someday-old", { snooze: { kind: "activity", since: "2026-10-04T00:00:00.000Z" }, lastAssistantAt: "2026-10-03T00:00:00.000Z" }),
+    session("b~someday-new", { snooze: { kind: "activity", since: "2026-10-05T00:00:00.000Z" }, lastAssistantAt: "2026-10-01T00:00:00.000Z" }),
   ]
   assert.deepEqual(consoleSnoozed(threads).map((x) => x.id), ["b~someday-new", "a~someday-old", "a~dated"])
 })

@@ -274,8 +274,8 @@ test("liftParentsOfHeldChildren leaves an archived, snoozed or already queued pa
   assert.equal(byId.get("queued")!.queuedByChild, undefined, "a parent queued for its own rest is not marked as queued for its child")
 })
 
-test("a child that comes to its gate after its parent was snoozed indefinitely brings the parent back; one already held does not", () => {
-  const snooze = { kind: "indefinite", since: T1 } as const
+test("a child that comes to its gate after its parent was snoozed until activity brings the parent back; one already held does not", () => {
+  const snooze = { kind: "activity", since: T1 } as const
   const view = (id: string, over: Partial<ThreadView> = {}) => ({ id, kind: "session", state: "open", runtime: "turn-idle", needsYou: false, ...over }) as ThreadView
   const threads = [
     view("old-gate", { snooze }), view("old-gate-child", { parentSlug: "old-gate", needsYou: true, lastActivityAt: T0 }),
@@ -364,11 +364,10 @@ test("a child rest Frizz is still nudging is not reported until the child has an
   await scheduler.stop()
 })
 
-// "UNTIL ACTIVITY" ON A PARENT WAITING ON ITS CHILD (2026-11-24). A parent that signed off while its child
-// worked read "Nothing can wake it", because board.wakesOnItsOwn did not count child threads, so the
-// snooze menu greyed the row out and the RPC refused it (maintainer, to the worker). The real board and the real RPC together, since the menu, the refusal and the
-// queue all read the one view field.
-test("a parent resting on a working child can be snoozed until activity, and the snooze lasts until the child reports", async (t) => {
+// "UNTIL ACTIVITY" ON A PARENT WAITING ON ITS CHILD (2026-11-24). The real board and the real RPC together. The
+// child's report is the parent's own news to have: the parent wakes on it, and the snooze ends only when what
+// the parent then says needs the human.
+test("a parent resting on a working child can be snoozed until activity, and the snooze lasts through the child's report", async (t) => {
   const { storage, project } = sandbox(t)
   storage.upsertSession(row("parent"))
   storage.setBackend("parent", "claude")
@@ -393,16 +392,20 @@ test("a parent resting on a working child can be snoozed until activity, and the
 
   await router.snoozeAwaitingBackground.handler({ input: { slug: "parent", sessionId: "sid-parent" } })
   const snoozed = await parent()
-  assert.deepEqual(snoozed.snooze, { kind: "activity" })
+  assert.equal(snoozed.snooze?.kind, "activity")
   assert.equal(snoozed.needsYou, false, "out of the queue while the child works")
 
-  // The child rests and its handoff is reported: nothing of the parent's is out any more, so the snooze
-  // stops holding and the thread comes back rather than hiding until someone looks.
+  // The child rests and its handoff is reported, and nothing of the parent's is out any more.
   map.set("child", tele({ lastUserAt: T0, lastAssistantAt: T2 }))
   storage.setChildReportedAt("child", T2)
   const reported = await parent()
-  assert.equal(reported.wakesOnItsOwn, undefined)
-  assert.equal(reported.needsYou, true)
+  assert.deepEqual([reported.wakesOnItsOwn, reported.needsYou], [undefined, false])
+
+  // The parent reads it and reports in turn.
+  const after = new Date(Date.now() + 1_000).toISOString()
+  map.set("parent", tele({ lastUserAt: T0, lastAssistantAt: after, lastActivityAt: after, lastNewsRestAt: after }))
+  const answered = await parent()
+  assert.deepEqual([answered.snooze, answered.needsYou], [undefined, true])
 })
 
 /** A router over one real storage whose dispatcher records what it is asked to start. */

@@ -15,6 +15,7 @@ const baseUrl = process.env.FRIZZ_SNOOZE_CARD_E2E_URL
 //   3. Wake now fires the real setThreadSnooze mutation with `until: null`, and the card unmounts when
 //      the snooze clears.
 //   4. A foreign session gets the statement without the verb.
+//   5. A thread snoozed until activity has no time to count, and keeps the verb.
 //
 // Run it against a plain vite over packages/web:
 //   npx vite --port 5211 --strictPort --host 127.0.0.1
@@ -77,6 +78,11 @@ test("the snooze card counts down, names the wake, and Wake now clears the park"
     await page.goto(`${baseUrl}/snooze-card-fixture.html?foreign=1`, { waitUntil: "networkidle0" })
     await page.waitForSelector("[data-snooze-card]")
     assert.equal(await page.$("[data-snooze-wake-now]"), null, "no Wake now on a session the RPC would refuse to edit")
+
+    // ---- 5. until activity: no countdown, the same Wake now ----
+    await page.goto(`${baseUrl}/snooze-card-fixture.html?activity=1`, { waitUntil: "networkidle0" })
+    await page.waitForSelector("[data-snooze-card] [data-snooze-wake-now]")
+    assert.doesNotMatch(await page.$eval("[data-snooze-card]", (n) => (n as HTMLElement).innerText), /\d/, "no time is promised")
 
     assert.deepEqual(errors, [], "the fixture renders with a clean console")
   } finally {

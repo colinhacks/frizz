@@ -34,9 +34,7 @@ export interface SessionRow {
   // ISO8601 — when the agent last came to REST. Written on the live in-flight→idle edge and, for a
   // turn that ended while frizz was not watching, off the prime that folds it (tailer.onPrimedAtRest).
   // It does NOT drive nav order (this line said so until 2026-09-05): the board sorts on telemetry
-  // (`lastAssistantAt`) and this column is not even on ThreadView. Its two readers are both the
-  // awaiting-background snooze — router.snoozeAwaitingBackground refuses a null, and board.bgSnoozeArmed
-  // holds only while `bg_snooze_rested_at` still equals it.
+  // (`lastAssistantAt`) and this column is not even on ThreadView.
   rested_at: string | null
   // 0 | 1 — the stored `title` is a machine GUESS (the prompt chop), not a real name. Display-only:
   // it is what makes the UI show "Spinning up…"/"Untitled thread" instead of an internal-looking slug.
@@ -83,19 +81,22 @@ export interface SessionRow {
   // re-surfaces, which is all a snooze ever did before). Non-NULL = the scheduler owns the expiry: it
   // bumps the thread with exactly this text, so the board must NOT clear such a row on elapse.
   snooze_prompt?: string | null
-  // Event-snooze for the awaiting-background card: the `rested_at` value captured when the human snoozed
-  // a "resting while its own sub-agents/shells run" card. The board hides that card while this equals the
-  // CURRENT rested_at (the same rest), and re-surfaces it the moment rested_at advances — i.e. the parent
-  // came to a new rest because a sub-agent/shell returned. NULL = no event-snooze armed. Distinct from
-  // snoozed_until (a wall-clock park owned by the scheduler); this one clears itself on the next rest.
+  // The instant the thread was last snoozed "until activity". It OUTLIVES that snooze on purpose: the human
+  // has reached every handoff up to it (board.ts reachedSince), so a quiet park after the snooze ends never
+  // puts an old card back in the queue. A snooze with a date and Wake now both clear it, because each is a
+  // way to have the card back. Named for the mechanism it was until 2026-12-23, when it held the row's
+  // `rested_at` and the snooze lasted while the two were equal.
   bg_snooze_rested_at?: string | null
-  // "INDEFINITELY" (2026-12-23): the instant the human snoozed this thread with no end date, null for never.
-  // Its list order in Snoozed, and the line between what was already waiting for them and what is new since,
-  // which ends it (thread-snooze.ts).
+  // "UNTIL ACTIVITY", the snooze with no date: the instant it was taken, null for none standing. Its list
+  // order in Snoozed, and the line between what was already waiting for the human and what is new since, which
+  // ends it (thread-snooze.ts). It shipped as a second button called "Indefinitely" for a few hours on
+  // 2026-12-23, and the two columns keep the names they shipped under.
   indefinite_snooze_at?: string | null
-  // 0 | 1 — the thread was ALREADY crashed when it was snoozed indefinitely, so that crash is not news. A
-  // crash carries no instant of its own to compare with the snooze's.
+  // 0 | 1 — the thread was ALREADY crashed when it was snoozed, so that crash is not news. A crash carries no
+  // instant of its own to compare with the snooze's.
   indefinite_snooze_crashed?: number
+  // 0 | 1 — the standing "until activity" is not the human's own act (shared ThreadSnooze.byAgent).
+  undated_snooze_by_agent?: number
   // The instant the human PINNED this thread out of the rail's band system (null/absent = not pinned).
   // Like Archive and the snooze it is lifecycle metadata the human owns — never inferred from a fence —
   // and the instant doubles as the pinned band's order. It survives every state change (a pinned thread
@@ -1074,11 +1075,11 @@ export interface Storage {
   // it is not, so a stale card cannot park a thread that has since been re-dispatched.
   setSnooze(slug: string, snooze: SnoozeWrite | null, ifCurrent?: { sessionId: string; generation: number }): boolean
   // The scheduler's half: news a watcher delivered, or a bump that has settled, ends the CLOCK snooze and
-  // nothing else. An indefinite one ends on what the human has to see, which the board decides.
+  // nothing else. "Until activity" ends on what the human has to see, which the board decides.
   clearClockSnooze(slug: string): void
-  // End the indefinite snooze taken at exactly `since`, so an end decided against one snooze can never undo
-  // a newer one.
-  endIndefiniteSnooze(slug: string, since: string): boolean
+  // End the "until activity" snooze taken at exactly `since`, so an end decided against one snooze can never
+  // undo a newer one.
+  endActivitySnooze(slug: string, since: string): boolean
   // Pin/unpin: the instant is the pinned band's order, null clears it. Unguarded like setSnooze(null) —
   // the RPC resolves the owning session first.
   setPinnedAt(slug: string, at: string | null): void
@@ -1606,6 +1607,7 @@ export const STORAGE_SCHEMA = `
       bg_snooze_rested_at TEXT,
       indefinite_snooze_at TEXT,
       indefinite_snooze_crashed INTEGER NOT NULL DEFAULT 0,
+      undated_snooze_by_agent INTEGER NOT NULL DEFAULT 0,
       pinned_at   TEXT,
       meta        TEXT,
       seen_at     TEXT,
@@ -2127,6 +2129,25 @@ export const STORAGE_TABLES = [
   "thread_aside", "board_watch", "thread_status_watch", "thread_ask", "thread_inbox",
 ] as const
 
+/** THE THREADS "UNTIL ACTIVITY" WAS HOLDING WHEN IT CHANGED (2026-12-23), once, with the column that marks them.
+ *  It had been a snooze on one REST, standing while `bg_snooze_rested_at` equaled the row's `rested_at`, so an
+ *  update alone would have put every one of them back in the queue at once. Each becomes the snooze it is now,
+ *  taken at this moment, since everything the thread holds was already there. The row never said who set it, and
+ *  the old one stopped holding a thread nothing could wake, so they carry over as `byAgent`: out of the queue as
+ *  long as they would have been, and not on the human's list. */
+function carryOverRestSnoozes(db: Database): void {
+  try {
+    db.exec("ALTER TABLE session ADD COLUMN undated_snooze_by_agent INTEGER NOT NULL DEFAULT 0")
+  } catch {
+    return // the file already has the column, so this ran the first time
+  }
+  db.prepare(`
+    UPDATE session SET indefinite_snooze_at = ?, undated_snooze_by_agent = 1
+    WHERE bg_snooze_rested_at = rested_at AND indefinite_snooze_at IS NULL AND snoozed_until IS NULL
+      AND archived = 0 AND COALESCE(state, 'open') <> 'archived'
+  `).run(new Date().toISOString())
+}
+
 /** Idempotent; run by every createStorage and by frizz-db.ts before an import. */
 export function ensureStorageSchema(db: Database): void {
   db.exec(STORAGE_SCHEMA)
@@ -2141,6 +2162,7 @@ export function ensureStorageSchema(db: Database): void {
       // duplicate column — the file already has it
     }
   }
+  carryOverRestSnoozes(db)
   // Same stack, other tables. `pr_watch.kind` (2026-09-14): an issue watcher is a row in the PR
   // watcher's table, and every live file predates the column.
   // `thread_question.delivery_id` (2026-10-01): `delivered` used to be set when the answer was QUEUED,
@@ -2362,8 +2384,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
     return fresh
   }
   const upsertStmt = scope.prepare(`
-    INSERT INTO session (project_id, slug, session_id, thread_name, spawned_at, last_read_at, unread, exited, title_auto, title_locked, title, state, snoozed_until, snooze_prompt, indefinite_snooze_at, indefinite_snooze_crashed, meta, seen_at, transcript_id, model, effort, profile_pending_model, profile_pending_effort, profile_revision, profile_handoff, permission_mode, permission_pending, control_error, runtime_generation, runtime_control, runtime_control_revision)
-    VALUES (@project_id, @slug, @session_id, @thread_name, @spawned_at, @last_read_at, @unread, @exited, @title_auto, @title_locked, @title, @state, @snoozed_until, @snooze_prompt, @indefinite_snooze_at, @indefinite_snooze_crashed, @meta, @seen_at, @transcript_id, @model, @effort, @profile_pending_model, @profile_pending_effort, @profile_revision, @profile_handoff, @permission_mode, @permission_pending, @control_error, @runtime_generation, @runtime_control, @runtime_control_revision)
+    INSERT INTO session (project_id, slug, session_id, thread_name, spawned_at, last_read_at, unread, exited, title_auto, title_locked, title, state, snoozed_until, snooze_prompt, indefinite_snooze_at, indefinite_snooze_crashed, undated_snooze_by_agent, meta, seen_at, transcript_id, model, effort, profile_pending_model, profile_pending_effort, profile_revision, profile_handoff, permission_mode, permission_pending, control_error, runtime_generation, runtime_control, runtime_control_revision)
+    VALUES (@project_id, @slug, @session_id, @thread_name, @spawned_at, @last_read_at, @unread, @exited, @title_auto, @title_locked, @title, @state, @snoozed_until, @snooze_prompt, @indefinite_snooze_at, @indefinite_snooze_crashed, @undated_snooze_by_agent, @meta, @seen_at, @transcript_id, @model, @effort, @profile_pending_model, @profile_pending_effort, @profile_revision, @profile_handoff, @permission_mode, @permission_pending, @control_error, @runtime_generation, @runtime_control, @runtime_control_revision)
     ON CONFLICT(project_id, slug) DO UPDATE SET
       session_id = excluded.session_id,
       thread_name  = excluded.thread_name,
@@ -2384,6 +2406,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
       snooze_prompt = excluded.snooze_prompt,
       indefinite_snooze_at = excluded.indefinite_snooze_at,
       indefinite_snooze_crashed = excluded.indefinite_snooze_crashed,
+      undated_snooze_by_agent = excluded.undated_snooze_by_agent,
       model = excluded.model,
       effort = excluded.effort,
       profile_pending_model = excluded.profile_pending_model,
@@ -2552,8 +2575,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
     UPDATE session SET exited = ?
     WHERE project_id = @project_id AND slug = ? AND session_id = ? AND runtime_generation = ?
   `)
-  // Marking done ends the human's snooze, whichever kind. `bg_snooze_rested_at` stays: it is bound to one
-  // rest, and it also records that the human reached that rest's handoff (board.ts reachedSince).
+  // Marking done ends the human's snooze, whichever kind. `bg_snooze_rested_at` stays: it records which
+  // handoffs the human has reached (board.ts reachedSince), and it snoozes nothing.
   const CLEAR_SNOOZE = "snoozed_until = NULL, snooze_prompt = NULL, indefinite_snooze_at = NULL, indefinite_snooze_crashed = 0"
   const completeIfCurrentStmt = scope.prepare(`
     UPDATE session
@@ -2594,13 +2617,13 @@ export function createStorage(source: string | Database, projectId: string): Sto
   // statement, so a kind that replaces another can never leave the old one standing beside it. The guard is
   // for a write bound to the session the caller read.
   const snoozeStmt = scope.prepare(`
-    UPDATE session SET snoozed_until = @until, snooze_prompt = @prompt, bg_snooze_rested_at = @rested_at,
-      indefinite_snooze_at = @indefinite_at, indefinite_snooze_crashed = @crashed
+    UPDATE session SET snoozed_until = @until, snooze_prompt = @prompt, bg_snooze_rested_at = @since,
+      indefinite_snooze_at = @since, indefinite_snooze_crashed = @crashed, undated_snooze_by_agent = @by_agent
     WHERE project_id = @project_id AND slug = @slug
       AND (@session_id IS NULL OR (session_id = @session_id AND runtime_generation = @generation))
   `)
   const clearClockSnoozeStmt = scope.prepare("UPDATE session SET snoozed_until = NULL, snooze_prompt = NULL WHERE project_id = @project_id AND slug = ?")
-  const endIndefiniteSnoozeStmt = scope.prepare("UPDATE session SET indefinite_snooze_at = NULL, indefinite_snooze_crashed = 0 WHERE project_id = @project_id AND slug = ? AND indefinite_snooze_at = ?")
+  const endActivitySnoozeStmt = scope.prepare("UPDATE session SET indefinite_snooze_at = NULL, indefinite_snooze_crashed = 0 WHERE project_id = @project_id AND slug = ? AND indefinite_snooze_at = ?")
   const pinnedAtStmt = scope.prepare("UPDATE session SET pinned_at = ? WHERE project_id = @project_id AND slug = ?")
   // THE PINNED BAND'S ORDER IS ITS INSTANTS (web groups.ts sectionThreads: oldest pin first, slug on a
   // tie), so a drag in the band is written as those same instants dealt back out in the new order: the
@@ -3818,6 +3841,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     snooze_prompt: row.snooze_prompt ?? null,
     indefinite_snooze_at: row.indefinite_snooze_at ?? null,
     indefinite_snooze_crashed: row.indefinite_snooze_crashed ?? 0,
+    undated_snooze_by_agent: row.undated_snooze_by_agent ?? 0,
     control_error: row.control_error ?? null,
     delivery_ledger: row.delivery_ledger ?? null,
     runtime_generation: row.runtime_generation ?? 0,
@@ -4212,14 +4236,14 @@ export function createStorage(source: string | Database, projectId: string): Sto
       slug,
       until: snooze?.kind === "until" ? snooze.until : null,
       prompt: snooze?.kind === "until" ? snooze.prompt ?? null : null,
-      rested_at: snooze?.kind === "activity" ? snooze.restedAt : null,
-      indefinite_at: snooze?.kind === "indefinite" ? snooze.since : null,
-      crashed: snooze?.kind === "indefinite" && snooze.crashed ? 1 : 0,
+      since: snooze?.kind === "activity" ? snooze.since : null,
+      crashed: snooze?.kind === "activity" && snooze.crashed ? 1 : 0,
+      by_agent: snooze?.kind === "activity" && snooze.byAgent ? 1 : 0,
       session_id: ifCurrent?.sessionId ?? null,
       generation: ifCurrent?.generation ?? 0,
     }).changes === 1,
     clearClockSnooze: (slug) => void clearClockSnoozeStmt.run(slug),
-    endIndefiniteSnooze: (slug, since) => endIndefiniteSnoozeStmt.run(slug, since).changes === 1,
+    endActivitySnooze: (slug, since) => endActivitySnoozeStmt.run(slug, since).changes === 1,
     setPinnedAt: (slug, at) => void pinnedAtStmt.run(at, slug),
     setRunningSince: (slug, at) => void runningSinceStmt.run(at, slug),
     reorderPinned: (slugs) => reorderPinned(slugs),

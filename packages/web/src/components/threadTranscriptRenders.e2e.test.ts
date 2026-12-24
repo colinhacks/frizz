@@ -220,8 +220,8 @@ for (const { name, surface, viewport } of SURFACES) {
         assert.deepEqual(await header({ labels: ["deploy"] }), only("actions"), "a label put on renders the action strip")
         assert.deepEqual(await header({ title: "Retry failed chunks with backoff" }), only("title"), "a new name renders the title")
         // The park "Until activity" is drawn by the menu, and is what the check's dialog offers or not.
-        const parked = await header({ snooze: { kind: "activity" } })
-        assert.deepEqual(parked, { ...only("snooze"), done: 1 }, "an event-snooze renders the menu and the check")
+        const parked = await header({ snooze: { kind: "activity", since: new Date().toISOString() } })
+        assert.deepEqual(parked, { ...only("snooze"), done: 1 }, "until activity renders the menu and the check")
         assert.deepEqual((await after(() => touch({}), 3)).header, { snooze: 0, done: 0, actions: 0, title: 0 }, "and the same thread again renders none of them")
 
         // WHAT A CONTROL WORKS OUT FROM THE CLOCK changes with no field changing: a snooze's deadline passes,

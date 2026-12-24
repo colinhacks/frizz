@@ -15,7 +15,7 @@ import "./styles.css"
 //                     dipping mid-look); use small values (`?in=95`) to watch the seconds digit tick.
 //   ?prompt=1       — the scheduled-BUMP shape: the wake resumes the agent with the follow-up text, and
 //                     the sentence names it instead of promising a queue card.
-//   ?indefinite=1   — a thread snoozed with no date: the word in place of the countdown.
+//   ?activity=1     — a thread snoozed until activity: the words in place of the countdown.
 //   ?foreign=1      — a read-only external session: the card states the park and offers no verb.
 //   ?font=sans|mono — THIS APP RENDERS IN TWO FONTS; a fixture that sets neither silently takes the
 //                     MONO default. Applied before first paint exactly as index.html does it.
@@ -24,7 +24,7 @@ document.documentElement.dataset.font = params.get("font") === "sans" ? "sans" :
 
 const inSeconds = Number(params.get("in") ?? String(2 * 24 * 3600 + 3 * 3600 + 30 * 60))
 const wantPrompt = params.get("prompt") === "1"
-const wantIndefinite = params.get("indefinite") === "1"
+const wantActivity = params.get("activity") === "1"
 const foreign = params.get("foreign") === "1"
 
 // setThreadSnooze is mocked so nothing real is hit; the Wake now click clears the fixture's own state,
@@ -43,8 +43,8 @@ window.fetch = async (input, init) => {
 }
 
 function Fixture() {
-  const [snooze, setSnooze] = useState<ThreadSnooze | undefined>(() => wantIndefinite
-    ? { kind: "indefinite", since: new Date().toISOString() }
+  const [snooze, setSnooze] = useState<ThreadSnooze | undefined>(() => wantActivity
+    ? { kind: "activity", since: new Date().toISOString() }
     : {
         kind: "until",
         until: new Date(Date.now() + inSeconds * 1_000).toISOString(),

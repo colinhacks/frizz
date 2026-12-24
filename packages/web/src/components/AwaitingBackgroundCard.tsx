@@ -74,7 +74,7 @@ import { ChildAttentionMark } from "./AttentionMark.tsx"
 // the child, not by this thread's worker. Counting them would make the sentence false.
 // PR WATCHERS ARE THE THIRD KIND (2026-08-13), and they are listed exactly like the other two rather
 // than getting a card of their own: the awaiting fence no longer offers a park action for a PR wait
-// (lib/awaitingPresentation), so this card and its event-snooze are the one place a parked watcher is
+// (lib/awaitingPresentation), so this card and its Snooze are the one place a parked watcher is
 // stated in words and the one control for hiding it.
 export function prWatcherCount(thread: Pick<ThreadView, "watches">): number {
   return (thread.watches ?? []).filter((w) => w.kind === "github" && w.state === "armed").length
@@ -1314,15 +1314,14 @@ export function AwaitingWaitTable({ thread, divider, hints }: {
 // too (queueOpsCounts): a to-do list the card carries is not counted a second time over the box.
 export { showsRestingCard }
 
-/** What the resting card's snooze slot holds for this rest: its Snooze (the event-snooze, "until new
- *  activity"), the readout of a park the worker already made (`watching`), or nothing. ONE rule, read by
+/** What the resting card's snooze slot holds for this rest: its Snooze ("until activity"), the readout of a park the worker already made (`watching`), or nothing. ONE rule, read by
  *  the card and by the phone's bottom bar, which carries the verb in the card's place (PhoneRestBar):
  *  the bar used to restate the card's conditions, which is how two doors drift. Read off the thread's
  *  `lastFence`, the fence the resting card states; the card's comment on `slot` gives each exclusion.
  *
  *  restingCardWins, not showsRestingCard: the resting card must be the rung that HOLDS the slot, not merely
- *  one that would draw if nothing outranked it. A thread snoozed for a time or indefinitely draws the snooze card there
- *  instead, and the bar offered a second Snooze over it that would swap that park for "until activity"
+ *  one that would draw if nothing outranked it. A snoozed thread draws the snooze card there
+ *  instead, and the bar offered a second Snooze over it that would swap a dated park for "until activity"
  *  (colinhacks/frizz#165). The card itself only renders on that rung, so this changes nothing for it. */
 type RestSnoozeThread = RungThread & Pick<ThreadView, "kind" | "state" | "archived" | "waitStatus" | "humanTodos" | "queuedByChild">
 
@@ -1361,8 +1360,8 @@ export const BG_SNOOZE_EXPLAINER = "Hides card until new activity is detected"
  *
  *  So the card carries its own verb instead of waiting to be handed one, and the fence can no longer
  *  take it away. The drawer does not blank on the click, which is what the original ruling was protecting
- *  (found 2026-07-29, "reads as if the agent died"): `showsRestingCard` goes false, and the awaiting
- *  FENCE card — suppressed only while this card shows — takes the slot and states the same wait compactly.
+ *  (found 2026-07-29, "reads as if the agent died"): the snooze's own card takes the slot (SnoozeCard), and the
+ *  awaiting FENCE card — suppressed only while this card shows — states the same wait compactly in its message.
  *
  *  `onSnooze`/`onSnoozeFailed` are the QUEUE's optimistic card exit and stay queue-only; off the queue
  *  there is no card to fade and the click just re-renders the slot.
@@ -1371,7 +1370,7 @@ export const BG_SNOOZE_EXPLAINER = "Hides card until new activity is detected"
  *  where the bar carries none (a read-and-answer session, a bar taken by the open questions' Answer), and
  *  it moves on to the next thread as the bar's does. */
 function AwaitingSnooze({ thread, onSnooze, onSnoozeFailed }: {
-  thread: Parameters<typeof snoozeUntilActivityAndAdvance>[0]
+  thread: Parameters<typeof snoozeUntilActivityAndAdvance>[0] & Pick<ThreadView, "runtime">
   onSnooze?: () => void
   onSnoozeFailed?: () => void
 }) {
@@ -1547,7 +1546,7 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
   const snoozeInBar = useContext(RestSnoozeInBarContext)?.carried === true
   // The fence's own `shells:` ride along at rest too. The board already rows them then, so this is
   // idle in that case — it is what keeps the card whole where the board has forgotten the fence (a
-  // bg-snoozed thread, see AwaitingWaitOptions).
+  // snoozed thread, see AwaitingWaitOptions).
   const childThreads = useChildThreads(work.id)
   const allGroups = listsWork ? awaitingWaitGroups(work, now, { hints, childThreads }) : []
   // ONE GROUP DRAWS NO HEADING (2026-12-02): its rows say what they are, a PR's ref, a sub-agent's task, a
@@ -1559,15 +1558,13 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
   // thing that may (2026-09-04).
   //
   // It renders exactly when the thread is PARKED ON THIS REST — the same predicate the queue and the
-  // transcript tail already gate the card on, so nothing changes for them. What it excludes is the two
+  // transcript tail already gate the card on, so nothing changes for them. What it excludes is the one
   // shape that still reaches this card through ChatView's fence block — a thread the human has already
-  // bg-snoozed — which would offer a park the mutation refuses (router.snoozeAwaitingBackground guards
-  // on the rest instant). A thread running past its rest draws no awaiting card since 2026-09-24, except
+  // snoozed. A thread running past its rest draws no awaiting card since 2026-09-24, except
   // the last rest's while the work it named still runs (lib/fenceBlocks liveRestIndex), which is no park.
   //
   // NOT ON A STEPS CARD. The thread is waiting on the reader, so the card ends on the steps' own box;
-  // an event-snooze ("until new activity") would hide a card whose only new activity is the reader's own
-  // reply. The header's wall-clock snooze (the alarm clock) still parks it for anyone who means "not now".
+  // "until activity" would hide a card whose only new activity is the reader's own reply. The header's wall-clock snooze (the alarm clock) still parks it for anyone who means "not now".
   //
   // NOT ON A `watching` REST EITHER (2026-10-05): its worker already parked it in Snoozed until the watch
   // wakes it, which is the very park this button would make. The slot STATES that park instead

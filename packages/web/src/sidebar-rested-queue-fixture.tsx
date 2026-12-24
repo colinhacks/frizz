@@ -87,7 +87,7 @@ const ownTurnRunning = {
 } as unknown as ThreadView
 
 // C — CONTROL, and the direct comparison for E: at rest with a live child but NOT queued (its
-// awaiting-background card is event-snoozed). Nothing has been handed to the human and the child's
+// awaiting-background card is snoozed). Nothing has been handed to the human and the child's
 // return will re-invoke this thread, so the row is honestly still in motion → spinner.
 const cookingNotQueued = {
   ...base,

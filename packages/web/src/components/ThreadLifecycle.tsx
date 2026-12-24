@@ -3,7 +3,7 @@ import { Check, Loader2 } from "lucide-react"
 import type { CompletionHold, ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast, threadSnapshotBySlug } from "../store.ts"
-import { threadLifecycleAvailability, completionArchivesImmediately, completionHoldCanSnooze, parkedWithNoClock } from "../lib/threadLifecycle.ts"
+import { threadLifecycleAvailability, completionArchivesImmediately, completionHoldCanSnooze, snoozedUntilActivity } from "../lib/threadLifecycle.ts"
 import { markArchived, clearArchived } from "../lib/optimisticArchive.ts"
 import { isPinned, settleCompletion } from "../lib/completionPins.ts"
 import { HEADER_ICON_CLASS } from "../lib/headerIcon.ts"
@@ -338,7 +338,7 @@ export const StateButton = memo(function StateButton({
     </>
   )
 }, sameProps<StateButtonProps>({
-  thread: (a, b) => a.id === b.id && parkedWithNoClock(a) === parkedWithNoClock(b),
+  thread: (a, b) => a.id === b.id && snoozedUntilActivity(a) === snoozedUntilActivity(b),
   onArchived: Object.is,
   onDismissCancel: Object.is,
   onSnoozed: Object.is,

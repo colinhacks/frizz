@@ -7,14 +7,11 @@ import {
   SNOOZE_PRESETS,
   activitySnoozeRow,
   formatSnoozeWake,
-  indefiniteSnoozeRow,
   localDateTimeInputValue,
   parseLocalSnooze,
   sameSnooze,
-  shownSnooze,
   snoozePresetInstant,
   snoozeState,
-  type ActivitySnoozeRow,
 } from "../lib/snooze.ts"
 import { HEADER_ICON_CLASS } from "../lib/headerIcon.ts"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
@@ -38,12 +35,10 @@ import { sameFields, sameProps } from "../lib/sameWhileEqual.ts"
 // also the presence marker the footer's grey alarm glyph used to be: a thread opened with a bump armed
 // for Friday says so in its header, and the menu then leads with when it wakes and Wake now.
 //
-// Two rows are not a clock, and sit under the clock times. "Until activity" (2026-10-19) is the resting card's
-// event-snooze offered on any rested thread — back at its next rest — greyed out, with the reason on hover,
-// where nothing but a person could end it (lib/snooze.ts activitySnoozeRow). "Indefinitely" (2026-12-23) has no
-// end of its own and is offered on every rested thread: it goes to the top of Snoozed until its human wakes it
-// or something new needs them. Armed, each takes the same amber clock and the same Wake now, which clears
-// whichever snooze stands.
+// One row is not a clock, and sits under the clock times: "Until activity" (2026-10-19), which keeps the thread at
+// the top of Snoozed until its human comes back to it or something new needs them (lib/snooze.ts). Armed, it takes
+// the same amber clock and the same Wake now, which clears whichever snooze stands. For a few hours on 2026-12-23
+// there were two such rows, "Until activity" and "Indefinitely"; the maintainer read them as one choice.
 //
 // IT RENDERS ONLY WHEN WHAT IT DRAWS OR ACTS ON CHANGES (2026-12-18). A running thread gets several board
 // deltas a second (its last line, its activity time), and the header re-renders for each; the menu took
@@ -67,7 +62,7 @@ import { sameFields, sameProps } from "../lib/sameWhileEqual.ts"
 // passed since, or a midnight that turned tomorrow's wake into today's, would otherwise open on the old
 // answer, offering Wake now for a snooze that is over or naming the wrong day, until the next delta came.
 // `snoozeWords` is the memo's alone: it tells the memo the words changed at a delta (2026-12-18).
-export const SNOOZE_MENU_FIELDS = ["id", "sessionId", "runtime", "wakesOnItsOwn"] as const
+export const SNOOZE_MENU_FIELDS = ["id", "sessionId", "runtime"] as const
 type SnoozeMenuProps = {
   thread: Pick<ThreadView, (typeof SNOOZE_MENU_FIELDS)[number]>
   onSnoozed?: () => void
@@ -75,8 +70,8 @@ type SnoozeMenuProps = {
 
 /** What the snooze menu says of the thread's snooze, worked out by its parent at every render (see above). */
 export type SnoozeMenuState = { snooze: ThreadSnooze | undefined; snoozeWords: string | undefined }
-export function snoozeMenuState(thread: Pick<ThreadView, "snooze" | "runtime" | "wakesOnItsOwn">): SnoozeMenuState {
-  const snooze = shownSnooze(thread)
+export function snoozeMenuState(thread: Pick<ThreadView, "snooze">): SnoozeMenuState {
+  const snooze = standingSnooze(thread)
   return { snooze, snoozeWords: snooze && snoozeState(snooze) }
 }
 
@@ -114,12 +109,9 @@ export function useSnoozeActions(thread: Pick<ThreadView, "id" | "sessionId">, {
   }
   return {
     busy,
-    // The event-snooze: hidden until the thread's next rest. The server refuses it where nothing can wake the
-    // thread, and it replaces a clock snooze rather than stacking on one.
+    // The park with no date, on any rested thread. It ends when its human comes back to the thread, or when
+    // something new needs them (server thread-snooze.ts), and it replaces a clock rather than stacking on one.
     untilActivity: () => run(() => rpc.snoozeAwaitingBackground(at), "Snoozed until activity", true),
-    // The park with no end of its own, on any rested thread. It ends when its human wakes the thread, or when
-    // something new needs them (server thread-snooze.ts).
-    indefinitely: () => run(() => rpc.snoozeIndefinitely(at), "Snoozed indefinitely", true),
     // `bump` is what upgrades a park into a scheduled BUMP: the server arms a durable wake that resumes this
     // thread with exactly that text at `until`. null keeps the historical reminder behavior.
     until: (until: string, bump: string | null = null) =>
@@ -131,21 +123,17 @@ export function useSnoozeActions(thread: Pick<ThreadView, "id" | "sessionId">, {
 
 // ---- THE ROWS --------------------------------------------------------------------------------------
 
-/** A row that is not a clock time, under the same alarm clock as the times. Greyed out where it is not offered,
- *  with the reason on HOVER only. The icon is drawn inside the hover target, not in MenuItem's own slot, and
- *  the target takes back the item's padding, so the whole row answers the pointer rather than the words alone. */
-function ParkRow({ label, row, dataAttr, onSelect }: {
-  label: string
-  row: ActivitySnoozeRow
-  dataAttr: "data-snooze-activity" | "data-snooze-indefinitely"
-  onSelect: () => void
-}) {
+/** "Until activity", under the same alarm clock as the times. Grayed out while it is not offered, with the reason on
+ *  HOVER only. The icon is drawn inside the hover target, not in MenuItem's own slot, and the target takes back the
+ *  item's padding, so the whole row answers the pointer rather than the words alone. */
+function ActivityRow({ thread, onSelect }: { thread: Pick<ThreadView, "runtime">; onSelect: () => void }) {
+  const row = activitySnoozeRow(thread)
   return (
     <MenuItem onSelect={onSelect} disabled={!row.enabled}>
       <Tooltip label={row.enabled ? "" : row.reason} side="left" disabled={row.enabled}>
-        <span {...{ [dataAttr]: "" }} className="-mx-2.5 -my-1.5 flex min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5">
+        <span data-snooze-activity className="-mx-2.5 -my-1.5 flex min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5">
           <MenuItemIcon><AlarmClock size={12} /></MenuItemIcon>
-          <span>{label}</span>
+          <span>Until activity</span>
         </span>
       </Tooltip>
     </MenuItem>
@@ -155,7 +143,7 @@ function ParkRow({ label, row, dataAttr, onSelect }: {
 /** The rows of every snooze menu. Mounted by the menu opening, so each wake time, and whether "Until
  *  activity" is offered, is read at the moment the row is. */
 function SnoozeRows({ thread, actions, onCustom }: {
-  thread: Pick<ThreadView, "runtime" | "wakesOnItsOwn">
+  thread: Pick<ThreadView, "runtime">
   actions: ReturnType<typeof useSnoozeActions>
   onCustom: () => void
 }) {
@@ -173,11 +161,7 @@ function SnoozeRows({ thread, actions, onCustom }: {
           </MenuItem>
         )
       })}
-      {/* UNDER THE CLOCK TIMES (2026-10-19), and greyed out where nothing but a person could end it: a thread told
-          to come back on activity that cannot happen would be lost lower down the band. "Indefinitely" makes no such
-          promise, and keeps its threads at the top where they are found (2026-12-23). */}
-      <ParkRow label="Until activity" row={activitySnoozeRow(thread)} dataAttr="data-snooze-activity" onSelect={() => void actions.untilActivity()} />
-      <ParkRow label="Indefinitely" row={indefiniteSnoozeRow(thread)} dataAttr="data-snooze-indefinitely" onSelect={() => void actions.indefinitely()} />
+      <ActivityRow thread={thread} onSelect={() => void actions.untilActivity()} />
       <MenuSeparator />
       <MenuItem onSelect={onCustom}><span data-snooze-custom>Custom time &amp; prompt…</span></MenuItem>
     </>
@@ -255,7 +239,7 @@ export const SnoozeMenu = memo(function SnoozeMenu({ thread, onSnoozed, snooze: 
  *  rows, one click from the button they qualify (maintainer 2026-12-22). No first line and no Wake now: the
  *  button beside it says Snooze, and a thread already parked draws another card here. */
 export function SnoozeCaret({ thread, actions, onSnoozed, className }: {
-  thread: Pick<ThreadView, "id" | "runtime" | "wakesOnItsOwn">
+  thread: Pick<ThreadView, "id" | "runtime">
   actions: ReturnType<typeof useSnoozeActions>
   onSnoozed?: () => void
   className: string

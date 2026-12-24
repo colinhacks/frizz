@@ -1,4 +1,4 @@
-import { boardQueuedThread, boardWatchExpiredWakeMessage, boardWatchWakeMessage, displayTitle, isChildThread, threadParked, type BoardChange, type ThreadSnooze, type ThreadView, type WatchEventClass } from "@frizz/shared"
+import { boardQueuedThread, boardWatchExpiredWakeMessage, boardWatchWakeMessage, displayTitle, isChildThread, standingSnooze, type BoardChange, type ThreadSnooze, type ThreadView, type WatchEventClass } from "@frizz/shared"
 
 export { boardWatchExpiredWakeMessage, boardWatchWakeMessage, type BoardChange }
 
@@ -142,7 +142,7 @@ export function quietRestClause(t: ThreadView): string {
   if (t.waitStatus === "working") return "parked, waiting on work it started"
   if (t.waitStatus === "watching") return "parked, watching for something outside it"
   if (t.restFenceAlone) return "rested on its fence alone, with nothing new"
-  if (threadParked(t)) return "rested while snoozed"
+  if (standingSnooze(t)) return "rested while snoozed"
   if (t.pinnedAt && t.plainReport) return "handed off a report on its pinned row"
   return "came to rest out of the human's queue"
 }
@@ -175,25 +175,23 @@ function questionName(q: NonNullable<ThreadView["questions"]>[number]): string {
 
 const has = (events: ReadonlySet<WatchEventClass>, ...cs: WatchEventClass[]) => cs.some((c) => events.has(c))
 
-/** The human's snooze as a mark keeps it, and what a watch says when one is taken; undefined for a kind it
- *  does not report. "Until activity" is one: it ends by itself at the thread's next rest, which a watch
- *  reports as what it is. */
+/** The human's snooze as a mark keeps it, and what a watch says when one is taken; undefined for one that is
+ *  not theirs, which a watch for the human's own acts does not report. */
 function snoozeNews(snooze: ThreadSnooze | undefined): { key: string; said: string } | undefined {
   if (!snooze) return undefined
   switch (snooze.kind) {
     case "until": return { key: snooze.until, said: `it was snoozed until ${snooze.until}` }
-    case "indefinite": return { key: `${INDEFINITE_KEY}${snooze.since}`, said: "it was snoozed indefinitely" }
-    case "activity": return undefined
+    case "activity": return snooze.byAgent ? undefined : { key: `${ACTIVITY_KEY}${snooze.since}`, said: "it was snoozed until activity" }
   }
 }
-const INDEFINITE_KEY = "indefinite:"
+const ACTIVITY_KEY = "activity:"
 
 /** Did the HUMAN end the snooze a mark remembers, now that it is gone? A clock's own deadline ends it, and so
- *  does something new ending an indefinite one (thread-snooze.ts), which is no act of theirs. That leaves a
- *  trace in the transcript, so an indefinite snooze that ended with nothing said since was theirs to end. */
+ *  does something new ending "until activity" (thread-snooze.ts), which is no act of theirs. That leaves a
+ *  trace in the transcript, so one that ended with nothing said since was theirs to end. */
 function liftedByHuman(key: string, t: ThreadView, nowMs: number): boolean {
-  if (!key.startsWith(INDEFINITE_KEY)) return Date.parse(key) > nowMs
-  return !(Date.parse(t.lastActivityAt ?? "") > Date.parse(key.slice(INDEFINITE_KEY.length)))
+  if (!key.startsWith(ACTIVITY_KEY)) return Date.parse(key) > nowMs
+  return !(Date.parse(t.lastActivityAt ?? "") > Date.parse(key.slice(ACTIVITY_KEY.length)))
 }
 
 /** A thread's mark as it stands, for a watch's first cursor: it reports what changes after it is registered,

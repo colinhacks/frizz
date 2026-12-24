@@ -122,7 +122,7 @@ export function restingCardFence(
  *  EVERY "the resting card says this" decision reads `cardWins`, never `showsRestingCard`: the last message's
  *  fence drawing nothing (ThreadSurface `restingShown`), an earlier copy the card restates, a sign-off whose
  *  words it carries, and FenceCard's fallback null. A thread can be at rest on a fence while a rung above the
- *  resting card takes the slot (a wall-clock snooze, a provider fault or error, a limit pause, a frozen ask),
+ *  resting card takes the slot (a snooze, a provider fault or error, a limit pause, a frozen ask),
  *  and each of those fences then went with a card nobody drew (pullfrog on colinhacks/frizz#166, 2026-12-02). */
 export function restOf(thread: ThreadView | undefined, running: boolean): { fence: FenceLike | undefined; cardWins: boolean } {
   return { fence: showsRestingCard(thread) && thread?.lastFence?.kind === "awaiting" ? thread.lastFence : undefined, cardWins: restingCardWins(thread, running) }
@@ -137,7 +137,7 @@ export function restOf(thread: ThreadView | undefined, running: boolean): { fenc
  *
  *  While it does not, the last message's fence draws in place (FenceCard), and that card states the same
  *  earlier copies the resting card would have, so they go just the same: a to-do fence pasted back after a
- *  wake still draws once under a wall-clock snooze (pullfrog on colinhacks/frizz#166). Except the title-only
+ *  wake still draws once under a snooze (pullfrog on colinhacks/frizz#166). Except the title-only
  *  re-rest: it is still one wait with the sign-off above it, so it folds into THAT card instead, and the pair
  *  stays one card either way. */
 /** Same-stretch `steps:` deduplication for stretches the thread is NOT currently resting on (historical

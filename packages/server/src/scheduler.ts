@@ -26,7 +26,7 @@ import { ASK_END_GRACE_MS, ASK_REMINDER_MAX, askThreadTitle, claimThreadAsk, nev
 import { parseDeliveryLedger } from "./delivery-ledger.ts"
 import { DELIVERY_IN_FLIGHT_SPIN_MS, answersInFlight, answersReceivedAt, codexEffectiveTelemetry, deriveChildStopState, doneEndsAt, registeredDoneFence, safeQuestionSpec, wakeQuestionAnswer, wakeQuestionName } from "./board.ts"
 import { ProducerStoppedError } from "./shutdown.ts"
-import { rowParked } from "./thread-snooze.ts"
+import { rowSnooze, snoozeHoldsResume } from "./thread-snooze.ts"
 import { completionsDueForRelay, relayMessage } from "./completion-relay.ts"
 import {
   createGithubReviewFetcher,
@@ -2081,7 +2081,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // the probe cannot follow: the continue no longer holds. Selection offers the block again once it is
       // eligible (networkFenceId's generations), so a snooze with no prompt of its own cannot cancel
       // recovery. The route is read FRESH here: a proxy set while the probe was out must stop this send.
-      if (rowParked(row, now()) || deps.networkRouteUnverifiable?.(true) === true) return "superseded"
+      if (snoozeHoldsResume(row, now()) || deps.networkRouteUnverifiable?.(true) === true) return "superseded"
       // The operator STOPPED the thread (killAgent marks it exited): a continue would start what they ended.
       // Only an explicit stop sets the flag, and resuming the thread clears it.
       if (row.exited === 1) return "superseded"
@@ -2108,7 +2108,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // count: selection re-offers only what never went out, and cannot at all once the failed cold start
       // has written a record after the boot, so superseding it here would end the restart for good. Tried
       // is read from the attempts, not `sentAt`, which the claim of its retry clears; that claim counts one.
-      const snoozed = rowParked(row, now())
+      const snoozed = snoozeHoldsResume(row, now())
       const tried = item.attempts > (item.state === "leased" ? 1 : 0)
       if (snoozed && !tried) return "superseded"
       // Any newer record supersedes it before Frizz has tried it. After an attempt, a newer record may be
@@ -2624,7 +2624,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // continue refused again writes a new block without renewing either.
       if (!networkBlockAutoResumes(block, nowMs) || nowMs < networkContinueNotBefore(block)) continue
       // The operator snoozed it: their park holds, and its own wake picks the thread up. Or they stopped it.
-      if (rowParked(row, nowMs) || row.exited === 1) continue
+      if (snoozeHoldsResume(row, nowMs) || row.exited === 1) continue
       // One live continue per block. A generation that was SUPERSEDED before it reached the worker (a
       // snooze, a proxy) leaves the block standing, so the next generation may go; any other state means
       // this block already has its continue.
@@ -2685,7 +2685,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // Died after this boot: a crash, not a shutdown (see CUTOFF_FENCE_PREFIX).
       if (!Number.isFinite(atMs) || atMs >= bootedAtMs || cutOffIsStale(cutAt, nowMs)) continue
       // The operator snoozed it: their park holds.
-      if (rowParked(row, nowMs)) continue
+      if (snoozeHoldsResume(row, nowMs)) continue
       if (deps.wakeRuntimeState(row.slug, row.session_id) !== "dead") continue
       // One live continue per cut-off; a generation superseded before it went out (a snooze) leaves the
       // cut-off standing, so the next may go.
@@ -3030,7 +3030,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // A SNOOZED THREAD IS ALREADY OUT OF THE QUEUE, with what brings it back on its row, so there is
       // nothing to triage. A worker told to snooze itself when it has nothing left to do (`frizzctl snooze
       // self`) was reminded in the same second, and spent a turn on a thread nobody was looking at.
-      if (rowParked(row, nowMs)) continue
+      if (rowSnooze(row, nowMs)) continue
       const tele = deps.tailer.get(row.slug)
       if (!tele || tele.turn !== "idle") continue
       // THE AGENT MUST HAVE SPOKEN LAST, and this is the load-bearing guard rather than a nicety.

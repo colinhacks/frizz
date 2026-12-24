@@ -170,14 +170,14 @@ test("completionHoldSummary reports withheld labels as '+N more' and never claim
   assert.equal(completionHoldSummary(hold()).lead, "This thread is still running.", "an evidence-free hold asserts nothing new")
 })
 
-test("completionHoldCanSnooze offers the event-snooze only when the parent is resting behind live work", () => {
+test("completionHoldCanSnooze offers the snooze only when the parent is resting behind live work", () => {
   const restingWithSub = hold({ subAgents: [{ label: "Audit the resolver", state: "running" }], subAgentCount: 1 })
   const restingWithShell = hold({ bgShells: [{ label: "Watch CI", state: "running" }], bgShellCount: 1 })
   assert.equal(completionHoldCanSnooze(restingWithSub, thread()), true)
   assert.equal(completionHoldCanSnooze(restingWithShell, thread()), true)
-  // Already parked with no clock: nothing left for the snooze to arm, and an indefinite one it would shorten.
-  assert.equal(completionHoldCanSnooze(restingWithSub, thread({ snooze: { kind: "activity" } })), false)
-  assert.equal(completionHoldCanSnooze(restingWithSub, thread({ snooze: { kind: "indefinite", since: "2026-12-23T00:00:00.000Z" } })), false)
+  // Already in it, and one with a date is not.
+  assert.equal(completionHoldCanSnooze(restingWithSub, thread({ snooze: { kind: "activity", since: "2026-12-23T00:00:00.000Z" } })), false)
+  assert.equal(completionHoldCanSnooze(restingWithSub, thread({ snooze: { kind: "until", until: "2999-01-01T00:00:00.000Z" } })), true)
   // Executing, cut off, unobservable, or no live background work: the server would reject snoozeAwaitingBackground.
   assert.equal(completionHoldCanSnooze(hold({ ...restingWithSub, turnInFlight: true }), thread()), false)
   assert.equal(completionHoldCanSnooze(hold({ turnInFlight: true }), thread()), false)

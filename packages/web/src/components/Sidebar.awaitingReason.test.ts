@@ -109,12 +109,12 @@ test("a snooze stacks under the state of a row still waiting on a sub-agent", ()
   assert.match(sessionIndicatorFor(t).tip ?? "", /^At rest — [^\n]+\nSnoozed until /, "the park is the state's second line")
 })
 
-// Over a shell the snooze wins, as "Until activity" does (isSnoozed), so it IS the state, and the worker's
+// Over a shell the snooze wins (isSnoozed), so it IS the state, and the worker's
 // sentence still owns the paragraph below. Until 2026-12-23 a dated one left the row in Active.
 test("a snooze over a running shell leads, and the worker's paragraph stays below it", () => {
   for (const snooze of [
     { kind: "until", until: new Date(Date.now() + 26 * 60 * 60 * 1000).toISOString() },
-    { kind: "indefinite", since: new Date().toISOString() },
+    { kind: "activity", since: new Date().toISOString() },
   ] as const) {
     const [state, reason] = (sessionIndicatorFor(thread([...WAIT], { awaitingBackground: true, snooze }, REASON)).tip ?? "").split("\n\n")
     assert.match(state ?? "", /^Snoozed /, snooze.kind)

@@ -118,7 +118,6 @@ const resting = REST
       runtime: "turn-idle",
       awaitingBackground: true,
       needsYou: true,
-      wakesOnItsOwn: true,
       lastFence: { kind: "awaiting", body: "", hints: bgShells.filter((shell) => shell.state === "running").map((shell) => ({ kind: "shell", value: shell.taskId })) },
       // The rows the server makes of a standing fence's shells (board.fenceWatchViews).
       watches: [...watches, ...bgShells.filter((shell) => shell.state === "running").map((shell) => ({ id: `shell:${SLUG}:${shell.taskId}`, kind: "shell", target: shell.taskId, state: "armed", createdAt: shell.startedAt }))],

@@ -9,7 +9,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { RpcRefusal } from "@frizz/rpc/server"
-import { ControlThreadInput, type AskedQuestion, type BoardSnapshot, type Settings, type ThreadView } from "@frizz/shared"
+import { type AskedQuestion, type BoardSnapshot, type Settings, type ThreadView } from "@frizz/shared"
 import { registeredDoneFence, type BoardManager } from "./board.ts"
 import { Bus, Emitter } from "./bus.ts"
 import type { AppContext } from "./context.ts"
@@ -231,9 +231,10 @@ test("bare self-archive refuses open questions/watches unless --force drops them
   assert.equal(frizz.storage.getSession("worker")?.state, "archived")
 })
 
-// "INDEFINITELY" IS THE HUMAN'S (2026-12-23): a page sets it, no thread control can spell it, and an agent's
-// own snooze leaves it standing. It ends when the human answers what the thread asked.
-test("the human snoozes a rested thread indefinitely; an agent can neither set that nor replace it", async (t) => {
+// "UNTIL ACTIVITY" HAS TWO AUTHORS (2026-12-23). The human's goes at the top of their Snoozed list, on any rested
+// thread. An agent's is refused where nothing could wake the thread, is marked as an agent's, and never replaces
+// the human's. The human's ends when they answer what the thread asked.
+test("the human snoozes any rested thread until activity; an agent's is marked as its own and leaves the human's standing", async (t) => {
   const home = homeSandbox(t)
   const frizz = tenant(home, FRIZZ, "frizz")
   t.after(() => frizz.close())
@@ -242,26 +243,33 @@ test("the human snoozes a rested thread indefinitely; an agent can neither set t
   frizz.thread("parked")
   frizz.thread("busy", { turn: "in-flight", exited: 0 })
   frizz.thread("finished", { state: "archived", archived: 1 })
+  frizz.thread("watching", { view: { wakesOnItsOwn: true } })
   const at = (slug: string) => frizz.storage.getSession(slug)!.indefinite_snooze_at
-  const park = (slug: string) => frizz.router.snoozeIndefinitely.handler({ input: { slug, sessionId: `sid-${slug}` } })
+  const park = (slug: string) => frizz.router.snoozeAwaitingBackground.handler({ input: { slug, sessionId: `sid-${slug}` } })
 
-  // Nothing would ever wake this thread, which is what "Until activity" is refused for.
-  await assert.rejects(frizz.router.snoozeAwaitingBackground.handler({ input: { slug: "parked", sessionId: "sid-parked" } }))
+  const control = (command: Record<string, unknown>, target = "parked") => ({ from: "orch", target, command: { action: "snooze", ...command } })
+  const author = (slug: string) => frizz.storage.getSession(slug)!.undated_snooze_by_agent === 1 ? "an agent" : "the human"
+
+  // Nothing would ever wake this thread, so only the human may park it.
+  await assert.rejects(frizz.router.controlThread.handler({ input: control({ untilActivity: true }) as never }), /Nothing can wake/)
+  assert.equal(at("parked"), null)
   await park("parked")
   assert.ok(at("parked"))
+  assert.equal(author("parked"), "the human")
+  await frizz.router.controlThread.handler({ input: control({ untilActivity: true }, "watching") as never })
+  assert.ok(at("watching"))
+  assert.equal(author("watching"), "an agent")
+  await park("watching")
+  assert.equal(author("watching"), "the human", "the human's replaces an agent's")
   await assert.rejects(park("busy"), /working/)
   await assert.rejects(park("finished"), /Reopen/)
   assert.deepEqual([at("busy"), at("finished")], [null, null])
 
-  const control = (command: Record<string, unknown>) => ({ from: "orch", target: "parked", command: { action: "snooze", ...command } })
-  for (const spelled of [{ indefinitely: true }, { indefinite: true }, { kind: "indefinite" }, { until: "indefinite" }]) {
-    assert.equal(ControlThreadInput.safeParse(control(spelled)).success, false, JSON.stringify(spelled))
-  }
   const since = at("parked")
   await frizz.router.controlThread.handler({ input: control({ until: new Date(Date.now() + 3_600_000).toISOString() }) as never })
   await frizz.router.controlThread.handler({ input: control({ untilActivity: true }) as never })
   const row = frizz.storage.getSession("parked")!
-  assert.deepEqual([row.indefinite_snooze_at, row.snoozed_until, row.bg_snooze_rested_at ?? null], [since, null, null], "a dated snooze of an agent's leaves the human's standing")
+  assert.deepEqual([row.indefinite_snooze_at, row.snoozed_until, author("parked")], [since, null, "the human"], "no snooze of an agent's replaces the human's")
   await frizz.router.controlThread.handler({ input: control({ until: null }) as never })
   assert.equal(at("parked"), null, "waking it goes through")
 
@@ -315,13 +323,13 @@ test("orchestrator archives (with confirmation hold & --force), reopens, pins, r
     input: { from: "orch", target: "idle-one", project: "nub", command: { action: "snooze", untilActivity: true } },
   })
   assert.equal(nub.storage.getSession("idle-one")?.snoozed_until, null)
-  assert.ok(nub.storage.getSession("idle-one")?.bg_snooze_rested_at)
+  assert.ok(nub.storage.getSession("idle-one")?.indefinite_snooze_at)
 
   await frizz.router.controlThread.handler({
     input: { from: "orch", target: "idle-one", project: "nub", command: { action: "snooze", until: null, prompt: null } },
   })
   assert.equal(nub.storage.getSession("idle-one")?.snoozed_until, null)
-  assert.equal(nub.storage.getSession("idle-one")?.bg_snooze_rested_at, null)
+  assert.equal(nub.storage.getSession("idle-one")?.indefinite_snooze_at, null)
 
   // Goal start, get, stop across projects
   const armed = await frizz.router.controlThread.handler({

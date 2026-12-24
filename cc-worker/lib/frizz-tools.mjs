@@ -1960,7 +1960,8 @@ const SNOOZE = {
     "Give exactly one of:\n" +
     "  --for <duration>     snooze for a duration from now (`30m`, `2h`, `3d`)\n" +
     "  --until <ISO>        snooze until an exact future ISO-8601 instant (`2026-12-09T17:00:00Z`)\n" +
-    "  --until-activity     snooze a rested thread until its background work or watches return\n" +
+    "  --until-activity     snooze a rested thread until something new on it needs the human; refused where nothing\n" +
+    "                       of its own is running or watched, since nothing would bring it back\n" +
     "  --off                wake now (clear any timed or activity snooze without sending a message)\n\n" +
     "Add `--prompt` with `--for` or `--until` to turn the snooze into a SCHEDULED BUMP that wakes the " +
     "thread with that text at the deadline.",
@@ -2625,7 +2626,7 @@ function limitReading(t) {
 /** The human's snooze on a thread, in a clause. @param {NonNullable<ThreadRow["snooze"]>} snooze */
 function snoozeFact(snooze) {
   if (snooze.kind === "until") return `snoozed until ${snooze.until}`
-  return snooze.kind === "activity" ? "snoozed until its next rest" : `snoozed indefinitely by the human, since ${snooze.since}`
+  return `snoozed until activity by ${snooze.byAgent ? "a thread" : "the human"}, since ${snooze.since}`
 }
 
 /** One thread's facts line: what it is doing or waiting on, and when it last moved.

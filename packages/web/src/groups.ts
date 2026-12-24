@@ -1,10 +1,10 @@
 import {
+  activityFirst,
   atRest,
   hasLiveOps,
   hasLiveSubAgents,
   hasStandingQuestion,
   inActiveBand,
-  indefiniteFirst,
   isActivelyRunning,
   isChildThread,
   isDeclaredAwaiting,
@@ -248,8 +248,8 @@ export function nextAfterDone<T>(
 // A PR WAIT IS DELIBERATELY ABSENT: the review/approval/comment watcher must NOT park in Snoozed. A worker
 // that opens a PR and watches it stays a VISIBLE queue handoff (a PR whose reviews may never arrive must
 // not silently vanish into the dimmed band — maintainer 2026-07-22); the scheduler still polls and bumps
-// it, and the human opts into hiding it via the RESTING card's event-snooze, which drops the card until
-// the thread comes to a new rest (2026-08-13 — that card is where a parked watcher is now stated and
+// it, and the human opts into hiding it via the RESTING card's Snooze, which drops the card until
+// something new needs them (2026-08-13 — that card is where a parked watcher is now stated and
 // controlled; the awaiting card no longer offers a park action for it). Admitting one here would
 // re-introduce exactly the auto-Snoozed danger this split was built to remove. (The key is `prs:` since the
 // 2026-08-24 YAML cutover; both spellings this paragraph was written against — the singular `pr:`, and the
@@ -528,7 +528,7 @@ export function sessionIndicatorKind(t: ThreadView): SessionIndicatorKind {
   // Gated on isSnoozed so its carve-outs still hold — a running turn and a live sub-agent keep their
   // spinner, because motion is a fact about the process that a park does not change — and on
   // the OPERATOR'S OWN parks, so only they take this branch: a declared wait leaves the thread QUEUED
-  // server-side, where the ask is reachable and the [?] is true. The event-snooze joined the wall-clock
+  // server-side, where the ask is reachable and the [?] is true. "Until activity" joined the wall-clock
   // one on 2026-10-19, when "Until activity" put it in the header menu and the server started honouring
   // it ahead of a question too (deriveNeedsYou) — until then it left the asking thread queued as well.
   if (standingSnooze(t) !== undefined && isSnoozed(t)) return "snoozed"
@@ -546,7 +546,7 @@ export function sessionIndicatorKind(t: ThreadView): SessionIndicatorKind {
   // SUB-AGENT whose return will re-invoke it, while the parent is NOT yet a handoff. A rested, queued
   // thread falls through to the at-rest ellipsis below no matter how many sub-agents it still has out —
   // see restedQueueHandoff. A shell-only rest is carved out because it is never motion at all; the dot
-  // below is its mark, and without this clause an event-snoozed one would still spin.
+  // below is its mark, and without this clause a snoozed one would still spin.
   if (activelyRunning && !restedQueueHandoff(t) && !restingOnBackgroundWork(t)) return "working"
   // A REGISTERED question (an open thread_question row, arriving as `questions`) is as concrete an ask
   // as any of the explicit flags above, but it deliberately sits BELOW the working branch: a worker
@@ -743,11 +743,11 @@ export function sectionThreads(threads: readonly ThreadView[], direction: QueueD
   return out
 }
 
-/** THE SNOOZED BAND'S ORDER, on a project's rail and on the Console: the threads snoozed indefinitely, most
- *  recent first, then interaction recency. (The phone's list keeps the first half and sorts the rest by wake
+/** THE SNOOZED BAND'S ORDER, on a project's rail and on the Console: the threads their human snoozed until
+ *  activity, most recent first, then interaction recency. (The phone's list keeps the first half and sorts the rest by wake
  *  time, lib/phoneLists phoneListOrder.) */
 export function orderSnoozed(rows: readonly ThreadView[]): ThreadView[] {
-  return indefiniteFirst(orderByInteraction(rows))
+  return activityFirst(orderByInteraction(rows))
 }
 
 // THE DONE BAND'S ORDER, KEPT while its members are the same objects. The band holds every thread the

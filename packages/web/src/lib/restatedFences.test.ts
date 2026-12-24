@@ -114,7 +114,7 @@ test("a new wait between them stops the walk", () => {
 // The thread the transcript is at rest on, its resting fence the re-rest's or the pasted-back copy's.
 const restingOn = (body: string, patch: Record<string, unknown> = {}) =>
   ({ id: "t", kind: "session", foreign: false, runtime: "turn-idle", awaitingBackground: true, lastFence: { kind: "awaiting", ...parsed(body) }, ...patch }) as unknown as ThreadView
-const snoozed = { snooze: { kind: "until", until: new Date(Date.now() + 3_600_000).toISOString() } }
+const SNOOZES = [{ kind: "until", until: new Date(Date.now() + 3_600_000).toISOString() }, { kind: "activity", since: new Date().toISOString() }] as const
 
 // What the shell hides for the thread at rest, as ThreadSurface asks it.
 const hides = (messages: Parameters<typeof restingStatement>[0], thread: ThreadView) => {
@@ -129,25 +129,27 @@ test("the handoff is carried only while the resting card takes the slot", () => 
   // A snooze in the slot instead (components/runtimeStatusRung restingCardWins): no resting card draws, so
   // nothing is carried and the sign-off keeps its own card and its words. The re-rest is still the same wait
   // with nothing new, so it folds into the sign-off's card rather than drawing a second one in place.
-  assert.deepEqual(restOf(restingOn(RE_REST, snoozed), false).cardWins, false)
-  assert.deepEqual(hides(messages, restingOn(RE_REST, snoozed)), { restated: new Set([3]), handoff: undefined })
   // A re-rest with a different title is a new wait: it draws in place, beside the sign-off's card.
   const other = RE_REST.replace("waits on a maintainer's merge", "needs a rebase")
-  assert.deepEqual(hides([...messages.slice(0, 3), say(fence(other))], restingOn(other, snoozed)), { restated: new Set(), handoff: undefined })
+  for (const snooze of SNOOZES) {
+    assert.deepEqual(restOf(restingOn(RE_REST, { snooze }), false).cardWins, false, snooze.kind)
+    assert.deepEqual(hides(messages, restingOn(RE_REST, { snooze })), { restated: new Set([3]), handoff: undefined }, snooze.kind)
+    assert.deepEqual(hides([...messages.slice(0, 3), say(fence(other))], restingOn(other, { snooze })), { restated: new Set(), handoff: undefined }, snooze.kind)
+  }
 })
 
 test("a snoozed thread draws a pasted-back fence once, in place of the resting card", () => {
   // The repeated-card shape: the same to-do fence pasted back after a wake. At rest, the resting card states it
-  // and the earlier copy goes. With a wall-clock snooze in the slot, the last fence draws in place (FenceCard)
+  // and the earlier copy goes. With a snooze in the slot, the last fence draws in place (FenceCard)
   // and states the same thing, so the earlier copy goes too: one card either way (pullfrog on #166).
   const messages = [wake("Answers to earlier questions:\n1. `keep-dns-provider` → Stay on the current DNS provider"), say(`The DNS provider stays.\n\n${fence(STEPS)}`), { role: "user", text: "Done, from the docs thread.", peerFrom: "docs" }, say(fence(STEPS))]
   assert.deepEqual([...hides(messages, restingOn(STEPS)).restated], [1])
-  assert.deepEqual([...hides(messages, restingOn(STEPS, snoozed)).restated], [1])
+  for (const snooze of SNOOZES) assert.deepEqual([...hides(messages, restingOn(STEPS, { snooze })).restated], [1], snooze.kind)
   // …and so does any rung above the resting card: a frozen ask on a foreign session, a provider fault.
   assert.deepEqual([...hides(messages, restingOn(STEPS, { foreign: true, pendingAsk: { questions: [] } })).restated], [1])
   assert.deepEqual([...hides(messages, restingOn(STEPS, { providerFault: { backend: "claude", category: "authentication_required" } })).restated], [1])
   // The fence the thread rests on is the same either way; only who states it differs.
-  assert.deepEqual(restOf(restingOn(STEPS, snoozed), false).fence, restOf(restingOn(STEPS), false).fence)
+  assert.deepEqual(restOf(restingOn(STEPS, { snooze: SNOOZES[0] }), false).fence, restOf(restingOn(STEPS), false).fence)
 })
 
 test("historical stretches deduplicate repeated same-stretch steps cards too, while preserving copies across human turns", () => {

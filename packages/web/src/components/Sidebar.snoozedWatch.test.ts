@@ -138,50 +138,23 @@ test("a usage-limit kill wears the yellow [!] even when the fence carries a watc
   assert.match(html, /data-sidebar-retry/, "the hover Retry rides the row")
 })
 
-// THE RESTING CARD'S EVENT-SNOOZE reaches Snoozed too (groups.ts isSnoozed, 2026-08-28), and it has no
-// instant to name: the popover says what ends the park instead, in the words the card's own toast used.
-// The tooltip body is not in static markup (Radix mounts it on hover), so the tip is read off
-// sessionIndicatorFor, which is the same derivation the row renders.
-test("a PR-watching thread event-snoozed off its resting card wears GitHub's mark and names its wake", () => {
-  const t = {
-    snooze: { kind: "activity" },
-    awaitingBackground: true,
-    lastFence: { kind: "awaiting", body: "Approved, CI green.", hints: [watch("acme/app#391")] },
-  } as Partial<ThreadView>
-  const html = row(t)
-  assert.match(html, GITHUB)
-  assert.doesNotMatch(html, HOURGLASS)
-  assert.equal(sessionIndicatorFor({ ...base, id: "watching-thread", ...t } as ThreadView).tip, "Snoozed until activity — waiting on acme/app#391\n\nApproved, CI green.")
-})
-
-// The snoozed twin of the Active band's `background` row: same live vite dev server, same blue dot, and
-// the ONLY differences are the dimmed band and a tooltip that names the park. Nothing here is on a
-// clock, so the hourglass would be a lie about the wake, and the dashed circle it drew until 2026-08-31
-// said merely "waiting on something" about the one state the rail already had a specific mark for.
-test("a shell-only rest event-snoozed off its resting card keeps the shell's blue dot, not the hourglass", () => {
-  const t = {
-    snooze: { kind: "activity" },
-    awaitingBackground: true,
-    bgShells: [{ label: "vite dev", startedAt: "2026-08-28T00:00:00.000Z", state: "running", id: "s1" }],
-  } as Partial<ThreadView>
-  const html = row(t)
-  assert.match(html, SHELL_DOT)
-  assert.doesNotMatch(html, HOURGLASS)
-  assert.equal(sessionIndicatorFor({ ...base, id: "watching-thread", ...t } as ThreadView).tip, "Snoozed until activity")
-})
-
-// "Until activity" from the header (2026-10-19) reaches a rest with NOTHING running — a Goal heartbeat is
-// its only way back. The blue dot would claim a live shell there, so it wears the human's alarm clock.
-test("an activity-snoozed rest with nothing running wears the alarm clock, not the shell's dot", () => {
-  const t = {
-    snooze: { kind: "activity" },
-    wakesOnItsOwn: true,
-    recurringPrompt: { prompt: "Check in.", stopHook: false, heartbeat: true, postCompaction: false, armedAt: "2026-10-19T00:00:00.000Z" },
-  } as Partial<ThreadView>
-  const html = row(t)
-  assert.match(html, ALARM)
-  assert.doesNotMatch(html, SHELL_DOT)
-  assert.equal(sessionIndicatorFor({ ...base, id: "watching-thread", ...t } as ThreadView).tip, "Snoozed until activity")
+// "UNTIL ACTIVITY" is the human's own park, and what they come back to it for is their business, not the wait's:
+// a watch that fires wakes its worker and leaves the row where it is. So it wears the alarm clock over a PR
+// watch, a running shell or nothing at all, and the wait stays in the words. The tooltip body is not in static
+// markup (Radix mounts it on hover), so the tip is read off sessionIndicatorFor, which the row renders.
+test("a thread snoozed until activity wears the alarm clock whatever it waits on", () => {
+  const snooze = { kind: "activity", since: "2026-12-23T00:00:00.000Z" }
+  const waits = {
+    "a PR": { awaitingBackground: true, lastFence: { kind: "awaiting", body: "Approved, CI green.", hints: [watch("acme/app#391")] } },
+    "a shell": { awaitingBackground: true, bgShells: [{ label: "vite dev", startedAt: "2026-08-28T00:00:00.000Z", state: "running", id: "s1" }] },
+    nothing: {},
+  } as Record<string, Partial<ThreadView>>
+  for (const [name, wait] of Object.entries(waits)) {
+    const html = row({ snooze, ...wait } as Partial<ThreadView>)
+    assert.match(html, ALARM, name)
+    for (const other of [GITHUB, HOURGLASS, SHELL_DOT]) assert.doesNotMatch(html, other, name)
+  }
+  assert.equal(sessionIndicatorFor({ ...base, id: "watching-thread", snooze, ...waits["a PR"] } as ThreadView).tip, "Snoozed until activity — waiting on acme/app#391\n\nApproved, CI green.")
 })
 
 // ── the 2026-09-04 widening: the octocat belongs to the WAIT, not to the Snoozed band ───────────────

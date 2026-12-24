@@ -1,4 +1,4 @@
-import { boardQueuedThread, type CompletionHold, type ThreadView } from "@frizz/shared"
+import { boardQueuedThread, standingSnooze, type CompletionHold, type ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { closeDrawersById, openThread, showToast, store } from "../store.ts"
 import { appPushedCurrentEntry, boardThreadHref, openInPlace, queueDestination, spaNavigate } from "./router.ts"
@@ -6,7 +6,6 @@ import { standaloneThreadSlug } from "./standaloneThreadRoute.ts"
 import { shelfOnly, needsAction, orderQueue, partitionActive, nextAfterDone, sectionThreads, type QueueDirection, type SectionedThreads } from "../groups.ts"
 import { prefs } from "./prefs.ts"
 import { archivingAtNow, clearArchived, markArchived, optimisticallyArchived } from "./optimisticArchive.ts"
-import { shownSnooze } from "./snooze.ts"
 import { completionArchivesImmediately } from "./threadLifecycle.ts"
 import { settleCompletion } from "./completionPins.ts"
 
@@ -258,10 +257,10 @@ export async function undoMarkDone(slug: string): Promise<void> {
 }
 
 /** What a snooze is bound to, and the park it takes the thread out of (`undoSnoozeAction`). */
-type SnoozedThread = Pick<ThreadView, "id" | "sessionId" | "snooze" | "runtime" | "wakesOnItsOwn">
+type SnoozedThread = Pick<ThreadView, "id" | "sessionId" | "snooze">
 
 /**
- * The triage loop's event-SNOOZE ("until new activity"), then on to the next thread, as Done does. Three
+ * The triage loop's SNOOZE ("until activity"), then on to the next thread, as Done does. Three
  * doors fire it: the bottom bar's Snooze (PhoneRestBar), the Snooze in Done's "End this session?"
  * dialog, and the resting card's own where the bar carries none (AwaitingBackgroundCard AwaitingSnooze).
  * The sheets' Snooze page sends its own (it has a sheet to close first) and leaves the same way, through
@@ -269,8 +268,8 @@ type SnoozedThread = Pick<ThreadView, "id" | "sessionId" | "snooze" | "runtime" 
  * times and the card's left the reader on the thread they had just put away until 2026-12-21, though the
  * desktop's alarm-clock menu has always moved the pane.
  *
- * Resolves false where the server refused (the rest it was bound to ended between the render and the
- * tap: a turn started, or nothing can wake it any more); the thread stays open, and the toast says why.
+ * Resolves false where the server refused (a turn started between the render and the tap); the thread stays
+ * open, and the toast says why.
  */
 export async function snoozeUntilActivityAndAdvance(thread: SnoozedThread): Promise<boolean> {
   const slug = thread.id
@@ -295,13 +294,12 @@ export async function snoozeUntilActivityAndAdvance(thread: SnoozedThread): Prom
 export function undoSnoozeAction(thread: SnoozedThread): { label: string; run: () => void } {
   const slug = thread.id
   const at = { slug, sessionId: thread.sessionId ?? "" }
-  const before = shownSnooze(thread)
+  const before = standingSnooze(thread)
   const putBack = (): Promise<void> => {
     switch (before?.kind) {
       case undefined: return rpc.setThreadSnooze({ ...at, until: null, prompt: null })
       case "until": return rpc.setThreadSnooze({ ...at, until: before.until, prompt: before.prompt ?? null })
       case "activity": return rpc.snoozeAwaitingBackground(at)
-      case "indefinite": return rpc.snoozeIndefinitely(at)
     }
   }
   const undo = async () => {
