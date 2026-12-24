@@ -709,7 +709,6 @@ export function useUpdateRestart() {
     updateSession.busy = true
     updateSession.error = undefined
     updateSession.dismissed = undefined
-    const destination = `${window.location.pathname}${window.location.search}${window.location.hash}`
     // A launcher that reports its prepare phase (`prepareProgress`) keeps the board serving through it,
     // so the click raises no overlay: the button shows the download, and the overlay rises when the
     // launcher actually stops the server. The attempt is recorded all the same, so no "ready" read
@@ -732,9 +731,9 @@ export function useUpdateRestart() {
       if (updateAvailable) await requestFrizzUpdateRestart()
       else await requestFrizzRestart()
       // Do not reload onto the same old child while an immutable candidate is still building. PageFrame's
-      // supervisor monitor reloads this exact route only after the durable owner reports readiness.
+      // supervisor monitor reloads the page only after the durable owner reports readiness.
       if (updateAvailable) {
-        // Arm the reload destination now that the supervisor owns the transition, and ramp the poll.
+        // Arm the reload now that the supervisor owns the transition, and ramp the poll.
         // The attempt is deliberately NOT cleared here: it must outlive the ack until a poll OBSERVES
         // the server-confirmed transition (a non-"ready" status), so a stale in-flight poll that
         // captured the pre-flip "ready" can't slip past the guard and reload onto the old child. What
@@ -742,7 +741,7 @@ export function useUpdateRestart() {
         // stamped at or after it: from here on only an answer requested after this moment counts, and
         // a "failed" from a poll that was already in flight at the click (the retry-from-failed path,
         // pullfrog on #35) can no longer settle this attempt (nextControlPlane in api/restart.ts).
-        sessionStorage.setItem(RELOAD_AFTER_UPDATE_RESTART, destination)
+        sessionStorage.setItem(RELOAD_AFTER_UPDATE_RESTART, "1")
         if (from.version) sessionStorage.setItem(UPDATE_RESTART_FROM_VERSION, from.version)
         else sessionStorage.removeItem(UPDATE_RESTART_FROM_VERSION)
         const attempt = store.controlPlaneRestartAttempt
@@ -750,7 +749,7 @@ export function useUpdateRestart() {
         window.dispatchEvent(new Event(FRIZZ_SUPERVISOR_STATUS_WAKE_EVENT))
         updateSession.busy = false
       } else {
-        navigate(destination, { replace: true, reason: "Restart Frizz" })
+        navigate(null, { reason: "Restart Frizz" })
       }
     } catch (caught) {
       if (quiet) {

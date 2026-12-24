@@ -26,7 +26,7 @@ import { buildMessageWithComments, inTranscriptOrder, pageSourceId, parseStoredC
 import { BoxSpinner } from "./BoxSpinner.tsx"
 import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
 import { CommentCard, CommentSheet, newCommentId, PhoneSelectionBar, SelectionCommentButton, type Subject } from "./TranscriptComments.tsx"
-import { PageFrame } from "./PageFrame.tsx"
+import { DrawerStack } from "./DrawerStack.tsx"
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "./ui/Popover.tsx"
 
 // AN AGENT'S HTML PAGE (maintainer 2026-12-22, who picked a tab of its own over a column beside the thread; a phone
@@ -200,7 +200,7 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
   }, [post])
 
   return (
-    <PageFrame className="fixed inset-0">
+    <div className="fixed inset-0">
       <div ref={rootRef} data-page-feedback={path} className="flex h-full flex-col bg-bg" style={keyboard && !sheet ? { paddingBottom: keyboard } : undefined}>
         <div className="relative min-h-0 flex-1">
           {failed ? (
@@ -296,7 +296,8 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
           </>
         )}
       </div>
-    </PageFrame>
+      <DrawerStack machineOnly />
+    </div>
   )
 }
 

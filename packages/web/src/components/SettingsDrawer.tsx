@@ -23,7 +23,7 @@ import { RestartFailureNotice, updateNews, useUpdateCheck, useUpdateRestart } fr
 import { useTickingElapsed } from "./BootProgress.tsx"
 import { SignOutThisDeviceRow } from "./SignOutThisDeviceRow.tsx"
 import { GithubAccountRow } from "./GithubAccountField.tsx"
-import { SettingsAction, SettingsControlEnd, SettingsGroup, SettingsRow, SettingsSwitch } from "./SettingsParts.tsx"
+import { SettingsAction, SettingsControlEnd, SettingsGroup, SettingsMark, SettingsRow, SettingsSwitch } from "./SettingsParts.tsx"
 import { SegmentedControl } from "./ui/SegmentedControl.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
 import { Select } from "./ui/Select.tsx"
@@ -67,15 +67,7 @@ const DESKTOP_CLOSE_MS = 200
 // over the page (PhoneSettingsSheet); above it, a drawer at the right edge (the rest of SettingsDrawer). Both
 // draw the SAME body, SettingsBody, in the same groups and order, so a setting is found in the same place
 // on either. Where a row is on one surface only, the fork is in SettingsBody with its reason.
-export function SettingsDrawer({ offerUpdate = false }: {
-  /**
-   * Show the phone sheet's update row. Only the board passes it: an update is finished by
-   * PageFrame's supervisor monitor and RestartOverlay (PageFrame.tsx), which the board and the full-screen
-   * thread page stand in and the Projects page (`/`) does not, so the same row there would raise no
-   * overlay and never reload onto the new version. Without it the row reads the running version only.
-   */
-  offerUpdate?: boolean
-} = {}) {
+export function SettingsDrawer() {
   const { draft, update, saveState, flush } = useSettingsDraft()
   const isMobile = useIsMobile()
   const [perm, setPerm] = useState<NotifPerm>(currentPerm())
@@ -135,7 +127,6 @@ export function SettingsDrawer({ offerUpdate = false }: {
       perm={perm}
       onNotifications={toggleNotifications}
       onAllowNotifications={allowNotifications}
-      offerUpdate={offerUpdate}
     />
   )
 
@@ -367,7 +358,6 @@ export function SettingsBody({
   perm,
   onNotifications,
   onAllowNotifications,
-  offerUpdate,
 }: {
   phone: boolean
   /** Null while the server settings load: the rows that write them wait, disabled, rather than guess. */
@@ -376,7 +366,6 @@ export function SettingsBody({
   perm: NotifPerm
   onNotifications: (on: boolean) => void
   onAllowNotifications: () => void
-  offerUpdate: boolean
 }) {
   const { queueOrder, wrapCode, threadWidth, dictation, questionsRow } = useSnapshot(prefs)
   const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot)
@@ -387,7 +376,7 @@ export function SettingsBody({
           Status group holds what nothing else on the page shows: the disk and the changelog. The phone has none
           of those, and these are what it opens Settings to check. */}
       <SettingsGroup label="Status" phone={phone}>
-        {phone ? <StatusRows offerUpdate={offerUpdate} /> : (
+        {phone ? <StatusRows /> : (
           <>
             <StorageRow phone={false} />
             <ChangelogRow phone={false} />
@@ -628,9 +617,8 @@ const CONNECTION_WORD: Record<ConnectionState, { dot: string; word: string }> = 
 }
 
 /** The phone's Status group: the connection, then Frizz's version and its update. Quota is its own Usage group. */
-function StatusRows({ offerUpdate }: { offerUpdate: boolean }) {
+function StatusRows() {
   const supervisor = useSupervisorStatus()
-  const version = supervisor.data?.version
   // Always drawn, and always two lines like the update row that replaces it once the supervisor
   // answers: the card must not grow or shrink by a pixel as the readings arrive.
   const versionRow = (
@@ -638,14 +626,14 @@ function StatusRows({ offerUpdate }: { offerUpdate: boolean }) {
       phone
       setting="version"
       leading={<FrizzMark />}
-      label={<FrizzVersion version={version} />}
-      description={<span className="block truncate">{supervisor.isPending ? "Checking for updates…" : version ? "Updates are not offered here" : "Version unknown"}</span>}
+      label={<FrizzVersion />}
+      description={<span className="block truncate">{supervisor.isPending ? "Checking for updates…" : "Version unknown"}</span>}
     />
   )
   return (
     <>
       <ConnectionRow />
-      <MobileUpdateRow installable={offerUpdate} fallback={versionRow} />
+      <MobileUpdateRow fallback={versionRow} />
       <ChangelogRow phone />
     </>
   )
@@ -730,28 +718,20 @@ function ChangelogRow({ phone }: { phone: boolean }) {
   )
 }
 
-// Two ink corrections, read off 8x pixels in sans on a phone (2026-12-02): the megaphone's ink sat 0.69px low
-// in its circle, and on this one-line row the circle sat 0.375px high of the name's cap band. Within 0.125px
-// of both after. The desktop's 28px circle (the GitHub row's size) takes the glyph's correction scaled to its
-// 14px, and on the desktop's one-line row the circle sat 0.75px high of the name's cap band (2026-12-03, sans,
-// ink-align); the glyph read +0.1px after.
+// Each lift is the icon's ink over its box, at its size on that surface (2026-12-23, sans): at 22px the megaphone sat
+// 0.42px low of the name's cap band and the laptop 0.46px low of its two lines. Every other mark, and the megaphone
+// at the desktop's 18px, read within 0.25px as it falls.
 function ChangelogMark({ phone }: { phone: boolean }) {
-  return (
-    <span aria-hidden className={`flex shrink-0 items-center justify-center rounded-full border border-border-strong bg-panel-2 text-fg ${phone ? "size-[30px] translate-y-[0.5px]" : "size-7 translate-y-[0.75px]"}`}>
-      <Megaphone size={phone ? 15 : 14} className={phone ? "-translate-y-[0.7px]" : "-translate-y-[0.65px]"} />
-    </span>
-  )
+  return <SettingsMark phone={phone}><Megaphone className={phone ? "-translate-y-[0.42px]" : undefined} /></SettingsMark>
 }
 
-// THE STATUS ROWS LEAD WITH A MARK, as the GitHub row under them does, so all three names start on one
-// line (2026-12-01): the connection's bare 8px dot pushed its name in by 20px and the Frizz row's not at
-// all. The connection is the machine with its state on it; Frizz is the app's own icon.
+/** The machine, with the connection's state on its corner. */
 function ConnectionMark({ dot }: { dot: string }) {
   return (
-    <span aria-hidden className="relative flex size-[30px] shrink-0 items-center justify-center rounded-full border border-border-strong bg-panel-2 text-fg">
-      <Laptop size={16} />
-      <span className={`absolute -bottom-0.5 -right-0.5 size-[10px] rounded-full ring-2 ring-panel ${dot}`} />
-    </span>
+    <SettingsMark phone>
+      <Laptop className="-translate-y-[0.46px]" />
+      <span className={`absolute bottom-0 right-0 size-2 rounded-full ring-2 ring-panel ${dot}`} />
+    </SettingsMark>
   )
 }
 
@@ -782,16 +762,17 @@ function FrizzVersion({ version, dot = false }: { version?: string; dot?: boolea
  *
  * ITS VERB FOLLOWS THE STATE: Update while something newer is there, Check while nothing is. Check asks the
  * launcher to look now (useUpdateCheck), rather than waiting up to half an hour for its own probe; a
- * launcher that cannot look on request draws no Check. `installable` is false where nothing could finish an
- * update (see SettingsDrawer's offerUpdate): the row still checks and says what it found, but offers no
- * Update. A rejected request leaves its failure card inline under the row, dismissible.
+ * launcher that cannot look on request draws no Check. Wherever Settings opens, the row can finish what it
+ * offers: the page under it stands in PageFrame. (On the Projects page it did not until 2026-12-23, and the row
+ * said a newer version was there and offered nothing.) A rejected request leaves its failure card inline
+ * under the row, dismissible.
  *
  * When the launcher installed a version and went back from it because it kept stopping, the line says so:
  * "Up to date" would be false there, since the launcher has only stopped offering that version.
  *
- * With no supervisor to update through, the row is `fallback`: the bare version, or nothing.
+ * With no supervisor to update through, the row is `fallback`: the bare name, or nothing.
  */
-export function MobileUpdateRow({ fallback = null, installable = true }: { fallback?: ReactNode; installable?: boolean }) {
+export function MobileUpdateRow({ fallback = null }: { fallback?: ReactNode }) {
   const control = useUpdateRestart()
   const check = useUpdateCheck()
   // Before the early return: a hook runs on every render or on none.
@@ -829,9 +810,9 @@ export function MobileUpdateRow({ fallback = null, installable = true }: { fallb
                   ? `Up to date${check.checked ? ` · checked ${check.checked}` : ""}`
                   : "Restart to recover"
   const verb = busy ? null
-    : control.update ? (installable ? "Update" : null)
+    : control.update ? "Update"
     : control.current ? (check.available ? "Check" : null)
-    : installable ? "Restart" : null
+    : "Restart"
   const act = verb === "Check" ? (check.checking ? undefined : check.run) : verb ? () => void control.run() : undefined
   return (
     <div

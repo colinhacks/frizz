@@ -5,10 +5,10 @@ import test from "node:test"
 
 // What a tab does about the server it is talking to — the restart overlay, the page going inert under
 // it, the reload onto a new build, the notifications setting mirrored onto the store — is PageFrame's,
-// and every page shell stands in it. It was App.tsx's alone until 2026-10-13, so the full-screen thread
-// page did none of it: a tab there kept an old bundle running against a new server, and one cold-loaded
-// there never raised a notification. If this fails on your change, the thing you are adding belongs in
-// PageFrame.tsx, where every shell gets it. Fixtures are exempt: a fixture page is its own shell.
+// and the router's layout stands every page in it. Until 2026-12-23 each page mounted its own, and the ones
+// that did not were found one at a time: the full-screen thread page (2026-10-13), then the Projects page,
+// where the phone's Settings could offer no Update. If this fails on your change, the thing you are adding
+// belongs in PageFrame.tsx, where every page gets it. Fixtures are exempt: a fixture page is its own shell.
 
 const src = fileURLToPath(new URL("../", import.meta.url))
 const sources = new Map(
@@ -25,7 +25,7 @@ const filesWith = (needle: string | RegExp) => [...sources]
   .sort()
 
 const FRAME = "components/PageFrame.tsx"
-const SHELLS = ["App.tsx", "components/PageFeedbackPage.tsx", "components/StandaloneThreadPage.tsx"]
+const LAYOUT = "routes.tsx"
 
 test("the restart overlay, the reload onto a new build and the notifications mirror are PageFrame's alone", () => {
   assert.deepEqual(filesWith("<RestartOverlay"), [FRAME], "<RestartOverlay is PageFrame's to mount")
@@ -40,18 +40,21 @@ test("the restart overlay, the reload onto a new build and the notifications mir
   assert.deepEqual(filesWith("sessionStorage.getItem(RELOAD_AFTER_UPDATE_RESTART)"), [FRAME])
 })
 
-test("every page shell stands in the frame, once, and wire none of it themselves", () => {
-  assert.deepEqual(filesWith("<PageFrame"), SHELLS, "a new shell is added here on purpose")
-  for (const file of SHELLS) {
-    const text = sources.get(file)!
-    assert.equal((text.match(/<PageFrame\b/g) ?? []).length, 1, `${file} stands in one PageFrame`)
-    // The frame is the shell's root, so the overlay cannot be mounted without the page going inert
-    // under it. A shell that reads the supervisor or the control-plane state for itself has forked it.
-    assert.doesNotMatch(text, /useSupervisorStatus\(|controlPlaneState|nextControlPlane\(|nextRestartHold\(/, `${file} follows the supervisor through PageFrame`)
+test("every page stands in the layout's one frame, and follows the supervisor through it", () => {
+  assert.deepEqual(filesWith("<PageFrame"), [LAYOUT], "the layout mounts the frame, and no page does")
+  const layout = sources.get(LAYOUT)!
+  assert.equal((layout.match(/<PageFrame\b/g) ?? []).length, 1)
+  assert.match(layout, /<PageFrame>\s*<Outlet \/>\s*<\/PageFrame>/, "around whichever page is showing")
+  // And no page is outside the layout: a route beside it may only forward to one inside.
+  const beside = [...layout.slice(layout.indexOf("createBrowserRouter(")).matchAll(/^  \{ path: .*element: <(\w+)/gm)].map((m) => m[1])
+  assert.deepEqual([...new Set(beside)], ["DropFullSuffix"], "a new page goes under RootLayout")
+  // A page that reads the control-plane state for itself has forked the frame.
+  for (const file of ["App.tsx", "components/ProjectGrid.tsx", "components/PageFeedbackPage.tsx", "components/StandaloneThreadPage.tsx", LAYOUT]) {
+    assert.doesNotMatch(sources.get(file)!, /useSupervisorStatus\(|controlPlaneState|nextControlPlane\(|nextRestartHold\(/, `${file} follows the supervisor through PageFrame`)
   }
   const frame = sources.get(FRAME)!
   // The overlay is a sibling of the inert root, never inside it: it has to stay interactive.
-  assert.match(frame, /<RestartOverlay[\s\S]*?\/>[\s\S]*?<div inert=\{blocking\} className=\{className\} style=\{style\}>\s*\{children\}\s*<\/div>/)
+  assert.match(frame, /<RestartOverlay[\s\S]*?\/>[\s\S]*?<div inert=\{blocking\}>\s*\{children\}\s*<\/div>/)
   // One fact drives both halves of the block: the page is inert, and deaf to Escape, exactly while the
   // overlay blocks, and neither once the hold has stalled.
   assert.match(frame, /const blocking = restarting && !hold\.stalled\n\s*useEscapeSwallowed\(blocking\)/)

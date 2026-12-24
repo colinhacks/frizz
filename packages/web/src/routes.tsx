@@ -4,11 +4,13 @@ import { useEffect, useLayoutEffect, useState } from "react"
 import { useSnapshot } from "valtio"
 import { Navigate, Outlet, createBrowserRouter, useLocation, useNavigate, useNavigationType, useParams, useRevalidator, useRouteError } from "react-router"
 import { App } from "./App.tsx"
+import { DrawerStack } from "./components/DrawerStack.tsx"
 import { RootErrorPage } from "./components/ErrorBoundary.tsx"
 import { ProjectGrid } from "./components/ProjectGrid.tsx"
 import { ProjectRail, ProjectRailEdgeToggle, railInsetClass } from "./components/ProjectRail.tsx"
 import { PageFeedbackPage, StandaloneThreadPage } from "./components/lazySurfaces.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
+import { PageFrame } from "./components/PageFrame.tsx"
 import { PageHosts } from "./components/PageHosts.tsx"
 import { applyLocation, isGridAddress, registerNavigate, routerSettled, threadParam } from "./lib/router.ts"
 import { CONSOLE_PATH, innerPath } from "./lib/base-path.ts"
@@ -84,7 +86,12 @@ function RootLayout() {
           which lifts it by the reader's offset. Named, not found by position: the rail's wrapper above is
           `#root`'s first child whenever the rail is on. */}
       <div data-page-root="" className={railVisible ? railInsetClass(railStyle) : undefined}>
-        <Outlet />
+        {/* THE FRAME IS THE LAYOUT'S, so there is no page without it: what a tab does about the server it talks
+            to (components/PageFrame.tsx). Each page stood in one of its own until 2026-12-23, and the Projects
+            page had none, so a phone's Settings opened from there offered no Update. */}
+        <PageFrame>
+          <Outlet />
+        </PageFrame>
       </div>
       {/* HOSTED BY THE LAYOUT, not by the board: the toaster lived inside <App/>, so `showToast` from
           anywhere else raised a toast with nowhere to render — silently, since the store field is set
@@ -320,7 +327,14 @@ function GridPage({ chose, keepFeed = false }: { chose: boolean; keepFeed?: bool
     // history.replaceState before this runs.
     navigate({ pathname: location.pathname, search: withoutProjectsChoice(location.search) }, { replace: true, state: entryState })
   }, [chose, navigate, entryState])
-  return <ProjectGrid />
+  return (
+    <>
+      <ProjectGrid />
+      {/* An update finished here leaves the toast that opens the changelog (PageFrame), and Escape closes the
+          Settings and New thread this page opens. */}
+      <DrawerStack machineOnly />
+    </>
+  )
 }
 
 /**

@@ -41,7 +41,6 @@ function rows(phone: boolean): Set<string> {
             perm: "default",
             onNotifications: () => {},
             onAllowNotifications: () => {},
-            offerUpdate: true,
           }),
         ),
       ),

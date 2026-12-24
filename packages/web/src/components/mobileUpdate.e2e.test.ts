@@ -156,15 +156,14 @@ test("the phone updates from Settings, and the board gear's dot lights for any n
     await measure("after a rejection")
     assert.equal(new Set(Object.values(heights)).size, 1, `one row height in every state: ${JSON.stringify(heights)}`)
 
-    // The Projects page hosts Settings without App's update monitor, so it offers no Update: the row says
-    // what is available and still checks. A phone's bare `/` opens its last board (lib/phoneScope.ts); the
-    // page's own address shows the page.
+    // Settings opened on the Projects page offers the same update (it offered none until 2026-12-23). A phone's
+    // bare `/` opens its last board (lib/phoneScope.ts); the page's own address shows the page.
     status = { ...minor, checkUpdate: true }
     await page.goto(new URL("/?home=projects", url!).href, { waitUntil: "networkidle2" })
     await page.waitForSelector("[data-mobile-projects-page]")
     await openSettings()
     await page.waitForSelector(ROW)
-    assert.deepEqual(await rowText(), { version: "0.13.8", line: "0.14.0 is available", action: null, dot: true })
+    assert.deepEqual(await rowText(), { version: "0.13.8", line: "0.14.0 is available", action: "Update", dot: true })
 
     // Desktop is unchanged: one icon button, dotted for a release line only. It stands at the rail's foot
     // (the rail is on by default since 2026-11-30) or in the status row without one; railSettings.e2e pins
@@ -215,7 +214,7 @@ const prepare = (elapsedMs: number) => ({
   steps: [{ key: "typecheck", label: "Type-checking", state: "live", elapsedMs }],
 })
 
-async function updatingPhones(count: number, timeline: Timeline) {
+async function updatingPhones(count: number, timeline: Timeline, { offered = before, projects = false }: { offered?: Record<string, unknown>; projects?: boolean } = {}) {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless({ protocolTimeout: 30_000 })
   const errors: string[] = []
@@ -233,7 +232,7 @@ async function updatingPhones(count: number, timeline: Timeline) {
     page.on("request", async (request) => {
       const path = new URL(request.url()).pathname
       if (path === "/_frizz/control/status") {
-        const status: Record<string, unknown> = clock.acceptedAt === null ? before : timeline(Date.now() - clock.acceptedAt)
+        const status: Record<string, unknown> = clock.acceptedAt === null ? offered : timeline(Date.now() - clock.acceptedAt)
         served.set(page, status.state ?? "ready")
         return request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ protocol: 1, state: "ready", ...status }) })
       }
@@ -269,7 +268,9 @@ async function updatingPhones(count: number, timeline: Timeline) {
     })
     await page.setViewport({ width: 390, height: 844 })
     await page.goto(url!, { waitUntil: "networkidle2" })
-    await openPhoneSettings(page)
+    // The board's ‹, whose entry is the one a reload keeps on the Projects page.
+    if (projects) await page.click("[data-mobile-board] [data-mobile-projects]")
+    await openPhoneSettings(page, projects ? PROJECTS_PAGE : undefined)
     await page.waitForSelector("[data-mobile-update-state=offer] [data-mobile-update-action]")
     loaded = true
     pages.push(page)
@@ -293,8 +294,10 @@ async function updatingPhones(count: number, timeline: Timeline) {
   return { browser, pages, errors, labels, gears, post, served }
 }
 
-async function openPhoneSettings(page: Page) {
-  await page.waitForSelector("[data-mobile-board]")
+const PROJECTS_PAGE = "[data-mobile-projects-page]"
+
+async function openPhoneSettings(page: Page, on = "[data-mobile-board]") {
+  await page.waitForSelector(on)
   await page.click("[data-mobile-settings]")
   // The sheet rises from the bottom; tap the row where it lands.
   await page.waitForSelector("[data-mobile-settings-page] [data-settings-sheet]")
@@ -415,3 +418,58 @@ test("an update the launcher reports failed stops the gear in every tab", { skip
     await browser.close()
   }
 })
+
+// The Projects page's own Settings (2026-12-23): it offered no Update, because nothing on that page could finish one.
+// A published Frizz this time, whose update leaves a toast that opens the changelog.
+const release = { updateRestart: true, prepareProgress: true }
+const offered = { ...release, updateAvailable: true, version: "0.15.120", updateVersion: "0.15.123" }
+const installed = { ...release, updateAvailable: false, version: "0.15.123" }
+const installing: Timeline = (since) => since < 6_000 ? { ...offered, preparing: true, progress: prepare(since) }
+  : since < 8_500 ? { ...offered, state: "restarting" }
+  : installed
+
+test("an update started on the Projects page finishes there, and its toast opens the changelog", { skip: !url, timeout: 120_000 }, async () => {
+  const { browser, pages: [page], errors } = await updatingPhones(1, installing, { offered, projects: true })
+  try {
+    await page.click("[data-mobile-update-action]")
+    await page.waitForNavigation({ timeout: 30_000 })
+    // The same page, not the board a phone's bare `/` opens.
+    await page.waitForSelector(PROJECTS_PAGE)
+    await page.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "What’s new"), { timeout: 10_000 })
+    await page.evaluate(() => [...document.querySelectorAll("button")].find((b) => b.textContent === "What’s new")!.click())
+    await page.waitForSelector(".frizz-sheet-panel", { visible: true })
+    await closeWithEscape(page, ".frizz-sheet-panel")
+    await openPhoneSettings(page, PROJECTS_PAGE)
+    await page.waitForSelector("[data-mobile-update-state=current]")
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+test("an update started on the Projects page finishes on the board opened while it downloads", { skip: !url, timeout: 120_000 }, async () => {
+  const { browser, pages: [page], errors } = await updatingPhones(1, installing, { offered, projects: true })
+  try {
+    const board = new URL(url!).pathname
+    await page.click("[data-mobile-update-action]")
+    await page.waitForSelector("[data-mobile-update-state=preparing]")
+    // The move below is a navigation too, so the reload is told by the document it replaces.
+    await page.evaluate(() => { (globalThis as { frizzSameDocument?: boolean }).frizzSameDocument = true })
+    await closeWithEscape(page, "[data-mobile-settings-page]")
+    await page.evaluate((path) => { document.querySelector<HTMLAnchorElement>(`[data-mobile-projects-page] a[href="${path}"]`)!.click() }, board)
+    await page.waitForSelector("[data-mobile-board]")
+    assert.ok(await page.evaluate(() => (globalThis as { frizzSameDocument?: boolean }).frizzSameDocument), "on the board before the update finished")
+    await page.waitForFunction(() => !(globalThis as { frizzSameDocument?: boolean }).frizzSameDocument && document.querySelector("[data-mobile-board]"), { timeout: 30_000 })
+    assert.equal(new URL(page.url()).pathname, board, "reloaded where the reader is, not where they tapped Update")
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+/** Escape, and the layer on top gone with the history step it held. */
+async function closeWithEscape(page: Page, layer: string) {
+  await page.keyboard.press("Escape")
+  await page.waitForFunction((selector) => !document.querySelector(selector), {}, layer)
+  await new Promise((resolve) => setTimeout(resolve, 200))
+}

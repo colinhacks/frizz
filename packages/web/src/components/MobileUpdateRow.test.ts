@@ -10,10 +10,10 @@ import { MobileUpdateRow } from "./SettingsDrawer.tsx"
 // way the sheet mounts it. Its name is always Frizz and the running version, and the line under it is
 // always the state. It offers, and dots, any OBSERVED newer version; the board gear's dot follows the
 // same rule (RestartFrizzButton.test.ts, updateNews).
-const render = (status: Record<string, unknown> | null, props: { installable: boolean } = { installable: true }) => {
+const render = (status: Record<string, unknown> | null) => {
   const client = new QueryClient()
   client.setQueryData(SUPERVISOR_STATUS_KEY, status && { protocol: 1, state: "ready", requestedAt: Date.now(), ...status })
-  return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(MobileUpdateRow, props)))
+  return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(MobileUpdateRow)))
 }
 const action = (html: string) => html.match(/<button[^>]*data-mobile-update-action[^>]*>([^<]*)<\/button>/)?.[1] ?? null
 const line = (html: string) => (html.match(/data-mobile-update-reading[^>]*>(.*?)<\/span><\/div>/)?.[1] ?? "").replace(/<[^>]+>/g, "")
@@ -63,13 +63,6 @@ test("an update the launcher went back from: the line says so, and Check is stil
   const offered = render({ updateRestart: true, updateAvailable: true, version: "0.14.0", updateVersion: "0.14.2", rejectedUpdate: "0.14.1" })
   assert.equal(line(offered), "0.14.2 is available")
   assert.doesNotMatch(offered, /undone/)
-})
-
-test("where nothing can finish an update, the row still says what is available but offers no Update", () => {
-  const html = render({ updateRestart: true, updateAvailable: true, version: "0.13.8", updateVersion: "0.14.0", checkUpdate: true }, { installable: false })
-  assert.equal(line(html), "0.14.0 is available")
-  assert.equal(action(html), null)
-  assert.equal(action(render({ updateRestart: true, updateAvailable: false, version: "0.14.0", checkUpdate: true }, { installable: false })), "Check")
 })
 
 // Every state draws the same two lines, so the sheet never moves as an update goes from offered to

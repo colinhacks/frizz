@@ -24,6 +24,22 @@ export function SettingsGroup({ label, phone, children }: { label: string; phone
   )
 }
 
+/**
+ * THE MARK A ROW LEADS WITH: a bare icon. Until 2026-12-23 each stood in a circle with a border, which is how
+ * the phone draws its round buttons (PhoneBarControls.tsx), so an icon that does nothing looked like one to
+ * press. What a row can do is said at its other end.
+ *
+ * One slot per surface, so the names in a card start on one line: on the phone it is as wide as Frizz's own
+ * icon, which stands in the same column.
+ */
+export function SettingsMark({ phone, children }: { phone: boolean; children: ReactNode }) {
+  return (
+    <span aria-hidden data-settings-mark className={`relative flex shrink-0 items-center justify-center text-fg ${phone ? "w-[30px] [&>svg]:size-[22px]" : "w-[18px] [&>svg]:size-[18px]"} [&>svg]:stroke-[1.75]`}>
+      {children}
+    </span>
+  )
+}
+
 export function SettingsRow({
   label,
   description,

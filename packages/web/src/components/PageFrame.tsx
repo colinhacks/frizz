@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
 import { useQuery } from "@tanstack/react-query"
 import { pushChangelogDrawer, showToast, store } from "../store.ts"
@@ -37,24 +37,20 @@ import type { BootView } from "@frizz/shared"
 import { navigate } from "../lib/navigation.ts"
 import { switchNotifications } from "../lib/notifications.ts"
 
-// THE FRAME BOTH PAGE SHELLS STAND IN: what a tab does about the SERVER it is talking to, whichever
-// page it is showing. The app has two shells — the board (App.tsx, the Console included) and the
-// full-screen thread page (StandaloneThreadPage.tsx), which sits outside the board's layout — and all
-// of this lived in App.tsx alone until 2026-10-13. So a tab on `/thread/<slug>/full` did not follow a
-// restart: no overlay while the server was down, and after "Update & restart" it kept running the old
-// bundle against the new server, because the reload onto a new build was the board's. Cold-loaded
-// there it also never raised a desktop notification, because the setting those are gated on was
-// mirrored onto the store by the board and by nothing else.
+// THE FRAME EVERY PAGE STANDS IN: what a tab does about the SERVER it is talking to, whichever page it is
+// showing. The router's layout mounts it once, around the page (routes.tsx RootLayout), so a page cannot be
+// without it, and it lives through a move between pages: an update tapped on one page and still downloading
+// is finished on whichever page the reader has gone to.
 //
-// Both shells render THROUGH this component now: it is their root element, so neither can have the
-// overlay without going inert under it and deaf to Escape, or follow the supervisor without mirroring
-// the setting.
-// An agent's HTML page in a tab of its own (PageFeedbackPage.tsx) has been a third since 2026-12-22.
-// PageFrame.guard.test.ts fails when the overlay is mounted, or the mirror written, anywhere else, and
-// pageFrame.e2e.test.ts drives both shells through a restart on a real stack. Something a tab owes the
-// server on every page belongs here. (The all-projects grid is not one of the two and has never
-// followed a restart.)
-export function PageFrame({ className, style, children }: { className: string; style?: CSSProperties; children: ReactNode }) {
+// Each page stood in one of its own until 2026-12-23, and the ones that did not were found one at a time. It
+// was the board's alone until 2026-10-13, so a full-screen thread kept the old bundle running against a new
+// server and never raised a notification. The Projects page still had none after that, so the phone's
+// Settings opened there had to hide its Update button, and a phone read as having no way to update.
+//
+// PageFrame.guard.test.ts fails when the frame is mounted anywhere but the layout, and when the overlay is
+// mounted, or the mirror written, anywhere but here. pageFrame.e2e.test.ts drives the pages through a restart
+// on a real stack. Something a tab owes the server on every page belongs here.
+export function PageFrame({ children }: { children: ReactNode }) {
   const { restarting, message, hold, view, ready } = useControlPlane()
   // The overlay BLOCKS until the hold stalls; past that it is a notice over a page that is interactive
   // again (RestartOverlay.tsx). `restarting` includes the ready beat, which blocks like the rest of it.
@@ -78,7 +74,7 @@ export function PageFrame({ className, style, children }: { className: string; s
           <body> (a ModalSurface while it blocks, ui/TopLayer once it is a notice), so it is clear of
           anything transformed: the full-screen page's sliding row, and `#root` itself, which the phone's
           Settings sheet scales. */}
-      <div inert={blocking} className={className} style={style}>
+      <div inert={blocking}>
         {children}
       </div>
     </>
@@ -164,19 +160,23 @@ function useControlPlane(): { restarting: boolean; message: string | null; hold:
     // is what the page shows after applying this poll, so silence only ever accrues under the overlay.
     setHold((prev) => nextRestartHold(prev, { restarting: store.controlPlaneState === "restarting", answered: status != null, at: Date.now() }))
     if (!status || reloading.current) return
-    const destination = sessionStorage.getItem(RELOAD_AFTER_UPDATE_RESTART)
+    const armed = sessionStorage.getItem(RELOAD_AFTER_UPDATE_RESTART) !== null
     if (readyBelieved({ state: store.controlPlaneState, message: store.controlPlaneMessage, attempt: store.controlPlaneRestartAttempt }, status)) {
-      if (destination) {
+      // BOTH RELOADS LOAD THE PAGE THE READER IS ON, by reloading it rather than going to an address. The
+      // update downloads behind a page that stays usable, so by now they may be on another one than they
+      // tapped Update on. And a reload keeps the entry's history state, which is what holds a phone on its
+      // Projects page (lib/phoneScope.ts), where a `replace` of the same address opened its last board; one
+      // whose address carries a fragment is a same-document jump and loads nothing at all.
+      if (armed) {
         sessionStorage.removeItem(RELOAD_AFTER_UPDATE_RESTART)
         sessionStorage.removeItem(UPDATE_RESTART_FROM_VERSION)
         reloading.current = true
         noteUpdated()
-        finish(() => navigate(destination, { replace: true, reason: "an update restart finished" }))
+        finish(() => navigate(null, { reason: "an update restart finished" }))
         return
       }
-      // Every OTHER tab: no destination was armed here, but the server answering is not the one that
-      // served this bundle. `reload()` rather than `replace(href)`, which is a same-document jump when
-      // the URL carries a fragment and would load nothing.
+      // Every OTHER tab: nothing was armed here, but the server answering is not the one that served this
+      // bundle.
       if (shouldReloadForNewBuild(store.servedBuild, status)) {
         reloading.current = true
         noteUpdated()
@@ -186,7 +186,7 @@ function useControlPlane(): { restarting: boolean; message: string | null; hold:
       // The same build came back (a plain restart): no reload, but the card still ends on its ready frame.
       if (wasRestarting && store.controlPlaneState === "ready") finish(() => setReadyView(null))
     }
-    if (status.state === "failed" && destination) {
+    if (status.state === "failed" && armed) {
       const fromVersion = sessionStorage.getItem(UPDATE_RESTART_FROM_VERSION) ?? undefined
       sessionStorage.removeItem(RELOAD_AFTER_UPDATE_RESTART)
       sessionStorage.removeItem(UPDATE_RESTART_FROM_VERSION)
@@ -204,7 +204,7 @@ function useControlPlane(): { restarting: boolean; message: string | null; hold:
     }
     // `supervisorAnsweredAt`, not the status alone: react-query's structural sharing hands back the SAME
     // object when a poll's answer is unchanged, and this body has to run on EVERY answer the way the
-    // interval loop it replaces did — the reload destination is armed between two reads, so a run keyed
+    // interval loop it replaces did — the reload is armed between two reads, so a run keyed
     // on the status object could miss it.
   }, [supervisorStatus, supervisorAnsweredAt])
   // The checklist the launcher reports while a server boots (api/restart.ts `progress`). Only a
@@ -267,7 +267,7 @@ function useUpdatedNotice(): void {
 // stopping it here stops every one of them. Installed only while the overlay BLOCKS: once the hold has
 // stalled the page is interactive again, and Escape has to close its drawers and leave full screen.
 // (The other keys the block swallows are RestartOverlay's own guard; this one is here because it is
-// about the page's layers, which are the frame's to protect on both shells.)
+// about the page's layers, which are the frame's to protect on every page.)
 function useEscapeSwallowed(blocking: boolean): void {
   useEffect(() => {
     if (!blocking) return

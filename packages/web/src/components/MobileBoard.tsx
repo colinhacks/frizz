@@ -1332,8 +1332,8 @@ export function queueKnownEmptyBeforeBoard(queued: number | undefined, remembere
   return queued === 0 && (rememberedRows ?? 0) === 0
 }
 
-// The drawer stack and the modals stay the App's, and the restart overlay the PageFrame's that App
-// stands in: they are identical on both shells and mounting them twice would stack two of everything.
+// The drawer stack and the modals stay the App's, and the restart overlay the PageFrame's around every
+// page: they are identical on both shells and mounting them twice would stack two of everything.
 export function MobileBoard() {
   const board = useBoard()
   const snap = useSnapshot(store)

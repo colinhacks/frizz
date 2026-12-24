@@ -29,7 +29,6 @@ import { SettingsDrawer } from "./components/SettingsDrawer.tsx"
 import { CommandPalette } from "./components/CommandPalette.tsx"
 import { StatusListSkeleton, StatusListView } from "./components/StatusListView.tsx"
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx"
-import { PageFrame } from "./components/PageFrame.tsx"
 import { FirstTaskSkeleton, SidebarSkeleton } from "./components/BoardSkeleton.tsx"
 import { ShortcutSheet } from "./components/ShortcutSheet.tsx"
 import { projectHref } from "./lib/base-path.ts"
@@ -279,14 +278,10 @@ export function App() {
   // do it in. A `.frizz`-less repo is simply a board with zero threads — FirstTaskView renders exactly
   // the right thing for it (centered prompt box, sidebar hidden).
   return (
-    // THE FRAME, not a bare root: following the supervisor (the restart overlay, this subtree going
-    // inert under it, the reload onto a new build) and mirroring the notifications setting are what a
-    // tab does on EVERY page, so they are components/PageFrame.tsx's and the full-screen thread page
-    // stands in the same one. They were this file's alone until 2026-10-13, and that page had neither.
     // While the desktop pane is up, lock the frame to `h-dvh overflow-clip` (as StandaloneThreadPage does)
     // rather than `min-h-screen`, so the document itself never gains a scroll range — only the sidebar and
     // transcript scroll, and the thread's top bar can never scroll out of view.
-    <PageFrame
+    <div
       className={isMobile ? PHONE_FRAME : showPane ? "relative h-dvh overflow-clip bg-bg text-fg text-sm" : "relative min-h-screen bg-bg text-fg text-sm"}
     >
       {/* NO FIXED CHROME IN EITHER TOP CORNER. Identity, settings, reload and both quota chips used to
@@ -383,13 +378,13 @@ export function App() {
       {/* The side-drawer STACK — and the Escape chain that unwinds it — lives in <DrawerStack> so the
           standalone `/thread/<slug>` page can mount the identical thing. See DrawerStack.tsx. */}
       <DrawerStack onEscapeAtRest={() => { if (store.paneSlug) setPaneFolded(false) }} />
-      {snap.showSettings && <SettingsDrawer offerUpdate />}
+      {snap.showSettings && <SettingsDrawer />}
       {/* Held while they leave: a phone's page slides away, a dialog fades (lib/sheetMotion.tsx). */}
       <SheetPresence>{snap.showNewThread && <NewThreadDialog onClose={() => { store.showNewThread = false }} />}</SheetPresence>
       <DispatchSignInHost />
       <SheetPresence>{snap.showGithubPicker && <GithubPickerModal onClose={closeGithubPicker} />}</SheetPresence>
       <CommandPalette />
       <ShortcutSheet />
-    </PageFrame>
+    </div>
   )
 }

@@ -29,7 +29,11 @@ import { keyProject } from "../lib/threadKey.ts"
 //
 // `onEscapeAtRest` is the chain's LAST step, for a shell whose page itself is something Escape can
 // leave: /full passes "exit fullscreen". It runs only when no layer above took the key.
-export function DrawerStack({ onEscapeAtRest }: { onEscapeAtRest?: () => void } = {}) {
+//
+// `machineOnly` is for a page that shows no project's threads (the Projects page, an agent's HTML page): it draws
+// the changelog alone, which the toast an update leaves opens on any page. A thread's drawer left open on the
+// board the reader came from stays in the store undrawn, for Back.
+export function DrawerStack({ onEscapeAtRest, machineOnly = false }: { onEscapeAtRest?: () => void; machineOnly?: boolean } = {}) {
   const snap = useSnapshot(store)
   const onEscapeAtRestRef = useRef(onEscapeAtRest)
   onEscapeAtRestRef.current = onEscapeAtRest
@@ -58,9 +62,9 @@ export function DrawerStack({ onEscapeAtRest }: { onEscapeAtRest?: () => void } 
       const closeOverlay = overlayOverDrawersCloser()
       if (closeOverlay) closeOverlay()
       // The drawer STACK unwinds topmost-first, one layer per Esc.
-      else if (store.drawers.length > 0) {
-        const top = store.drawers[store.drawers.length - 1]
-        if (!closeDrawerAnimated(top.id)) store.drawers.pop()
+      else if (drawn(store.drawers, machineOnly).length > 0) {
+        const top = drawn(store.drawers, machineOnly).at(-1)!
+        if (!closeDrawerAnimated(top.id)) store.drawers = store.drawers.filter((d) => d.id !== top.id)
       }
       // The /full page's split file viewer sits UNDER any drawer (it is part of the page, not an
       // overlay), so it unwinds last. A no-op on the queue page, where filePanels is empty.
@@ -72,12 +76,12 @@ export function DrawerStack({ onEscapeAtRest }: { onEscapeAtRest?: () => void } 
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [])
+  }, [machineOnly])
 
   let below = 0
   return (
     <>
-      {snap.drawers.map((d, i) => {
+      {drawn(snap.drawers, machineOnly).map((d, i) => {
         const widthDepth = below
         if (!d.closing) below++
         const layer = d.kind === "thread" ? (
@@ -154,6 +158,11 @@ export function DrawerStack({ onEscapeAtRest }: { onEscapeAtRest?: () => void } 
       })}
     </>
   )
+}
+
+/** The layers this stack draws. */
+function drawn<D extends { kind: string }>(drawers: readonly D[], machineOnly: boolean): readonly D[] {
+  return machineOnly ? drawers.filter((d) => d.kind === "changelog") : drawers
 }
 
 // ITS OWN THREAD, READ ALONE (hooks.ts useThreadSnapshot): the stack read the whole board for this one title

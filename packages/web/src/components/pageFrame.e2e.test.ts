@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-// BOTH PAGE SHELLS FOLLOW THE SERVER — the board and the full-screen thread page alike, because what a
-// tab does about the server it is talking to is components/PageFrame.tsx's and neither shell's own.
+// EVERY PAGE FOLLOWS THE SERVER — the board, the full-screen thread page and the Projects page alike, because
+// what a tab does about the server it is talking to is components/PageFrame.tsx's and no page's own.
 // It was the board's alone until 2026-10-13: a tab on `/thread/<slug>/full` showed no overlay while the
 // server was down, kept running the old bundle against the new server after "Update & restart", and,
 // cold-loaded there, never raised a desktop notification (the setting was mirrored onto the store by
@@ -30,7 +30,8 @@ const WAKE = "frizz:supervisor-status-wake"
 const ARMED = "frizz:reload-after-update-restart"
 
 type Page = import("puppeteer").Page
-type Shell = { name: string; url: string; root: string }
+/** `box` is what the page would take the focus and a click with; `at`, where its URL settles once it has loaded. */
+type Shell = { name: string; url: string; root: string; box: string; at?: string }
 type Answer = { state: "ready" | "restarting"; artifactDigest: string }
 type AppStore = typeof import("../store.ts")
 type PageGlobals = {
@@ -40,7 +41,7 @@ type PageGlobals = {
 }
 
 // One scripted thread at rest, for the full-screen page to show and the board to queue (a board with no
-// thread draws the first-task view, not the pane); and the two shells' URLs. Shared by every test here.
+// thread draws the first-task view, not the pane); and the URL of each page driven. Shared by every test here.
 let prepared: Promise<{ api: ReturnType<typeof import("../../../../scripts/lib/rpc-client.mjs").createRpcClient>; projectSlug: string; shells: Shell[] }> | null = null
 function prepare() {
   return (prepared ??= (async () => {
@@ -60,8 +61,8 @@ function prepare() {
       api,
       projectSlug,
       shells: [
-        { name: "the full-screen thread page", url: `${board}/thread/${slug}`, root: "[data-standalone-thread]" },
-        { name: "the board", url: board, root: "[data-pane-layout]" },
+        { name: "the full-screen thread page", url: `${board}/thread/${slug}`, root: "[data-standalone-thread]", box: "[data-standalone-thread] textarea" },
+        { name: "the board", url: board, root: "[data-pane-layout]", box: "[data-pane-layout] textarea" },
       ],
     }
   })())
@@ -92,6 +93,11 @@ function installNotificationStub(): void {
   Object.defineProperty(window, "Notification", { configurable: true, writable: true, value: RecordedNotification })
   Object.defineProperty(document, "hidden", { configurable: true, get: () => true })
 }
+
+// The Projects page draws no thread, so only the restart test visits it. Reached by its own address, which it takes
+// out of the bar (lib/homeView.ts PROJECTS_HREF): a bare `/` opens the last board, so a reload that stays here also
+// proves the entry kept its state.
+const PROJECTS: Shell = { name: "the Projects page", url: `${baseUrl}/?home=projects`, at: `${baseUrl}/`, root: "[data-home-grid-page]", box: "[data-home-add]" }
 
 const settle = (ms = 400) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -139,12 +145,13 @@ async function supervisorFor(page: Page, name: string) {
   }
 }
 
-test("the board and the full-screen thread page both follow a restart: the overlay, inert content, and a reload onto a new build", { skip: !baseUrl, timeout: 240_000 }, async () => {
+test("the board, the full-screen thread page and the Projects page all follow a restart: the overlay, inert content, and a reload onto a new build", { skip: !baseUrl, timeout: 240_000 }, async () => {
   const { shells } = await prepare()
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
   try {
-    for (const shell of shells) {
+    for (const shell of [...shells, PROJECTS] as Shell[]) {
+      const at = shell.at ?? shell.url
       const page = await browser.newPage()
       await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 })
       const errors: string[] = []
@@ -155,13 +162,13 @@ test("the board and the full-screen thread page both follow a restart: the overl
       const { poll, restart } = supervisor
       const mark = () => page.evaluate(() => { (globalThis as unknown as PageGlobals).frizzPageFrameE2eMarker = true })
       const marked = () => page.evaluate(() => (globalThis as unknown as PageGlobals).frizzPageFrameE2eMarker === true)
-      const box = `${shell.root} textarea`
+      const { box } = shell
       // What the eye and the keyboard get: is the overlay drawn over the whole window, does a click on
       // the prompt box land on it, and can the box take focus at all.
       const read = () => page.evaluate((overlaySelector, rootSelector, boxSelector) => {
         const overlay = document.querySelector<HTMLElement>(overlaySelector)
         const root = document.querySelector<HTMLElement>(rootSelector)
-        const box = document.querySelector<HTMLTextAreaElement>(boxSelector)
+        const box = document.querySelector<HTMLElement>(boxSelector)
         const rect = overlay?.getBoundingClientRect()
         const at = box?.getBoundingClientRect()
         const hit = at ? document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2) : null
@@ -208,23 +215,23 @@ test("the board and the full-screen thread page both follow a restart: the overl
         .catch((error) => { throw new Error(`${shell.name}: a "ready" naming another build did not reload the tab`, { cause: error }) })
       await loaded()
       assert.equal(reloads(), 1, `${shell.name}: one reload`)
-      assert.equal(page.url(), shell.url, `${shell.name}: reloaded in place`)
+      assert.equal(page.url(), at, `${shell.name}: reloaded in place`)
       for (let i = 0; i < 2; i++) await poll()
       assert.deepEqual(await read(), atRest, `${shell.name}: after the reload`)
       assert.equal(reloads(), 1, `${shell.name}: the new page takes the new build as its own and does not reload again`)
 
-      // 3. The tab that clicked Update armed a destination (RestartFrizzButton): it is taken on the
-      // first believed "ready" after the restart, whatever build answers, and the arming is spent.
-      const destination = `${new URL(shell.url).pathname}?after=update`
+      // 3. The tab that clicked Update armed its reload (RestartFrizzButton): it is taken on the first
+      // believed "ready" after the restart, whatever build answers, and the arming is spent.
       await mark()
-      await page.evaluate((key, to) => sessionStorage.setItem(key, to), ARMED, destination)
+      await page.evaluate((key) => sessionStorage.setItem(key, "1"), ARMED)
       await restart()
       supervisor.say({ state: "ready", artifactDigest: "build-b" })
-      await page.waitForFunction(() => (globalThis as unknown as PageGlobals).frizzPageFrameE2eMarker !== true && location.search === "?after=update", { timeout: 15_000 })
-        .catch((error) => { throw new Error(`${shell.name}: the armed destination was not taken`, { cause: error }) })
+      await page.waitForFunction(() => (globalThis as unknown as PageGlobals).frizzPageFrameE2eMarker !== true, { timeout: 15_000 })
+        .catch((error) => { throw new Error(`${shell.name}: the armed reload was not taken`, { cause: error }) })
       await loaded()
-      assert.equal(await page.evaluate((key) => sessionStorage.getItem(key), ARMED), null, `${shell.name}: the destination is spent`)
-      assert.equal(reloads(), 2, `${shell.name}: one load onto the destination`)
+      assert.equal(await page.evaluate((key) => sessionStorage.getItem(key), ARMED), null, `${shell.name}: the arming is spent`)
+      assert.equal(reloads(), 2, `${shell.name}: one load for it`)
+      assert.equal(page.url(), at, `${shell.name}: of the page it was on`)
 
       assert.deepEqual(errors, [], `${shell.name}: no page errors`)
       await page.close()

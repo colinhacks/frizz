@@ -3,7 +3,7 @@ import { useMachineStatus } from "../api/machineStatus.ts"
 import { formatRuntimeElapsed } from "../lib/durationLabels.ts"
 import { batteryLine, batteryTone, busyTone, coresLine, diskLine, diskTone, memoryLine, memoryTone, memoryUsed, usedFraction } from "../lib/machineReadings.ts"
 import { LEVEL_TEXT, type LevelTone } from "../lib/levelTone.ts"
-import { SettingsRow } from "./SettingsParts.tsx"
+import { SettingsMark, SettingsRow } from "./SettingsParts.tsx"
 
 // THE ROWS ABOUT THE MACHINE RUNNING FRIZZ (2026-12-03). Storage sits in the desktop's Status group; on the
 // phone they are the computer page behind the Connected row (SettingsDrawer's ComputerPage), Uptime beside
@@ -76,7 +76,7 @@ export function UptimeRow({ phone }: { phone: boolean }) {
     <SettingsRow
       phone={phone}
       setting="uptime"
-      leading={<RowMark phone={phone} icon={Clock} oneLine />}
+      leading={<RowMark phone={phone} icon={Clock} />}
       label="Uptime"
       control={status ? <span data-uptime className={`shrink-0 tabular-nums text-fg ${phone ? "text-[15.5px]" : "text-[13px]"}`}>{formatRuntimeElapsed(status.uptimeSec * 1000)}</span> : undefined}
     />
@@ -143,14 +143,6 @@ function Ring({ share, tone, phone, label, data }: { share: number; tone: Tone; 
   )
 }
 
-// The circled mark the Status and GitHub rows lead with (GithubAccountField's GithubMark), at its sizes, so
-// the names start on one line. On a two-line row it centers on both lines, as the GitHub row's does; on the
-// phone's one-line Uptime row it sat 0.38px low of the name's cap band (2026-12-03, sans, ink-align), so it
-// lifts by that much there.
-function RowMark({ phone, icon: Icon, oneLine = false }: { phone: boolean; icon: LucideIcon; oneLine?: boolean }) {
-  return (
-    <span aria-hidden className={`flex shrink-0 items-center justify-center rounded-full border border-border-strong bg-panel-2 text-fg ${phone ? "size-[30px]" : "size-7"} ${phone && oneLine ? "-translate-y-[0.375px]" : ""}`}>
-      <Icon size={phone ? 16 : 14} />
-    </span>
-  )
+function RowMark({ phone, icon: Icon }: { phone: boolean; icon: LucideIcon }) {
+  return <SettingsMark phone={phone}><Icon /></SettingsMark>
 }

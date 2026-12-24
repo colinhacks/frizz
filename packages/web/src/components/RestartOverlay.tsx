@@ -48,7 +48,7 @@ export function swallowsInteractionKey(event: KeyboardEvent, appWindow = isAppWi
  * Full-viewport blocking modal shown for the entire rebuild+reload window. Unlike the frosted
  * dialogs, this is a HARD block: it grays out the whole app, intercepts every pointer path through
  * its scrim, parks focus on itself and neutralizes the focus/activation keys — the user simply
- * cannot act until Frizz is ready, at which point PageFrame reloads this exact route. Sits at z-[300], above
+ * cannot act until Frizz is ready, at which point PageFrame reloads the page. Sits at z-[300], above
  * ALL app chrome and every modal (the tallest of which — the shared Radix Dialog — is z-[200]).
  *
  * `stalled` is the one way out that is not "Frizz came back": past the hold's deadline the block is
