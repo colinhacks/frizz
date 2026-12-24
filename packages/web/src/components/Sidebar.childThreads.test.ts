@@ -10,7 +10,7 @@ import { TooltipProvider } from "./Tooltip.tsx"
 // isChildThread), and is drawn as an indented child row under its parent, after the parent's
 // sub-agents (SubAgentRows → ChildThreadRows) — but only while it has something going on of its own
 // (lib/childThreads railChildThread). A child resting on a handoff to its parent drops off the rail. A
-// child at a hard gate stays there too (2026-12-19): its row wears the "!" (ChildAttentionMark), and its
+// child held on the human stays there too (2026-12-19): its row wears the "?" or the "!" (ChildAttentionMark), and its
 // parent is what the queue rows for it (ThreadView.queuedByChild).
 
 const base = {
@@ -63,7 +63,7 @@ test("a child is drawn under its parent and nowhere else on the rail", async () 
   assert.match(html, /Running[\s\S]*?>1</)
 })
 
-test("a child at a hard gate stays under its parent, wearing the attention mark, and rows nowhere else", async () => {
+test("a child held on the human stays under its parent, wearing its mark, and rows nowhere else", async () => {
   const gated = { ...base, id: "approve-push", title: "Approve the push", parentSlug: "ship-the-port", runtime: "perm-prompt", needsYou: true } as ThreadView
   const blocked = { ...base, id: "port-docs", title: "Port the docs", parentSlug: "ship-the-port", needsYou: true, networkBlock: { backend: "claude", cause: "blocked", at: "2026-11-04T10:00:00.000Z", autoResume: true } } as unknown as ThreadView
   const queuedParent = { ...parent, runtime: "turn-idle", needsYou: true, queuedByChild: true } as ThreadView
@@ -78,8 +78,8 @@ test("a child at a hard gate stays under its parent, wearing the attention mark,
     // The row's wrapper opens on the closest data-subagent-parent before its label.
     return under.slice(under.lastIndexOf("data-subagent-parent", at), under.indexOf("</a>", at))
   }
-  assert.match(row("Approve the push"), /data-child-attention/, "a permission prompt wears the mark")
-  assert.match(row("Port the docs"), /data-child-attention/, "a network block wears the mark")
+  assert.match(row("Approve the push"), /data-child-attention="asking"/, "a permission prompt asks")
+  assert.match(row("Port the docs"), /data-child-attention="blocked"/, "a network block stopped it")
   assert.doesNotMatch(row("Fix the CI matrix"), /data-child-attention/, "a working child does not")
 })
 

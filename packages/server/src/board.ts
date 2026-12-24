@@ -1192,20 +1192,42 @@ export function deriveDeliveryInFlight(
  * reassign work or wait for auto-resume without lifting its row into the human queue. Orphaned children
  * — the parent row is gone — are ordinary threads.
  */
-export function deriveChildHandoff(input: {
+export function deriveChildHandoff(input: ChildGates & {
   parentSlug: string | undefined
-  queuesForHuman: boolean
+  /** The queue rule's verdict on this rest as its PARENT reads it: with nothing in it for what the human
+   *  still owes the child (parentReachedAt has the other half). */
+  queuesForParent: boolean
+}): boolean {
+  return input.parentSlug !== undefined && input.queuesForParent && !childAtHumanGate(input)
+}
+
+interface ChildGates {
   runtime: RuntimeState
   actionableInteraction: boolean
   pendingAsk: boolean
   authFault: boolean
   networkBlock: boolean
   secretStanding: boolean
-}): boolean {
-  if (!input.parentSlug || !input.queuesForHuman) return false
-  if (input.actionableInteraction || input.runtime === "perm-prompt" || input.pendingAsk) return false
-  if (input.authFault || input.networkBlock || input.secretStanding) return false
-  return true
+}
+
+/** Is the child at one of the five gates above? */
+function childAtHumanGate(input: ChildGates): boolean {
+  return input.actionableInteraction || input.runtime === "perm-prompt" || input.pendingAsk || input.authFault || input.networkBlock || input.secretStanding
+}
+
+/**
+ * WHEN THE CHILD'S PARENT LAST TOOK A HANDOFF FROM IT, for the queue rule to read a standing handoff as reached
+ * (handoffStands). A handoff of steps or a question holds a thread in the queue until the HUMAN gets to it,
+ * because a later quiet rest must not hide it from them. A parent cannot miss one: it is sent each as a message.
+ * And what the thread handed over before it was adopted was never its parent's.
+ *
+ * Until 2026-12-23 a child's rests were judged by the human's reading, open questions included. So an adopted child
+ * waiting on a question the human still had woke its parent, on the parent's whole context, for every note it wrote
+ * a sibling and every quiet wait it took, each "came to rest without a sign-off".
+ */
+function parentReachedAt(row: Pick<SessionRow, "parent_slug" | "parent_changes" | "child_handoff_at">, reachedAt: number | undefined): number | undefined {
+  const at = Math.max(reachedAt ?? 0, adoptedAt(row) ?? 0, finiteMs(row.child_handoff_at ?? undefined) ?? 0)
+  return at > 0 ? at : undefined
 }
 
 /**
@@ -1217,7 +1239,8 @@ export function deriveChildHandoff(input: {
  * Adoption (`frizzctl adopt`, 2026-12-22) leaves both where they are: the human may be half-way through
  * answering, and withdrawing the card for the parent to ask again would lose it or ask it twice. The child is
  * held on the human for it (childHeldOnHuman, so its parent queues) AND its rests go to its parent, since a
- * week-old question must not keep the parent from hearing that the work is finished.
+ * week-old question must not keep the parent from hearing that the work is finished. Only a rest that says
+ * something to the parent goes to it: the card is the human's, and is no part of that reading (parentReachedAt).
  */
 export function cardsWithHuman(input: {
   adoptedAtMs: number | undefined
@@ -1357,7 +1380,8 @@ export function deriveNeedsYou(
   // that names them under `threads:`. The caller's because only it holds every row.
   liveChildren: ReadonlySet<string> = new Set(),
   // When the human last settled a registered question (questionSettledByHumanAt), which reaches a standing
-  // handoff (handoffStands). The caller's for the same reason `openQuestions` is.
+  // handoff (handoffStands). The caller's for the same reason `openQuestions` is. A child's rest read for its
+  // parent passes when the parent last took a handoff instead (parentReachedAt).
   questionSettledAt?: number,
   // When `frizzctl todo` last handed the human a step they still owe (human-todos commandHandoffAt), a
   // handoff the fence's `handoffAt` cannot see. The caller's, because the list's other half is in storage.
@@ -2740,24 +2764,28 @@ function sessionThreadView(
       saidAtMs: saidForHumanAt(tele, rawTele?.lastFence),
     })) row = awake
   }
-  const queuesForHuman = archived ? false : deriveNeedsYou(row, tele, runtime, interactionPresence.needsUser, nowMs, limitPause, true, deliveryProcessGone, github, registeredPrWatches, armedTimerIds, armedWatches, standingCount, answerInFlight, queuedBy, liveChildren, questionSettledAt, todoHandoffAt, wakeDueAt)
+  const queues = (openQuestions: number, reachedAt: number | undefined, reason?: QueuedBy) =>
+    deriveNeedsYou(row, tele, runtime, interactionPresence.needsUser, nowMs, limitPause, true, deliveryProcessGone, github, registeredPrWatches, armedTimerIds, armedWatches, openQuestions, answerInFlight, reason, liveChildren, reachedAt, todoHandoffAt, wakeDueAt)
+  const queuesForHuman = !archived && queues(standingCount, questionSettledAt, queuedBy)
   // CHILD THREADS: a rest that would have queued a child for the human is its PARENT's to read instead —
   // see deriveChildHandoff. Everything below reads the result, so a child handing off is out of the
   // queue on every surface and in every count, the same way a quiet park is.
   const parentSlug = row.parent_slug ? storage.getSession(row.parent_slug)?.slug : undefined
-  const handoffToParent = deriveChildHandoff({
-    parentSlug,
-    queuesForHuman,
+  const gates: ChildGates = {
     runtime,
     actionableInteraction: interactionPresence.needsUser,
     pendingAsk: Boolean(tele?.pendingAsk),
     authFault: Boolean(tele?.authFault),
     networkBlock: Boolean(tele?.networkBlock),
     secretStanding: questions.some((q) => q.standing && q.spec.secret === true),
-  })
+  }
+  // Asked only of a rest the human's reading queues: the parent's leaves reasons out and adds none.
+  const queuesForParent = parentSlug !== undefined && queuesForHuman && queues(0, parentReachedAt(row, questionSettledAt))
+  const handoffToParent = deriveChildHandoff({ parentSlug, queuesForParent, ...gates })
   const heldCards = parentSlug && !archived ? cardsWithHuman({ adoptedAtMs: adoptedAt(row), questions, steps: humanSteps ?? [], todos: humanTodos }) : undefined
-  // A question the human has typed past holds the thread no longer, here as everywhere (standingIds).
-  const needsYou = queuesForHuman && (!handoffToParent || (heldCards !== undefined && (heldCards.steps > 0 || standingCount > 0)))
+  // A child is held on the human for a gate or for a card they still have, never for the rest itself, which is
+  // its parent's to read or nobody's. A question they typed past holds it no longer, as everywhere (standingIds).
+  const needsYou = queuesForHuman && (parentSlug === undefined || childAtHumanGate(gates) || (heldCards !== undefined && (heldCards.steps > 0 || standingCount > 0)))
   // A REFUSED QUIET PARK FRIZZ IS CORRECTING is a wake on its way, like an answer's: the row spins, in the
   // Running band, until the worker's next turn starts (deriveParkInCorrection).
   const parkInCorrection = !archived && !needsYou && !bgSnoozeArmed(row) && deriveParkInCorrection(row, tele, runtime, nowMs, registeredPrWatches, armedTimerIds, github, liveChildren, wakeDueAt)
