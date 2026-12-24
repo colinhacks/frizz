@@ -1539,8 +1539,8 @@ export function MobileBoard() {
   }, [shownRows, listKey, queueOrder])
   // Every list shares the window's offset, so each keeps its own: a new list opens at its top, and Back to
   // an entry puts the list it showed where the reader left it (lib/pageViewScroll). Per board, too: another
-  // project's list is a different list.
-  usePageViewScroll(`${scope ?? ""}|${listKey}`)
+  // project's list is a different list. A board read again on the way Back has no rows to land in until it arrives.
+  usePageViewScroll(boardLoaded ? `${scope ?? ""}|${listKey}` : null)
 
   // THE QUEUE IS EMPTY WHEN ITS LAST ROW HAS FOLDED AWAY, not when the board says so (2026-12-01). The
   // aurora and the Queue badge used to follow the board, so a swiped-away last row vanished, the badge

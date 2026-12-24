@@ -6,8 +6,8 @@ import type { CSSProperties, ReactNode } from "react"
 // list (ConsoleProjectChip). The two were copies of one row until 2026-12-02, and had already drifted:
 // the project list had measured its check onto the name's cap band, and the model list had not.
 //
-// `CheckMark` is the check alone, for a phone row of another shape that marks the current choice (the
-// project rows' current scope, the snooze presets): one glyph, one weight, wherever a phone says "this one".
+// `CheckMark` is the check alone, for a phone row of another shape that marks the current choice (a model
+// whose levels are folded): one glyph, one weight, wherever a phone says "this one".
 
 /**
  * An icon's ink centered on the cap band of the text it sits beside, by the browser's own arithmetic. The

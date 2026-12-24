@@ -11,11 +11,11 @@ import { MobileProjectRows } from "./MobileProjectRows.tsx"
 const project = (slug: string): ProjectCard =>
   ({ id: slug, slug, name: slug, path: `/Users/me/code/${slug}`, lastOpenedAt: "2026-11-30T00:00:00.000Z", stale: false, iconStatus: "none" }) as ProjectCard
 
-const render = (projects: ProjectCard[], counts: Record<string, ProjectRailCounts>) =>
+const render = (projects: ProjectCard[], counts: Record<string, ProjectRailCounts>, from?: string) =>
   renderToStaticMarkup(
     createElement(QueryClientProvider, { client: new QueryClient() },
       createElement(MemoryRouter, null,
-        createElement(MobileProjectRows, { projects, home: "/Users/me", counts }))),
+        createElement(MobileProjectRows, { projects, home: "/Users/me", counts, from, onBack: () => {} }))),
   )
 
 // A ROW SAYS WHAT NEEDS YOU THERE, AND NOTHING ELSE (2026-11-30). A muted "N working" stood beside the asks
@@ -34,20 +34,10 @@ test("a row shows its asks, and never how many threads are working", () => {
   assert.match(all, /data-mobile-project-counts[^>]*><span[^>]*>2<\/span>/)
 })
 
-// THE CURRENT ROW WEARS ITS CHECK IN PLACE OF ITS BADGE (2026-12-01): that board's asks are in its own Queue.
-test("the board in view's row draws its check and no badge; the other rows keep theirs", () => {
+// THE BOARD THE PAGE WAS OPENED FROM IS A ROW LIKE ANY OTHER. A check stood in place of its badge until 2026-12-23,
+// so the one project the reader had just left was the one whose asks the list did not say.
+test("the board the page was opened from wears no mark, and keeps its count", () => {
   const counts = { zod: { queued: 1, running: 0, asks: 1 }, nub: { queued: 2, running: 0, asks: 2 } } as Record<string, ProjectRailCounts>
-  for (const current of ["zod", CONSOLE_SCOPE]) {
-    const html = renderToStaticMarkup(
-      createElement(QueryClientProvider, { client: new QueryClient() },
-        createElement(MemoryRouter, null,
-          createElement(MobileProjectRows, { projects: [project("zod"), project("nub")], home: "/Users/me", counts, current }))),
-    )
-    const row = (sel: string) => html.match(new RegExp(`<a[^>]*${sel}[^>]*>.*?</a>`))?.[0] ?? ""
-    const own = current === "zod" ? row('data-mobile-project-row="zod"') : row("data-mobile-console-row")
-    assert.match(own, /data-mobile-project-current/)
-    assert.doesNotMatch(own, /data-mobile-project-counts/)
-    assert.match(row('data-mobile-project-row="nub"'), /data-mobile-project-counts/)
-    assert.doesNotMatch(row('data-mobile-project-row="nub"'), /data-mobile-project-current/)
-  }
+  const projects = [project("zod"), project("nub")]
+  for (const from of ["zod", CONSOLE_SCOPE]) assert.equal(render(projects, counts, from), render(projects, counts))
 })

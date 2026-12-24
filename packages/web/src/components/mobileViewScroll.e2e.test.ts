@@ -9,7 +9,8 @@ import test from "node:test"
 // again moves nothing, Back to an entry (from the Projects page the header's ‹ opens) lands where that entry's
 // list was left, and a reload opens the list it showed at its top. Real server, real board, real history.
 //
-// An isolated adhoc-stack with eight snoozed and fourteen Done threads, so both lists scroll at 390×420.
+// An isolated adhoc-stack with eight snoozed and fourteen Done threads, so both lists scroll at 390×420, and six
+// more projects (`--also-project`), so the Projects page does.
 // Never point at a live board:
 //   nub scripts/adhoc-stack.mjs --port=<port> --project=<a throwaway git repo>   (its json line names `home` and `launcher`)
 //   nub scripts/seed-console-bands.mjs --home=<home> --project=<launcher.id>=<launcher.dir> --done=14 --snoozed=8
@@ -83,11 +84,24 @@ test("each phone list keeps its own scroll offset across the bar, a thread and B
     await list("done")
 
     // The ‹ to the Projects page is a new entry, and Back from it returns to this one: the Done list where it
-    // was left.
+    // was left. The page opens at its own top, not as far down as the board stood.
     await scrollTo(150)
     const beforeProjects = await scrollY()
     await page.click("[data-mobile-projects]")
     await page.waitForSelector("[data-mobile-projects-page]")
+    const range = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)
+    assert.ok(range > 100, `the Projects page scrolls (by ${range}px); register more projects`)
+    near(await scrollY(), 0, "the Projects page opens at its top")
+    // It keeps its own place in turn: a project opened from down the page opens at its top, and Back finds the
+    // page where it was left.
+    await scrollTo(100)
+    await page.$eval("[data-mobile-console-row]", (el) => (el as HTMLElement).click())
+    // On whichever list: the Queue when something on any project asks.
+    await page.waitForSelector("[data-mobile-board-list] [data-mobile-thread-row]")
+    near(await scrollY(), 0, "All projects, opened from down the Projects page")
+    await page.goBack()
+    await page.waitForSelector("[data-mobile-projects-page]")
+    near(await scrollY(), 100, "Back to the Projects page")
     await page.goBack()
     await list("done")
     near(await scrollY(), beforeProjects, "Back from the Projects page")

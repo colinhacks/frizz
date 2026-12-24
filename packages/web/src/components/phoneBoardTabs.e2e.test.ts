@@ -9,8 +9,8 @@ import test from "node:test"
 //     asks, Running's its rows, and Snoozed and Done carry none.
 //   · A cold `/status/archived` (the Done list's own page until 2026-12-02) opens the Done tab, and the address
 //     goes back to the board's.
-//   · The ‹ wears no badge while another project has asks, which wait on the Projects page; it opens that page
-//     with this board checked, and the checked row goes Back to the board, on the tab it left.
+//   · The ‹ wears no badge while another project has asks, which wait on the Projects page. This board's row there
+//     says its own asks as every row does, and opens its Queue, whatever tab the ‹ was tapped from.
 //   · The Pinned shelf folds, wears its asks while folded, and stays folded across a reload.
 //   · The Queue's head ends in its order: a tap flips the rows and moves neither the page nor the control.
 //   · The + opens the new-thread page.
@@ -110,27 +110,27 @@ test("the phone board's four tabs, its ‹, its Pinned shelf and its +", { skip:
       .catch(() => assert.fail(`the address stayed ${page.url()}`))
     assert.equal((await rows()).length, counts.done, "the whole Done list")
 
-    // THE ‹ opens the Projects page, this board checked. It draws nothing but its chevron, though another
+    // THE ‹ opens the Projects page. It draws nothing but its chevron, though another
     // project has asks (counted below): a project's board shows that project alone.
     const chevronMarks = await page.$eval("[data-mobile-projects]", (a) => ({ text: a.textContent?.trim() ?? "", children: [...a.children].map((c) => c.tagName.toLowerCase()) }))
     await page.tap("[data-mobile-projects]")
     await page.waitForSelector("[data-mobile-projects-page]")
     assert.equal(new URL(page.url()).pathname, "/")
-    await page.waitForSelector(`[data-mobile-project-row="${slug}"] [data-mobile-project-current]`)
-    assert.equal(await page.$$eval("[data-mobile-project-current]", (checks) => checks.length), 1, "one board checked")
+    const own = `[data-mobile-projects-page] [data-mobile-project-row="${slug}"] [data-mobile-project-counts]`
+    await page.waitForSelector(own)
+    assert.ok((await badgeDigits(own))! > 0, "this board's row says its asks")
     const elsewhere = await page.$$eval(`[data-mobile-project-row]:not([data-mobile-project-row="${slug}"]) [data-mobile-project-counts]`, (all) =>
       all.reduce((sum, b) => sum + Number(b.querySelector("[aria-hidden]")?.textContent ?? 0), 0))
     assert.ok(elsewhere > 0, "another project has asks; seed one")
     assert.deepEqual(chevronMarks, { text: "", children: ["svg"] }, "the ‹ is its chevron alone: no badge for the other projects' asks")
     // A reload of the page stays on it.
     await page.reload({ waitUntil: "networkidle2" })
-    await page.waitForSelector(`[data-mobile-projects-page] [data-mobile-project-row="${slug}"] [data-mobile-project-current]`)
-    // The checked row goes Back to the board, on the tab it left.
-    const depth = await page.evaluate(() => history.length)
+    await page.waitForSelector(own)
+    // This board's row was tapped for its asks, so it opens the Queue and not the Done tab the ‹ left. (With none
+    // it goes Back to the board as it was: phoneProjectCarryTab.e2e.test.ts.)
     await page.tap(`[data-mobile-project-row="${slug}"]`)
     await page.waitForFunction((path) => location.pathname === path, { timeout: 10_000 }, boardPath)
-    await waitForTab("done", "the checked project's row")
-    assert.equal(await page.evaluate(() => history.length), depth, "Back, not a new entry")
+    await waitForTab("queue", "this board's own row")
 
     // THE PINNED SHELF FOLDS, wears its asks folded, and stays folded across a reload.
     await page.tap('[data-mobile-tab="queue"]')

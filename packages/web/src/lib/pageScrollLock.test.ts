@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { globSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
-import { isPageScrollLocked, pageHasScrollRange, pageScrollY, pinPageBody, pinPageRoot, shiftLockedPage, unpinPageRoot } from "./pageScrollLock.ts"
+import { documentScrollRange, isPageScrollLocked, pageHasScrollRange, pageScrollY, pinPageBody, pinPageRoot, shiftLockedPage, unpinPageRoot } from "./pageScrollLock.ts"
 
 function withDom<T>(body: { style: { position?: string; top?: string } }, scrollY: number, fn: () => T): T {
   const globals = globalThis as typeof globalThis & { window?: Window; document?: Document }
@@ -70,7 +70,7 @@ function withRootDom<T>(opts: { scrollY: number; body?: { position?: string; top
   root: { style: Record<string, string>; attr: string | null; scrollHeight: number }
   first: { style: { marginTop: string } }
   body: { style: { position?: string; top?: string } }
-  html: { style: { minHeight: string }; scrollHeight: number }
+  html: { style: { minHeight: string }; scrollHeight: number; clientHeight: number }
   scrolledTo: number[]
   /** Puts the focus on an element that is a text field, or is not. */
   focus: (field: boolean) => void
@@ -88,7 +88,8 @@ function withRootDom<T>(opts: { scrollY: number; body?: { position?: string; top
     removeAttribute: () => { root.attr = null },
   }
   const body = { style: { position: "", top: "", setProperty(name: "position" | "top", value: string) { this[name] = value }, ...opts.body } }
-  const html = { style: { minHeight: "" }, scrollHeight: 2400 }
+  // The root reads the window with Safari's toolbar full, and `innerHeight` (844, below) the one on screen.
+  const html = { style: { minHeight: "" }, scrollHeight: 2400, clientHeight: 754 }
   const scrolledTo: number[] = []
   const listeners = new Set<() => void>()
   const doc = {
@@ -177,22 +178,31 @@ test("the document keeps its height until the last pin is released", () => {
 
 // With a field focused, iOS Safari scrolls a page that can scroll to center it over the keyboard, and leaves the
 // fixed layer that far off the screen: search opened over a scrolled list had its field above the top.
-test("the document lets its height go once a text field has the focus, and keeps the page's place", () => {
+//
+// It comes down to the window ON SCREEN. Any shorter, and with the toolbar shrunken over a scrolled list Safari ends
+// every fixed layer where the document ends: a phone's attach tray stood 90px above the bottom of the screen.
+test("the document comes down to the window on screen once a text field has the focus, and keeps the page's place", () => {
   withRootDom({ scrollY: 300 }, ({ html, scrolledTo, focus }) => {
     const unpin = pinPageBody()
     focus(false)
     assert.equal(html.style.minHeight, "2400px", "a button's focus brings no keyboard")
+    assert.equal(documentScrollRange(), 2400 - 754)
+    // The keyboard and the toolbar move the window afterwards; the page keeps the one it was pinned under.
+    ;(globalThis.window as { innerHeight: number }).innerHeight = 500
     focus(true)
-    assert.equal(html.style.minHeight, "")
+    assert.equal(html.style.minHeight, "max(100%, 844px)")
+    html.scrollHeight = 844
+    assert.equal(documentScrollRange(), 0, "nothing on screen is left to scroll, whatever the root's own height reads")
     unpin(0)
+    assert.equal(html.style.minHeight, "")
     assert.deepEqual(scrolledTo, [300])
     // Focused before the page is locked, as a layer that opens on its field does.
+    ;(globalThis.window as { innerHeight: number }).innerHeight = 844
     const again = pinPageBody()
-    assert.equal(html.style.minHeight, "")
+    assert.equal(html.style.minHeight, "max(100%, 844px)")
     again(0)
-    focus(false)
-    pinPageBody()(0)
     assert.equal(html.style.minHeight, "")
+    assert.equal(documentScrollRange(), 844 - 754, "and an unlocked page is read off the document again")
   })
 })
 

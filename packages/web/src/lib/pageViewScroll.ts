@@ -13,10 +13,15 @@
 // while the view stays the same — a thread drawer opening over the list, or closing — moves nothing here:
 // the overlay's page lock holds the list through it (App.tsx, lib/pageScrollLock).
 //
+// A PAGE THAT REPLACES ANOTHER STARTS AT ITS TOP TOO, on the Projects page as on a board: a new entry leaves the
+// window scrolled to where the page before it stood. Until 2026-12-23 a mount moved nothing but a Back, so the
+// Projects page, opened from a board scrolled 54px down, stood 54px down itself: its first row was under the header
+// but for an 8px strip, which read as a gap. Every page that scrolls the window calls this hook.
+//
 // For this tab alone, in its session storage as well as in memory (lib/sessionMap): a reload keeps the
 // tab's history, and Back from the reloaded page returns to an entry that still keeps its place (iOS
-// reloads a tab it put away in the background, so this is ordinary on a phone). While the board is mounted the browser's own
-// restoration is off, so the reload itself opens at the top.
+// reloads a tab it put away in the background, so this is ordinary on a phone). While such a page is mounted the browser's
+// own restoration is off, so the reload itself opens at the top.
 
 import { useEffect, useLayoutEffect, useRef } from "react"
 import { useLocation, useNavigationType } from "react-router"
@@ -34,7 +39,7 @@ const isKept = (value: unknown): value is Kept =>
 const kept = sessionMap("frizz.pageViewScroll", 50, isKept)
 const writeKept = () => kept.save()
 
-// Whether a board has mounted since this document loaded: the first board mounted on the entry it loaded on
+// Whether a page has mounted since this document loaded: the first one mounted on the entry it loaded on
 // (lib/historyEntryKey) is the load or the reload.
 let mountedBefore = false
 
@@ -65,8 +70,11 @@ function scrollPageTo(y: number): void {
   else window.scrollTo({ top: y, left: 0, behavior: "auto" })
 }
 
-/** Keep the window's offset per history entry and `view`, and land each change of view (see above). */
-export function usePageViewScroll(view: string): void {
+/**
+ * Keep the window's offset per history entry and `view`, and land each change of view (see above). `null` while the
+ * page has yet to draw what it scrolls: a kept place waits until there is something to land in.
+ */
+export function usePageViewScroll(view: string | null): void {
   const { key: entry } = useLocation()
   const navigation = useNavigationType()
   const shown = useRef<{ entry: string; view: string } | null>(null)
@@ -101,21 +109,24 @@ export function usePageViewScroll(view: string): void {
   const popped = useRef(false)
 
   useLayoutEffect(() => {
+    if (view === null) {
+      if (shown.current === null && !kept.get(entry)) scrollPageTo(0)
+      return
+    }
     const previous = shown.current
     shown.current = { entry, view }
     if (previous?.entry !== entry) popped.current = navigation === "POP"
     if (previous === null) {
-      // Mounting: only a return to an entry this tab remembers moves the page (Back from a page that
-      // replaced the board). A load or a reload opens at the top, before the board has drawn a row, and the
-      // entry it reloaded keeps that as its place rather than one the reader can no longer see.
+      // Mounting: a return to an entry this tab remembers lands where it was left (Back from a page that
+      // replaced this one), and a new entry at its top. A load or a reload opens at the top, before the page has
+      // drawn a row, and the entry it reloaded keeps that as its place rather than one the reader can no longer see.
       const loading = !mountedBefore && entry === loadedEntryKey
       mountedBefore = true
       if (loading) {
         kept.delete(entry)
         return
       }
-      const landing = kept.get(entry)
-      if (popped.current && landing?.view === view) scrollPageTo(landing.y)
+      scrollPageTo(viewLanding(kept.get(entry), view, true))
       return
     }
     if (previous.view === view) return

@@ -2,8 +2,8 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 // A project picked on the phone's Projects page (the board header's ‹) opens on the list tab that was open
-// (lib/phoneTabMemory.ts, the last list tab), and picking the checked project goes Back to its board as it was
-// left. Real server, two real projects, real history. Neither project may have asks: a row showing asks opens
+// (lib/phoneTabMemory.ts, the last list tab), and picking the project it was opened from goes Back to its board as
+// it was left. Real server, two real projects, real history. Neither project may have asks: a row showing asks opens
 // its board on the Queue instead (lib/phoneTabMemory.ts ASKS_LANDING).
 //
 // An isolated, unseeded adhoc-stack with two projects. Never point at a live board:
@@ -54,12 +54,11 @@ test("a project picked on the Projects page opens on the list tab that was open"
     await onBoard(a)
     await waitForTab("snoozed")
 
-    // Done on A, then the checked project: Back to the same board, on the list it was on.
+    // Done on A, then A again: Back to the same board, on the list it was on.
     await page.click('[data-mobile-tab="done"]')
     await waitForTab("done")
     const depth = await page.evaluate(() => history.length)
     await projectsPage()
-    await page.waitForSelector(`[data-mobile-project-row="${a}"] [data-mobile-project-current]`)
     await page.click(`[data-mobile-project-row="${a}"]`)
     await onBoard(a)
     await waitForTab("done")

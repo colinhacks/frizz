@@ -14,7 +14,6 @@ import { HEADER_PX, UNDER_HEADER } from "../lib/phoneHeader.ts"
 import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
 import { InlineFolderBrowser, useAddProject, type AddProject } from "./AddProjectDialog.tsx"
 import { asksLabel, ProjectSquare } from "./ProjectRail.tsx"
-import { CheckMark } from "./ui/CheckRow.tsx"
 import { CountBadge } from "./CountBadge.tsx"
 
 // THE PHONE'S LIST OF PROJECTS, drawn by the Projects page (ProjectGrid MobileProjectList), which a board's ‹
@@ -51,22 +50,26 @@ const ROW_FOLDER_INSET = 3
  * the project's asks in an accent badge. The number is `asks`, not the rail's `queued`: the threads waiting on
  * a human answer, counted with `boardAskThread`, the rule the badge on the board's ‹ counts with.
  *
- * `current` is the board the page was opened from: its row wears a check where its badge would be
- * (CurrentCheck), and picking it calls `onPickCurrent`, which goes back to that board as it was left.
+ * `from` is the board the page was opened from. Its row looks like every other: a check marked it until
+ * 2026-12-23, from when this list was a tab of that board (colinhacks/frizz#146), and on a page of its own it
+ * said nothing a reader could name, in the place of the count they came for. Picking it calls `onBack`, which goes
+ * back to that board as it was left, unless its row shows asks: those are what was tapped, and they are on its
+ * Queue (lib/phoneTabMemory ASKS_LANDING), as on any other row.
  */
-export function MobileProjectRows({ projects, home, counts, current, onPickCurrent, onBrowsingChange }: {
+export function MobileProjectRows({ projects, home, counts, from, onBack, onBrowsingChange }: {
   projects: readonly ProjectCard[]
   home: string | undefined
   counts: Record<string, ProjectRailCounts> | undefined
-  current?: PhoneScope
-  onPickCurrent?: () => void
+  from?: PhoneScope
+  onBack?: () => void
   onBrowsingChange?: (browsing: boolean) => void
 }) {
-  const pickCurrent = (scope: PhoneScope) => (e: React.MouseEvent) => {
-    if (scope !== current || !onPickCurrent) return
+  const pick = (scope: PhoneScope, asks: number) => (e: React.MouseEvent) => {
+    if (scope !== from || asks > 0 || !onBack) return
     e.preventDefault()
-    onPickCurrent()
+    onBack()
   }
+  const allAsks = openAsks(projects, counts)
   const sheet = useProjectSheet(home)
   const order = useRowReorder(projects, sheet.close)
   const add = useAddProject({ inline: true })
@@ -112,15 +115,14 @@ export function MobileProjectRows({ projects, home, counts, current, onPickCurre
               (useLongPress); All projects has no actions, so its long-press does nothing, where it used to
               raise the browser's "Open in new tab" menu over the one row that had none of its own. */}
           <ul ref={order.listRef} className="m-0 list-none select-none p-0 [-webkit-touch-callout:none]" onContextMenu={(event) => event.preventDefault()}>
-            <MobileAllProjectsRow projects={projects} counts={counts} current={current === CONSOLE_SCOPE} onClick={pickCurrent(CONSOLE_SCOPE)} />
+            <MobileAllProjectsRow projects={projects} counts={counts} asks={allAsks} onClick={pick(CONSOLE_SCOPE, allAsks)} />
             {order.pinned.map((project) => (
               <ProjectRow
                 key={project.id}
                 project={project}
                 home={home}
-                counts={counts?.[project.id]}
-                current={current === project.slug}
-                onClick={pickCurrent(project.slug)}
+                asks={counts?.[project.id]?.asks ?? 0}
+                onClick={pick(project.slug, counts?.[project.id]?.asks ?? 0)}
                 onLongPress={sheet.open}
               />
             ))}
@@ -129,9 +131,8 @@ export function MobileProjectRows({ projects, home, counts, current, onPickCurre
                 key={project.id}
                 project={project}
                 home={home}
-                counts={counts?.[project.id]}
-                current={current === project.slug}
-                onClick={pickCurrent(project.slug)}
+                asks={counts?.[project.id]?.asks ?? 0}
+                onClick={pick(project.slug, counts?.[project.id]?.asks ?? 0)}
                 onLongPress={sheet.open}
                 onDrag={() => order.pickUp(project.id)}
                 offset={order.offsetFor(index)}
@@ -300,11 +301,10 @@ interface RowOffset {
  * its settings — what the desktop keeps in the project's dropdown. On a row that can move (`onDrag`),
  * carrying on from the hold moves it (useRowReorder).
  */
-function ProjectRow({ project, home, counts, current, onClick, onLongPress, onDrag, offset }: {
+function ProjectRow({ project, home, asks, onClick, onLongPress, onDrag, offset }: {
   project: ProjectCard
   home: string | undefined
-  counts: ProjectRailCounts | undefined
-  current: boolean
+  asks: number
   onClick: (e: React.MouseEvent) => void
   onLongPress: ((project: ProjectCard) => void) | null
   onDrag?: () => PressDrag | null
@@ -325,11 +325,10 @@ function ProjectRow({ project, home, counts, current, onClick, onLongPress, onDr
     >
       <Link
         to={projectHref(project.slug)}
-        state={counts?.asks ? ASKS_LANDING : undefined}
+        state={asks ? ASKS_LANDING : undefined}
         onClick={onClick}
         {...(onLongPress || onDrag ? press : {})}
         data-mobile-project-row={project.slug}
-        aria-current={current ? "page" : undefined}
         className={`flex min-h-[62px] select-none items-center gap-3 border-b border-border/70 px-[18px] py-2 [-webkit-touch-callout:none] ${held ? "" : "active:bg-hover"} ${project.stale ? "opacity-60" : ""}`}
       >
         <span className={`shrink-0 ${project.stale ? "grayscale" : ""}`}>
@@ -344,7 +343,7 @@ function ProjectRow({ project, home, counts, current, onClick, onLongPress, onDr
             {project.stale ? "Directory is missing" : <bdi>{shortPath(project.path, home)}</bdi>}
           </span>
         </span>
-        {current ? <CurrentCheck /> : <RowAsks asks={counts?.asks ?? 0} />}
+        <RowAsks asks={asks} />
       </Link>
     </li>
   )
@@ -452,33 +451,19 @@ export function AllProjectsFolder({ projects, counts, size }: {
 }
 
 /**
- * The scope the board in view shows, at the row's right edge IN PLACE OF its badge (maintainer 2026-12-01: the
- * check and the badge side by side read as two marks fighting for one slot). That board's asks are in its own
- * Queue tab.
- */
-function CurrentCheck() {
-  return (
-    <span data-mobile-project-current aria-hidden className="-mr-0.5 flex shrink-0 text-fg">
-      <CheckMark />
-    </span>
-  )
-}
-
-/**
  * THE PHONE'S WAY TO THE CONSOLE: the list's first row, the grid's "All projects" tile as a row
  * (ProjectGrid AllProjectsTile has the folder's and the two-projects rules). The phone had no way there
  * but a typed address until 2026-11-19, though its board draws the Console: the page that answers "what
  * needs me" across every project, which is what a phone is opened for. Its number is the rows' own,
  * summed: what awaits an answer, in the accent.
  */
-function MobileAllProjectsRow({ projects, counts, current, onClick }: {
+function MobileAllProjectsRow({ projects, counts, asks, onClick }: {
   projects: readonly ProjectCard[]
   counts: Record<string, ProjectRailCounts> | undefined
-  current: boolean
+  asks: number
   onClick: (e: React.MouseEvent) => void
 }) {
   if (!hasAllProjects(projects)) return null
-  const asks = openAsks(projects, counts)
   return (
     <li>
       <Link
@@ -486,7 +471,6 @@ function MobileAllProjectsRow({ projects, counts, current, onClick }: {
         state={asks ? ASKS_LANDING : undefined}
         onClick={onClick}
         data-mobile-console-row
-        aria-current={current ? "page" : undefined}
         className="flex min-h-[62px] select-none items-center gap-3 [-webkit-touch-callout:none] border-b border-border/70 px-[18px] py-2 active:bg-hover"
       >
         <AllProjectsFolder projects={projects} counts={counts} size={ROW_ICON} />
@@ -495,9 +479,8 @@ function MobileAllProjectsRow({ projects, counts, current, onClick }: {
             as a box, its digits rode 1.75px above the name, measured 2026-11-19.) */}
         <span className="flex min-w-0 flex-1 items-center gap-3">
           <span className="min-w-0 flex-1 truncate text-[15.5px] font-medium leading-[20px] text-fg">{CONSOLE_LABEL}</span>
-          {current ? null : <RowAsks asks={asks} />}
+          <RowAsks asks={asks} />
         </span>
-        {current ? <CurrentCheck /> : null}
       </Link>
     </li>
   )

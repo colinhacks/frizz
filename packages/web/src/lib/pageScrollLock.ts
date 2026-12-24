@@ -38,6 +38,13 @@
 // search opened over a scrolled list stood 169px too high, its field out of sight (2026-12-22, on a real iPhone).
 // The toolbar has nothing to hold still for by then, since the keyboard is coming up over it. The height stays
 // let go until the last pin is released, as a page that grew back would only be scrolled again.
+//
+// LET GO, IT COMES DOWN TO THE WINDOW AS IT STOOD WHEN PINNED, never to the root's own 100%. That percentage is
+// the window with Safari's toolbar full, and a fixed box is never laid out past the document's end: WebKit cuts
+// the visible rect to the document's bounds before it sizes one (WKWebViewIOS.mm _createVisibleContentRectUpdate).
+// Over a scrolled list the toolbar is shrunken and stays so once the keyboard is down again, so every layer ended
+// a toolbar short of the screen: the new-thread page's attach tray stood 90px above the bottom edge of an iPhone
+// (2026-12-23). One window tall either way, the page still has nothing to scroll.
 
 // The document scroll offset, whether or not the page is locked. Under the lock the body is shifted
 // up by the captured offset, so `-body.style.top` is the real scrollY and every getBoundingClientRect
@@ -80,27 +87,42 @@ export function shiftLockedPage(delta: number): void {
 const TEXT_FIELD = "textarea, [contenteditable='true'], input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file], [type=button], [type=submit])"
 
 let heightHolds = 0
+/** The window's height as the first hold was taken: before any keyboard, and with the toolbar as the reader has it. */
+let heldWindow = 0
+let letGoForTyping = false
 
 /** Keep the document as tall as it is now until every hold is released (see the header). */
 function holdDocumentHeight(): () => void {
   if (heightHolds++ === 0) {
     const html = document.documentElement
+    heldWindow = window.innerHeight
     html.style.minHeight = `${html.scrollHeight}px`
     document.addEventListener("focusin", letHeightGoForTyping, true)
     letHeightGoForTyping()
   }
   return () => {
-    if (--heightHolds === 0) letHeightGo()
+    if (--heightHolds > 0) return
+    letGoForTyping = false
+    document.documentElement.style.minHeight = ""
+    document.removeEventListener("focusin", letHeightGoForTyping, true)
   }
 }
 
-function letHeightGo(): void {
-  document.documentElement.style.minHeight = ""
+function letHeightGoForTyping(): void {
+  if (!document.activeElement?.matches(TEXT_FIELD)) return
+  letGoForTyping = true
+  document.documentElement.style.minHeight = `max(100%, ${heldWindow}px)`
   document.removeEventListener("focusin", letHeightGoForTyping, true)
 }
 
-function letHeightGoForTyping(): void {
-  if (document.activeElement?.matches(TEXT_FIELD)) letHeightGo()
+/**
+ * How far the document can be scrolled. None once a pinned page has let its height go for typing, though it then
+ * stands taller than the root's `clientHeight`: on iOS that is the window with the toolbar full.
+ */
+export function documentScrollRange(): number {
+  if (letGoForTyping) return 0
+  const root = document.documentElement
+  return Math.max(0, root.scrollHeight - root.clientHeight)
 }
 
 /**

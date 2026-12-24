@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useState, type RefObject } from "react"
+import { documentScrollRange } from "./pageScrollLock.ts"
 
 // THE SOFTWARE KEYBOARD, and how a phone bottom bar stays on top of it.
 //
@@ -99,12 +100,12 @@ export function strayPan({ scrollY, home, visual, page }: {
   // Where the page stands with no pan: 0 on a page with no scroll range, else where the reader left it.
   home: number
   visual: ViewportReading["visual"]
-  // The document's height, the layout viewport's (the root's `scrollHeight` and `clientHeight`), and whether a
-  // modal layer holds the page still.
-  page: { scrollHeight: number; clientHeight: number; locked: boolean }
+  // How far the document can be scrolled (lib/pageScrollLock documentScrollRange), and whether a modal layer holds
+  // the page still.
+  page: { range: number; locked: boolean }
 }): boolean {
   if (visual && Math.abs(visual.scale - 1) > 0.01) return false
-  if (!page.locked && page.scrollHeight > page.clientHeight + 1) return false
+  if (!page.locked && page.range > 1) return false
   return Math.abs(scrollY - home) > 0.5 || (visual !== null && visual.offsetTop > 0.5)
 }
 
@@ -129,15 +130,15 @@ export function useUndoKeyboardPan(ref: RefObject<HTMLElement | null>, enabled: 
           return
         }
         const vv = window.visualViewport
-        const root = document.documentElement
+        const range = documentScrollRange()
         const locked = document.body.hasAttribute(SCROLL_LOCK_ATTR)
         // No further than the page still goes: it lets its height go as the field takes the focus (lib/pageScrollLock).
-        const home = locked ? Math.min(stood, Math.max(0, root.scrollHeight - root.clientHeight)) : 0
+        const home = locked ? Math.min(stood, range) : 0
         if (strayPan({
           scrollY: window.scrollY,
           home,
           visual: vv ? { offsetTop: vv.offsetTop, height: vv.height, scale: vv.scale } : null,
-          page: { scrollHeight: root.scrollHeight, clientHeight: root.clientHeight, locked },
+          page: { range, locked },
         })) {
           window.scrollTo(0, home)
         }

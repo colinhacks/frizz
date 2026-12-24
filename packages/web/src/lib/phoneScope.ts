@@ -13,7 +13,7 @@ import { CONSOLE_PATH, projectHref } from "./base-path.ts"
 // bottom bar from colinhacks/frizz#91 until then; the maintainer moved it back to the header, as the ←
 // it had been before #91, so the bar holds lists alone. The ‹ pushes `/` with PROJECTS_PAGE state naming
 // the board it came from, which keeps that `/` from forwarding back to the board (a reload of the page
-// keeps the state, so it stays the page too) and checks that board's row.
+// keeps the state, so it stays the page too) and has that board's row go Back to it.
 //
 // A DESKTOP WITH THE PROJECT RAIL ON OPENS THE SAME WAY (2026-12-05): the rail shows every project's queue
 // beside the board, so the grid is not where it looks first. Every board records its scope here, on both

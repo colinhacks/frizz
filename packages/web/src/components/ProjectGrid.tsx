@@ -42,6 +42,7 @@ import { FAB_CLEARANCE, PhoneNewThreadFab } from "./PhoneNewThreadSheet.tsx"
 import { HEADER_ROW_PX } from "../lib/phoneHeader.ts"
 import { projectsPageFrom } from "../lib/phoneScope.ts"
 import { pageHasScrollRange, pinPageBody } from "../lib/pageScrollLock.ts"
+import { usePageViewScroll } from "../lib/pageViewScroll.ts"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
 
 /**
@@ -395,8 +396,8 @@ function PhantomCard({ hero, add }: { hero?: boolean; add: AddProject }) {
  *
  * A phone reaches it from a board's ‹ (MobileBoard), when a bare `/` has no board to forward to
  * (lib/phoneScope.ts), or through an address that says it was asked for: PROJECTS_HREF, the launcher's
- * `?add=`, the server's `?unknown=`. Opened from a board, that board's row wears a check, and picking it goes
- * Back to the board as it was left rather than opening it again on a new entry.
+ * `?add=`, the server's `?unknown=`. No row is marked as the board it was opened from: the page is where a
+ * project is picked, and none is picked on it. Picking that board again goes Back to it as it was left.
  * A long-press on a row opens the project's sheet: its repository and its settings
  * (MobileProjectActionsSheet.tsx). Adding is the list's first row (MobileProjectRows MobileAddProjectRow),
  * which an empty machine shows alone; it was desktop-only until 2026-11-30, while adding meant a native
@@ -432,7 +433,7 @@ function MobileProjectList({ projects, home }: { projects: readonly ProjectCard[
         </div>
       </header>
       <div style={{ paddingBottom: canStartThread ? `calc(${FAB_CLEARANCE}px + env(safe-area-inset-bottom))` : "env(safe-area-inset-bottom)" }}>
-        <MobileProjectRows projects={projects} home={home} counts={counts.data} current={from || undefined} onPickCurrent={from ? () => navigate(-1) : undefined} onBrowsingChange={setBrowsing} />
+        <MobileProjectRows projects={projects} home={home} counts={counts.data} from={from || undefined} onBack={() => navigate(-1)} onBrowsingChange={setBrowsing} />
         {/* An empty machine shows the add row alone. A read-and-answer session has no add row, so it is told
             where adding happens. */}
         {projects.length === 0 && readAndAnswerHost ? (
@@ -647,6 +648,8 @@ export function ProjectGrid() {
     showToast(`No project named ${slug} — showing all projects instead`, { duration: 7000 })
   }, [])
   const { data, isPending, error } = useProjectsList()
+  // Opened from a board it starts at its top, and Back to it lands where it was left (lib/pageViewScroll).
+  usePageViewScroll(data ? "projects" : null)
   // The rail's poll, under the rail's key: one request feeds the rail on a board, every tile here and the
   // All projects tile's total.
   const counts = useProjectCounts()
