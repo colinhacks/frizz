@@ -1,7 +1,7 @@
 import type { ThreadView } from "@frizz/shared"
 import { displayTitle } from "@frizz/shared"
 import { CHILD_THREAD_NEEDS_YOU, CHILD_THREAD_WAITING, CHILD_THREAD_WAITING_TITLE } from "../lib/childOps.ts"
-import { childThreadStartedAt, childThreadState, childThreadWaiting } from "../lib/childThreads.ts"
+import { childThreadStartedAt, childThreadState, childThreadWaiting, heldChildState } from "../lib/childThreads.ts"
 import { openThread } from "../store.ts"
 import { heldCallback, heldKey } from "../lib/heldCallback.ts"
 import { ChildOpRow, type ChildOpDensity } from "./ChildOpRow.tsx"
@@ -19,8 +19,8 @@ import { threadLinkHref } from "./AppLink.tsx"
 // that drawer from dismissing itself on the press (ThreadSheet onPointerDownOutside).
 //
 // The reading at the right edge: how long a running child has been at its current stretch of work,
-// "needs you" for a child held at a gate only the human can settle — the one rest of a child that
-// reaches the human, the reason its parent is queued, and the row whose mark is the "!" — and "waiting"
+// "needs you" for a child held on the human — the one rest of a child that reaches them, the reason its
+// parent is queued, and the row whose mark is the "?" or the "!" — and "waiting"
 // for a child resting on a wait of its own, the same words the full page's rail gives it. A child
 // resting on a handoff to its parent reads nothing there; its hollow mark says it.
 export function ChildThreadRows({ parent, childThreads, density }: { parent: string; childThreads: readonly ThreadView[]; density: ChildOpDensity }) {
@@ -39,7 +39,7 @@ export function ChildThreadRows({ parent, childThreads, density }: { parent: str
             state={state}
             density={density}
             startedAt={childThreadStartedAt(child)}
-            counter={state === "attention" ? CHILD_THREAD_NEEDS_YOU : waiting ? CHILD_THREAD_WAITING : undefined}
+            counter={heldChildState([state]) ? CHILD_THREAD_NEEDS_YOU : waiting ? CHILD_THREAD_WAITING : undefined}
             counterTitle={waiting ? CHILD_THREAD_WAITING_TITLE : undefined}
             parentSlug={parent}
             href={threadLinkHref(child.id)}

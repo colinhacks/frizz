@@ -5,13 +5,13 @@ import { isPinned, queued, sectionThreads } from "../groups.ts"
 import { consoleDone, consolePinned, consoleQueue, consoleRunning, consoleSnoozed } from "./consoleBoard.ts"
 import { phoneBands } from "./mobileTriage.ts"
 import { settledThread } from "./boardPartition.ts"
-import { childThreadIndex, childThreadsOf, childThreadStartedAt, childThreadState, childThreadWaiting, railChildThread } from "./childThreads.ts"
+import { childThreadIndex, childThreadsOf, childThreadStartedAt, childThreadState, childThreadWaiting, heldChildState, railChildThread } from "./childThreads.ts"
 import { queueOpsCounts } from "./queueOpsCounts.ts"
 import { threadOps } from "./threadOps.ts"
 
 // CHILD THREADS ON THE BOARD (2026-11-04): a child is no row of its own — no band, no count, no pin, no
 // Done — and is drawn under its parent instead (lib/childThreads), in every state. A child held on the
-// human at a hard gate (needsYou) stays there too (2026-12-19): its row wears the "!", and the server
+// human (needsYou) stays there too (2026-12-19): its row wears the "?" or the "!", and the server
 // queues its PARENT for it (ThreadView.queuedByChild).
 
 function thread(id: string, over: Partial<ThreadView> = {}): ThreadView {
@@ -148,9 +148,41 @@ test("a child's row state and clock", () => {
   assert.equal(childThreadState(rested), "rested")
   assert.equal(childThreadStartedAt(rested), undefined, "a rested child carries no running clock")
   assert.equal(childThreadState(thread("c", { parentSlug: "p", runtime: "exited", crashed: true })), "stale")
-  assert.equal(childThreadState(gated), "attention", "held on the human: the row's mark is the \"!\"")
-  assert.equal(childThreadState({ ...gated, runtime: "running", subAgents: [{ id: "a", label: "a", state: "running", startedAt: "2026-11-04T11:00:00.000Z" }] as ThreadView["subAgents"] }), "attention", "a gate outranks motion")
+  assert.equal(childThreadState(gated), "asking")
+  assert.equal(childThreadState({ ...gated, runtime: "running", actionableInteraction: true, subAgents: [{ id: "a", label: "a", state: "running", startedAt: "2026-11-04T11:00:00.000Z" }] as ThreadView["subAgents"] }), "asking", "a gate outranks motion")
   assert.equal(childThreadState({ ...gated, state: "archived" }), "rested", "an archived child holds nothing")
+})
+
+// A child has no row of its own to say this on, so its mark has to agree with the one the same thread would wear
+// as an ordinary row: "?" while it asks, "!" once it stopped (Sidebar sessionStateIndicatorFor).
+test("a child held on the human reads as asking or as blocked, whatever it rests on", () => {
+  const held = (over: Partial<ThreadView>) => childThreadState(thread("c", { parentSlug: "p", needsYou: true, ...over }))
+  const open = { id: "qst_1", spec: { question: "Which store?", kind: "question" }, askedAt: "2026-11-04T10:30:00.000Z", standing: true }
+  const networkBlock = { backend: "claude", cause: "blocked", at: "2026-11-04T10:00:00.000Z", autoResume: true } as ThreadView["networkBlock"]
+  const adopted = { cardsWithHuman: { questions: ["store"], steps: 0 }, questions: [open] as unknown as ThreadView["questions"] }
+  const asks: Record<string, Partial<ThreadView>> = {
+    "a permission prompt": { runtime: "perm-prompt" },
+    "a typed request": { actionableInteraction: true },
+    "a native ask": { pendingAsk: { questions: [{ question: "Which store?", options: [{ label: "SQLite" }] }] } },
+    "a question from before it was adopted": adopted,
+    "that question, under a rest of its own": { ...adopted, waitStatus: "watching" },
+    "that question, after a crash its parent hears of": { ...adopted, runtime: "exited", crashed: true },
+    "steps from before it was adopted": { cardsWithHuman: { questions: [], steps: 1 } },
+  }
+  for (const [what, over] of Object.entries(asks)) assert.equal(held(over), "asking", what)
+  assert.equal(held({ networkBlock }), "blocked", "a network block")
+  assert.equal(held({ networkBlock, cardsWithHuman: { questions: [], steps: 1 } }), "blocked", "a network block, with steps still owed")
+  assert.equal(held({}), "blocked", "a sign-in failure, which the view does not name")
+  assert.equal(heldChildState(["running", "blocked", "asking"]), "asking")
+  assert.equal(heldChildState(["running", "blocked"]), "blocked")
+  assert.equal(heldChildState(["running", "rested", "stale"]), undefined)
+})
+
+test("a child that only answered another thread is at rest, not waiting", () => {
+  const replied = thread("c", { parentSlug: "p", waitStatus: "watching", peerReply: true })
+  assert.deepEqual([childThreadWaiting(replied), railChildThread(replied)], [false, false])
+  const watching = { ...replied, wakesOnItsOwn: true }
+  assert.deepEqual([childThreadWaiting(watching), railChildThread(watching)], [true, true], "unless something of its own will still wake it")
 })
 
 test("the ops over a prompt box count the children threadOps lists, beside the sub-agents", () => {
@@ -164,7 +196,7 @@ test("the ops over a prompt box count the children threadOps lists, beside the s
   assert.equal(`${child.n} ${child.many}`, "2 child threads")
   assert.deepEqual(child.states, ["running", "rested"])
   assert.equal(queueOpsCounts(parent).some((c) => c.key === "child"), false, "an empty kind is dropped")
-  assert.deepEqual(queueOpsCounts(parent, [], [childShapes[0]!, gated]).find((c) => c.key === "child")?.states, ["running", "attention"], "the count's mark can see the held child")
+  assert.deepEqual(queueOpsCounts(parent, [], [childShapes[0]!, gated]).find((c) => c.key === "child")?.states, ["running", "asking"], "the count's mark can see the held child")
 })
 
 test("the sidebar draws a child only while it has something going on of its own", () => {

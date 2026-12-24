@@ -83,14 +83,14 @@ export const CHILD_STALE_SHELL_TITLE = "stale — its process has exited, but no
 export const CHILD_OPEN_TITLE = { AGENT: "Open sub-agent transcript", SHELL: "Open background shell output", GITHUB: "Open this pull request on GitHub", COMMAND: "", TIMER: "", CHILD: "Open child thread" } as const
 
 // A CHILD THREAD's settled marks say what they mean for a thread, not for a sub-agent (whose rested dot
-// means "its fan-out is still running"). A child at rest has handed its rest to its parent — or, at a
-// gate only the human can settle, is waiting on the human, which its "!" (ChildAttentionMark) and the
-// row's counter name. A stale one's worker crashed (ThreadView.crashed): nothing will move it until
+// means "its fan-out is still running"). A child at rest has handed its rest to its parent — or is
+// waiting on the human, which its "?" or "!" (ChildAttentionMark) and the row's counter name. A stale one's worker crashed (ThreadView.crashed): nothing will move it until
 // someone steers it.
 export const CHILD_THREAD_RESTED_TITLE = "rested — it reports its rests to this thread"
 export const CHILD_THREAD_STALE_TITLE = "stale — its worker stopped without coming to rest"
 export const CHILD_THREAD_NEEDS_YOU = "needs you"
-export const CHILD_THREAD_NEEDS_YOU_TITLE = "needs you — it waits on something only you can settle"
+export const CHILD_THREAD_ASKING_TITLE = "needs you — it is waiting for your input"
+export const CHILD_THREAD_BLOCKED_TITLE = "needs you — it stopped on something only you can settle"
 // A child resting on a wait of its OWN (a quiet `watching`/`working` park: its PR's CI, its timer). Its
 // rest is not a handoff yet, so its parent is still waiting on it; the row says so instead of "rested".
 export const CHILD_THREAD_WAITING = "waiting"

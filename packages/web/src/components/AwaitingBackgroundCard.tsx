@@ -26,14 +26,14 @@
 import { Fragment, memo, useContext, useEffect, useState, type ReactNode } from "react"
 import { Bot, Check, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleSlash, CircleX, Clock, GitMerge, GitPullRequestClosed, Hourglass, ListTodo, Radio, RefreshCw, TerminalSquare, X } from "lucide-react"
 import { githubReadingStale, shortCommit, type AwaitingHint, type BgShellView, type GithubIssueStatus, type GithubWatchStatus, type ThreadView, type ThreadWatchView } from "@frizz/shared"
-import { awaitingFenceTitle, awaitingStepItems, awaitingSteps, commandRunClause, displayTitle, isDirectSubAgent } from "@frizz/shared"
+import { awaitingFenceTitle, awaitingStepItems, awaitingSteps, childHeldOnHuman, commandRunClause, displayTitle, isDirectSubAgent } from "@frizz/shared"
 import { githubRefUrl } from "../lib/githubRef.ts"
 import { runCounterDanger, runCounterLabel, runRefUrl, runStatusLine, runVerdict, runWatchName } from "../lib/runWatch.ts"
 import { localFileDragProps } from "../lib/localFileDrag.ts"
 import { noteGithubRefs } from "../lib/githubHovercards.ts"
 import { AWAITING_KIND, AWAITING_NO_PROSE, awaitingProseBlock, carriesOwedSteps, prWatchRefs, SHELLS_KIND, showsRestingCard, STEPS_CARRIED_KIND, STEPS_CLOSED_KIND, STEPS_COMPLETED_KIND, STEPS_KIND } from "../lib/awaitingPresentation.ts"
 import { CHILD_DISMISS_NOUN, CHILD_DISMISS_TITLE, CHILD_DISMISS_VERB, CHILD_RESTED_DOT_CLASS, CHILD_STALE_DOT_CLASS, CHILD_STALE_SHELL_TITLE, CHILD_STALE_TITLE, CHILD_THREAD_NEEDS_YOU, CHILD_THREAD_RESTED_TITLE, CHILD_THREAD_STALE_TITLE, CHILD_THREAD_WAITING, CHILD_THREAD_WAITING_TITLE, checksCounterLabel, issueCounterLabel } from "../lib/childOps.ts"
-import { childThreadStartedAt, childThreadState, childThreadWaiting } from "../lib/childThreads.ts"
+import { childThreadStartedAt, childThreadState, childThreadWaiting, heldChildState } from "../lib/childThreads.ts"
 import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
 import { useChildThreads } from "../hooks.ts"
 import { compactElapsedSince, formatRuntimeElapsed } from "../lib/durationLabels.ts"
@@ -1066,9 +1066,9 @@ export const AgentRow = memo(function AgentRow({ agent, slug, now, onDismiss }: 
 // A thread this one started with `frizzctl spawn-child` (lib/childThreads), on the full page's rail, in
 // the sub-agent row's shape: the same spinner while it works, the flat dot of a stale child once its
 // worker crashed, the HOLLOW dot every child-row surface gives a rested child (CHILD_RESTED_DOT_CLASS)
-// at rest, and the "!" of a child held on the human (ChildAttentionMark) — in the spinner's 12px box, so
+// at rest, and the "?" or "!" of a child held on the human (ChildAttentionMark) — in the spinner's 12px box, so
 // the mark column keeps one footprint. The status says what the mark cannot: how long it has been
-// working, "needs you" when it waits on a gate only the human can settle, "waiting" while it rests
+// working, "needs you" when it waits on the human, "waiting" while it rests
 // quietly on a wait of its own (its PR's CI, its timer), else "rested".
 // The row opens the child's drawer. No ×: a thread is stopped or archived from its own page,
 // not from a row of its parent's.
@@ -1086,16 +1086,16 @@ export function childThreadRowView(child: ThreadView) {
 
 export const ChildThreadRow = memo(function ChildThreadRow({ id, title, state, startedAt, waiting, now }: ReturnType<typeof childThreadRowView> & { now: number }) {
   const elapsed = compactElapsedSince(startedAt, now)
-  const needsYou = state === "attention"
+  const held = heldChildState([state])
   const mark = state === "running"
     ? <Spinner tone="border-accent" />
-    : needsYou
+    : held
     // ABSOLUTELY centered in the slot, never a flex child of it: a flex slot takes its baseline from the
     // glyph, which ON_CAP then lifts a second time (1.81px low, measured 2026-12-19). An empty block takes
     // its baseline from its own bottom edge, as the spinner's does.
-    ? <span className={`relative inline-block size-3 ${ON_CAP}`}><span className="absolute inset-0 flex items-center justify-center"><ChildAttentionMark /></span></span>
+    ? <span className={`relative inline-block size-3 ${ON_CAP}`}><span className="absolute inset-0 flex items-center justify-center"><ChildAttentionMark state={held} /></span></span>
     : <span aria-hidden className={`inline-block size-3 p-[3px] ${ON_CAP}`}><span className={state === "stale" ? CHILD_STALE_DOT_CLASS : CHILD_RESTED_DOT_CLASS} /></span>
-  const status = needsYou ? CHILD_THREAD_NEEDS_YOU : state === "running" ? elapsed : state === "stale" ? "stale" : waiting ? CHILD_THREAD_WAITING : "rested"
+  const status = held ? CHILD_THREAD_NEEDS_YOU : state === "running" ? elapsed : state === "stale" ? "stale" : waiting ? CHILD_THREAD_WAITING : "rested"
   return (
     <WaitRow
       testKind="thread"
@@ -1104,7 +1104,7 @@ export const ChildThreadRow = memo(function ChildThreadRow({ id, title, state, s
       name={title}
       href={threadLinkHref(id)}
       onOpen={heldCallback(heldKey("open-thread", id), () => openThread(id, { drillIn: true }))}
-      title={`Open child thread — ${state === "running" ? `working for ${elapsed}` : state === "stale" ? CHILD_THREAD_STALE_TITLE : needsYou ? CHILD_THREAD_NEEDS_YOU : waiting ? CHILD_THREAD_WAITING_TITLE : CHILD_THREAD_RESTED_TITLE}`}
+      title={`Open child thread — ${state === "running" ? `working for ${elapsed}` : state === "stale" ? CHILD_THREAD_STALE_TITLE : held ? CHILD_THREAD_NEEDS_YOU : waiting ? CHILD_THREAD_WAITING_TITLE : CHILD_THREAD_RESTED_TITLE}`}
       status={status}
     />
   )
@@ -1171,7 +1171,7 @@ function awaitingWaitItems(thread: Pick<ThreadView, "id" | "subAgents" | "bgShel
   const named = new Set((opts.hints ?? []).filter((h) => h.kind === "thread").map((h) => h.value))
   // …and every child held on the human, whether the fence names it or not: it is what this thread waits
   // on now, and the reason it is queued (ThreadView.queuedByChild).
-  const children = (opts.childThreads ?? []).filter((c) => childThreadState(c) === "running" || childThreadState(c) === "attention" || named.has(c.id))
+  const children = (opts.childThreads ?? []).filter((c) => childThreadState(c) === "running" || childHeldOnHuman(c) || named.has(c.id))
   const timers = armedTimerWatches(thread)
   const commands = armedCommandWatches(thread)
   return { prs, issues, runs, shells, agents, children, timers, commands }

@@ -26,6 +26,7 @@ import {
   PANEL_ROW_BOX_CLASS,
   PANEL_ROW_MARK_SLOT_CLASS,
 } from "../lib/childOps.ts"
+import { heldChildState, type ChildThreadState } from "../lib/childThreads.ts"
 import { AppLink } from "./AppLink.tsx"
 import { isPlainLeftClick } from "../lib/standaloneThreadRoute.ts"
 
@@ -107,9 +108,9 @@ export const ChildOpRow = memo(function ChildOpRow({
   // "rested" is a sub-AGENT only reading: its own run ended while the fan-out it dispatched kept going
   // (see CHILD_RESTED_TITLE). It draws a hollow dot in place of the live/stale one and nothing else on
   // the row changes — the live children still pulse, indented one step beneath it.
-  // "attention" is a CHILD THREAD's alone: it is held on the human (lib/childThreads childThreadState), and
-  // its mark is the "!" (ChildAttentionMark), boxed on the rail as the rail's marks are, bare elsewhere.
-  state: "running" | "stale" | "rested" | "attention"
+  // "asking" and "blocked" are a CHILD THREAD's alone: it is held on the human (lib/childThreads
+  // HeldChildState), and its mark is ChildAttentionMark, boxed on the rail as the rail's marks are, bare elsewhere.
+  state: ChildThreadState
   density: ChildOpDensity
   // How far down the dispatch tree this row sits: 1 (or absent) = a child the THREAD dispatched, 2 = a
   // child of that child, and so on. Each level past the first steps the row right by one indent, so a
@@ -198,8 +199,9 @@ export const ChildOpRow = memo(function ChildOpRow({
   // pulsing-dot language, in a fixed-width column so their labels line up across both surfaces. A row
   // that is not running is FLAT on every density and every kind — a stale SHELL is a process the OS has
   // confirmed gone, so only its words differ (see CHILD_STALE_SHELL_TITLE).
-  const quiet = state === "attention"
-    ? <ChildAttentionMark boxed={rail ? 12 : undefined} />
+  const held = heldChildState([state])
+  const quiet = held
+    ? <ChildAttentionMark state={held} boxed={rail ? 12 : undefined} />
     : state === "rested"
     ? <span className={CHILD_RESTED_DOT_CLASS} title={kind === "CHILD" ? CHILD_THREAD_RESTED_TITLE : CHILD_RESTED_TITLE} />
     : <span className={CHILD_STALE_DOT_CLASS} title={kind === "SHELL" ? CHILD_STALE_SHELL_TITLE : kind === "CHILD" ? CHILD_THREAD_STALE_TITLE : CHILD_STALE_TITLE} />

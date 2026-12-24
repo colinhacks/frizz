@@ -5218,7 +5218,7 @@ export const ThreadView = z.object({
   /** CHILD THREADS: this thread is in the queue only because a child of its is held on the human (shared
    *  childHeldOnHuman) — its own rest asks nothing. The server sets `needsYou` with it (board.ts
    *  liftParentsOfHeldChildren), so the queue, the bands and every count take the parent's row for the
-   *  child's gate, and the child's row under it carries the attention mark. */
+   *  child, whose row under it carries the "?" or the "!" (web lib/childThreads HeldChildState). */
   queuedByChild: z.literal(true).optional(),
   /** FORKS (2026-12-04): this thread started as a copy of another's conversation. `slug` is that thread,
    *  present only while it still exists; `at` is the rest divider (its sourceId in THAT thread's
@@ -5232,8 +5232,8 @@ export const ThreadView = z.object({
   handoffToParent: z.literal(true).optional(),
   /** CHILD THREADS: what this child put to the human before it was adopted (`frizzctl adopt`) and they have
    *  not settled: its open questions, by the ids its worker knows, and how many steps. They stay with the
-   *  human, so at rest the child is held on them (`needsYou`) while the rest itself goes to its parent
-   *  (`handoffToParent`): the one case where both are set (board.ts cardsWithHuman). */
+   *  human, so at rest the child is held on them (`needsYou`), and a rest that says something to its parent
+   *  still goes to it (`handoffToParent`): the one case where both are set (board.ts cardsWithHuman). */
   cardsWithHuman: z.object({ questions: z.array(z.string()), steps: z.number().int().nonnegative() }).strict().optional(),
   /** The instant of the rest `handoffToParent` describes (the tailer's lastAssistantAt), so the scheduler
    *  can tell a verdict about the rest it sees from one a cached board still carries about an older rest. */
@@ -5411,8 +5411,8 @@ export function boardQueuedThread(t: Pick<ThreadView, "kind" | "foreign" | "need
 // — a permission prompt, a native ask, a secret question, a sign-in failure, a network block — used to come out from under
 // its parent as a queue card of its own (and before usage-limit stops routed to the parent, a fleet of
 // limited children filled the queue and Console). Such a child is HELD ON THE HUMAN (childHeldOnHuman:
-// the server leaves `needsYou` set for exactly those rests, board.ts deriveChildHandoff), its row under
-// its parent wears the attention mark, and the PARENT is what queues for it (ThreadView.queuedByChild),
+// the server leaves `needsYou` set for those, and for a question or steps from before it was adopted, board.ts
+// cardsWithHuman), its row under its parent wears the "?" or the "!", and the PARENT is what queues for it (ThreadView.queuedByChild),
 // so the gate still reaches the queue without a row of its own. A second predicate that let the child's
 // state decide its nesting is what this replaced: every reader that asked it agreed with the others only
 // while each remembered the exception.
@@ -5426,10 +5426,10 @@ export function isChildThread(t: Pick<ThreadView, "parentSlug">): boolean {
   return typeof t.parentSlug === "string" && t.parentSlug.length > 0
 }
 
-/** A child waiting at a gate only the human can settle — a permission prompt, a native ask, a secret
- *  question, a sign-in failure, a network block (board.ts deriveChildHandoff leaves `needsYou` set for exactly those). Its
- *  row under its parent wears the attention mark, and its parent queues for it. An archived child holds
- *  nothing. */
+/** A child waiting on the human: at a gate only they can settle — a permission prompt, a native ask, a secret
+ *  question, a sign-in failure, a network block (board.ts deriveChildHandoff) — or on a question or steps it put
+ *  to them before it was adopted (cardsWithHuman). Its row under its parent says which (web lib/childThreads
+ *  HeldChildState), and its parent queues for it. An archived child holds nothing. */
 export function childHeldOnHuman(t: Pick<ThreadView, "parentSlug" | "needsYou" | "state">): boolean {
   return isChildThread(t) && t.needsYou === true && t.state !== "archived"
 }

@@ -154,6 +154,43 @@ test("what a thread had put to the human stays with them once it is adopted, whi
   assert.deepEqual(live(), [])
 })
 
+// What a child put to the human stays owed by the human, and the board read that as "this rest is a handoff" at
+// EVERY later rest: an adopted thread waiting on its question woke its parent for each note it wrote a sibling, and
+// for each quiet wait (2026-12-23). A rest is judged for the parent on what it says to the parent.
+const APPROVE = { id: humanStepId("Approve the deploy"), text: "Approve the deploy", listedAt: BASE, listed: true }
+const OWED_BY_HUMAN: Record<string, { adopted: boolean; before: Partial<SessionTelemetry> }> = {
+  "a question it asked before it was adopted": { adopted: true, before: { handoffAt: at(5) } },
+  "steps it listed before it was adopted": { adopted: true, before: { handoffAt: at(5), humanSteps: [APPROVE], humanStepsAt: BASE } },
+  "steps it handed its parent": { adopted: false, before: {} },
+}
+for (const [what, { adopted, before }] of Object.entries(OWED_BY_HUMAN)) {
+  test(`a child's quiet rests are its own while the human owes it ${what}`, async (t) => {
+    const w = world(t)
+    w.thread("lead", { turn: "in-flight" })
+    w.thread("worker", { restFromAt: at(0), restFromSpawner: true, ...before })
+    if (adopted) {
+      if (!before.humanSteps) w.storage.askThreadQuestion({ id: "qst_1", slug: "worker", spec: question("store"), askedAtMs: Date.parse(at(5)), handle: "store" })
+      await w.adopt("lead", "worker")
+    } else w.storage.setParentSlug("worker", "lead")
+    const rest = async (over: Partial<SessionTelemetry>) => {
+      w.restAgain("worker", { peerTurn: false, lastFence: undefined, ...over })
+      assert.equal(childHeldOnHuman(await w.view("worker")), adopted, "only what the human was asked holds it on them, whatever it rests on")
+      await w.scheduler.tick()
+      return w.handed.length
+    }
+    const handsOver = () => {
+      const now = new Date().toISOString()
+      return { lastFence: awaiting("needs_input"), handoffAt: now, lastAssistantAt: now }
+    }
+    assert.equal(await rest(handsOver()), 1, "its handoff goes to its parent")
+    assert.equal(await rest({ peerTurn: true }), 1, "a reply to a sibling is the sibling's")
+    w.storage.armThreadTimer({ id: "tmr_1", slug: "worker", prompt: "Look again", fireAtMs: Date.now() + 3_600_000, createdAtMs: Date.now() })
+    const wait = { kind: "awaiting" as const, body: "", hints: [{ kind: "timer" as const, value: "tmr_1" }, { kind: "status" as const, value: "watching" }, { kind: "for" as const, value: "2h" }] }
+    assert.equal(await rest({ lastFence: wait }), 1, "a wait of its own tells its parent nothing")
+    assert.equal(await rest(handsOver()), 2, "and its next handoff does again")
+  })
+}
+
 test("a promoted child queues for the human again, and is told so", async (t) => {
   const w = world(t)
   w.thread("lead", { turn: "in-flight" })
