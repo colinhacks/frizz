@@ -918,6 +918,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
     tenants.active().map(({ project: open, ctx: openCtx }) => ({
       project: open,
       board: openCtx.board,
+      tailer: openCtx.tailer,
       storage: openCtx.storage,
       // Read through the context at call time: createRouter binds it while the tenant's app is built,
       // after the context this entry is read from already exists.

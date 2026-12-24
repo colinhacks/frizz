@@ -5,17 +5,18 @@ import { holdThreads, store } from "../store.ts"
 import { setDoneSource } from "../lib/doneHistory.ts"
 import { setSessionSource } from "../lib/sessionHistory.ts"
 import { setMessageSource } from "../lib/messageSearch.ts"
+import { ELSEWHERE } from "../lib/searchScopes.ts"
 import { BoardStream, refreshProjectList } from "./board-stream.ts"
 import { BoardResume } from "./board-resume.ts"
 import { noteServerBootId } from "./boot.ts"
-import { rpc } from "./rpc.ts"
+import { rpc, rpcFor } from "./rpc.ts"
 import { connectSSE, rebindSSEProject, suspendSSE } from "./sse.ts"
 import { writeTranscriptPush } from "./transcript-push.ts"
 import { cachedMessages, TranscriptTails, WS_PATCH_QUERY } from "./wirePatch.ts"
 import { invalidateInteractionQueries } from "./interaction-cache.ts"
 import { FRIZZ_ROUTE_PREFIX } from "@frizz/shared"
 import { apiBase, isConsolePath, projectSlug } from "../lib/base-path.ts"
-import { splitThreadKey } from "../lib/threadKey.ts"
+import { splitThreadKey, threadKey } from "../lib/threadKey.ts"
 import {
   consoleFeedActive,
   consoleFeedProjects,
@@ -127,13 +128,24 @@ setDoneSource("", {
 setSessionSource("", {
   searchSessions: (input) => rpc.searchSessions(input),
   openSession: (input) => rpc.openSession(input),
-  key: (slug) => slug,
+  key: ({ id }) => id,
 })
 
 // …and its threads' messages, when transcript search is on (lib/messageSearch.ts).
 setMessageSource("", {
   searchMessages: (input) => rpc.searchMessages(input),
-  key: (slug) => slug,
+  key: ({ slug }) => slug,
+})
+
+// The same two reads of every other open project, for the palette on a project's page (lib/searchScopes.ts).
+setSessionSource(ELSEWHERE, {
+  searchSessions: (input) => rpc.searchSessions({ ...input, elsewhere: true }),
+  openSession: (input, project) => rpcFor(project).openSession(input),
+  key: ({ id, project }) => threadKey(project!, id),
+})
+setMessageSource(ELSEWHERE, {
+  searchMessages: (input) => rpc.searchMessages({ ...input, elsewhere: true }),
+  key: ({ slug, project }) => threadKey(project!, slug),
 })
 
 // Server pushes a 10s heartbeat; if we go quiet past this we assume the socket is dead and reconnect.

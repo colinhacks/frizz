@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { BoardSnapshot, ThreadView } from "@frizz/shared"
 import { compareDone, doneBandThread, doneCursorOf } from "@frizz/shared"
-import { doneAfter, doneMatching, threadsBySlug, windowBoard } from "./board-window.ts"
+import { doneAfter, doneMatching, threadsBySlug, threadsNamed, windowBoard } from "./board-window.ts"
 
 // The board a page reads: every thread that can move, and the newest Done ones (board-window.ts).
 
@@ -143,6 +143,21 @@ test("a search pages its matches from the window's edge, so every older match is
   assert.equal(found.length + [...held].filter((id) => id.startsWith("deploy-")).length, 101, "the window and the search pages are every match")
   assert.ok(found.every((id) => !held.has(id)), "the search reads only what the window left out")
   assert.equal(new Set(found).size, found.length, "each once")
+})
+
+test("a search of several boards finds every band's threads in one order, a page at a time", () => {
+  const at = (minute: number) => new Date(Date.UTC(2026, 11, 1, 10, minute)).toISOString()
+  const boards = [
+    { project: "alpha", threads: [thread("auth-open", { lastAssistantAt: at(10) }), done("auth-done", 1, { lastAssistantAt: at(30) }), thread("other")] },
+    { project: "beta", threads: [thread("sign-in", { title: "Fix the auth redirect", lastAssistantAt: at(20) }), thread("auth-asks", { runtime: "perm-prompt", lastAssistantAt: at(1) })] },
+  ]
+  const names = (page: ReturnType<typeof threadsNamed>) => page.threads.map((t) => `${t.project}/${t.thread.id}`)
+  const all = ["beta/auth-asks", "alpha/auth-done", "beta/sign-in", "alpha/auth-open"]
+  assert.deepEqual(names(threadsNamed(boards, "AUTH", 10)), all, "the one waiting on the human first, then the most recently active")
+  const first = threadsNamed(boards, "auth", 3)
+  assert.deepEqual([names(first), first.next], [all.slice(0, 3), 3])
+  const rest = threadsNamed(boards, "auth", 3, first.next)
+  assert.deepEqual([names(rest), rest.next], [all.slice(3), undefined])
 })
 
 test("a lookup by slug brings the thread and its parents, and skips a slug the board has not", () => {

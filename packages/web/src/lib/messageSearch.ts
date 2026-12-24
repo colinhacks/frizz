@@ -1,12 +1,12 @@
 import type { MessageSearchHit, MessageSearchInput, MessageSearchResult, TranscriptSnippet } from "@frizz/shared"
-import { doneHistory } from "./doneHistory.ts"
+import { searchScopes } from "./searchScopes.ts"
 
 // THREADS FOUND BY WHAT WAS SAID IN THEM, searched from the command palette (server transcript-search.ts).
 // Opt-in: Settings.transcriptSearch. The server keeps the index and answers `searchMessages`, best match
 // first, a page at a time.
 //
 // A SCOPE is one project's board, as in lib/sessionHistory.ts: "" on a project's page, the project's slug on
-// the Console. The transport that reads each board registers how to ask its server (`setMessageSource`); a
+// the Console. A project's page has one more, every other open project (lib/searchScopes.ts). The transport that reads each board registers how to ask its server (`setMessageSource`); a
 // search asks every board the page holds, and lists each board's matches in the order its server ranked them.
 
 /** How many characters of a snippet a row keeps before its first matched word. */
@@ -31,8 +31,8 @@ export const MESSAGE_SEARCH_PAGE = 20
 
 export interface MessageSource {
   searchMessages(input: MessageSearchInput): Promise<MessageSearchResult>
-  /** The id the board holds a thread of this scope under. */
-  key(slug: string): string
+  /** The id a hit is drawn under: the board's for a thread of this scope, or its project's key. */
+  key(hit: Pick<MessageSearchHit, "slug" | "project">): string
 }
 
 /** One thread the search found, with the board id it is drawn under. */
@@ -60,7 +60,7 @@ export interface MessageSearch {
  * Search every board's messages for `query`, a page at a time. `onResults` is handed every match so far each
  * time a page lands, board by board in the page's order of boards, each board's best first.
  */
-export function searchMessages(query: string, onResults: (hits: MessageHitRow[]) => void, scopes: readonly string[] = Object.keys(doneHistory.scopes)): MessageSearch {
+export function searchMessages(query: string, onResults: (hits: MessageHitRow[]) => void, scopes: readonly string[] = searchScopes()): MessageSearch {
   const q = query.trim().slice(0, 200)
   let cancelled = false
   type Read = { offset: number | null; started: boolean; reading: boolean; hits: MessageHitRow[] }
@@ -78,7 +78,7 @@ export function searchMessages(query: string, onResults: (hits: MessageHitRow[])
         state.offset = page.next ?? null
         const seen = new Set(state.hits.map((h) => h.key))
         for (const hit of page.hits) {
-          const key = source.key(hit.slug)
+          const key = source.key(hit)
           if (!seen.has(key)) state.hits.push({ ...hit, scope, key })
         }
         onResults([...reads.values()].flatMap((r) => r.hits))

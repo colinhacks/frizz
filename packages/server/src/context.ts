@@ -296,7 +296,7 @@ export interface AppContext {
    * project nobody has opened has no honest count, and this deliberately does not activate one to get
    * it. Absent under a test context or a one-project server, which read as "only this project".
    */
-  activeTenants?: () => ReadonlyArray<{ project: Project; board: BoardManager; storage?: Storage; threadInbox?: ThreadInbox; threadSpawner?: ThreadSpawner; threadReader?: ThreadReader; threadController?: ThreadController }>
+  activeTenants?: () => ReadonlyArray<{ project: Project; board: BoardManager; tailer?: Tailer; storage?: Storage; threadInbox?: ThreadInbox; threadSpawner?: ThreadSpawner; threadReader?: ThreadReader; threadController?: ThreadController }>
   /**
    * The RECEIVING half of `frizzctl steer` for this project's threads — how a worker in ANOTHER project
    * delivers into one of them (router `steerThread`, which reaches it through activeTenants). Bound by

@@ -1,5 +1,5 @@
-import type { BoardDelta, BoardDonePage, BoardSnapshot, DoneCursor, ThreadView } from "@frizz/shared"
-import { compareDone, diffJson, displayTitle, doneBandThread, doneCursorOf, windowableDone } from "@frizz/shared"
+import type { BoardDelta, BoardDonePage, BoardSnapshot, DoneCursor, ThreadSearchResult, ThreadView } from "@frizz/shared"
+import { compareDone, compareThreads, diffJson, doneBandThread, doneCursorOf, threadNameHolds, windowableDone } from "@frizz/shared"
 
 // THE BOARD A PAGE READS: every thread that can still move, and only the newest Done ones.
 //
@@ -111,16 +111,24 @@ export function doneAfter(board: BoardSnapshot, before: DoneCursor | undefined, 
  *  newer than that are on the board already, and searching from the newest returned only those whenever
  *  a query had `limit` of them in the window (Pullfrog on #224). */
 export function doneMatching(board: BoardSnapshot, query: string, limit: number, before?: DoneCursor): BoardDonePage {
-  const q = query.toLowerCase()
   const order = doneOrder(board.threads)
   const threads: ThreadView[] = []
   for (let i = before ? firstAfter(order, before) : 0; i < order.length; i++) {
     const t = order[i]!
-    if (!`${displayTitle(t)} ${t.id}`.toLowerCase().includes(q)) continue
+    if (!threadNameHolds(t, query)) continue
     if (threads.length === limit) return { threads, next: doneCursorOf(threads.at(-1)!) }
     threads.push(t)
   }
   return { threads }
+}
+
+/** The threads of `boards` whose name holds `query`, whatever band they are in, in the palette's order across
+ *  all of them: `limit` of them after the first `offset`, and `next` where the following page starts. */
+export function threadsNamed(boards: readonly { project: string; threads: readonly ThreadView[] }[], query: string, limit: number, offset = 0): ThreadSearchResult {
+  const found = boards.flatMap(({ project, threads }) => threads.filter((t) => threadNameHolds(t, query)).map((thread) => ({ project, thread })))
+  found.sort((a, b) => compareThreads(a.thread, b.thread) || a.project.localeCompare(b.project))
+  const end = offset + limit
+  return { threads: found.slice(offset, end), ...(end < found.length ? { next: end } : {}) }
 }
 
 /** The threads `slugs` names, each with the chain of threads it is a child of. Unknown slugs are left out. */

@@ -1,5 +1,5 @@
 import type { ProjectCard, ThreadView } from "@frizz/shared"
-import { matchesEveryWord } from "@frizz/shared"
+import { matchesEveryWord, textHolds, threadNameHolds } from "@frizz/shared"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useSnapshot } from "valtio"
 import { Command } from "cmdk"
@@ -34,11 +34,13 @@ import { searchDone, type DoneSearch } from "../lib/doneHistory.ts"
 import { openOlderSession, searchSessions, type OlderSessionHit, type SessionSearch } from "../lib/sessionHistory.ts"
 import { requestMessageJump } from "../lib/messageJump.ts"
 import { leadToMatch, searchMessages, type MessageHitRow, type MessageSearch } from "../lib/messageSearch.ts"
+import { searchThreadsElsewhere, type ElsewhereThread, type ThreadSearch } from "../lib/threadSearch.ts"
+import { elsewhereThread, elsewhereThreadHref, openThreadElsewhere } from "../lib/threadElsewhere.ts"
 import { threadLinkHref } from "./AppLink.tsx"
 import { isPlainLeftClick } from "../lib/standaloneThreadRoute.ts"
 import { queueDestination } from "../lib/router.ts"
 
-// Cmd+K palette: fuzzy-jump to any thread (matching title + slug, displaying title + status mark + age),
+// Cmd+K palette: fuzzy-jump to any thread of any project (matching title + slug, displaying title + status mark + age),
 // to any project, plus the common actions. cmdk owns the filtering; we set each item's `value` to the
 // text we want matched so slugs stay searchable without ever being printed on screen.
 //
@@ -88,7 +90,7 @@ function PaletteDialog() {
   // crumb's menu leaves it out (ProjectCrumb.tsx): the grid is where one is reopened or forgotten.
   const projectList = useProjectsList()
   const ordered = railOrder(projectList.data ?? [])
-  // On the all-projects board a result can be any project's, so each wears its project's square (RowProject).
+  // A result can be any project's, so each wears its project's square (RowProject).
   const bySlug = useMemo(() => new Map((projectList.data ?? []).map((project) => [project.slug, project])), [projectList.data])
   // The launching project is served unprefixed, so its path names no slug; the board carries it.
   const currentProject = board?.projectSlug ?? projectSlug()
@@ -121,6 +123,11 @@ function PaletteDialog() {
   // stay until the next one's first page lands, filtered by the new query meanwhile, so typing on does
   // not blank the group.
   //
+  // EVERY OTHER PROJECT IS SEARCHED TOO, from whichever page (maintainer 2026-12-23): on a project's page each of
+  // these reads has a second half, the other open projects', and the page's own matches are listed before
+  // them (lib/searchScopes.ts). Their threads are on no board this page holds, so they are rows of their own.
+  // With nothing typed the list is the page's own threads.
+  //
   // WHAT WAS SAID IN A THREAD, when transcript search is on (Settings.transcriptSearch, lib/messageSearch.ts):
   // the threads whose messages match, under everything matched by name, each with the words around its best
   // match. Paged as the older sessions are, and kept the same way while the next query's first page is read.
@@ -128,6 +135,11 @@ function PaletteDialog() {
   const doneSearch = useRef<DoneSearch | null>(null)
   const sessionSearch = useRef<SessionSearch | null>(null)
   const messageSearch = useRef<MessageSearch | null>(null)
+  const threadSearch = useRef<ThreadSearch | null>(null)
+  const [elsewhereHits, setElsewhereHits] = useState<ElsewhereThread[]>([])
+  // The query the other projects' names have been searched for. Until it is the one typed, an empty list is not
+  // yet an answer, so it does not say "No matches."
+  const [answered, setAnswered] = useState("")
   const [olderHits, setOlderHits] = useState<OlderSessionHit[]>([])
   const [messageHits, setMessageHits] = useState<MessageHitRow[]>([])
   const settings = useQuery({ queryKey: ["settingsGet"], queryFn: () => rpc.settingsGet(), placeholderData: keepPreviousData })
@@ -136,11 +148,13 @@ function PaletteDialog() {
     const list = listRef.current
     if (!list || !nearListEnd(list)) return
     if (doneSearch.current?.hasMore()) doneSearch.current.more()
+    if (threadSearch.current?.hasMore()) threadSearch.current.more()
     if (sessionSearch.current?.hasMore()) sessionSearch.current.more()
     if (messageSearch.current?.hasMore()) messageSearch.current.more()
   }
   useEffect(() => {
     if (!snap.showPalette || !search.trim()) {
+      setElsewhereHits([])
       setOlderHits([])
       setMessageHits([])
       return
@@ -154,6 +168,12 @@ function PaletteDialog() {
     }
     const timer = setTimeout(() => {
       doneSearch.current = searchDone(search, readOnWhenDrawn)
+      threadSearch.current = searchThreadsElsewhere(search, (hits) => {
+        setElsewhereHits(hits)
+        setAnswered(search)
+        readOnWhenDrawn()
+      }, (input) => rpc.searchThreads(input))
+      if (!threadSearch.current) setAnswered(search)
       sessionSearch.current = searchSessions(search, (hits) => {
         setOlderHits(hits)
         readOnWhenDrawn()
@@ -170,6 +190,8 @@ function PaletteDialog() {
       cancelAnimationFrame(frame)
       doneSearch.current?.cancel()
       doneSearch.current = null
+      threadSearch.current?.cancel()
+      threadSearch.current = null
       sessionSearch.current?.cancel()
       sessionSearch.current = null
       messageSearch.current?.cancel()
@@ -194,27 +216,31 @@ function PaletteDialog() {
     close()
   }
 
-  function jump(slug: string) {
-    openThreadFocused(slug) // side drawer: chat, or the frizz doc for a never-spawned thread
+  // The pane, or on a phone a drawer; another project's thread on that project's page. A message hit opens its
+  // thread on the message that matched (lib/messageJump), under the id that page has for it.
+  function jump(id: string, sourceId?: string) {
+    const elsewhere = elsewhereThread(id)
+    if (sourceId) requestMessageJump(elsewhere?.slug ?? id, sourceId)
+    if (elsewhere) openThreadElsewhere(elsewhere)
+    else openThreadFocused(id)
   }
 
-  // An older session is put on the board first, then opened as any thread is once the board has it. A message
-  // hit's session opens on its message (lib/messageJump), named once the board has given it its id.
+  function hrefOf(id: string): string {
+    const elsewhere = elsewhereThread(id)
+    return elsewhere ? elsewhereThreadHref(elsewhere) : threadLinkHref(id)
+  }
+
+  // An older session is put on its board first, then opened as any thread is once the board has it.
   function openOlder(hit: OlderSessionHit, sourceId?: string) {
     openOlderSession(hit).then(
-      (slug) => {
-        if (sourceId) requestMessageJump(slug, sourceId)
-        jump(slug)
-      },
+      (id) => jump(id, sourceId),
       (error: unknown) => showToast(error instanceof Error ? error.message : "Couldn't open that session"),
     )
   }
 
-  // A message hit opens its thread on the message that matched.
   function openMessage(hit: MessageHitRow, olderSession: MessageHitRow["olderSession"]) {
-    if (olderSession) return openOlder({ ...olderSession, scope: hit.scope, key: hit.key }, hit.sourceId)
-    if (hit.sourceId) requestMessageJump(hit.key, hit.sourceId)
-    jump(hit.key)
+    if (olderSession) openOlder({ ...olderSession, project: hit.project, scope: hit.scope, key: hit.key }, hit.sourceId)
+    else jump(hit.key, hit.sourceId)
   }
 
   // A hit the board has taken since (opened here, or fresh again) is the Threads group's row now.
@@ -222,12 +248,18 @@ function PaletteDialog() {
   const older = olderHits.filter((hit) => !onBoard.has(hit.key))
   // A thread already listed by its name is not listed again for its messages.
   const byId = new Map(boardThreads.map((t) => [t.id, t]))
-  const named = (value: string) => value.toLowerCase().includes(search.toLowerCase())
   const olderListed = new Set(older.filter((hit) => matchesEveryWord(`${hit.title} ${hit.id}`, search)).map((hit) => hit.key))
   const messages = messageHits.filter((hit) => {
     const t = byId.get(hit.key)
-    return t ? !named(`${displayTitle(t)} ${t.id}`) : !olderListed.has(hit.key)
+    if (t) return !threadNameHolds(t, search)
+    // Another project's thread is in its page of names whether or not that page has been read.
+    if (hit.project && !hit.olderSession) return !textHolds(`${hit.title} ${hit.slug}`, search)
+    return !olderListed.has(hit.key)
   })
+  // Whose a row is, when the list can hold several projects': on All projects, and in a search from a project's
+  // page, where a machine with one project has nothing to tell apart.
+  const mixed = search.trim() !== "" && ordered.some((project) => project.slug !== currentProject)
+  const ownerOf = (id: string) => keyProject(id) ?? (mixed ? currentProject : undefined)
 
   return (
     // A modal dialog in Radix's layer stack (ui/ModalSurface), so it is the layer a drawer under it
@@ -251,7 +283,7 @@ function PaletteDialog() {
         // An older session's row matches by every word, as the server matched it (OLDER_SESSION).
         filter={(value: string, query: string, keywords?: string[]) =>
           keywords?.includes(MESSAGE_HIT) ? 1
-            : (keywords?.includes(OLDER_SESSION) ? matchesEveryWord(value, query) : value.toLowerCase().includes(query.toLowerCase())) ? 1 : 0}
+            : (keywords?.includes(OLDER_SESSION) ? matchesEveryWord(value, query) : textHolds(value, query)) ? 1 : 0}
       >
         {/* Every group — search, Actions, Projects, Threads — shares one 16px left icon rail (16px from
             the modal's inner edge) and one label rail 10px past it, so the whole palette scans as one column. */}
@@ -305,7 +337,7 @@ function PaletteDialog() {
         <Command.List ref={listRef} onScroll={readMoreAtEnd} data-scroll-view="one" className="max-h-[52vh] overflow-y-auto overscroll-contain px-2 py-2"
           style={touch && visibleHeight ? { maxHeight: `calc(${visibleHeight}px - env(safe-area-inset-top) - 72px)` } : undefined}
         >
-          <Command.Empty className="px-4 py-8 text-center text-[13px] text-muted">No matches.</Command.Empty>
+          <Command.Empty className="px-4 py-8 text-center text-[13px] text-muted">{answered === search ? "No matches." : "\u00a0"}</Command.Empty>
 
           <Command.Group heading="Actions" className="cmdk-group">
             {/* "Home" died with the Home view (the dispatch box is always visible on the queue);
@@ -390,7 +422,7 @@ function PaletteDialog() {
             </Command.Group>
           )}
 
-          {threads.length > 0 && (
+          {threads.length + elsewhereHits.length > 0 && (
             <Command.Group heading="Threads" className="cmdk-group">
               {threads.map((t) => (
                 <Item
@@ -402,7 +434,20 @@ function PaletteDialog() {
                   data-palette-thread={t.id}
                 >
                   <PaletteThreadBody t={t} now={now} />
-                  <RowProject id={t.id} bySlug={bySlug} />
+                  <RowProject slug={ownerOf(t.id)} bySlug={bySlug} />
+                </Item>
+              ))}
+              {elsewhereHits.map(({ key, thread }) => (
+                <Item
+                  key={key}
+                  value={`${displayTitle(thread)} ${key}`}
+                  href={hrefOf(key)}
+                  onSelect={() => run(() => jump(key))}
+                  dimmed={thread.state === "archived"}
+                  data-palette-thread={key}
+                >
+                  <PaletteThreadBody t={thread} now={now} />
+                  <RowProject slug={ownerOf(key)} bySlug={bySlug} />
                 </Item>
               ))}
             </Command.Group>
@@ -422,7 +467,7 @@ function PaletteDialog() {
                   <MarkSlot>{atRestMark()}</MarkSlot>
                   <span className="min-w-0 flex-1 truncate">{hit.title}</span>
                   <PaletteAge at={hit.modifiedAt} now={now} />
-                  <RowProject id={hit.key} bySlug={bySlug} />
+                  <RowProject slug={ownerOf(hit.key)} bySlug={bySlug} />
                 </Item>
               ))}
             </Command.Group>
@@ -438,7 +483,7 @@ function PaletteDialog() {
                     key={hit.key}
                     value={`message ${hit.key}`}
                     keywords={[MESSAGE_HIT]}
-                    href={olderSession ? undefined : threadLinkHref(hit.key)}
+                    href={olderSession ? undefined : hrefOf(hit.key)}
                     onSelect={() => run(() => openMessage(hit, olderSession))}
                     dimmed={t ? t.state === "archived" : hit.archived === true}
                     tall
@@ -446,7 +491,7 @@ function PaletteDialog() {
                   >
                     <PaletteMessageBody hit={hit} t={t} now={now} />
                     {/* On the title's line, as the mark is, so every row's square is in one column. */}
-                    <RowProject id={hit.key} bySlug={bySlug} className="mt-px phone:mt-0.5" />
+                    <RowProject slug={ownerOf(hit.key)} bySlug={bySlug} className="mt-px phone:mt-0.5" />
                   </Item>
                 )
               })}
@@ -510,11 +555,10 @@ function PaletteAge({ at, now }: { at: string | undefined; now: number }) {
   return age ? <span className="ml-auto shrink-0 pl-2 text-[11px] tabular-nums text-muted-60">{age}</span> : null
 }
 
-/** WHOSE THREAD A RESULT IS, on the all-projects board: its project's square, the mark that board's rows wear on
- *  the desktop (ConsoleSidebar RowSquare) and the phone (MobileBoard). It ends the row rather than leading it, so
- *  the marks and titles keep the palette's two rails. A project's own page draws none: its results are all its own. */
-export function RowProject({ id, bySlug, className = "" }: { id: string; bySlug: ReadonlyMap<string, ProjectCard>; className?: string }) {
-  const slug = keyProject(id)
+/** WHOSE THREAD A RESULT IS: its project's square, the mark the all-projects board's rows wear on the desktop
+ *  (ConsoleSidebar RowSquare) and the phone (MobileBoard). It ends the row rather than leading it, so the marks
+ *  and titles keep the palette's two rails. None without a `slug`: a list that is all one project's. */
+export function RowProject({ slug, bySlug, className = "" }: { slug: string | undefined; bySlug: ReadonlyMap<string, ProjectCard>; className?: string }) {
   if (!slug) return null
   const project = bySlug.get(slug)
   // A project the list has not named yet holds the square's place, so the ages stay in one column.

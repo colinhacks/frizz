@@ -6130,6 +6130,43 @@ export const BoardDonePage = z.object({
 })
 export type BoardDonePage = z.infer<typeof BoardDonePage>
 
+/** What the command palette matches a thread by, its title as shown and its slug, against the query typed as
+ *  one run of text, ignoring case. The page filters its own board with it and the server the threads it
+ *  answers with, so a thread one finds the other does not drop. */
+export function threadNameHolds(t: Parameters<typeof displayTitle>[0] & Pick<ThreadView, "id">, query: string): boolean {
+  return textHolds(`${displayTitle(t)} ${t.id}`, query)
+}
+export function textHolds(text: string, query: string): boolean {
+  return text.toLowerCase().includes(query.toLowerCase())
+}
+
+/** The palette's order of threads: the ones waiting on the human first, then the most recently active
+ *  (lastActiveAt), the id breaking a tie. web groups.ts `sortThreads`, and the server's `searchThreads`. */
+export function compareThreads(a: ThreadView, b: ThreadView): number {
+  const asks = Number(needsAction(b)) - Number(needsAction(a))
+  return asks || lastActiveAt(b) - lastActiveAt(a) || a.id.localeCompare(b.id)
+}
+
+/**
+ * `searchThreads`: the threads of every OTHER project this Frizz has open whose name holds `query`
+ * (threadNameHolds), Done ones included, in the palette's order (compareThreads). What ⌘K on a project's
+ * page finds past its own board, which the page already holds and searches itself.
+ */
+export const ThreadSearchInput = z.object({
+  query: z.string().trim().min(1).max(200),
+  limit: z.number().int().min(1).max(100),
+  /** How many of the matches to skip: the next page starts where the last one's `next` says. */
+  offset: z.number().int().min(0).max(100_000).optional(),
+}).strict()
+export type ThreadSearchInput = z.infer<typeof ThreadSearchInput>
+export const ThreadSearchResult = z.object({
+  /** Each with the URL slug of the project it is in. */
+  threads: z.array(z.object({ project: z.string(), thread: ThreadView })),
+  /** The offset of the next page; absent at the end. */
+  next: z.number().int().optional(),
+})
+export type ThreadSearchResult = z.infer<typeof ThreadSearchResult>
+
 /** Whether `text` holds every whitespace-separated word of `query`, ignoring case, in any order: how the
  *  command palette's search matches an older session by its title (`searchSessions`). An empty query matches. */
 export function matchesEveryWord(text: string, query: string): boolean {
@@ -6143,11 +6180,13 @@ export type SessionSearchCursor = z.infer<typeof SessionSearchCursor>
 
 /** `searchSessions`: the project's OUTSIDE sessions (the operator's own Claude or Codex terminal sessions,
  *  which the board shows read-only for a day) that the board does not show, whatever their age, whose
- *  title holds every word of `query` (matchesEveryWord), newest first, strictly after `before`. */
+ *  title holds every word of `query` (matchesEveryWord), newest first, strictly after `before`. With
+ *  `elsewhere`, those of every OTHER open project instead, each naming its `project`. */
 export const SessionSearchInput = z.object({
   query: z.string().trim().min(1).max(200),
   limit: z.number().int().min(1).max(100),
   before: SessionSearchCursor.optional(),
+  elsewhere: z.boolean().optional(),
 }).strict()
 export type SessionSearchInput = z.infer<typeof SessionSearchInput>
 export const OlderSession = z.object({
@@ -6160,6 +6199,8 @@ export const OlderSession = z.object({
   titleAuto: z.boolean(),
   /** ISO time the transcript last changed. */
   modifiedAt: z.string(),
+  /** The URL slug of the project it is in, on an `elsewhere` search. */
+  project: z.string().optional(),
 })
 export type OlderSession = z.infer<typeof OlderSession>
 export const SessionSearchResult = z.object({
@@ -6189,17 +6230,21 @@ export const TranscriptSnippet = z.object({
 })
 export type TranscriptSnippet = z.infer<typeof TranscriptSnippet>
 
-/** `searchMessages`: the command palette's search of one board's threads by their messages, best first. */
+/** `searchMessages`: the command palette's search of one board's threads by their messages, best first. With
+ *  `elsewhere`, the threads of every OTHER open project instead, ranked together, each naming its `project`. */
 export const MessageSearchInput = z.object({
   query: z.string().trim().min(1).max(200),
   limit: z.number().int().min(1).max(100),
   /** How many of the best matches to skip: the next page starts where the last one's `next` says. */
   offset: z.number().int().min(0).max(10_000).optional(),
+  elsewhere: z.boolean().optional(),
 }).strict()
 export type MessageSearchInput = z.infer<typeof MessageSearchInput>
 export const MessageSearchHit = z.object({
   /** The thread's id on the board; an outside session's is its session id. */
   slug: z.string(),
+  /** The URL slug of the project it is in, on an `elsewhere` search. */
+  project: z.string().optional(),
   title: z.string(),
   /** Set for an outside session the board does not show: what `openSession` takes to put it there. */
   olderSession: OlderSession.optional(),

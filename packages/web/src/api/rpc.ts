@@ -158,6 +158,10 @@ export const PROJECT_SCOPED_PROCEDURES: ReadonlySet<string> = new Set([
   // The project's outside sessions: the palette asks each project's through `rpcFor` (lib/sessionHistory.ts).
   "searchSessions",
   "openSession",
+  // Each reads this project's board, or every board but this project's: neither has a meaning on All projects,
+  // which asks each project's (lib/messageSearch.ts) and searches its own rows by name (lib/searchScopes.ts).
+  "searchMessages",
+  "searchThreads",
 ])
 
 /** Machine-wide procedures whose input carries a REAL slug that is not this page's thread. */

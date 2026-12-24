@@ -1,5 +1,6 @@
 import {
   activityFirst,
+  compareThreads,
   atRest,
   hasLiveOps,
   hasLiveSubAgents,
@@ -65,15 +66,10 @@ export function lastActiveLabelAt(t: Pick<ThreadView, "runtime" | "lastActivityA
 export type QueueDirection = "fifo" | "lifo"
 
 // Attention first (needsAction), then most-recent LAST-ACTIVE first within each band (see
-// lastActiveAt). id-tiebroken so equal-time rows hold a stable order. New array; input untouched.
+// lastActiveAt). id-tiebroken so equal-time rows hold a stable order. The comparison is @frizz/shared's, so
+// the server orders the threads it finds in other projects the same way. New array; input untouched.
 export function sortThreads(threads: readonly ThreadView[]): ThreadView[] {
-  return [...threads].sort((a, b) => {
-    const aa = needsAction(a)
-    const bb = needsAction(b)
-    if (aa !== bb) return aa ? -1 : 1
-    const d = lastActiveAt(b) - lastActiveAt(a)
-    return d !== 0 ? d : a.id.localeCompare(b.id)
-  })
+  return [...threads].sort(compareThreads)
 }
 
 // Order a thread set by most-recent LAST-ACTIVE first (lastActiveAt), id-tiebroken. Used for the

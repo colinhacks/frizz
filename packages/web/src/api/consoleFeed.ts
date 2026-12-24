@@ -266,12 +266,12 @@ class ProjectFeed {
     setSessionSource(project, {
       searchSessions: (input) => rpcFor(project).searchSessions(input),
       openSession: (input) => rpcFor(project).openSession(input),
-      key: (slug) => threadKey(project, slug),
+      key: ({ id }) => threadKey(project, id),
     })
     // Its threads' messages, when transcript search is on (lib/messageSearch.ts).
     setMessageSource(project, {
       searchMessages: (input) => rpcFor(project).searchMessages(input),
-      key: (slug) => threadKey(project, slug),
+      key: ({ slug }) => threadKey(project, slug),
     })
   }
 

@@ -247,22 +247,30 @@ export function sessionOf(id: string, backend: "claude" | "codex", path: string,
   }
 }
 
+/** The outside sessions of a project that its board does not show, which is what the palette searches. None
+ *  for a tailer without a history, or one that cannot be read. */
+export async function offBoardSessions(tailer: (Parameters<typeof sessionHistoryOf>[0] & { foreignIds(): string[] }) | undefined): Promise<HistorySession[]> {
+  const history = tailer && sessionHistoryOf(tailer)
+  if (!history) return []
+  const sessions = await history.list()
+  const shown = new Set(tailer.foreignIds())
+  return sessions.filter((s) => !shown.has(s.id))
+}
+
 /**
  * The page of `sessions` (newest first) whose title holds every word of `query`, strictly after
- * `before`, at most `limit`; `next` is where the following page starts. `exclude` are ids the board
- * already shows.
+ * `before`, at most `limit`; `next` is where the following page starts.
  */
-export function searchHistory(
-  sessions: readonly HistorySession[],
+export function searchHistory<S extends HistorySession>(
+  sessions: readonly S[],
   query: string,
   limit: number,
   before: SessionSearchCursor | undefined,
-  exclude: ReadonlySet<string>,
-): { sessions: HistorySession[]; next?: SessionSearchCursor } {
-  const out: HistorySession[] = []
+): { sessions: S[]; next?: SessionSearchCursor } {
+  const out: S[] = []
   for (const s of sessions) {
     if (before && newestFirst({ modifiedMs: before.at, id: before.id }, s) >= 0) continue
-    if (exclude.has(s.id) || !matchesEveryWord(s.title, query)) continue
+    if (!matchesEveryWord(s.title, query)) continue
     if (out.length === limit) {
       const last = out.at(-1)!
       return { sessions: out, next: { at: last.modifiedMs, id: last.id } }

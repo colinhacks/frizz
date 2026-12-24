@@ -105,6 +105,10 @@ export function takeComposerFocus(): boolean {
   focusNextComposer = false
   return taken
 }
+/** The next thread the pane mounts takes the caret, for one opened by an address (lib/threadElsewhere.ts). */
+export function focusComposerNext(): void {
+  focusNextComposer = true
+}
 
 /**
  * Put the caret in the pane's prompt box: on the next frame, or on a later one while the thread's column is

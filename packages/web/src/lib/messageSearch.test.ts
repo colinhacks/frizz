@@ -28,7 +28,7 @@ test("a match inside one long word is cut at the match itself", () => {
 
 test("a search whose first page fails, or that has no board to ask, answers no rows rather than leaving the last query's", async () => {
   const { searchMessages, setMessageSource } = await import("./messageSearch.ts")
-  setMessageSource("failing", { searchMessages: () => Promise.reject(new Error("offline")), key: (slug) => slug })
+  setMessageSource("failing", { searchMessages: () => Promise.reject(new Error("offline")), key: ({ slug }) => slug })
   const failed = await new Promise<unknown[]>((resolve) => searchMessages("keychain", resolve, ["failing"]))
   assert.deepEqual(failed, [])
   const none = await new Promise<unknown[]>((resolve) => searchMessages("keychain", resolve, ["no-such-board"]))

@@ -4,7 +4,6 @@ import test from "node:test"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { ProjectCard, ThreadView } from "@frizz/shared"
-import { threadKey } from "../lib/threadKey.ts"
 import { nearListEnd, PaletteThreadBody, RowProject } from "./CommandPalette.tsx"
 
 const source = readFileSync(new URL("./CommandPalette.tsx", import.meta.url), "utf8")
@@ -52,11 +51,11 @@ test("the palette's list asks for more within eight rows of its end, or when it 
   assert.match(source, /<Command\.List ref=\{listRef\} onScroll=\{readMoreAtEnd\}/, "the list's own scroll asks")
 })
 
-test("a result wears its project's square on the all-projects board, and none on a project's own page", () => {
+test("a result wears its project's square, and none when the list is all one project's", () => {
   const acme = { id: "p-acme", slug: "acme", name: "Acme", iconStatus: "none" } as ProjectCard
-  const draw = (id: string) => renderToStaticMarkup(createElement(RowProject, { id, bySlug: new Map([[acme.slug, acme]]) }))
-  assert.match(draw(threadKey("acme", "fix-auth")), /data-palette-row-project="acme".*>A</, "the square of the project the key names")
-  assert.equal(draw("fix-auth"), "", "a plain slug is the page's own project")
+  const draw = (slug: string | undefined) => renderToStaticMarkup(createElement(RowProject, { slug, bySlug: new Map([[acme.slug, acme]]) }))
+  assert.match(draw("acme"), /data-palette-row-project="acme".*>A</)
+  assert.equal(draw(undefined), "")
   // A project the list has not named yet still holds the square's place, so the ages keep one column.
-  assert.match(draw(threadKey("beta", "fix-auth")), /^<span data-palette-row-project="beta"[^>]*><\/span>$/)
+  assert.match(draw("beta"), /^<span data-palette-row-project="beta"[^>]*><\/span>$/)
 })

@@ -2,8 +2,8 @@ import { readFileSync, realpathSync, statSync, type Stats } from "node:fs"
 import { isAbsolute, join, resolve } from "node:path"
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
-import { doneAfter, doneMatching, threadsBySlug, windowBoard } from "./board-window.ts"
-import { searchHistory, sessionHistoryOf, type HistorySession, type SessionHistory } from "./session-history.ts"
+import { doneAfter, doneMatching, threadsBySlug, threadsNamed, windowBoard } from "./board-window.ts"
+import { newestFirst, offBoardSessions, searchHistory, sessionHistoryOf, type HistorySession, type SessionHistory } from "./session-history.ts"
 import type { MessageHit } from "./transcript-search-index.ts"
 import { query, mutation, RpcRefusal } from "@frizz/rpc/server"
 import {
@@ -14,6 +14,8 @@ import {
   BoardDonePage,
   SessionSearchInput,
   SessionSearchResult,
+  ThreadSearchInput,
+  ThreadSearchResult,
   MessageSearchInput,
   MessageSearchResult,
   SearchTranscriptsInput,
@@ -1232,6 +1234,9 @@ async function transcriptHitTitles(board: Pick<AppContext["board"], "snapshot">,
   return out
 }
 
+/** An outside session as the palette is sent it. */
+const olderSessionView = (s: HistorySession) => ({ id: s.id, backend: s.backend, title: s.title, titleAuto: s.titleAuto, modifiedAt: new Date(s.modifiedMs).toISOString() })
+
 export function createRouter(ctx: AppContext) {
   const frizzDir = projectFrizzDir(ctx.project.dir)
   // Roots for the file-OPEN action + the inline-code path classifier (see openableFileRoots): shared so
@@ -1889,15 +1894,33 @@ export function createRouter(ctx: AppContext) {
     return ms
   }
 
-  /** Every board a name search reads: this project's first, then each other one this process has open.
-   *  The snapshots are the boards' cached ones. A board that has stopped (its project closing) is skipped. */
-  async function searchableBoards(): Promise<{ project: { slug: string; id: string; name: string }; threads: ThreadView[] }[]> {
-    const sources = [{ project: ctx.project, board: ctx.board }, ...otherOpenProjects()]
+  /** Every board a name search reads: this project's first, then each other one this process has open. */
+  const searchableBoards = () => readBoards([{ project: ctx.project, board: ctx.board }, ...otherOpenProjects()])
+
+  /** The threads of each of `sources`, from the boards' cached snapshots. A board that has stopped (its
+   *  project closing) is skipped. */
+  async function readBoards(sources: Pick<OpenProject, "project" | "board">[]): Promise<{ project: { slug: string; id: string; name: string }; threads: ThreadView[] }[]> {
     const read = await Promise.all(sources.map(async ({ project, board }) => {
       const threads = await board.snapshot().then((snap) => snap.threads, () => undefined)
       return threads ? { project: projectRef(project), threads } : undefined
     }))
     return read.filter((b) => b !== undefined)
+  }
+
+  /** The projects a palette search reads: this one, or with `elsewhere` every other one open here. */
+  const searchedProjects = (elsewhere: boolean | undefined): Pick<OpenProject, "project" | "board" | "tailer">[] =>
+    elsewhere ? otherOpenProjects() : [{ project: ctx.project, board: ctx.board, tailer: ctx.tailer }]
+
+  /** A transcript search's hits across `open`, best first, each with its project and the title its board shows
+   *  it under. A hit is dropped when its board has stopped or no longer has the thread (transcriptHitTitles). */
+  async function titledHits(open: readonly Pick<OpenProject, "project" | "board" | "tailer">[], hits: readonly MessageHit[]) {
+    const groups = await Promise.all(open.map(async ({ project, board, tailer }) => {
+      const own = hits.filter((hit) => hit.projectId === project.id)
+      const titled = await transcriptHitTitles(board, own, tailer && sessionHistoryOf(tailer)).catch(() => [])
+      return titled.map((found) => ({ ...found, project }))
+    }))
+    const rank = new Map(hits.map((hit, index) => [hit, index]))
+    return groups.flat().sort((a, b) => rank.get(a.hit)! - rank.get(b.hit)!)
   }
 
   /** Where locateThread found a thread: the open project holding it (undefined for THIS one), that
@@ -4008,17 +4031,32 @@ export function createRouter(ctx: AppContext) {
       },
     }),
 
+    // The threads of every OTHER open project whose name holds the query: what ⌘K on a project's page finds
+    // past its own board, so its search is of all of Frizz and not of the project it was opened in
+    // (maintainer 2026-12-23). One read for all of them, off the boards' cached snapshots, where All projects
+    // holds every board on the page and asks each server for its older Done threads.
+    searchThreads: query({
+      input: ThreadSearchInput,
+      output: ThreadSearchResult,
+      handler: async ({ input }) => {
+        const boards = await readBoards(otherOpenProjects())
+        return threadsNamed(boards.map(({ project, threads }) => ({ project: project.slug, threads })), input.query, input.limit, input.offset)
+      },
+    }),
+
     // The OUTSIDE sessions the board does not show — older than its day, or past its cap — whose title
     // holds every word of the query: the command palette's "Older sessions". Newest first, paged.
     searchSessions: query({
       input: SessionSearchInput,
       output: SessionSearchResult,
       handler: async ({ input }) => {
-        const listing = sessionHistory()
-        if (!listing) return { sessions: [] }
-        const page = searchHistory(await listing.list(), input.query, input.limit, input.before, new Set(ctx.tailer.foreignIds()))
+        const lists = await Promise.all(searchedProjects(input.elsewhere).map(async ({ project, tailer }) => {
+          const named = input.elsewhere ? { project: projectSlugOf(project.id) } : {}
+          return (await offBoardSessions(tailer).catch(() => [])).map((s) => ({ ...s, ...named }))
+        }))
+        const page = searchHistory<HistorySession & { project?: string }>(lists.flat().sort(newestFirst), input.query, input.limit, input.before)
         return {
-          sessions: page.sessions.map((s) => ({ id: s.id, backend: s.backend, title: s.title, titleAuto: s.titleAuto, modifiedAt: new Date(s.modifiedMs).toISOString() })),
+          sessions: page.sessions.map((s) => ({ ...olderSessionView(s), ...(s.project ? { project: s.project } : {}) })),
           ...(page.next ? { next: page.next } : {}),
         }
       },
@@ -4062,8 +4100,8 @@ export function createRouter(ctx: AppContext) {
     }),
 
     // THREADS FOUND BY WHAT WAS SAID IN THEM, for the command palette (transcript-search.ts; opt-in,
-    // Settings.transcriptSearch). This board's threads and outside sessions, best match first, a page at a
-    // time. A thread the index still holds but the board no longer does is left out.
+    // Settings.transcriptSearch). This board's threads and outside sessions, or every other open project's,
+    // best match first, a page at a time. A thread the index still holds but the board no longer does is left out.
     searchMessages: query({
       input: MessageSearchInput,
       output: MessageSearchResult,
@@ -4071,16 +4109,18 @@ export function createRouter(ctx: AppContext) {
         const search = ctx.transcriptSearch?.()
         if (!search?.enabled()) return { state: "off" as const, hits: [] }
         const offset = input.offset ?? 0
-        const found = await search.search({ projects: [ctx.project.id], query: input.query, limit: input.limit, offset })
+        const open = searchedProjects(input.elsewhere)
+        const found = await search.search({ projects: open.map((o) => o.project.id), query: input.query, limit: input.limit, offset })
         const state = search.status().state
         if (!found) return { state, hits: [] }
-        const hits = await transcriptHitTitles(ctx.board, found.hits, sessionHistory())
-        const views = hits.map(({ hit, title, older, archived }) => ({
+        const hits = await titledHits(open, found.hits)
+        const views = hits.map(({ hit, title, older, archived, project }) => ({
           slug: hit.slug,
+          ...(input.elsewhere ? { project: projectSlugOf(project.id) } : {}),
           title,
           ...(archived ? { archived } : {}),
           ...(hit.sourceId ? { sourceId: hit.sourceId } : {}),
-          ...(older ? { olderSession: { id: older.id, backend: older.backend, title: older.title, titleAuto: older.titleAuto, modifiedAt: new Date(older.modifiedMs).toISOString() } } : {}),
+          ...(older ? { olderSession: olderSessionView(older) } : {}),
           role: hit.role,
           ...(hit.at ? { at: hit.at } : {}),
           snippet: { text: hit.snippet, marks: hit.marks },
@@ -6437,34 +6477,22 @@ export function createRouter(ctx: AppContext) {
         if (!search?.enabled()) {
           throw new RpcRefusal("transcript search is off on this machine; the human turns it on in Settings, under Experiments. Until then `frizzctl threads --find` matches thread titles and `frizzctl decisions` the answered question cards")
         }
-        const own = { project: ctx.project, board: ctx.board }
+        const [own] = searchedProjects(false)
         const named = input.project ? openProjectNamed(input.project, "its transcripts cannot be searched from here") : undefined
-        const tenants = input.allProjects ? [own, ...otherOpenProjects()] : [named ?? own]
+        const tenants = input.allProjects ? [own!, ...otherOpenProjects()] : [named ?? own!]
         const found = await search.search({ projects: tenants.map((t) => t.project.id), query: input.query, limit: input.limit ?? 20 })
         const state = search.status().state
         if (!found) return { state, hits: [], total: 0, projects: tenants.length }
-        const groups = new Map<string, MessageHit[]>()
-        for (const hit of found.hits) groups.set(hit.projectId, [...(groups.get(hit.projectId) ?? []), hit])
-        const hits = []
-        for (const tenant of tenants) {
-          const group = groups.get(tenant.project.id)
-          if (!group) continue
-          const history = tenant.project.id === ctx.project.id ? sessionHistory() : undefined
-          for (const { hit, title, older } of await transcriptHitTitles(tenant.board, group, history)) {
-            hits.push({
-              project: projectRef(tenant.project),
-              thread: { slug: hit.slug, title },
-              ...(older || hit.kind === "outside" ? { outside: true as const } : {}),
-              role: hit.role,
-              ...(hit.at ? { at: hit.at } : {}),
-              snippet: { text: hit.snippet, marks: hit.marks },
-              matches: hit.matches,
-              rank: found.hits.indexOf(hit),
-            })
-          }
-        }
-        hits.sort((a, b) => a.rank - b.rank)
-        return { state, hits: hits.map(({ rank: _, ...hit }) => hit), total: found.total, projects: tenants.length }
+        const hits = (await titledHits(tenants, found.hits)).map(({ hit, title, older, project }) => ({
+          project: projectRef(project),
+          thread: { slug: hit.slug, title },
+          ...(older || hit.kind === "outside" ? { outside: true as const } : {}),
+          role: hit.role,
+          ...(hit.at ? { at: hit.at } : {}),
+          snippet: { text: hit.snippet, marks: hit.marks },
+          matches: hit.matches,
+        }))
+        return { state, hits, total: found.total, projects: tenants.length }
       },
     }),
 

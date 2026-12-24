@@ -1,6 +1,6 @@
 import { subscribe } from "valtio"
 import type { OlderSession, OpenSessionInput, OpenSessionResult, SessionSearchCursor, SessionSearchInput, SessionSearchResult } from "@frizz/shared"
-import { doneHistory } from "./doneHistory.ts"
+import { ELSEWHERE, searchScopes } from "./searchScopes.ts"
 import { store, threadBySlug } from "../store.ts"
 
 // THE OUTSIDE SESSIONS THE BOARD DOES NOT SHOW, searched from the command palette.
@@ -12,7 +12,8 @@ import { store, threadBySlug } from "../store.ts"
 //
 // A SCOPE is one project's board, as in lib/doneHistory.ts: "" on a project's page, the project's slug on
 // the Console. The transport that reads each board registers how to ask its server (`setSessionSource`);
-// a search asks every board the page holds.
+// a search asks every board the page holds, and from a project's page every other open project
+// (lib/searchScopes.ts), whose session is opened on that project's own page.
 
 /** How many matches one read asks for. A screen of the palette and more. */
 export const SESSION_SEARCH_PAGE = 30
@@ -22,9 +23,9 @@ const LAND_TIMEOUT_MS = 8_000
 export interface SessionSource {
   searchSessions(input: SessionSearchInput): Promise<SessionSearchResult>
   /** Its `slug` is the board's id for the thread (keyed on the Console). */
-  openSession(input: OpenSessionInput): Promise<OpenSessionResult>
-  /** The id the board holds a thread of this scope under. */
-  key(slug: string): string
+  openSession(input: OpenSessionInput, project?: string): Promise<OpenSessionResult>
+  /** The id a session is drawn under: the board's for one of this scope, or its project's key. */
+  key(session: Pick<OlderSession, "id" | "project">): string
 }
 
 /** One older session the search found, with the board id it will be drawn under. */
@@ -50,9 +51,9 @@ export interface SessionSearch {
 
 /**
  * Search every board's older sessions for `query`, a page at a time. `onResults` is handed every match so
- * far, newest first, each time a page lands.
+ * far, newest first, each time a page lands; on a project's page, its own before the other projects'.
  */
-export function searchSessions(query: string, onResults: (hits: OlderSessionHit[]) => void, scopes: readonly string[] = Object.keys(doneHistory.scopes)): SessionSearch {
+export function searchSessions(query: string, onResults: (hits: OlderSessionHit[]) => void, scopes: readonly string[] = searchScopes()): SessionSearch {
   const q = query.trim().slice(0, 200)
   let cancelled = false
   type Read = { cursor: SessionSearchCursor | null; started: boolean; reading: boolean }
@@ -70,10 +71,10 @@ export function searchSessions(query: string, onResults: (hits: OlderSessionHit[
         state.started = true
         state.cursor = page.next ?? null
         for (const s of page.sessions) {
-          const key = source.key(s.id)
+          const key = source.key(s)
           if (!hits.has(key)) hits.set(key, { ...s, scope, key })
         }
-        onResults([...hits.values()].sort(newestFirst))
+        onResults([...hits.values()].sort(ownFirst))
       },
       () => {
         // Left where it was, so the next `more()` asks again.
@@ -97,16 +98,22 @@ function newestFirst(a: OlderSession, b: OlderSession): number {
   return Date.parse(b.modifiedAt) - Date.parse(a.modifiedAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 }
 
+function ownFirst(a: OlderSessionHit, b: OlderSessionHit): number {
+  return Number(a.scope === ELSEWHERE) - Number(b.scope === ELSEWHERE) || newestFirst(a, b)
+}
+
 /**
  * Put a found session on its board, and hand back the board id it is drawn under once the page's board
  * holds it. Throws what the server refused with (a session still running in its terminal is refused, and
  * stays in the search), and throws too when the board has not shown it within LAND_TIMEOUT_MS, rather than
- * opening a thread the page cannot draw.
+ * opening a thread the page cannot draw. Another project's is answered by its key as soon as that project has
+ * it: the page is on its way to that board, and reads it there.
  */
-export async function openOlderSession(hit: Pick<OlderSessionHit, "id" | "scope">): Promise<string> {
+export async function openOlderSession(hit: Pick<OlderSessionHit, "id" | "scope" | "project">): Promise<string> {
   const source = sources.get(hit.scope)
   if (!source) throw new Error("This project's board is not open")
-  const { slug } = await source.openSession({ id: hit.id })
+  const { slug } = await source.openSession({ id: hit.id }, hit.project)
+  if (hit.scope === ELSEWHERE) return source.key({ id: slug, project: hit.project })
   if (!(await boardHolds(slug, LAND_TIMEOUT_MS))) throw new Error("Couldn't open that session. Try again.")
   return slug
 }

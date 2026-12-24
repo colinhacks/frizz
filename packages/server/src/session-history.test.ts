@@ -151,17 +151,16 @@ test("session history: Codex rollouts of this project, named by codex's sidecar 
   }
 })
 
-test("searchHistory: every word in any order, the board's own left out, paged newest first", () => {
+test("searchHistory: every word in any order, paged newest first", () => {
   const s = (id: string, title: string, modifiedMs: number): HistorySession => ({ id, title, modifiedMs, backend: "claude", path: `/x/${id}`, titleAuto: false })
   const sessions = [s("a", "Fix the auth cache", 50), s("b", "Auth flow cleanup", 40), s("c", "Cache warmup for auth", 30), s("d", "Unrelated", 20), s("e", "AUTH cache again", 10)]
   assert.equal(matchesEveryWord("Fix the auth cache", "CACHE auth"), true)
   assert.equal(matchesEveryWord("Fix the auth cache", "auth flow"), false)
-  assert.deepEqual(searchHistory(sessions, "cache auth", 10, undefined, new Set()).sessions.map((x) => x.id), ["a", "c", "e"])
-  assert.deepEqual(searchHistory(sessions, "auth", 10, undefined, new Set(["b"])).sessions.map((x) => x.id), ["a", "c", "e"], "a session the board shows is not offered again")
-  const first = searchHistory(sessions, "auth", 2, undefined, new Set())
+  assert.deepEqual(searchHistory(sessions, "cache auth", 10, undefined).sessions.map((x) => x.id), ["a", "c", "e"])
+  const first = searchHistory(sessions, "auth", 2, undefined)
   assert.deepEqual(first.sessions.map((x) => x.id), ["a", "b"])
   assert.ok(first.next)
-  const second = searchHistory(sessions, "auth", 2, first.next, new Set())
+  const second = searchHistory(sessions, "auth", 2, first.next)
   assert.deepEqual(second.sessions.map((x) => x.id), ["c", "e"])
   assert.equal(second.next, undefined)
 })
