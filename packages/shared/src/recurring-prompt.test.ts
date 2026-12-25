@@ -3,7 +3,7 @@
 // wording delivered and the wording recognized have to agree, and nothing else in the system checks it.
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { ALLDONE_SENTINEL, DEFAULT_RECURRING_PROMPT, SetOwnThreadRecurringPromptInput, SetThreadRecurringPromptInput, saysAllDone, restPromptMessage, schedulePromptMessage, formatIntervalLabel, parseRecurringPrompt , humanGapNote, stripHumanGapNote, wakeTimeHeader, stripWakeTimeHeader, formatElapsed } from "./index.ts"
+import { ALLDONE_SENTINEL, DEFAULT_RECURRING_PROMPT, SetOwnThreadRecurringPromptInput, SetThreadRecurringPromptInput, saysAllDone, restPromptMessage, schedulePromptMessage, formatIntervalLabel, parseRecurringPrompt , humanGapNote, movedAnswersNote, stripHumanGapNote, wakeTimeHeader, stripWakeTimeHeader, formatElapsed } from "./index.ts"
 
 // THE DEFAULT TEXT IS THE ONE GOAL MOST THREADS EVER RUN: the Goal panel prefills an unarmed thread's
 // with it, so almost nobody types their own. Its BIAS is therefore a product decision rather than a
@@ -232,6 +232,13 @@ test("the gap note is stripped back off for display, and only when frizz wrote i
   assert.equal(stripHumanGapNote(`ship it\n\n${note}`), "ship it")
   // A note is the LAST thing on the record, so a multi-line message keeps every line of its own.
   assert.equal(stripHumanGapNote(`one\n\ntwo\n\n${note}`), "one\n\ntwo")
+  // …with the lines above it that say whose questions the answers settle (movedAnswersNote).
+  const askers = movedAnswersNote([
+    { slug: "store-pick", title: "Pick the «settings» store", questions: ["store", "path"] },
+    { slug: "digest", title: "Fix the digest", questions: ["when"] },
+  ])
+  assert.equal(stripHumanGapNote(`one\n\ntwo\n\n${askers}\n\n${note}`), "one\n\ntwo")
+  assert.equal(stripHumanGapNote(`one\n\ntwo\n\n${askers}`), "one\n\ntwo")
 
   // AND NOTHING ELSE. The text this rides on is the human's own, so prose that merely quotes or
   // describes the note stays in the bubble intact — including the report that produced this fix.

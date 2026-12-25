@@ -1,9 +1,10 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { boardQueuedThread, childHeldOnHuman, type ThreadMessageSender, type ThreadView } from "@frizz/shared"
+import { boardQueuedThread, childHeldOnHuman, stripHumanGapNote, stripWakeDeliveryToken, stripWakeTimeHeader, type ThreadMessageSender, type ThreadView } from "@frizz/shared"
 import { createBoard } from "./board.ts"
 import { Bus, Emitter } from "./bus.ts"
 import { childAwaitsAnswer, liveChildThreads, parentSlugAt } from "./child-threads.ts"
@@ -63,12 +64,16 @@ function world(t: { after: (fn: () => void) => void }, childThreads = true) {
     },
   } as unknown as AppContext)
   const handed: { from: ThreadMessageSender; to: string; message: string }[] = []
-  const woken: string[] = []
+  const woken: { slug: string; message: string }[] = []
+  let handoffsFail = false
   const scheduler = createScheduler({
-    storage, tailer, resume: (slug) => void woken.push(slug), log: () => {}, wakeQuietWindowMs: 0, wakeRuntimeState: () => "alive",
+    storage, tailer, resume: (slug, message) => void woken.push({ slug, message }), log: () => {}, wakeQuietWindowMs: 0, wakeRuntimeState: () => "alive",
     boardThreads: async () => (await board.rebuild()).threads,
     lastAssistantText: () => "The resolver is fixed.",
-    deliverToThread: async (sent) => void handed.push(sent),
+    deliverToThread: async (sent) => {
+      if (handoffsFail) throw new Error("the worker is gone")
+      handed.push(sent)
+    },
   })
   t.after(async () => {
     await scheduler.stop()
@@ -97,6 +102,8 @@ function world(t: { after: (fn: () => void) => void }, childThreads = true) {
     adopt: (from: string, target: string, humanAsked?: true) => router.adoptChildThread.handler(input(from, target, humanAsked)),
     promote: (from: string, target: string, humanAsked?: true) => router.promoteChildThread.handler(input(from, target, humanAsked)),
     refuseDelivery: () => { refuseDelivery = true },
+    failHandoffs: (fail: boolean) => { handoffsFail = fail },
+    open: (slug: string) => storage.listThreadQuestions(slug, { openOnly: true }).map((q) => q.handle),
   }
 }
 
@@ -125,41 +132,107 @@ test("adopting a running thread moves its parent link alone, and tells it once w
   assert.doesNotMatch(w.told[0]!.text, /rest on plain prose/, "it is told to sign off, and nothing in the same message says not to")
 })
 
-test("what a thread had put to the human stays with them once it is adopted, while its rests go to its parent", async (t) => {
+test("a thread's open question becomes its parent's once it is adopted, and its steps stay with the human", async (t) => {
   const w = world(t)
   const step = { id: humanStepId("Approve the deploy"), text: "Approve the deploy", listedAt: BASE, listed: true }
   w.thread("lead", { turn: "in-flight" })
   w.thread("worker", { humanSteps: [step], humanStepsAt: BASE, restFromAt: at(0), restFromSpawner: true })
+  w.storage.markThreadDone("lead", "- **Shipped** the resolver.", BASE, false)
   w.storage.askThreadQuestion({ id: "qst_1", slug: "worker", spec: question("store"), askedAtMs: BASE + 60_000, handle: "store" })
   const adopted = await w.adopt("lead", "worker")
-  assert.deepEqual([adopted.questions, adopted.steps], [["store"], 1])
-  assert.match(w.told[0]!.text, /open question \(`store`\) and the step you handed over/)
-  assert.equal(w.storage.listThreadQuestions("worker", { openOnly: true }).length, 1, "the card is not withdrawn")
+  assert.deepEqual([adopted.questions, adopted.steps], [[{ id: "store", was: "store", spec: JSON.parse(question("store")) }], 1])
+  assert.deepEqual(w.open("worker"), [], "the human is asked it once")
+  assert.deepEqual(w.open("lead"), ["store"])
+  assert.equal(w.storage.getThreadDone("lead"), undefined, "a thread with something to ask is not done")
+  assert.match(w.told[0]!.text, /Your open question to the human \(`store`\) moved to your parent/)
+  assert.match(w.told[0]!.text, /The step you handed the human stays with them/)
 
   w.restAgain("worker", { lastFence: awaiting("needs_input") })
+  w.restAgain("lead", { lastFence: awaiting("watching") })
   const worker = await w.view("worker")
-  assert.equal(childHeldOnHuman(worker), true, "the human still sees it needs them")
-  assert.equal(worker.handoffToParent, true, "and its parent hears of the rest as well")
+  assert.deepEqual(worker.closedQuestions?.map((q) => [q.handle, q.movedTo]), [["store", "lead"]])
+  assert.equal(worker.handoffToParent, true, "its parent hears of the rest")
   assert.equal(boardQueuedThread(worker), false)
   const lead = await w.view("lead")
-  assert.deepEqual([lead.needsYou, lead.queuedByChild], [true, true])
+  assert.deepEqual([lead.needsYou, lead.questions?.map((q) => q.spec.handle)], [true, ["store"]])
 
   await w.scheduler.tick()
-  assert.equal(w.handed.length, 1)
-  assert.match(w.handed[0]!.message, /Already with the human, from before it was your child: its question `store` and 1 step\./)
-  // Its answer will wake it, so a parent parked on it is waiting on something.
-  const live = () => [...liveChildThreads([w.storage.getSession("worker")!], (s) => w.tails.get(s), Date.now(), undefined, childAwaitsAnswer(w.storage))]
+  assert.equal(w.handed.length, 1, "`adopt` printed the question, so the sweep says nothing of it")
+  assert.match(w.handed[0]!.message, /You have its question `store` open with the human/)
+  assert.match(w.handed[0]!.message, /Already with the human, from before it was your child: its step\./)
+})
+
+// Adopted before the rule, or its fence registered a moment after the adoption: nobody ran a command that could say so.
+test("a question a child already holds moves to its parent at the next sweep, which tells the parent once", async (t) => {
+  const w = world(t)
+  w.thread("lead", { lastFence: awaiting("watching") })
+  w.thread("worker", { restFromAt: at(0), restFromSpawner: true, handoffAt: at(5) })
+  w.storage.askThreadQuestion({ id: "qst_0", slug: "lead", spec: question("store"), askedAtMs: BASE, handle: "store" })
+  w.storage.answerThreadQuestion("qst_0", JSON.stringify({ questionId: "qst_0", question: "Which store?", chosen: ["JSON"] }), BASE)
+  w.storage.markSettlementDelivered("qst_0")
+  w.storage.askThreadQuestion({ id: "qst_1", slug: "worker", spec: question("store"), askedAtMs: Date.parse(at(5)), handle: "store" })
+  w.storage.askThreadQuestion({ id: "qst_2", slug: "worker", spec: JSON.stringify({ question: "The code?", secret: true, handle: "otp" }), askedAtMs: Date.parse(at(5)), handle: "otp" })
+  w.storage.setParentSlug("worker", "lead")
+  w.failHandoffs(true)
+  await w.scheduler.tick()
+  assert.deepEqual([w.open("worker"), w.open("lead")], [["otp"], ["store-2"]], "a secret is served to the thread that asked, and a name already used gives way")
+  w.failHandoffs(false)
+  await w.scheduler.tick()
+  await w.scheduler.tick()
+  const about = w.handed.filter((sent) => /had a question open with the human/.test(sent.message))
+  assert.deepEqual(about.map((sent) => [sent.from.slug, sent.to]), [["worker", "lead"]], "told once, though the first try failed")
+  assert.match(about[0]!.message, /- `store-2`: Which store\? \(SQLite \| JSON\)/)
+  assert.equal(boardQueuedThread(await w.view("lead")), true, "and the human is asked on the parent's thread")
+  // The secret's answer will wake the child, so a parent parked on it is waiting on something.
+  const live = () => [...liveChildThreads([w.storage.getSession("worker")!], (slug) => w.tails.get(slug), Date.now(), undefined, childAwaitsAnswer(w.storage))]
   assert.deepEqual(live(), ["worker"])
-  w.storage.answerThreadQuestion("qst_1", JSON.stringify({ q: "SQLite" }), Date.now())
+  w.storage.answerThreadQuestion("qst_2", JSON.stringify({ q: "sent" }), Date.now())
   assert.deepEqual(live(), [])
 })
 
+test("a child whose parent is marked done keeps its question until the parent is back", async (t) => {
+  const w = world(t)
+  w.thread("lead")
+  w.thread("worker")
+  w.storage.setParentSlug("worker", "lead")
+  w.storage.setState("lead", "archived")
+  w.storage.askThreadQuestion({ id: "qst_1", slug: "worker", spec: question("store"), askedAtMs: BASE, handle: "store" })
+  await w.scheduler.tick()
+  assert.deepEqual(w.open("worker"), ["store"])
+  w.storage.setState("lead", "open")
+  await w.scheduler.tick()
+  assert.deepEqual([w.open("worker"), w.open("lead")], [[], ["store"]])
+})
+
+// Two paths carry an answer to a worker: the scheduler's wake (a card's own Send) and the prompt box's send.
+for (const by of ["the card", "the prompt box"] as const) {
+  test(`the parent hears whose question it was when ${by} sends the answer, and the human's message shows only theirs`, async (t) => {
+    const w = world(t)
+    w.thread("lead")
+    w.thread("worker")
+    w.storage.askThreadQuestion({ id: "qst_1", slug: "worker", spec: question("store"), askedAtMs: BASE, handle: "store" })
+    await w.adopt("lead", "worker")
+    w.told.length = 0
+    const [moved] = w.storage.listThreadQuestions("lead", { openOnly: true })
+    const answers = [{ questionId: moved!.id, question: "Which store?", chosen: ["SQLite"] }]
+    if (by === "the card") {
+      await w.router.answerQuestions.handler({ input: { slug: "lead", answers } })
+      await w.scheduler.tick()
+    } else {
+      await w.router.followUp.handler({ input: { slug: "lead", sessionId: "sid-lead", message: "Keep it small.", answers, deliveryId: randomUUID() } })
+    }
+    const sent = by === "the card" ? w.woken.find((wake) => wake.slug === "lead")!.message : (JSON.parse(w.told[0]!.text) as { text: string }).text
+    assert.match(sent, /`store` “Which store\?” → SQLite/)
+    assert.match(sent, /«The worker» \(`worker`\) asked `store` and is waiting on the outcome\. Send it on: `frizzctl steer worker /)
+    assert.doesNotMatch(stripHumanGapNote(stripWakeTimeHeader(stripWakeDeliveryToken(sent))), /waiting on the outcome/)
+  })
+}
+
 // What a child put to the human stays owed by the human, and the board read that as "this rest is a handoff" at
-// EVERY later rest: an adopted thread waiting on its question woke its parent for each note it wrote a sibling, and
+// EVERY later rest: an adopted thread waiting on the human woke its parent for each note it wrote a sibling, and
 // for each quiet wait (2026-12-23). A rest is judged for the parent on what it says to the parent.
 const APPROVE = { id: humanStepId("Approve the deploy"), text: "Approve the deploy", listedAt: BASE, listed: true }
 const OWED_BY_HUMAN: Record<string, { adopted: boolean; before: Partial<SessionTelemetry> }> = {
-  "a question it asked before it was adopted": { adopted: true, before: { handoffAt: at(5) } },
   "steps it listed before it was adopted": { adopted: true, before: { handoffAt: at(5), humanSteps: [APPROVE], humanStepsAt: BASE } },
   "steps it handed its parent": { adopted: false, before: {} },
 }
@@ -168,10 +241,8 @@ for (const [what, { adopted, before }] of Object.entries(OWED_BY_HUMAN)) {
     const w = world(t)
     w.thread("lead", { turn: "in-flight" })
     w.thread("worker", { restFromAt: at(0), restFromSpawner: true, ...before })
-    if (adopted) {
-      if (!before.humanSteps) w.storage.askThreadQuestion({ id: "qst_1", slug: "worker", spec: question("store"), askedAtMs: Date.parse(at(5)), handle: "store" })
-      await w.adopt("lead", "worker")
-    } else w.storage.setParentSlug("worker", "lead")
+    if (adopted) await w.adopt("lead", "worker")
+    else w.storage.setParentSlug("worker", "lead")
     const rest = async (over: Partial<SessionTelemetry>) => {
       w.restAgain("worker", { peerTurn: false, lastFence: undefined, ...over })
       assert.equal(childHeldOnHuman(await w.view("worker")), adopted, "only what the human was asked holds it on them, whatever it rests on")
@@ -424,7 +495,7 @@ test("a child's rest is handed over at the next sweep, however lately a wake of 
   // The timer that woke it: sent, and open until its delivery is confirmed a minute later.
   w.storage.armThreadTimer({ id: "tmr_1", slug: "worker", prompt: "Look again.", fireAtMs: Date.now() - 5_000, createdAtMs: Date.now() - 6_000 })
   await w.scheduler.tick()
-  assert.deepEqual(w.woken, ["worker"])
+  assert.deepEqual(w.woken.map((wake) => wake.slug), ["worker"])
   const open = () => w.storage.db.prepare("SELECT state FROM wake_delivery WHERE project_id = ? AND thread_slug = ?").all(w.storage.projectId, "worker")
   assert.deepEqual(open(), [{ state: "leased" }])
   w.restAgain("worker", { turn: "idle", lastFence: { kind: "done", body: "- Looked again.", hints: [] } })

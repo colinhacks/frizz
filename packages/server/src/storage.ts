@@ -213,6 +213,7 @@ import askThreadQuestionQuery from "../queries/thread_question/ask_thread_questi
 import assignSettlementDeliveryQuery from "../queries/thread_question/assign_settlement_delivery.sql"
 import deleteThreadQuestionsQuery from "../queries/thread_question/delete_thread_questions.sql"
 import dismissThreadQuestionQuery from "../queries/thread_question/dismiss_thread_question.sql"
+import getQuestionMovedFromQuery from "../queries/thread_question/get_question_moved_from.sql"
 import getThreadQuestionByIdQuery from "../queries/thread_question/get_thread_question_by_id.sql"
 import growThreadQuestionSpecQuery from "../queries/thread_question/grow_thread_question_spec.sql"
 import insertCarriedSettlementQuery from "../queries/thread_question/insert_carried_settlement.sql"
@@ -1072,8 +1073,21 @@ export interface ThreadQuestionRow {
    *  no ids, and its id carries CARRIED_QUESTION_ID_PREFIX. Null on every other row. */
   carried_handle?: string | null
   carried_spec?: string | null
+  /** THE ROW THIS QUESTION WENT ON AS, once it left its thread with its card still open: a takeover's caller has
+   *  it now, or the parent of a thread that became a child (moveChildQuestions). This row is `withdrawn`, and
+   *  this says why. Null on every other row. */
+  moved_to?: string | null
   asked_at: number
   settled_at: number | null
+}
+
+/** One open question as it stands on the thread it moved to: its row there, the id that thread names it by, and
+ *  the id the thread it left had for it. */
+export interface MovedQuestion {
+  id: string
+  name: string | null
+  was: string | null
+  spec: string
 }
 
 /** The id prefix of a takeover's carried settlement. It begins with `_`, which no worker id can (the
@@ -1776,6 +1790,10 @@ export interface Storage {
   /** THE TAKEOVER'S MOVE, in one transaction (router takeoverThread): everything `from` registered that
    *  must wake the thread that can run moves onto `to`, and `to` is linked to `from`. See takeOverThread. */
   takeOverThread(move: { from: string; to: string; atMs: number }): TakeoverMoves
+  /** Ask a child's open questions from its parent instead, secrets aside. Returns each as the parent has it. */
+  moveChildQuestions(child: string, parent: string, atMs: number): MovedQuestion[]
+  /** The row the question `id` moved here from (ThreadQuestionRow.moved_to), or undefined. */
+  questionMovedFrom(id: string): { id: string; thread_slug: string } | undefined
   /** What the takeover `slug` made moved, as it committed (SessionRow.continued_moves). */
   continuedMoves(slug: string): CommittedTakeover | undefined
   /** Record the child rest its parent has been told of — see SessionRow.child_reported_at. `handoff` when the
@@ -2298,6 +2316,8 @@ export const STORAGE_SCHEMA = `
       -- (ThreadQuestionRow.carried_handle). Both in the ALTER list below.
       carried_handle TEXT,
       carried_spec   TEXT,
+      -- The row it went on as, on the thread it moved to (ThreadQuestionRow.moved_to).
+      moved_to       TEXT,
       asked_at    INTEGER NOT NULL,
       settled_at  INTEGER
     );
@@ -2462,6 +2482,8 @@ export function ensureStorageSchema(db: Database): void {
     ["thread_done", "archive_at_rest INTEGER NOT NULL DEFAULT 0"],
     // `thread_question.carried_*` (2026-12-06): a takeover's carried settlement. See ThreadQuestionRow.
     ["thread_question", "carried_handle TEXT"], ["thread_question", "carried_spec TEXT"],
+    // `thread_question.moved_to` (2026-12-25): where an open question went. See ThreadQuestionRow.
+    ["thread_question", "moved_to TEXT"],
     // `board_watch` options (2026-12-10): `--on`, `--all`, `--urgent-settle`, `--label`. See BoardWatchRow.
     ["board_watch", "events TEXT"], ["board_watch", "all_boards INTEGER NOT NULL DEFAULT 0"],
     ["board_watch", "urgent_settle_ms INTEGER"], ["board_watch", "label TEXT"],
@@ -2831,6 +2853,34 @@ export function createStorage(source: string | Database, projectId: string): Sto
     }
     try { return JSON.stringify(walk(JSON.parse(spec) as Record<string, unknown>)) } catch { return spec }
   }
+  // PUT ONE OPEN QUESTION TO THE HUMAN FROM ANOTHER THREAD, `to`.
+  // It is WITHDRAWN on the source and asked again, rather than re-keyed. The source's own transcript still
+  // carries the fence that asked it, and a withdrawn row is what draws that fence as closed
+  // (threadSettledQuestions `closed`), takes no answer (answerThreadQuestion is guarded on `open`), and keeps a
+  // refold of the source from registering it again (question-fences handleIndex). The copy keeps the spec and
+  // the worker's handle, so the new worker can restate it under the same id.
+  // RE-STAMPED to the move: a card sits at the rest after the instant it was asked (web questionAnchor), and
+  // the new thread's transcript holds nothing that old. Asked "now", it draws at the new worker's next rest,
+  // and it stands as the thread's ask until the human next types (question-fences standingQuestions).
+  const moveOpenQuestion = (q: { id: string; spec: string; handle: string | null }, to: string, atMs: number, renames: ReadonlyMap<string, string>): MovedQuestion => {
+    const id = `qst_${randomUUID().replace(/-/g, "").slice(0, 12)}`
+    scope.run(withdrawMovedQuestionQuery, { atMs, movedTo: id, id: q.id })
+    const name = q.handle ? renames.get(q.handle.toLowerCase()) ?? q.handle : null
+    const spec = renames.size ? renameQuestionIds(q.spec, renames) : q.spec
+    scope.run(askThreadQuestionQuery, { id, slug: to, spec, handle: name, askedAtMs: atMs })
+    return { id, name, was: q.handle, spec }
+  }
+  // A CHILD'S OPEN QUESTIONS BECOME ITS PARENT'S (2026-12-25; child-threads handUpQuestions says when).
+  // A secret stays: its value is served once, to the thread that asked.
+  const moveChildQuestionsTxn = db.transaction((child: string, parent: string, atMs: number): MovedQuestion[] => {
+    const secret = (spec: string): boolean => {
+      try { return (JSON.parse(spec) as { secret?: unknown }).secret === true } catch { return false }
+    }
+    const open = scope.run(listOpenQuestionRowsQuery, { from: child }).filter((q) => !secret(q.spec))
+    if (open.length === 0) return []
+    const reserved = new Set(scope.run(listCallerQuestionRowsQuery, { to: parent }).flatMap(questionIds))
+    return open.map((q) => moveOpenQuestion(q, parent, atMs, allocateQuestionIds(questionIds(q), reserved)))
+  })
   const takeOverThreadTxn = db.transaction((move: { from: string; to: string; atMs: number }): TakeoverMoves => {
     const { from, to, atMs } = move
     const at = new Date(atMs).toISOString()
@@ -2901,7 +2951,6 @@ export function createStorage(source: string | Database, projectId: string): Sto
       scope.run(moveAskOutQuery, { to, atMs, id: ask.id })
       asksOut.push(ask.id)
     }
-    const newQuestionId = () => `qst_${randomUUID().replace(/-/g, "").slice(0, 12)}`
     // Every name the caller already answers to, then each item placed (allocateQuestionIds): the open
     // questions first, since the new worker will name those, then the settlements still owed.
     const reserved = new Set(scope.run(listCallerQuestionRowsQuery, { to }).flatMap(questionIds))
@@ -2912,21 +2961,9 @@ export function createStorage(source: string | Database, projectId: string): Sto
       return renames
     }
     const renamed = (name: string | null | undefined, renames: ReadonlyMap<string, string>) => name ? renames.get(name.toLowerCase()) ?? name : null
-    // An open question is WITHDRAWN on the source and asked again on the caller, rather than re-keyed. The
-    // source's own transcript still carries the fence that asked it, and a withdrawn row is what draws that
-    // fence as closed (threadSettledQuestions `closed`), takes no answer (answerThreadQuestion is guarded on
-    // `open`), and keeps a refold of the source from registering it again (question-fences handleIndex). The
-    // copy keeps the spec and the worker's handle, so the new worker can restate it under the same id.
-    // RE-STAMPED to the takeover: a card sits at the rest after the instant it was asked (web questionAnchor),
-    // and the new thread's transcript holds nothing that old. Asked "now", it draws at the new worker's next
-    // rest, and it stands as the thread's ask until the human next types (question-fences standingQuestions).
     const questions = scope.run(listOpenQuestionRowsQuery, { from }).map((q) => {
-      scope.run(withdrawMovedQuestionQuery, { atMs, id: q.id })
-      const id = newQuestionId()
-      const renames = placed(q, "open")
-      const handle = renamed(q.handle, renames)
-      scope.run(askThreadQuestionQuery, { id, slug: to, spec: renames.size ? renameQuestionIds(q.spec, renames) : q.spec, handle, askedAtMs: atMs })
-      return { id, name: handle }
+      const { id, name } = moveOpenQuestion(q, to, atMs, placed(q, "open"))
+      return { id, name }
     })
     // A SETTLEMENT NOT YET DELIVERED: the human answered (or dismissed) while the source was stopped on its
     // limit, so the answer is stored and waits for a worker to hand it to. The scheduler never hands it to an
@@ -3661,6 +3698,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
       return { ...(from ? { from } : {}), into }
     },
     takeOverThread: (move) => takeOverThreadTxn(move),
+    moveChildQuestions: (child, parent, atMs) => moveChildQuestionsTxn(child, parent, atMs),
+    questionMovedFrom: (id) => scope.run(getQuestionMovedFromQuery, { id }) ?? undefined,
     continuedMoves: (slug) => {
       const raw = scope.run(getSessionQuery, { slug })?.continued_moves
       if (!raw) return undefined

@@ -5693,7 +5693,7 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
             const spec = asking ?? row.asked
             if (spec) {
               placedDrawn.add(row.id)
-              push(<ClosedQuestionCard key={`${keyBase}-${fi}-q${si}`} spec={spec} state={row.closed} copyOf={asking ? undefined : row.id} />)
+              push(<ClosedQuestionCard key={`${keyBase}-${fi}-q${si}`} spec={spec} state={row.closed} copyOf={asking ? undefined : row.id} movedTo={row.movedTo} />)
             }
             continue
           }

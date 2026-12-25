@@ -19,7 +19,7 @@ import { NETWORK_PROBE_INTERVAL_MS, networkBlockAutoResumes, networkContinueNotB
 import { faultResetInstant, limitFaultIsStale, limitFaultResetKey, mayHaveLiveBackgroundWork, quotaWindowKeyFor, quotaWindowRecovered, resolveLimitAutoResume, scopedQuotaWindow, scopedQuotaWindowRecovered } from "./backend/usage-limit.ts"
 import { claudeFallbackModel, claudeModelFromLimitName, claudeProfile, normalizeObservedThreadModel } from "./backend/thread-profiles.ts"
 import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS, type WakeDelivery } from "./wake-store.ts"
-import { awaitedThreads, childAwaitsAnswer, childStopAt, childrenByParent, liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
+import { answersNoteFor, awaitedThreads, childAwaitsAnswer, childQuestionsMessage, childStopAt, childrenByParent, handUpQuestions, liveChildThreads, movedQuestionViews, openQuestionsFrom, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 // The board owns the registered-done lifetime rule, and the waker must read it by exactly the same rule
 // or the two disagree about whether a thread is finished.
 import { ASK_END_GRACE_MS, ASK_REMINDER_MAX, askThreadTitle, claimThreadAsk, neverDelivered, owedThreadAsk, threadAskEnd, threadAskerOf, unansweredAtRest, unansweredReason, type ThreadAskProject } from "./thread-asks.ts"
@@ -1705,9 +1705,10 @@ export function childHandoffMessage(input: {
   outcome: string
   handoff: string
   limitStop?: { autoResume: boolean }
-  /** What it put to the human before it was adopted and they have not settled (board.ts cardsWithHuman):
-   *  its open questions by id, and how many steps. */
-  withHuman?: { questions: readonly string[]; steps: number }
+  /** Its questions the parent has open with the human (child-threads.ts handUpQuestions), by the parent's ids. */
+  questions?: readonly string[]
+  /** The steps it handed the human before it was adopted and they have not reported done (board.ts cardsWithHuman). */
+  steps?: number
 }): string {
   const CAP = 24_000
   const text = input.handoff.trim()
@@ -1722,16 +1723,15 @@ export function childHandoffMessage(input: {
         `\`frizzctl steer ${input.slug} --message-file <file|->\`, or escalate to the human.`
     : " This is its handoff, which came to you instead of the human. Answer it, or send it more work, with " +
       `\`frizzctl steer ${input.slug} --message-file <file|->\`; what it needs from the human is yours to ask.`
-  const { questions = [], steps = 0 } = input.withHuman ?? {}
-  const open = [
-    ...(questions.length ? [`question${questions.length === 1 ? "" : "s"} ${questions.map((id) => `\`${id}\``).join(", ")}`] : []),
-    ...(steps ? [`${steps} step${steps === 1 ? "" : "s"}`] : []),
-  ].join(" and ")
-  const already = open
-    ? ` Already with the human, from before it was your child: its ${open}. The answer goes to it, so do not ask them again.`
+  const { questions = [], steps = 0 } = input
+  const asked = questions.length
+    ? ` You have its question${questions.length === 1 ? "" : "s"} ${questions.map((id) => `\`${id}\``).join(", ")} open with the human: do not ask again, and pass the answer on when it reaches you.`
+    : ""
+  const listed = steps
+    ? ` Already with the human, from before it was your child: its ${steps === 1 ? "step" : `${steps} steps`}. Their report goes to it, so do not list ${steps === 1 ? "it" : "them"} again.`
     : ""
   return (
-    `Your child thread «${input.title}» (\`${input.slug}\`) came to rest: ${input.outcome}.${guidance}${already}\n\n` +
+    `Your child thread «${input.title}» (\`${input.slug}\`) came to rest: ${input.outcome}.${guidance}${asked}${listed}\n\n` +
     (handoff || "(It wrote nothing.)")
   )
 }
@@ -6142,6 +6142,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // and re-offered at once. The other order would leave a wake whose landing marks nothing.
       for (const q of rows) deps.storage.assignSettlementDelivery(q.id, deliveryId)
       const reoffer = failed.length > 0 || rows.some((q) => q.delivery_id)
+      const forWhom = answersNoteFor(deps.storage, rows.map((q) => q.id))
       const item = outbox.enqueue({
         id: deliveryId,
         slug: row.slug,
@@ -6149,7 +6150,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         fenceId,
         hintKey: fenceId,
         message: withClock(
-          answers.length === 0 ? questionsCancelledWakeMessage(cancelledCount, dismissed) : questionAnswerMessage(answers, dismissed),
+          [answers.length === 0 ? questionsCancelledWakeMessage(cancelledCount, dismissed) : questionAnswerMessage(answers, dismissed), forWhom].filter(Boolean).join("\n\n"),
           deps.tailer.get(row.slug)?.lastAssistantAt,
         ),
         reason: (answers.length === 0
@@ -6917,6 +6918,42 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     }
   }
 
+  // ---- A CHILD'S OPEN QUESTIONS ARE ITS PARENT'S --------------------------------------------------------
+  // child-threads.ts handUpQuestions has the rule. `frizzctl adopt` moves them itself; this is for every other way a
+  // child comes to hold one: it was adopted before the rule (2026-12-25), its fence registered a moment after the
+  // adoption, or it took over a thread that had one. The parent is told, since nothing it did brought them.
+  //
+  // THE MOVE IS DURABLE AND THE MESSAGE FOLLOWS IT, so one that failed to send is kept for the next tick. A restart
+  // in between loses only the message: the card is on the parent's thread, and the answer says whose it is.
+  const untoldQuestionMoves = new Map<string, { parent: string; questions: ReturnType<typeof movedQuestionViews> }>()
+  async function evalChildQuestions(nowMs: number): Promise<void> {
+    if (!deps.deliverToThread) return
+    const open = deps.storage.threadQuestionsBySlug()
+    for (const row of deps.storage.allSessions()) {
+      if (!row.parent_slug || row.state === "archived" || row.archived === 1) continue
+      if (open.get(row.slug)?.some((q) => q.state === "open") && !wallHoldFor(deps.storage.getSession(row.parent_slug), nowMs)) {
+        const moved = handUpQuestions(deps.storage, row, nowMs)
+        if (moved) {
+          untoldQuestionMoves.set(row.slug, { parent: moved.parent.slug, questions: [...untoldQuestionMoves.get(row.slug)?.questions ?? [], ...movedQuestionViews(moved.questions)] })
+          log(`waker: child ${row.slug} handed ${moved.questions.length} open question(s) to ${moved.parent.slug}`)
+        }
+      }
+      const untold = untoldQuestionMoves.get(row.slug)
+      if (!untold) continue
+      const title = row.title || row.slug
+      try {
+        await deps.deliverToThread({
+          from: { slug: row.slug, title },
+          to: untold.parent,
+          message: childQuestionsMessage({ child: row.slug, title, parent: untold.parent, questions: untold.questions }),
+        })
+        untoldQuestionMoves.delete(row.slug)
+      } catch (err) {
+        log(`waker: could not tell ${untold.parent} it has ${row.slug}'s questions, retrying next tick: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+  }
+
   // ---- SOURCE 17: A CHILD THREAD CAME TO REST, AND ITS HANDOFF IS ITS PARENT'S ---------------------------
   // CHILD THREADS (Settings.childThreads, 2026-11-04). A thread spawned with `frizzctl spawn-child` reports
   // to the thread that spawned it, not to the human: a rest that would have queued it (board.ts
@@ -7061,7 +7098,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           outcome: limitStop ? limitStop.outcome : childRestOutcome(view, tele, Boolean(done), undefined, stuckWait),
           handoff,
           ...(limitStop ? { limitStop: { autoResume: limitStop.autoResume } } : {}),
-          ...(view.cardsWithHuman ? { withHuman: view.cardsWithHuman } : {}),
+          questions: openQuestionsFrom(deps.storage, parent.slug, row.slug),
+          steps: view.cardsWithHuman?.steps ?? 0,
         }),
       })
     } catch (err) {
@@ -7239,6 +7277,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // SOURCE 14 first: a rest whose question fence failed is answered by that correction, and the
       // sign-off nudge reads the outbox to stand down for it.
       evalQuestionFences(now())
+      // Then what a child has open with the human moves to its parent, before anything reads who is waiting on it.
+      await evalChildQuestions(now())
       // SOURCE 15 after it, for the same reason: a rest that has both wrong gets SOURCE 14's message with
       // this one's paragraph in it, and this pass reads the outbox to stand down.
       evalDoneOverQuestions(now())

@@ -402,7 +402,7 @@ import { parseIssueRef, parsePrRef, publishGithubRunStatus, readGithubIssueStatu
 import { isRunIdRef, parseRunRef, runCommitTarget, runTarget, workflowFileName, type RunProbeRun } from "./github-run.ts"
 import { isBrokerClaudeRow, type CommandWatchRow, type SessionRow, type Storage, type SubAgentSteerRow, type TakeoverMoves, type ThreadAskRow, type ThreadAsideRow, type ThreadQuestionRow, type ThreadWorktreeRow } from "./storage.ts"
 import { childOfRow, parentTimeline, syncQuestionFences } from "./question-fences.ts"
-import { childAwaitsAnswer, liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
+import { answersNoteFor, childAwaitsAnswer, handUpQuestions, liveChildThreads, movedQuestionViews, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 import { claimThreadAsk, neverDelivered, newThreadAskId, threadAskerOf, type ThreadAskProject } from "./thread-asks.ts"
 import { finishInboxDelivery, ownInbox, recordInboxMessage } from "./thread-inbox.ts"
 import type { SessionTelemetry } from "./tailer.ts"
@@ -2274,7 +2274,10 @@ export function createRouter(ctx: AppContext) {
       // the human's, and the receiver's next turn opens on the peer's words, not on a human returning.
       const fromThread = parseThreadMessage(input.message) !== undefined
       const gapNote = fromThread ? undefined : humanGapNote(Date.now(), ctx.tailer.get(input.slug)?.lastAssistantAt)
-      const messageForWorker = gapNote ? `${input.message}\n\n${gapNote}` : input.message
+      // …and WHOSE QUESTIONS IT ANSWERS, for one a child had open before it was this thread's to ask. Read off
+      // the ledger entry, so a held send says it when it is released.
+      const answersNote = answersNoteFor(ctx.storage, deliveryItem(ctx.storage, input.slug, input.deliveryId)?.questions ?? [])
+      const messageForWorker = [input.message, answersNote, gapNote].filter(Boolean).join("\n\n")
       if (row) reopenArchivedThreadForFollowUp(ctx, row)
       // Un-park HERE, above the runtime branches, for the same reason the reopen is here: a broker
       // Claude row and an app-server Codex row both return from their own branch below, so anything
@@ -5102,8 +5105,9 @@ export function createRouter(ctx: AppContext) {
     // orchestrator running its work through threads that were started as siblings had no way to have their
     // handoffs: starting over as children would have thrown their context away mid-task.
     //
-    // Nothing is interrupted, and nothing is moved but the parent link. What the thread had already put to the
-    // human stays with the human (board.ts cardsWithHuman); what it writes from now on is a child's.
+    // Nothing is interrupted, and nothing moves but the parent link and the questions it has open with the human,
+    // which are the caller's from here (child-threads.ts handUpQuestions). Steps it handed over stay between it and
+    // the human (board.ts cardsWithHuman), since their report is for the thread that needs them done.
     //
     // WHO MAY: a thread takes one for itself, never for another. One the human is using is theirs to give
     // (humanIsUsing), so the caller has to say they asked, which the audit log and the thread's own transcript record.
@@ -5144,9 +5148,11 @@ export function createRouter(ctx: AppContext) {
           throw new RpcRefusal(`${name} is one the human is using (${using}), and its replies would come to you instead of to them, so nothing was changed. If they told you to adopt it, run this again with \`--human-asked\`. Otherwise ask them on a question card first`)
         }
         ctx.storage.changeParent(slug, caller.slug, new Date().toISOString())
-        const { questions = [], steps = 0 } = ctx.board.refresh().threads.find((t) => t.id === slug)?.cardsWithHuman ?? {}
+        const questions = movedQuestionViews(handUpQuestions(ctx.storage, { slug, parent_slug: caller.slug }, Date.now())?.questions ?? [])
+        const steps = ctx.board.refresh().threads.find((t) => t.id === slug)?.cardsWithHuman?.steps ?? 0
         const told = await tellRole(caller, slug, adoptedThreadMessage({
-          parent: { slug: caller.slug, title: threadTitleOf(caller) }, slug, questions, steps, ...(input.humanAsked ? { humanAsked: true } : {}),
+          parent: { slug: caller.slug, title: threadTitleOf(caller) }, slug, questions: questions.map((q) => q.was), steps,
+          ...(input.humanAsked ? { humanAsked: true } : {}),
         }))
         return { slug, title: threadTitleOf(row), ...told, questions, steps }
       }, (result: AdoptChildThreadResult) => ({ detail: { adopted: result.slug, delivery: result.delivery } })),
