@@ -5,9 +5,10 @@
 // spawned it, or one that adopted it later. The rest of the feature lives where its rule does: the queue rule
 // in board.ts (deriveChildHandoff), the delivery in scheduler.ts (SOURCE 17), the spawn, the adoption and the
 // promotion in router.ts (`spawnChild`, `adoptChildThread`, `promoteChildThread`).
+import { AskedQuestionSchema, movedAnswersNote, type AskedQuestion } from "@frizz/shared"
 import type { LimitFault } from "./backend/types.ts"
 import { resolveLimitAutoResume } from "./backend/usage-limit.ts"
-import type { SessionRow, Storage, ThreadAskRow, ThreadStatusWatchRow, ThreadSteerRow } from "./storage.ts"
+import type { MovedQuestion, SessionRow, Storage, ThreadAskRow, ThreadStatusWatchRow, ThreadSteerRow } from "./storage.ts"
 
 // ---- WHOSE CHILD IT WAS, AND WHEN ------------------------------------------------------------------
 // A thread's parent can change while it lives (`frizzctl adopt`, `frizzctl promote`, 2026-12-22), and the
@@ -127,8 +128,8 @@ export function childrenByParent(rows: readonly SessionRow[]): ReadonlyMap<strin
  * latest stop/rest has been reported (child_reported_at) and nothing will wake it automatically, the
  * parent has been woken with it, so a park that still names the child is waiting on nothing.
  *
- * A child with a question open with the human (one it asked before it was adopted) stays live after its rest
- * is reported: the answer wakes it, and its next rest is reported in turn. `awaitsAnswer` says which.
+ * A child with a question open with the human (a secret) stays live after its rest is reported: the answer
+ * wakes it, and its next rest is reported in turn. `awaitsAnswer` says which.
  *
  * An archived child is never live: nothing wakes it, so nothing it does can end the wait.
  */
@@ -156,6 +157,100 @@ export function liveChildThreads<T extends ChildTelemetry = ChildTelemetry>(
 /** `awaitsAnswer`, as every caller reads it: has the child a question open with the human? */
 export function childAwaitsAnswer(storage: Pick<Storage, "threadQuestionsBySlug">): (slug: string) => boolean {
   return (slug) => (storage.threadQuestionsBySlug().get(slug) ?? []).some((q) => q.state === "open")
+}
+
+// ---- WHAT IT HAD ASKED THE HUMAN -------------------------------------------------------------------
+// A CHILD HAS NO QUESTION OF ITS OWN WITH THE HUMAN (2026-12-25). One it writes as a child is refused
+// (question-fences childQuestionFault), and one it had open when it became a child moves to its parent, the same
+// card on the parent's thread. The parent hears what is asked, and the answer, and passes it on. A secret stays
+// the child's, since its value is served once, to the thread that asked.
+//
+// Until then an adopted thread kept its card, and its parent was only told not to ask the same thing again. So
+// neither could settle it: the child waited on the human, the parent had been told to leave it alone, and the
+// parent's row sat in the queue for a question that was on another page.
+
+/** Move a child's open questions to its parent. Undefined when it has none, and when no parent is there to take
+ *  them: an archived one is in no queue, so a question put on it would be asked of nobody. */
+export function handUpQuestions(
+  storage: Pick<Storage, "getSession" | "moveChildQuestions" | "clearThreadDone">,
+  child: Pick<SessionRow, "slug" | "parent_slug">,
+  atMs: number,
+): { parent: SessionRow; questions: MovedQuestion[] } | undefined {
+  const parent = child.parent_slug ? storage.getSession(child.parent_slug) : undefined
+  if (!parent || parent.state === "archived" || parent.archived === 1) return undefined
+  const questions = storage.moveChildQuestions(child.slug, parent.slug, atMs)
+  if (questions.length === 0) return undefined
+  // A question newly put to the human trumps a done, as one the parent asked itself does (syncQuestionFences).
+  storage.clearThreadDone(parent.slug)
+  return { parent, questions }
+}
+
+/** Undefined on a spec that no longer reads, which then goes by its id alone. */
+function specOf(q: MovedQuestion): AskedQuestion | undefined {
+  try {
+    return AskedQuestionSchema.safeParse(JSON.parse(q.spec)).data
+  } catch {
+    return undefined
+  }
+}
+
+/** Those questions as their new thread is told of them: the id it has each under, the id the child had, and what
+ *  it asks. One the `ask` RPC registered has no name of its own, so it goes by its row. */
+export function movedQuestionViews(moved: readonly MovedQuestion[]): { id: string; was: string; spec?: AskedQuestion }[] {
+  return moved.map((q) => {
+    const spec = specOf(q)
+    return { id: q.name ?? q.id, was: q.was ?? q.id, ...(spec ? { spec } : {}) }
+  })
+}
+
+/** The body of the `<thread-message>` a parent gets when the sweep moved its child's questions to it (scheduler
+ *  evalChildQuestions). `frizzctl adopt` prints them itself. */
+export function childQuestionsMessage(input: { child: string; title: string; parent: string; questions: readonly { id: string; spec?: AskedQuestion }[] }): string {
+  const one = input.questions.length === 1
+  const them = one ? "it" : "them"
+  const rows = input.questions.map(({ id, spec }) => {
+    const options = (spec?.options ?? []).map((o) => `${o.label}${o.recommended ? " [recommended]" : ""}`)
+    return `- \`${id}\`${spec ? `: ${spec.question}${options.length ? ` (${options.join(" | ")})` : ""}` : ""}`
+  })
+  return (
+    `Your child thread «${input.title}» (\`${input.child}\`) had ${one ? "a question" : `${input.questions.length} questions`} open with the human. ` +
+    `A child asks the human nothing itself, so Frizz moved ${them} to you, and the card${one ? " is" : "s are"} on your thread now:\n\n${rows.join("\n")}\n\n` +
+    `Read ${them} in full with \`frizzctl thread ${input.parent}\`. If ${one ? "it is" : "one is"} yours to decide, withdraw it (\`frizzctl unask <id>\`) and tell the child ` +
+    `(\`frizzctl steer ${input.child} --message-file <file|->\`). Otherwise leave it for the human, without asking it again, and rest as you would on a question you asked: their answer comes to you, and the child is waiting for you to pass it on.`
+  )
+}
+
+/** The questions open on `parent` that `child` asked, by the ids the parent has them under. */
+export function openQuestionsFrom(storage: Pick<Storage, "getSession" | "questionMovedFrom" | "listThreadQuestions">, parent: string, child: string): string[] {
+  return storage.listThreadQuestions(parent)
+    .filter((q) => q.state === "open" && questionAsker(storage, q.id)?.slug === child)
+    .map((q) => q.handle ?? q.id)
+}
+
+/** The thread still at work that asked this question first, for one that moved here. A takeover's source is
+ *  archived, so what it brought along reads as asked here, or by the child it had it from. */
+export function questionAsker(storage: Pick<Storage, "getSession" | "questionMovedFrom">, id: string): SessionRow | undefined {
+  const seen = new Set([id])
+  for (let from = storage.questionMovedFrom(id); from && !seen.has(from.id); from = storage.questionMovedFrom(from.id)) {
+    seen.add(from.id)
+    const row = storage.getSession(from.thread_slug)
+    if (row && row.state !== "archived" && row.archived !== 1) return row
+  }
+  return undefined
+}
+
+/** What a message carrying these questions' answers tells the worker about whose they are (shared
+ *  movedAnswersNote), or undefined when it asked them all itself. */
+export function answersNoteFor(storage: Pick<Storage, "getSession" | "questionMovedFrom" | "getThreadQuestion">, ids: readonly string[]): string | undefined {
+  const byAsker = new Map<string, { slug: string; title: string; questions: string[] }>()
+  for (const id of ids) {
+    const asker = questionAsker(storage, id)
+    if (!asker) continue
+    const entry = byAsker.get(asker.slug) ?? { slug: asker.slug, title: asker.title || asker.slug, questions: [] }
+    entry.questions.push(storage.getThreadQuestion(id)?.handle ?? id)
+    byAsker.set(asker.slug, entry)
+  }
+  return movedAnswersNote([...byAsker.values()])
 }
 
 /** Has the rest at `restAt` already been handed to the parent? */

@@ -24,9 +24,12 @@ import { sameProps, useSameWhileEqual } from "../lib/sameWhileEqual.ts"
 import { sameContent } from "../lib/transcript-sync.ts"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Check, X } from "lucide-react"
-import { nameQuestionAnswer, runAt } from "@frizz/shared"
+import { displayTitle, nameQuestionAnswer, runAt } from "@frizz/shared"
 import type { AskedQuestion, ClosedQuestionSpecView, ClosedQuestionView, NamedQuestionAnswer, QuestionAnswer, RegisteredQuestionView, SettledQuestionView, ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
+import { useThreadPick } from "../hooks.ts"
+import { keyProject, threadKey } from "../lib/threadKey.ts"
+import { openThread } from "../store.ts"
 import { draftKey, draftStore, useDraftValues, useProjectDir } from "../lib/drafts.ts"
 import { clearSteered, markAnswered, markSteered } from "../lib/steering.ts"
 import { noteTyping } from "../lib/typing.ts"
@@ -44,7 +47,8 @@ import { decodeQuestionPick, encodeQuestionPick, questionSpecAt } from "../lib/r
 import { AnswersCard } from "./AnswersCard.tsx"
 import { QueueDismissContext, TranscriptStaticGrowthContext } from "../lib/threadContexts.ts"
 import { QuestionBlockCard, QuestionBody, questionKindOf } from "./QuestionBlockCard.tsx"
-import { TranscriptCard } from "./TranscriptCard.tsx"
+import { AppLink, threadLinkHref } from "./AppLink.tsx"
+import { CARD_LINK, TranscriptCard } from "./TranscriptCard.tsx"
 import { CompactQuestionList, usePhoneQuestions } from "./PhoneQuestionCards.tsx"
 import { ReadAndAnswerCardNote } from "./ReadAndAnswerNote.tsx"
 import { usePresence, type PresencePhase } from "../lib/presence.ts"
@@ -551,7 +555,8 @@ export type FenceQuestionRow =
   | (RegisteredQuestionView & { closed?: undefined })
   // `asked`: what it asked (useClosedQuestionSpecs), for the copy an `id:`-only fence draws. Not `spec`,
   // which would make every handle in its tree a name for it (lib/questionShadow questionNames).
-  | { id: string; spec?: undefined; handle: string; closed: ClosedQuestionView["state"]; asked?: AskedQuestion }
+  // `movedTo`: the thread that asks it now, by the id this page knows that thread under.
+  | { id: string; spec?: undefined; handle: string; closed: ClosedQuestionView["state"]; asked?: AskedQuestion; movedTo?: string }
 
 /** The ANSWERED question a fence's row is, or undefined for an open or closed one: useFenceQuestions lists
  *  the settled rows as they are, answer and all. */
@@ -567,18 +572,22 @@ export function useFenceQuestions(
   fencesLive: boolean,
   open: readonly RegisteredQuestionView[],
   settled: readonly SettledQuestion[],
-  thread?: Pick<ThreadView, "closedQuestions">,
+  thread?: Pick<ThreadView, "id" | "closedQuestions">,
   closedSpecs: readonly ClosedQuestionSpecView[] = NO_CLOSED_SPECS,
 ): readonly FenceQuestionRow[] | undefined {
   const pushed = thread?.closedQuestions
   // Keyed on content: the board re-sends the same closed rows on every push of this thread.
-  const closedKey = pushed?.length ? pushed.map((q) => `${q.id}:${q.state}`).join(" ") : ""
+  const closedKey = pushed?.length ? pushed.map((q) => `${q.id}:${q.state}:${q.movedTo ?? ""}`).join(" ") : ""
+  const project = keyProject(thread?.id ?? "")
   const closed = useMemo(
     () => {
       const asked = new Map(closedSpecs.map((c) => [c.id, c.spec]))
-      return (pushed ?? []).map((q): FenceQuestionRow => ({ id: q.id, handle: q.handle, closed: q.state, asked: asked.get(q.id) }))
+      return (pushed ?? []).map((q): FenceQuestionRow => ({
+        id: q.id, handle: q.handle, closed: q.state, asked: asked.get(q.id),
+        ...(q.movedTo ? { movedTo: project ? threadKey(project, q.movedTo) : q.movedTo } : {}),
+      }))
     },
-    [closedKey, closedSpecs], // eslint-disable-line react-hooks/exhaustive-deps
+    [closedKey, closedSpecs, project], // eslint-disable-line react-hooks/exhaustive-deps
   )
   return useMemo(() => (fencesLive ? undefined : [...open, ...settled, ...closed]), [fencesLive, open, settled, closed])
 }
@@ -660,16 +669,31 @@ export function UnregisteredQuestionCard({ spec }: { spec: AskedQuestion }) {
  *  worker. Drawn from the fence's own spec — the board lists only that the row closed, and which way —
  *  greyed like an answered card and headed with what happened, so it cannot be read as a question still
  *  waiting: until 2026-10-13 it drew as the read-only card a question wears for the second before it
- *  becomes answerable, and stayed that way for good. Root only, like that card. */
-export function ClosedQuestionCard({ spec, state, copyOf }: { spec: AskedQuestion; state: ClosedQuestionView["state"]; copyOf?: string }) {
+ *  becomes answerable, and stayed that way for good. Root only, like that card.
+ *
+ *  One that MOVED is withdrawn here and still open on another thread (a child's parent, or a takeover's caller),
+ *  so it says so and links there: "withdrawn" would tell the reader that nobody needs it answered. */
+export function ClosedQuestionCard({ spec, state, copyOf, movedTo }: { spec: AskedQuestion; state: ClosedQuestionView["state"]; copyOf?: string; movedTo?: string }) {
   const question = useMemo(() => toParsedQuestion(spec).question, [spec])
   return (
-    <article {...(copyOf ? { "data-question-copy": copyOf } : { "data-question-fence": spec.handle })} data-question-closed={state} aria-label={state === "dismissed" ? "Dismissed question" : "Withdrawn question"} className="flex min-w-0 flex-col gap-2 opacity-60">
-      <QuestionBlockCard question={question} label={state === "dismissed" ? "Question dismissed" : "Question withdrawn"} settled={NOT_ANSWERED} />
+    <article {...(copyOf ? { "data-question-copy": copyOf } : { "data-question-fence": spec.handle })} data-question-closed={state} aria-label={movedTo ? "Moved question" : state === "dismissed" ? "Dismissed question" : "Withdrawn question"} className="flex min-w-0 flex-col gap-2 opacity-60">
+      <QuestionBlockCard
+        question={question}
+        label={movedTo ? "Question moved" : state === "dismissed" ? "Question dismissed" : "Question withdrawn"}
+        aside={movedTo ? <MovedToThread id={movedTo} /> : undefined}
+        settled={movedTo ? MOVED : NOT_ANSWERED}
+      />
     </article>
   )
 }
+/** The thread a moved question is asked from now. Nothing when this page has not loaded it (a Done thread past the first page). */
+function MovedToThread({ id }: { id: string }) {
+  const title = useThreadPick(id, displayTitle)
+  if (!title) return null
+  return <AppLink href={threadLinkHref(id)} onNavigate={() => openThread(id)} title={title} className={`max-w-[10rem] truncate text-[12px] leading-5 sm:max-w-[20rem] ${CARD_LINK}`}>{title}</AppLink>
+}
 const NOT_ANSWERED = { chosenIdxs: [] }
+const MOVED = { chosenIdxs: [], elsewhere: true }
 
 /** A ```question fence that asked nothing, drawn as the question it would have been: one the server
  *  REFUSED to register (lib/questionBlocks `refusedAsk`: its id was spent, its parent settled, the thread

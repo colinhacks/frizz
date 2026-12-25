@@ -1214,13 +1214,14 @@ function parentReachedAt(row: Pick<SessionRow, "parent_slug" | "parent_changes" 
  * CHILD THREADS: the cards this child still has with the human, from before it was adopted.
  *
  * A child asks the human nothing itself: its questions are refused at the fence and its steps are its
- * parent's to pass on. So an open question on a child's row (secrets aside, which deriveChildHandoff holds) was
- * put to the human while the thread was still their own, as was a step listed before it became a child.
- * Adoption (`frizzctl adopt`, 2026-12-22) leaves both where they are: the human may be half-way through
- * answering, and withdrawing the card for the parent to ask again would lose it or ask it twice. The child is
- * held on the human for it (childHeldOnHuman, so its parent queues) AND its rests go to its parent, since a
- * week-old question must not keep the parent from hearing that the work is finished. Only a rest that says
- * something to the parent goes to it: the card is the human's, and is no part of that reading (parentReachedAt).
+ * parent's to pass on. What it had put to them before it was a child is the exception. STEPS listed before the
+ * adoption (`frizzctl adopt`, 2026-12-22) stay with it, because the human's report is for the thread that needs
+ * them done. An open QUESTION moves to the parent (child-threads.ts handUpQuestions, 2026-12-25), so one is read
+ * here only until the next sweep, or while the parent is archived and could ask it of nobody.
+ *
+ * The child is held on the human for these (childHeldOnHuman, so its parent queues) AND its rests go to its
+ * parent, since a week-old step must not keep the parent from hearing that the work is finished. Only a rest that
+ * says something to the parent goes to it: the card is the human's, and is no part of that reading (parentReachedAt).
  */
 export function cardsWithHuman(input: {
   adoptedAtMs: number | undefined
@@ -2296,6 +2297,8 @@ function questionViewsOf(
   questionRows: readonly ThreadQuestionRow[],
   rawTele: SessionTelemetry | undefined,
   questionFaults: readonly QuestionFenceFault[] | undefined,
+  /** The thread a row that moved is asked from now (ThreadQuestionRow.moved_to). It never changes, so the memo holds. */
+  threadOf: (questionId: string) => string | undefined,
 ): QuestionViews {
   const memo = questionRows.length > 0 ? questionViewMemo.get(questionRows) : undefined
   if (memo && memo.tele === rawTele && memo.faults === questionFaults && sameRowFields(memo.rows, questionRows)) return memo.value
@@ -2320,7 +2323,8 @@ function questionViewsOf(
   const closedQuestions: NonNullable<ThreadView["closedQuestions"]> = []
   for (const q of questionRows) {
     if ((q.state !== "dismissed" && q.state !== "withdrawn") || !q.handle) continue
-    closedQuestions.push({ id: q.id, handle: q.handle, state: q.state, askedAt: new Date(q.asked_at).toISOString() })
+    const movedTo = q.moved_to ? threadOf(q.moved_to) : undefined
+    closedQuestions.push({ id: q.id, handle: q.handle, state: q.state, askedAt: new Date(q.asked_at).toISOString(), ...(movedTo ? { movedTo } : {}) })
   }
   const value = { standingIds, questions, closedQuestions }
   if (questionRows.length > 0) questionViewMemo.set(questionRows, { rows: questionRows.map((q) => ({ ...q })), tele: rawTele, faults: questionFaults, value })
@@ -2543,7 +2547,7 @@ function sessionThreadView(
   // the just-answered ones still on their way to the worker (answersInFlight). Unfiltered by state for
   // exactly that reason, which is why the batched read behind it is unfiltered too.
   const questionRows = registries.questions.get(row.slug) ?? []
-  const { standingIds, questions, closedQuestions } = questionViewsOf(questionRows, rawTele, questionFaults)
+  const { standingIds, questions, closedQuestions } = questionViewsOf(questionRows, rawTele, questionFaults, (id) => storage.getThreadQuestion(id)?.thread_slug)
   // The dismissal-only case counts as in flight EXACTLY when a cancellation wake is coming — an armed
   // rest Goal with text, the same gate the scheduler's evalQuestionAnswers wakes on. Anything looser
   // would also cover the human's own ×, which deliberately wakes nobody and has no arrival to bridge to.

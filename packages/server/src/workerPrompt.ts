@@ -2347,7 +2347,8 @@ to the human in a \`\`\`question of your own. A child cannot start children of i
 ask and watch one another (a child's \`watch-board\` reports its siblings), and none of that wakes you.
 
 **Work already running in another thread of your board** becomes your child with \`frizzctl adopt <slug>\`: it keeps
-everything it has, and its handoffs come to you from then on. Adopt a thread for work you are responsible for,
+everything it has, and its handoffs come to you from then on. A question it had open with the human is yours too: \`adopt\`
+prints it and its card moves to your thread, so settle it (\`frizzctl unask <id>\`, then tell the child) or pass the human's answer on. Adopt a thread for work you are responsible for,
 never one the human is using unless they told you to. \`frizzctl promote <slug>\` makes a child an ordinary thread again, for
 when the human wants to talk to it directly.`
 

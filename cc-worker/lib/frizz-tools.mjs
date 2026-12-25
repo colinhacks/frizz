@@ -203,7 +203,8 @@ const ADOPT = {
     "interrupting it. From then on it is what `spawn-child` starts: it sits under your thread on the board, " +
     "and every rest of its that would have gone to the human's queue is handed to YOU, as a message that wakes " +
     "you. It keeps its session, worktrees, watches, timers, goal and links, and Frizz tells it that its role " +
-    "changed. What it had already asked the human stays with the human, and the answer goes to it.\n\n" +
+    "changed. A question it had open with the human becomes YOURS: this prints it, its card moves to your thread, " +
+    "and you settle it or pass the human's answer on. Steps it had handed them stay between the two of them.\n\n" +
     "Use it when work you are responsible for is already running in another thread; to start new work, use " +
     "`spawn-child`. `frizzctl promote` undoes it.\n\n" +
     "REFUSED (exit 2, nothing changed): your own thread, a thread on another board, one marked done, one that " +
@@ -3668,16 +3669,20 @@ function roleTold(result) {
 async function adopt(args) {
   const result = (await callRpc("adoptChildThread", reparentArgs(args, "adopt")))?.result
   if (!result?.slug) throw new Error(`adoptChildThread returned no receipt: ${JSON.stringify(result)?.slice(0, 300)}`)
-  const withHuman = [
-    ...(result.questions.length ? [`question${result.questions.length === 1 ? "" : "s"} ${result.questions.map((id) => `\`${id}\``).join(", ")}`] : []),
-    ...(result.steps ? [`${result.steps} step${result.steps === 1 ? "" : "s"}`] : []),
-  ].join(" and ")
+  const { questions, steps } = result
+  const one = questions.length === 1
+  const asked = questions.length
+    ? `\n\nIt had ${one ? "a question" : `${questions.length} questions`} open with the human, and ${one ? "it is" : "they are"} yours now: the card${one ? " is" : "s are"} on your thread, and the answer comes to you.\n\n` +
+      questions.flatMap((q) => [`\`${q.id}\``, ...(q.spec ? questionLines(q.spec, "  ") : [])]).join("\n") +
+      `\n\nIf ${one ? "it is" : "one is"} yours to decide, withdraw it (\`frizzctl unask <id>\`) and tell the child. Otherwise leave it for the human, without asking it again, and pass their answer on with \`frizzctl steer ${result.slug}\`.`
+    : ""
   return (
     `«${result.title}» (\`${result.slug}\`) is your child thread now. ${roleTold(result)}\n\n` +
     "Its handoffs come to you from here on, as messages that wake you. Answer one, or send it work, with " +
     `\`frizzctl steer ${result.slug} --message-file <file|->\`. To rest while it works, name it in your fence: \`threads: [${result.slug}]\`. ` +
     `\`frizzctl promote ${result.slug}\` undoes this.` +
-    (withHuman ? `\n\nIt already has ${withHuman} open with the human. They stay with them and the answer goes to it, so do not ask them again.` : "") +
+    asked +
+    (steps ? `\n\nThe ${steps === 1 ? "step" : `${steps} steps`} it handed the human stay${steps === 1 ? "s" : ""} with them, and the report goes to it, so do not list ${steps === 1 ? "it" : "them"} again.` : "") +
     `\n\nLink for your handoff: [${result.title}](/thread/${result.slug})`
   )
 }

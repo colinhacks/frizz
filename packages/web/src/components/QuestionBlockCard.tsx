@@ -86,6 +86,8 @@ export interface BlockInteractive {
 export interface SettledAnswer {
   chosenIdxs: number[]
   text?: string
+  /** It was moved to another thread, which has its answer if there is one, so the card says nothing of one here. */
+  elsewhere?: boolean
 }
 
 /** The kind line a card wears for one question: its glyph and its word, in sentence case. */
@@ -459,7 +461,7 @@ export function QuestionBody({
       {!interactive && pending && parsed.secret && <SecretCaption className="mt-2 text-[11px] leading-snug text-muted" />}
       {/* A settled ask nobody answered — the operator steered past it, or the session moved on. Without a
           word saying so the dimmed rows read as merely waiting. */}
-      {settled && !answered && <div className="mt-2 text-[12px] text-muted-70">Not answered</div>}
+      {settled && !answered && !settled.elsewhere && <div className="mt-2 text-[12px] text-muted-70">Not answered</div>}
       {/* A "Note: …" footnote the worker wrote AFTER the options, below the list (muted) so the choices
           stay answerable instead of swallowing it. */}
       {parsed.trailingMd && (

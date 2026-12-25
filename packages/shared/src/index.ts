@@ -4285,6 +4285,8 @@ export const ClosedQuestionView = z.object({
   handle: z.string(),
   state: z.enum(["dismissed", "withdrawn"]),
   askedAt: z.string(),
+  /** The thread it is asked from now, when it closed here because it moved: a child's parent, or a takeover's caller. */
+  movedTo: z.string().optional(),
 }).strict()
 export type ClosedQuestionView = z.infer<typeof ClosedQuestionView>
 
@@ -5231,8 +5233,8 @@ export const ThreadView = z.object({
    *  sign-in failure or a network block holds the child on the human (`needsYou`, childHeldOnHuman), and its parent queues for it. */
   handoffToParent: z.literal(true).optional(),
   /** CHILD THREADS: what this child put to the human before it was adopted (`frizzctl adopt`) and they have
-   *  not settled: its open questions, by the ids its worker knows, and how many steps. They stay with the
-   *  human, so at rest the child is held on them (`needsYou`), and a rest that says something to its parent
+   *  not settled: how many steps, and its open questions by the ids its worker knows, until they move to its
+   *  parent (server child-threads.ts handUpQuestions). They are the human's, so at rest the child is held on them (`needsYou`), and a rest that says something to its parent
    *  still goes to it (`handoffToParent`): the one case where both are set (board.ts cardsWithHuman). */
   cardsWithHuman: z.object({ questions: z.array(z.string()), steps: z.number().int().nonnegative() }).strict().optional(),
   /** The instant of the rest `handoffToParent` describes (the tailer's lastAssistantAt), so the scheduler
@@ -5411,7 +5413,7 @@ export function boardQueuedThread(t: Pick<ThreadView, "kind" | "foreign" | "need
 // — a permission prompt, a native ask, a secret question, a sign-in failure, a network block — used to come out from under
 // its parent as a queue card of its own (and before usage-limit stops routed to the parent, a fleet of
 // limited children filled the queue and Console). Such a child is HELD ON THE HUMAN (childHeldOnHuman:
-// the server leaves `needsYou` set for those, and for a question or steps from before it was adopted, board.ts
+// the server leaves `needsYou` set for those, and for steps from before it was adopted, board.ts
 // cardsWithHuman), its row under its parent wears the "?" or the "!", and the PARENT is what queues for it (ThreadView.queuedByChild),
 // so the gate still reaches the queue without a row of its own. A second predicate that let the child's
 // state decide its nesting is what this replaced: every reader that asked it agreed with the others only
@@ -5427,8 +5429,8 @@ export function isChildThread(t: Pick<ThreadView, "parentSlug">): boolean {
 }
 
 /** A child waiting on the human: at a gate only they can settle — a permission prompt, a native ask, a secret
- *  question, a sign-in failure, a network block (board.ts deriveChildHandoff) — or on a question or steps it put
- *  to them before it was adopted (cardsWithHuman). Its row under its parent says which (web lib/childThreads
+ *  question, a sign-in failure, a network block (board.ts deriveChildHandoff) — or on steps it handed them before
+ *  it was adopted (cardsWithHuman). Its row under its parent says which (web lib/childThreads
  *  HeldChildState), and its parent queues for it. An archived child holds nothing. */
 export function childHeldOnHuman(t: Pick<ThreadView, "parentSlug" | "needsYou" | "state">): boolean {
   return isChildThread(t) && t.needsYou === true && t.state !== "archived"
@@ -7068,8 +7070,10 @@ export const AdoptChildThreadResult = z.object({
   title: z.string(),
   delivery: RoleNoticeDelivery,
   why: z.string().optional(),
-  /** What it had already put to the human, which stays with the human (standing or not). */
-  questions: z.array(z.string()),
+  /** The questions it had open with the human, which are the caller's now: the id the caller has each under, the
+   *  id the child had, and what it asks. */
+  questions: z.array(z.object({ id: z.string(), was: z.string(), spec: AskedQuestionSchema.optional() }).strict()),
+  /** The steps it had handed the human, which stay between the two of them. */
   steps: z.number().int().nonnegative(),
 }).strict()
 export type AdoptChildThreadResult = z.infer<typeof AdoptChildThreadResult>
@@ -8829,11 +8833,23 @@ export function humanGapNote(nowMs: number, lastAssistantAt?: string | null): st
 // wall clock, so a message that merely quotes one — a bug report pasting the line, this comment's own
 // wording — is left in the bubble intact. The round-trip test over humanGapNote is what keeps a wording
 // change on the producer from silently putting the note back in front of the human.
+/** WHOSE QUESTION AN ANSWER SETTLES, when the thread hearing it did not ask it: a question a child had open moves
+ *  to its parent (server child-threads handUpQuestions), so the answer reaches the parent and the child still needs
+ *  it. Written under the answers, for the worker alone, and stripped wherever the gap note is. */
+export function movedAnswersNote(askers: readonly { slug: string; title: string; questions: readonly string[] }[]): string | undefined {
+  if (askers.length === 0) return undefined
+  return askers.map((a) =>
+    `Frizz: «${a.title.replace(/\s+/g, " ")}» (\`${a.slug}\`) asked ${a.questions.map((id) => `\`${id}\``).join(", ")} and is waiting on the outcome. ` +
+    `Send it on: \`frizzctl steer ${a.slug} --message-file <file|->\`.`).join("\n")
+}
+const MOVED_ANSWERS_NOTE_TAIL = /\n(?:\nFrizz: «[^\n]*» \(`[^`\n]+`\) asked `[^\n]+` and is waiting on the outcome\. Send it on: `frizzctl steer [^`\n]+`\.(?=[ \t]*(?:\n|$)))+[ \t]*$/
+
 const HUMAN_GAP_NOTE_TAIL = /\n+⏱ Frizz: the message above arrived [^\n]* after your last one\. It is now \d{4}-\d{2}-\d{2} \d{2}:\d{2}\.[ \t]*$/
 
-/** Display projection: the human's message without the clock note frizz appended for the worker. */
+/** Display projection: the human's message without the notes frizz appended for the worker, the clock's and the
+ *  one saying whose questions these answers settle. */
 export function stripHumanGapNote(text: string): string {
-  return text.replace(HUMAN_GAP_NOTE_TAIL, "")
+  return text.replace(HUMAN_GAP_NOTE_TAIL, "").replace(MOVED_ANSWERS_NOTE_TAIL, "")
 }
 
 export function wakeDeliveryToken(id: string): string {
@@ -9261,21 +9277,23 @@ function childThreadTerms(parent: ThreadMessageSender): string {
 // already made the change: read as a colleague's claim, it could be weighed and declined.
 
 /** To a thread that has just become the sender's child. `questions` and `steps` are what it had already put
- *  to the human, which stays with the human (board.ts cardsWithHuman). */
+ *  to the human: its open questions, by the ids it has them under, which its parent asks now (server
+ *  child-threads.ts handUpQuestions), and its steps, which stay with it (board.ts cardsWithHuman). */
 export function adoptedThreadMessage(input: { parent: ThreadMessageSender; slug: string; questions: readonly string[]; steps: number; humanAsked?: boolean }): string {
   const { parent, questions, steps } = input
-  const withHuman = [
-    ...(questions.length ? [`your open question${questions.length === 1 ? "" : "s"} (${questions.map((id) => `\`${id}\``).join(", ")})`] : []),
-    ...(steps ? [steps === 1 ? "the step you handed over" : `the ${steps} steps you handed over`] : []),
-  ].join(" and ")
+  const one = questions.length === 1
   return (
     `YOU ARE NOW A CHILD THREAD of this one, «${parent.title}» (\`${parent.slug}\`)${input.humanAsked ? ", as the human asked" : ""}. ` +
     `Frizz has already made the change (\`frizzctl thread ${input.slug}\` shows it). Your session, worktrees, watches, ` +
     "timers, goal and links are still yours. What changes is that you report to this thread, not to the human:\n" +
     `${childThreadTerms(parent)}\n` +
-    (withHuman
-      ? `- What you already put to the human stays with them: ${withHuman}. Their answer still comes to you, so do not ask again ` +
-        "or list it again. If your parent settles it first, withdraw it (`frizzctl unask <id>`, `frizzctl todo remove <id>`).\n"
+    (questions.length
+      ? `- Your open question${one ? "" : "s"} to the human (${questions.map((id) => `\`${id}\``).join(", ")}) moved to your parent: the card${one ? " is" : "s are"} ` +
+        `on its thread now, and it sends you the outcome. Do not ask ${one ? "it" : "them"} again.\n`
+      : "") +
+    (steps
+      ? `- The ${steps === 1 ? "step" : `${steps} steps`} you handed the human stay${steps === 1 ? "s" : ""} with them, and their report still comes to you, so do not list ` +
+        `${steps === 1 ? "it" : "them"} again. If your parent settles ${steps === 1 ? "it" : "one"} first, take it off (\`frizzctl todo remove <id>\`).\n`
       : "") +
     "\nCarry on with what you were doing. If you were at rest on a handoff nobody had answered, sign it off once more, so " +
     "your parent gets it. If you were parked on work that is still running, park on it again."

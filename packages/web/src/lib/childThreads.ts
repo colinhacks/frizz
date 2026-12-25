@@ -30,10 +30,11 @@ import { partitionBoard } from "./boardPartition.ts"
 export type ChildThreadState = HeldChildState | "running" | "stale" | "rested"
 
 /** WHY A CHILD IS HELD ON THE HUMAN, which is what its mark says (ChildAttentionMark), in the ordinary rows'
- *  vocabulary: `asking` is their "?" (a permission prompt, a native ask, a secret, a question or steps from
- *  before it was adopted), and `blocked` their "!", a thread that stopped (a sign-in failure, a network
+ *  vocabulary: `asking` is their "?" (a permission prompt, a native ask, a secret, steps from before it was
+ *  adopted), and `blocked` their "!", a thread that stopped (a sign-in failure, a network
  *  block). Until 2026-12-23 there was one state and one mark, the "!", from when every such child was at a
- *  gate. Adoption then let a child wait on an ordinary question, and it read as one that had died. */
+ *  gate. Adoption then let a child wait on an ordinary question, and it read as one that had died. An ordinary
+ *  question is its parent's since 2026-12-25 (server child-threads.ts handUpQuestions), so it marks no child. */
 export type HeldChildState = "asking" | "blocked"
 
 /** The held state to draw for a set of rows, or none: a question first, as an ordinary row puts it ahead of a stop. */
