@@ -6,17 +6,17 @@ import { existsSync, mkdirSync, renameSync } from "node:fs"
 import { registerHooks } from "node:module"
 import { join } from "node:path"
 
-// storage.ts creates the tables, and imports the stores that import .sql files. Creating a table runs
-// none of those, so here they load as nothing.
+// The stores that create the tables import .sql files. Creating a table runs none of those, so here they
+// load as nothing.
 registerHooks({
   load: (url, context, next) =>
     url.endsWith(".sql") ? { format: "module", source: "export default undefined", shortCircuit: true } : next(url, context),
 })
 const { Database } = await import("../src/sqlite.ts")
-const { createStorage } = await import("../src/storage.ts")
+const { ensureFrizzSchema } = await import("../src/frizz-db.ts")
 
 const db = new Database(":memory:")
-createStorage(db, "p").close()
+ensureFrizzSchema(db)
 const schema = JSON.stringify(db.prepare("SELECT sql FROM sqlite_master ORDER BY name").all())
 const cache = "reylo/.cache"
 const name = `schema-${createHash("sha256").update(schema).digest("hex").slice(0, 16)}.db`

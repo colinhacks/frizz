@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, renameSync, statSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import Database from "./sqlite.ts"
-import { CODEX_APP_SERVER_TABLES, ensureCodexAppServerSchema } from "./backend/codex-app-server.ts"
+import { CODEX_APP_SERVER_TABLES, ensureCodexAppServerSchema } from "./backend/codex-app-server-schema.ts"
 import { frizzPaths, frizzRoots } from "./frizz-paths.ts"
 import { INTERACTION_TABLES, ensureInteractionSchema } from "./interaction-store.ts"
 import { migrateLegacyProjectDatabase } from "./legacy-project-db.ts"
