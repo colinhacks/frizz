@@ -348,7 +348,7 @@ $ pnpm typecheck
 $ pnpm test
 ```
 
-The browser tests run locally only, with `pnpm test:e2e`, which drives a headless browser. Say in the PR what you ran. The suite needs a newer Node than the runtime does: early 22.x point releases (22.15 measured) fail `receipt-bus.test.ts` on a since-fixed test-runner defect, so run it on current 22.x or ≥ 23.4.
+The browser tests run locally only, with `pnpm test:e2e`, which drives a headless browser. Say in the PR what you ran. The suite needs a newer Node than the runtime does: early 22.x point releases (22.15 measured) fail `receipt-bus.test.ts` on a since-fixed test-runner defect, so run it on current 22.x or ≥ 23.5.
 
 <br/>
 
