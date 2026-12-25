@@ -43,6 +43,7 @@
     "@parcel/watcher": "2.5.6",
     "hono": "^4.7",
     "qrcode-generator": "^2.0.4",
+    "reylo": "0.13.0",
     "ws": "^8.18",
     "yaml": "^2.9",
     "zod": "^3.24"
