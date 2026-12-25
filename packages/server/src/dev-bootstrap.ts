@@ -12,11 +12,9 @@ if (!target || !token) throw new Error("dev bootstrap is missing pinned project 
 verifyProjectLaunchDelegate(target, token)
 
 // The server imports .sql files. nub.jsonc preloads their loader only for a nub started inside this
-// checkout, and `frizz-dev` starts in the project it opens. NODE_OPTIONS hands the loader on to the
-// processes the server starts: the transcript search reader imports the same files.
-const sqlImports = new URL("../../../scripts/sql-imports.mjs", import.meta.url).href
-process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ""} --import=${sqlImports}`.trim()
-await import(sqlImports)
+// checkout, and `frizz-dev` starts in the project it opens. Never through NODE_OPTIONS: a worker's own
+// commands inherit that, and a project can have a .sql loader of its own.
+await import(new URL("../../../scripts/sql-imports.mjs", import.meta.url).href)
 
 const { runDevControlPlaneChild } = await import("./dev-supervisor.ts")
 await runDevControlPlaneChild()
