@@ -368,6 +368,8 @@ function AccountsBlock({ list, family, scale }: { list: AccountList; family: str
   // no cap on a span reports that column too: "no limit" is a reading.
   const reported = ACCOUNT_COLUMNS.filter((c) => read.some((cells) => cells[c.span]) || list.accounts.some((a) => a.unlimited?.includes(c.span)))
   const columns = reported.length > 0 ? reported : ACCOUNT_COLUMNS
+  // Whether this helper sends notes at all, a renewal already past included.
+  const opens = list.accounts.some((a) => a.detail || a.renewsAt !== undefined)
   // ONE RIGHT EDGE PER COLUMN. The address takes the spare width; each window is two tracks shared by every
   // account, the percentage and its countdown, each set flush right, and the heading, a dash and a word end on the
   // countdown's edge. Until 2026-12-22 the heading and the words started where "100%" did while the numbers were
@@ -399,7 +401,7 @@ function AccountsBlock({ list, family, scale }: { list: AccountList; family: str
               className={`col-span-full grid grid-cols-subgrid items-baseline ${phone ? "relative gap-y-1 py-[11px] first:pt-0 last:pb-0" : ""}`}
             >
               {phone
-                ? <PhoneAccountName account={account} active={active} now={now} scale={scale} />
+                ? <PhoneAccountName account={account} active={active} now={now} scale={scale} opens={opens} />
                 : <AccountName account={account} active={active} now={now} />}
               {word
                 ? <span data-helper-word="" className={`${phone ? "col-span-full" : `col-[2/-2] text-right ${CELL_INSET}`} ${account.state === "spent" ? "text-muted" : "text-danger"}`}>{word}</span>
@@ -462,24 +464,28 @@ function AccountName({ account, active, now }: { account: HelperAccount; active:
 }
 
 /** The phone has no hover, so a tap anywhere on the row opens the account's notes under its address. The chevron,
- *  the card's own (Also signed in), marks the rows that open. */
-function PhoneAccountName({ account, active, now, scale }: { account: HelperAccount; active: boolean; now: number; scale: Scale }) {
+ *  the card's own (Also signed in), marks the rows that open. Notes come and go with an account's state, so a row
+ *  with none keeps its chevron, dimmed; only a helper that sends no notes at all has plain rows. */
+function PhoneAccountName({ account, active, now, scale, opens }: { account: HelperAccount; active: boolean; now: number; scale: Scale; opens: boolean }) {
   const [open, setOpen] = useState(false)
   const id = useId()
   const notes = accountNotes(account, now)
+  const empty = notes.length === 0
+  // Shut for good, so notes that arrive later do not open a row nobody tapped.
+  if (open && empty) setOpen(false)
   const name = `w-full text-left text-fg ${scale.row} ${active ? "pr-5 font-medium" : ""}`
   return (
     // An address spanning the readings must not widen their max-content tracks.
     <div className="col-span-full row-start-1 mb-0.5 min-w-0 [contain:inline-size]">
-      {notes.length === 0
+      {!opens
         ? <span className={`block truncate select-text ${name}`}>{account.label}</span>
         : (
           <>
-            <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)} className={`flex items-baseline gap-1 after:absolute after:inset-0 ${name}`}>
+            <button type="button" disabled={empty} aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)} className={`flex items-baseline gap-1 after:absolute after:inset-0 ${name}`}>
               <span className="min-w-0 truncate">{account.label}</span>
               {/* On the address's cap band in any font: half its own height up from the baseline, less half a cap.
                   The negative margin keeps its box out of the line's height. */}
-              <ChevronRight size={16} aria-hidden className={`-my-1 -ml-[3.5px] shrink-0 translate-y-[calc(8px_-_0.5cap)] text-muted transition-transform ${FOLD_MOTION} ${open ? "rotate-90" : ""}`} />
+              <ChevronRight size={16} aria-hidden className={`-my-1 -ml-[3.5px] shrink-0 translate-y-[calc(8px_-_0.5cap)] text-muted transition-[rotate,opacity] ${FOLD_MOTION} ${open ? "rotate-90" : ""} ${empty ? "opacity-40" : ""}`} />
             </button>
             <Fold open={open} id={id}>
               {notes.map((note) => <div key={note} data-helper-note="" className="whitespace-normal break-words pt-0.5 text-muted">{note}</div>)}
