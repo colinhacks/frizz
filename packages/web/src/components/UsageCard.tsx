@@ -6,7 +6,7 @@ import { rpc } from "../api/rpc.ts"
 import { useBoardThreads } from "../hooks.ts"
 import { gaugeWindow, modelFamily, quotaTone, remainingPercent, scopedElsewhere, windowsMetering } from "../lib/quotaGauge.ts"
 import { LEVEL_FILL, LEVEL_TEXT } from "../lib/levelTone.ts"
-import { relativeAge } from "../lib/activityTime.ts"
+import { calendarDaysUntil, relativeAge } from "../lib/activityTime.ts"
 import { useGlide } from "../lib/glide.ts"
 import { formatFixedDuration } from "../lib/durationLabels.ts"
 import { useNowMs } from "../lib/liveClock.ts"
@@ -400,11 +400,7 @@ function AccountsBlock({ list, family, scale }: { list: AccountList; family: str
             >
               {phone
                 ? <PhoneAccountName account={account} active={active} now={now} scale={scale} />
-                : (
-                  <Tooltip label={[account.label, ...accountNotes(account, now)].join("\n")} multiline>
-                    <span className={`min-w-0 truncate select-text ${active ? "text-fg" : "text-muted"}`}>{account.label}</span>
-                  </Tooltip>
-                )}
+                : <AccountName account={account} active={active} now={now} />}
               {word
                 ? <span data-helper-word="" className={`${phone ? "col-span-full" : `col-[2/-2] text-right ${CELL_INSET}`} ${account.state === "spent" ? "text-muted" : "text-danger"}`}>{word}</span>
                 : columns.map((c) => (
@@ -438,32 +434,55 @@ const CELL_INSET = "pl-6"
  *  answer and is left out, as a past reset is. */
 export function accountNotes(account: HelperAccount, nowMs: number): string[] {
   const notes = account.detail ? [account.detail] : []
-  const left = account.renewsAt === undefined ? 0 : account.renewsAt * 1000 - nowMs
+  const at = (account.renewsAt ?? 0) * 1000
+  const left = at - nowMs
   if (left > 0) {
-    // Whole days: nobody plans a renewal by the hour until it is the last one. They also say which year.
-    const days = Math.floor(left / 86_400_000)
-    const date = new Date(nowMs + left).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+    // Counted in calendar days, so the count agrees with the date beside it, and by the hour only on the last day.
+    // The count also says which year.
+    const days = left < 86_400_000 ? 0 : calendarDaysUntil(at, nowMs)
+    const date = new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" })
     notes.push(`Renews ${date}, in ${days > 0 ? `${days}d` : formatFixedDuration(left)}`)
   }
   return notes
 }
 
-/** The phone has no hover, so a tap anywhere on the row opens the account's notes under its address. */
+/** Pointing at an address says what its row does not: the whole address when it is cut short, then the notes. With
+ *  neither it says nothing, because the tooltip opens at once and covers the accounts above. */
+function AccountName({ account, active, now }: { account: HelperAccount; active: boolean; now: number }) {
+  const [cut, setCut] = useState(false)
+  const lines = [...(cut ? [account.label] : []), ...accountNotes(account, now)]
+  return (
+    <Tooltip label={lines.join("\n")} multiline disabled={lines.length === 0}>
+      <span
+        onPointerEnter={(event) => setCut(event.currentTarget.scrollWidth > event.currentTarget.clientWidth)}
+        className={`min-w-0 truncate select-text ${active ? "text-fg" : "text-muted"}`}
+      >{account.label}</span>
+    </Tooltip>
+  )
+}
+
+/** The phone has no hover, so a tap anywhere on the row opens the account's notes under its address. The chevron,
+ *  the card's own (Also signed in), marks the rows that open. */
 function PhoneAccountName({ account, active, now, scale }: { account: HelperAccount; active: boolean; now: number; scale: Scale }) {
   const [open, setOpen] = useState(false)
   const id = useId()
   const notes = accountNotes(account, now)
-  const name = `block w-full truncate text-left text-fg ${scale.row} ${active ? "pr-5 font-medium" : ""}`
+  const name = `w-full text-left text-fg ${scale.row} ${active ? "pr-5 font-medium" : ""}`
   return (
     // An address spanning the readings must not widen their max-content tracks.
     <div className="col-span-full row-start-1 mb-0.5 min-w-0 [contain:inline-size]">
       {notes.length === 0
-        ? <span className={`${name} select-text`}>{account.label}</span>
+        ? <span className={`block truncate select-text ${name}`}>{account.label}</span>
         : (
           <>
-            <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)} className={`${name} after:absolute after:inset-0`}>{account.label}</button>
+            <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)} className={`flex items-baseline gap-1 after:absolute after:inset-0 ${name}`}>
+              <span className="min-w-0 truncate">{account.label}</span>
+              {/* On the address's cap band in any font: half its own height up from the baseline, less half a cap.
+                  The negative margin keeps its box out of the line's height. */}
+              <ChevronRight size={16} aria-hidden className={`-my-1 -ml-[3.5px] shrink-0 translate-y-[calc(8px_-_0.5cap)] text-muted transition-transform ${FOLD_MOTION} ${open ? "rotate-90" : ""}`} />
+            </button>
             <Fold open={open} id={id}>
-              {notes.map((note) => <div key={note} data-helper-note="" className="whitespace-normal pt-0.5 text-muted">{note}</div>)}
+              {notes.map((note) => <div key={note} data-helper-note="" className="whitespace-normal break-words pt-0.5 text-muted">{note}</div>)}
             </Fold>
           </>
         )}

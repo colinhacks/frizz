@@ -227,11 +227,11 @@ test("right after a switch, the gauge is the new account's own windows, and noth
   assert.equal(none.snapshot.claude.status, "unavailable")
 })
 
-test("an account's unlimited spans ride through the helper's parse and the merge to the list", async () => {
-  const answer = { ...TWO_ACCOUNTS, accounts: TWO_ACCOUNTS.accounts.map((a) => ({ ...a, unlimited: ["5h"] })) }
-  // a's row is merged with the gauge's reading, b's is passed through: both keep the marker.
+test("an account's unlimited spans and renewal ride through the helper's parse and the merge to the list", async () => {
+  const answer = { ...TWO_ACCOUNTS, accounts: TWO_ACCOUNTS.accounts.map((a) => ({ ...a, unlimited: ["5h"], renewsAt: RESET })) }
+  // a's row is merged with the gauge's reading, b's is passed through: both keep the two fields.
   const card = await cardFor(gaugeOf("a@example.com", 85, NOW_MS - 90_000), answer)
-  assert.deepEqual(card.list.accounts.map((a) => a.unlimited), [["5h"], ["5h"]])
+  assert.deepEqual(card.list.accounts.map((a) => [a.unlimited, a.renewsAt]), [[["5h"], RESET], [["5h"], RESET]])
 })
 
 test("a reading that names no account changes no row, and the sign-in that moved last says which account is in use", async () => {
