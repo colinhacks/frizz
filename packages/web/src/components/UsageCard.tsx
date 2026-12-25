@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react"
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Check, ChevronRight, Loader2 } from "lucide-react"
 import { antigravityModelId, type AccountList, type HelperAccount, type OpencodeUsage, type ProviderAuth, type ProviderQuota, type QuotaWindow } from "@frizz/shared"
@@ -15,6 +15,8 @@ import {
   USAGE_LABEL, type UsageProvider,
 } from "../lib/usage.ts"
 import { ProviderLogo } from "./ProviderMark.tsx"
+import { Tooltip } from "./Tooltip.tsx"
+import { Fold } from "./ui/Fold.tsx"
 
 // THE USAGE CARD: what each provider the user works with has left, one block per provider. The phone's
 // Settings draws it as its Usage group and the desktop's usage gauge opens it as its panel, so the two read the
@@ -351,8 +353,8 @@ export function accountCells(windows: readonly QuotaWindow[], family: string | u
  * window by the gauge's own rule. Phone Settings gives each window a meter under the address instead.
  * The heading named ONE window until 2026-12-06, the one the gauge would pick: it flipped from 5h to Weekly
  * when a weekly cap fell to 25%, with nothing on screen saying why, and the other window could not be read.
- * The one in use is in full foreground with a tick in the last column, and the helper's reason for an account
- * it cannot use rides the address's title.
+ * The one in use is in full foreground with a tick in the last column. What is worth knowing but not worth a
+ * column (accountNotes) shows when the address is pointed at, or on a phone when the row is tapped.
  *
  * Each percentage carries its own countdown. A single Resets column used to silently switch which window
  * it described from one account to the next; now only the emphasis depends on which window binds.
@@ -394,15 +396,15 @@ function AccountsBlock({ list, family, scale }: { list: AccountList; family: str
               key={account.id}
               data-helper-account={account.id}
               aria-current={active || undefined}
-              className={`col-span-full grid grid-cols-subgrid items-baseline ${phone ? "gap-y-1 py-[11px] first:pt-0 last:pb-0" : ""}`}
+              className={`col-span-full grid grid-cols-subgrid items-baseline ${phone ? "relative gap-y-1 py-[11px] first:pt-0 last:pb-0" : ""}`}
             >
-              {/* An address spanning the phone's readings must not widen their max-content tracks. */}
-              <span
-                className={`min-w-0 truncate select-text ${phone
-                  ? `col-span-full row-start-1 mb-0.5 [contain:inline-size] text-fg ${scale.row} ${active ? "pr-5 font-medium" : ""}`
-                  : active ? "text-fg" : "text-muted"}`}
-                title={account.detail ? `${account.label} — ${account.detail}` : account.label}
-              >{account.label}</span>
+              {phone
+                ? <PhoneAccountName account={account} active={active} now={now} scale={scale} />
+                : (
+                  <Tooltip label={[account.label, ...accountNotes(account, now)].join("\n")} multiline>
+                    <span className={`min-w-0 truncate select-text ${active ? "text-fg" : "text-muted"}`}>{account.label}</span>
+                  </Tooltip>
+                )}
               {word
                 ? <span data-helper-word="" className={`${phone ? "col-span-full" : `col-[2/-2] text-right ${CELL_INSET}`} ${account.state === "spent" ? "text-muted" : "text-danger"}`}>{word}</span>
                 : columns.map((c) => (
@@ -431,6 +433,43 @@ function AccountsBlock({ list, family, scale }: { list: AccountList; family: str
 
 /** The space before each of the desktop table's windows. */
 const CELL_INSET = "pl-6"
+
+/** The helper's reason for an account's state, then when its plan next renews. A renewal already past is a stale
+ *  answer and is left out, as a past reset is. */
+export function accountNotes(account: HelperAccount, nowMs: number): string[] {
+  const notes = account.detail ? [account.detail] : []
+  const left = account.renewsAt === undefined ? 0 : account.renewsAt * 1000 - nowMs
+  if (left > 0) {
+    // Whole days: nobody plans a renewal by the hour until it is the last one. They also say which year.
+    const days = Math.floor(left / 86_400_000)
+    const date = new Date(nowMs + left).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+    notes.push(`Renews ${date}, in ${days > 0 ? `${days}d` : formatFixedDuration(left)}`)
+  }
+  return notes
+}
+
+/** The phone has no hover, so a tap anywhere on the row opens the account's notes under its address. */
+function PhoneAccountName({ account, active, now, scale }: { account: HelperAccount; active: boolean; now: number; scale: Scale }) {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  const notes = accountNotes(account, now)
+  const name = `block w-full truncate text-left text-fg ${scale.row} ${active ? "pr-5 font-medium" : ""}`
+  return (
+    // An address spanning the readings must not widen their max-content tracks.
+    <div className="col-span-full row-start-1 mb-0.5 min-w-0 [contain:inline-size]">
+      {notes.length === 0
+        ? <span className={`${name} select-text`}>{account.label}</span>
+        : (
+          <>
+            <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)} className={`${name} after:absolute after:inset-0`}>{account.label}</button>
+            <Fold open={open} id={id}>
+              {notes.map((note) => <div key={note} data-helper-note="" className="whitespace-normal pt-0.5 text-muted">{note}</div>)}
+            </Fold>
+          </>
+        )}
+    </div>
+  )
+}
 
 function AccountCell({ column, window: w, binding, account, now, phone }: {
   column: (typeof ACCOUNT_COLUMNS)[number]

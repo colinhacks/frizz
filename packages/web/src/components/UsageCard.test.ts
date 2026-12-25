@@ -4,7 +4,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { QuotaWindow } from "@frizz/shared"
-import { UsageCard, accountCells, displayGroupName, shortPlan, visibleWindows } from "./UsageCard.tsx"
+import { UsageCard, accountCells, accountNotes, displayGroupName, shortPlan, visibleWindows } from "./UsageCard.tsx"
 
 const PAID_AGY: QuotaWindow[] = [
   { key: "gemini-5h", label: "5h", usedPercent: 10, models: ["gemini-4-neon", ""], group: "Gemini", span: "5h" },
@@ -289,4 +289,14 @@ test("an account the helper says has no cap on a window says so in place of the 
   assert.doesNotMatch(cell("b", "5h"), /data-quota-trail/)
   assert.doesNotMatch(cell("c", "weekly"), /data-unlimited/, "a window of that span wins over the marker")
   assert.match(cell("c", "weekly"), /data-quota-trail=""[^>]*width:75%.*>75%</)
+})
+
+test("an account's notes are the helper's reason, then a renewal still ahead", () => {
+  const now = Date.parse("2026-12-26T12:00:00Z")
+  const at = (iso: string) => accountNotes({ id: "a", label: "a@example.com", state: "ok", detail: "low", windows: [], renewsAt: Date.parse(iso) / 1000 }, now)
+  const date = new Date("2027-01-20T12:00:00Z").toLocaleDateString(undefined, { month: "short", day: "numeric" })
+  assert.deepEqual(at("2027-01-20T12:00:00Z"), ["low", `Renews ${date}, in 25d`])
+  assert.match(at("2026-12-26T15:05:00Z")[1]!, /, in 3h 5m$/)
+  assert.deepEqual(at("2026-12-26T11:59:00Z"), ["low"], "a renewal already past is left out")
+  assert.deepEqual(accountNotes({ id: "a", label: "a@example.com", state: "ok", windows: [] }, now), [])
 })
