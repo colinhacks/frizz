@@ -100,12 +100,6 @@ export function shortCalendarDate(at: Date, now: Date): string {
   return at.toLocaleDateString([], { month: "short", day: "numeric", year: at.getFullYear() === now.getFullYear() ? undefined : "numeric" })
 }
 
-/** Midnights between now and an instant, in local time: 1 is tomorrow, whatever the hour of either. */
-export function calendarDaysUntil(ms: number, nowMs: number): number {
-  const startOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
-  return Math.round((startOf(new Date(ms)) - startOf(new Date(nowMs))) / 86_400_000)
-}
-
 /**
  * An instant as a local WALL CLOCK: the bare time today ("5:50 PM"), the short weekday with it inside
  * the coming week ("Mon 8:00 AM"), and the date beyond that ("Dec 8 8:00 AM"), where a weekday alone
@@ -116,7 +110,8 @@ export function wallClock(ms: number, nowMs = Date.now()): string {
   const when = new Date(ms)
   const now = new Date(nowMs)
   const time = when.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-  const days = calendarDaysUntil(ms, nowMs)
+  const startOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const days = Math.round((startOf(when) - startOf(now)) / 86_400_000)
   if (days === 0) return time
   if (days > 0 && days < 7) return `${when.toLocaleDateString([], { weekday: "short" })} ${time}`
   return `${shortCalendarDate(when, now)} ${time}`

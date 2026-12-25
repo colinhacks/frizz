@@ -4,7 +4,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { QuotaWindow } from "@frizz/shared"
-import { UsageCard, accountCells, accountNotes, displayGroupName, shortPlan, visibleWindows } from "./UsageCard.tsx"
+import { UsageCard, accountCells, displayGroupName, shortPlan, visibleWindows } from "./UsageCard.tsx"
 
 const PAID_AGY: QuotaWindow[] = [
   { key: "gemini-5h", label: "5h", usedPercent: 10, models: ["gemini-4-neon", ""], group: "Gemini", span: "5h" },
@@ -291,17 +291,34 @@ test("an account the helper says has no cap on a window says so in place of the 
   assert.match(cell("c", "weekly"), /data-quota-trail=""[^>]*width:75%.*>75%</)
 })
 
-test("an account's notes are the helper's reason, then a renewal still ahead", () => {
-  // Local wall-clock instants: the count is of calendar days where the reader is.
-  const now = new Date(2026, 11, 26, 20).getTime()
-  const at = (when: Date) => accountNotes({ id: "a", label: "a@example.com", state: "ok", detail: "low", windows: [], renewsAt: when.getTime() / 1000 }, now)
-  const when = new Date(2027, 0, 20, 8)
-  const [detail, renewal, ...rest] = at(when)
-  assert.equal(detail, "low")
-  assert.ok(renewal?.includes(when.toLocaleDateString(undefined, { month: "short", day: "numeric" })), "the renewal names its date")
-  assert.match(renewal ?? "", /\b25d\b/, "24.5 days away is the 25th day from now, as the date beside it says")
-  assert.deepEqual(rest, [])
-  assert.match(at(new Date(2026, 11, 26, 23, 5))[1] ?? "", /\b3h 5m\b/, "the last day counts hours")
-  assert.deepEqual(at(new Date(2026, 11, 26, 19, 59)), ["low"], "a renewal already past is left out")
-  assert.deepEqual(accountNotes({ id: "a", label: "a@example.com", state: "ok", windows: [] }, now), [])
+test("the plan's renewal is the account in use's own, and only while it is still ahead", () => {
+  const renewal = (active: string) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const inDays = (days: number) => Math.round(Date.now() / 1000) + days * 86400
+    client.setQueryData(["dispatchPreferencesGet"], { backend: "claude", claude: {}, codex: {} })
+    client.setQueryData(["authStatus"], { claude: "authed", codex: "signed-out", emails: { claude: "a@example.com" } })
+    client.setQueryData(["quota"], {
+      claude: {
+        status: "ok",
+        planType: "max",
+        windows: [],
+        helperAccounts: {
+          helper: "accounts-helper",
+          active,
+          accounts: [
+            { id: "ahead", label: "a@example.com", state: "ok", renewsAt: inDays(40), windows: [] },
+            { id: "past", label: "b@example.com", state: "ok", renewsAt: inDays(-1), windows: [] },
+            { id: "unknown", label: "c@example.com", state: "ok", windows: [] },
+          ],
+        },
+      },
+      codex: { status: "unavailable", windows: [] },
+    })
+    const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(UsageCard, { phone: true })))
+    return { shown: /data-plan-renews=""[^>]*>([^<]*(?:<!-- -->[^<]*)*)</.exec(html)?.[1], date: new Date(inDays(40) * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" }) }
+  }
+  const ahead = renewal("ahead")
+  assert.ok(ahead.shown?.includes(ahead.date), `the date it renews: ${ahead.shown}`)
+  assert.equal(renewal("past").shown, undefined, "a date already past is a stale answer")
+  assert.equal(renewal("unknown").shown, undefined, "another account's date is not this plan's")
 })

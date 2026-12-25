@@ -68,11 +68,11 @@ Return the active account id, status, and usage windows:
 }
 ```
 
-Valid `state` values are `ok`, `spent`, `reserved`, `needs-login`, and `error`. An `ok`, `spent` or `reserved` account shows the percentages in its `windows`, so send them in every state. `reserved` is for your helper's own use, such as keeping the last 5% of a week back: Frizz treats it like `ok`. Labels render as written, and `detail` and `renewsAt` appear when you point at the address, or tap the account on a phone. An `error` account that Frizz has read itself shows Frizz's numbers. Window keys match the gauge (`5h`, `weekly`, and so on); an account missing the gauge's window shows no percentage.
+Valid `state` values are `ok`, `spent`, `reserved`, `needs-login`, and `error`. An `ok`, `spent` or `reserved` account shows the percentages in its `windows`, so send them in every state. `reserved` is for your helper's own use, such as keeping the last 5% of a week back: Frizz treats it like `ok`. Labels render as written, and `detail` appears on hover. An `error` account that Frizz has read itself shows Frizz's numbers. Window keys match the gauge (`5h`, `weekly`, and so on); an account missing the gauge's window shows no percentage.
 
 An account whose plan has no cap on a window can say so with the optional `unlimited` field, a list of window spans (`5h`, `weekly`), and leave that window out of `windows`: `"unlimited": ["5h"]` for a Claude plan with no five-hour limit. Without it, a missing window reads as one the helper could not read.
 
-The optional `renewsAt` field is when the account's plan next renews, in unix seconds. Leave it out when the helper cannot tell.
+The optional `renewsAt` field is when the account's plan next renews, in unix seconds. The usage card shows the active account's date beside its plan. Leave it out when the helper cannot tell.
 
 ### `handover`
 

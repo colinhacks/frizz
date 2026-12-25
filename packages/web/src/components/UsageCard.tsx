@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react"
+import { Fragment, useEffect, useMemo, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Check, ChevronRight, Loader2 } from "lucide-react"
 import { antigravityModelId, type AccountList, type HelperAccount, type OpencodeUsage, type ProviderAuth, type ProviderQuota, type QuotaWindow } from "@frizz/shared"
@@ -6,7 +6,7 @@ import { rpc } from "../api/rpc.ts"
 import { useBoardThreads } from "../hooks.ts"
 import { gaugeWindow, modelFamily, quotaTone, remainingPercent, scopedElsewhere, windowsMetering } from "../lib/quotaGauge.ts"
 import { LEVEL_FILL, LEVEL_TEXT } from "../lib/levelTone.ts"
-import { calendarDaysUntil, relativeAge } from "../lib/activityTime.ts"
+import { relativeAge } from "../lib/activityTime.ts"
 import { useGlide } from "../lib/glide.ts"
 import { formatFixedDuration } from "../lib/durationLabels.ts"
 import { useNowMs } from "../lib/liveClock.ts"
@@ -15,8 +15,6 @@ import {
   USAGE_LABEL, type UsageProvider,
 } from "../lib/usage.ts"
 import { ProviderLogo } from "./ProviderMark.tsx"
-import { Tooltip } from "./Tooltip.tsx"
-import { Fold } from "./ui/Fold.tsx"
 
 // THE USAGE CARD: what each provider the user works with has left, one block per provider. The phone's
 // Settings draws it as its Usage group and the desktop's usage gauge opens it as its panel, so the two read the
@@ -39,6 +37,7 @@ interface Scale {
   head: string
   sub: string
   plan: string
+  renewal: string
   row: string
   grid: string
   gap: string
@@ -56,6 +55,8 @@ const PHONE: Scale = {
   head: "min-h-[21px] text-[15.5px] leading-[21px]",
   sub: "text-[13px] leading-[17px]",
   plan: "h-[20px] px-2 pb-0.5 text-[11px] [&>span]:translate-y-[0.038em]",
+  // Down with the pill's text, so the two keep one baseline.
+  renewal: "text-[12px] translate-y-[0.035em]",
   row: "text-[13.5px] leading-[18px]",
   grid: "text-[13.5px] grid-cols-[minmax(52px,max-content)_minmax(40px,1fr)_40px_minmax(5em,max-content)] gap-y-2.5",
   gap: "gap-2.5",
@@ -70,6 +71,7 @@ const DESKTOP: Scale = {
   head: "min-h-[17px] text-[12px] leading-[17px]",
   sub: "text-[10.5px] leading-[15px]",
   plan: "h-[17px] px-1.5 pb-0.5 text-[10px]",
+  renewal: "text-[10.5px]",
   row: "text-[11px] leading-[15px]",
   grid: "text-[11px] grid-cols-[minmax(44px,max-content)_minmax(40px,1fr)_34px_minmax(5em,max-content)] gap-y-1.5",
   gap: "gap-1.5",
@@ -182,9 +184,11 @@ export function UsageCard({ phone, lead, activeModel, reading, rechecking }: {
 const LOGO_SLOT = "w-[18px] mr-[3px]"
 const UNDER_NAME = "pl-[26px]"
 
-function BlockHead({ provider, plan, subtitle, email, inactive, fetching, scale }: {
+function BlockHead({ provider, plan, renewsAt, subtitle, email, inactive, fetching, scale }: {
   provider: UsageProvider
   plan?: string
+  /** When that plan next renews (unix seconds). */
+  renewsAt?: number
   subtitle?: string
   email?: string
   inactive: boolean
@@ -206,19 +210,33 @@ function BlockHead({ provider, plan, subtitle, email, inactive, fetching, scale 
         {subtitle && <span className={`min-w-0 truncate text-muted ${scale.sub}`}>· {subtitle}</span>}
         {fetching && <Loader2 size={11} className="shrink-0 self-center animate-spin text-muted" aria-label="Rechecking" />}
       </span>
-      {plan && (
-        <span
-          data-quota-plan=""
-          className={`inline-flex shrink-0 items-center rounded-full border font-medium leading-none ${scale.plan} ${
-            inactive
-              ? "border-fg/[0.07] bg-fg/[0.04] text-muted"
-              : "border-fg/[0.09] bg-fg/[0.08] text-fg/80"
-          }`}
-        >
-          <span>{plan}</span>
-        </span>
-      )}
+      <span className="inline-flex shrink-0 items-baseline gap-[9px]">
+        {renewsAt !== undefined && <Renewal at={renewsAt} scale={scale} />}
+        {plan && (
+          <span
+            data-quota-plan=""
+            className={`inline-flex shrink-0 items-center rounded-full border font-medium leading-none ${scale.plan} ${
+              inactive
+                ? "border-fg/[0.07] bg-fg/[0.04] text-muted"
+                : "border-fg/[0.09] bg-fg/[0.08] text-fg/80"
+            }`}
+          >
+            <span>{plan}</span>
+          </span>
+        )}
+      </span>
     </div>
+  )
+}
+
+/** When the plan in the pill renews. In lowercase, as a note on the pill rather than a heading of its own (maintainer
+ *  2026-12-25). A date already past is a stale answer and is left out, as a past reset is. */
+function Renewal({ at, scale }: { at: number; scale: Scale }) {
+  if (at * 1000 <= useNowMs()) return null
+  return (
+    <span data-plan-renews="" className={`whitespace-nowrap leading-none tabular-nums text-muted ${scale.renewal}`}>
+      renews {new Date(at * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+    </span>
   )
 }
 
@@ -249,6 +267,8 @@ function LimitsBlock({ provider, phone, quota, checkedAt, signedIn, email, inact
   // with the tick, rather than the gauge's bars above a list of the rest (maintainer).
   // The Weekly column takes the cap binding the model in the prompt box, or the one new threads start on.
   const accounts = signedIn !== "signed-out" && quota?.helperAccounts && quota.helperAccounts.accounts.length > 0 ? quota.helperAccounts : undefined
+  // The pill names the plan of the account in use, so the renewal beside it is that account's alone.
+  const renewsAt = accounts?.accounts.find((account) => account.id === accounts.active)?.renewsAt
   let body
   if (signedIn === "signed-out") body = <p className={`m-0 text-muted ${scale.note}`}>Signed out</p>
   else if (!quota) body = <Placeholder rows={2} note={scale.reserveNote} scale={scale} />
@@ -297,7 +317,7 @@ function LimitsBlock({ provider, phone, quota, checkedAt, signedIn, email, inact
   }
   return (
     <div data-usage-provider={provider} data-usage-active={inactive ? undefined : ""} className={inactive ? scale.inactiveBlock : scale.block}>
-      <BlockHead provider={provider} plan={plan} subtitle={scoped?.subtitle} email={signedIn !== "signed-out" ? email : undefined} inactive={inactive} fetching={fetching} scale={scale} />
+      <BlockHead provider={provider} plan={plan} renewsAt={renewsAt} subtitle={scoped?.subtitle} email={signedIn !== "signed-out" ? email : undefined} inactive={inactive} fetching={fetching} scale={scale} />
       {/* Phone Settings has no hover tooltip, so the signed-in account stays visible there; desktop carries
           it on the header's title to keep the hover popover scannable. An account list says it with its tick. */}
       {phone && email && signedIn !== "signed-out" && !accounts && <div data-quota-account="" className={`truncate text-muted select-text ${UNDER_NAME} ${scale.note}`} title={email}>{email}</div>}
@@ -353,8 +373,8 @@ export function accountCells(windows: readonly QuotaWindow[], family: string | u
  * window by the gauge's own rule. Phone Settings gives each window a meter under the address instead.
  * The heading named ONE window until 2026-12-06, the one the gauge would pick: it flipped from 5h to Weekly
  * when a weekly cap fell to 25%, with nothing on screen saying why, and the other window could not be read.
- * The one in use is in full foreground with a tick in the last column. What is worth knowing but not worth a
- * column (accountNotes) shows when the address is pointed at, or on a phone when the row is tapped.
+ * The one in use is in full foreground with a tick in the last column, and the helper's reason for an account
+ * it cannot use rides the address's title.
  *
  * Each percentage carries its own countdown. A single Resets column used to silently switch which window
  * it described from one account to the next; now only the emphasis depends on which window binds.
@@ -396,11 +416,15 @@ function AccountsBlock({ list, family, scale }: { list: AccountList; family: str
               key={account.id}
               data-helper-account={account.id}
               aria-current={active || undefined}
-              className={`col-span-full grid grid-cols-subgrid items-baseline ${phone ? "relative gap-y-1 py-[11px] first:pt-0 last:pb-0" : ""}`}
+              className={`col-span-full grid grid-cols-subgrid items-baseline ${phone ? "gap-y-1 py-[11px] first:pt-0 last:pb-0" : ""}`}
             >
-              {phone
-                ? <PhoneAccountName account={account} active={active} now={now} scale={scale} />
-                : <AccountName account={account} active={active} now={now} />}
+              {/* An address spanning the phone's readings must not widen their max-content tracks. */}
+              <span
+                className={`min-w-0 truncate select-text ${phone
+                  ? `col-span-full row-start-1 mb-0.5 [contain:inline-size] text-fg ${scale.row} ${active ? "pr-5 font-medium" : ""}`
+                  : active ? "text-fg" : "text-muted"}`}
+                title={account.detail ? `${account.label} — ${account.detail}` : account.label}
+              >{account.label}</span>
               {word
                 ? <span data-helper-word="" className={`${phone ? "col-span-full" : `col-[2/-2] text-right ${CELL_INSET}`} ${account.state === "spent" ? "text-muted" : "text-danger"}`}>{word}</span>
                 : columns.map((c) => (
@@ -429,64 +453,6 @@ function AccountsBlock({ list, family, scale }: { list: AccountList; family: str
 
 /** The space before each of the desktop table's windows. */
 const CELL_INSET = "pl-6"
-
-/** The helper's reason for an account's state, then when its plan next renews. A renewal already past is a stale
- *  answer and is left out, as a past reset is. */
-export function accountNotes(account: HelperAccount, nowMs: number): string[] {
-  const notes = account.detail ? [account.detail] : []
-  const at = (account.renewsAt ?? 0) * 1000
-  const left = at - nowMs
-  if (left > 0) {
-    // Counted in calendar days, so the count agrees with the date beside it, and by the hour only on the last day.
-    // The count also says which year.
-    const days = left < 86_400_000 ? 0 : calendarDaysUntil(at, nowMs)
-    const date = new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" })
-    notes.push(`Renews ${date}, in ${days > 0 ? `${days}d` : formatFixedDuration(left)}`)
-  }
-  return notes
-}
-
-/** Pointing at an address says what its row does not: the whole address when it is cut short, then the notes. With
- *  neither it says nothing, because the tooltip opens at once and covers the accounts above. */
-function AccountName({ account, active, now }: { account: HelperAccount; active: boolean; now: number }) {
-  const [cut, setCut] = useState(false)
-  const lines = [...(cut ? [account.label] : []), ...accountNotes(account, now)]
-  return (
-    <Tooltip label={lines.join("\n")} multiline disabled={lines.length === 0}>
-      <span
-        onPointerEnter={(event) => setCut(event.currentTarget.scrollWidth > event.currentTarget.clientWidth)}
-        className={`min-w-0 truncate select-text ${active ? "text-fg" : "text-muted"}`}
-      >{account.label}</span>
-    </Tooltip>
-  )
-}
-
-/** The phone has no hover, so a tap anywhere on the row opens the account's notes under its address. The chevron,
- *  the card's own (Also signed in), marks the rows that open. Notes come and go with an account's state, so a row
- *  with none keeps its chevron, dimmed. */
-function PhoneAccountName({ account, active, now, scale }: { account: HelperAccount; active: boolean; now: number; scale: Scale }) {
-  const [open, setOpen] = useState(false)
-  const id = useId()
-  const notes = accountNotes(account, now)
-  const empty = notes.length === 0
-  // Shut for good, so notes that arrive later do not open a row nobody tapped.
-  if (open && empty) setOpen(false)
-  const name = `w-full text-left text-fg ${scale.row} ${active ? "pr-5 font-medium" : ""}`
-  return (
-    // An address spanning the readings must not widen their max-content tracks.
-    <div className="col-span-full row-start-1 mb-0.5 min-w-0 [contain:inline-size]">
-      <button type="button" disabled={empty} aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)} className={`flex items-baseline gap-1 after:absolute after:inset-0 ${name}`}>
-        <span className="min-w-0 truncate">{account.label}</span>
-        {/* On the address's cap band in any font: half its own height up from the baseline, less half a cap.
-            The negative margin keeps its box out of the line's height. */}
-        <ChevronRight size={16} aria-hidden className={`-my-1 -ml-[3.5px] shrink-0 translate-y-[calc(8px_-_0.5cap)] text-muted transition-[rotate,opacity] ${FOLD_MOTION} ${open ? "rotate-90" : ""} ${empty ? "opacity-40" : ""}`} />
-      </button>
-      <Fold open={open} id={id}>
-        {notes.map((note) => <div key={note} data-helper-note="" className="whitespace-normal break-words pt-0.5 text-muted">{note}</div>)}
-      </Fold>
-    </div>
-  )
-}
 
 function AccountCell({ column, window: w, binding, account, now, phone }: {
   column: (typeof ACCOUNT_COLUMNS)[number]
