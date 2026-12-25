@@ -1,3 +1,4 @@
+import type { Cardinality, Materialize, ParamsArg, Query } from "reylo"
 import type Database from "./sqlite.ts"
 import { namedParameters, type Statement } from "./sqlite.ts"
 
@@ -15,7 +16,8 @@ import { namedParameters, type Statement } from "./sqlite.ts"
 // does not name `@project_id` — at prepare time, so a forgotten scope fails the first test that builds
 // the storage rather than silently reading another project's thread — and the Statement it returns
 // binds the project id itself: merged into a named bag, or supplied as a bag ahead of positional values
-// (sqlite.ts binds both). Call sites keep their existing arguments.
+// (sqlite.ts binds both). Call sites keep their existing arguments. `run` makes the same promise for a
+// statement written as a .sql file (queries.ts), whose generated type says whether it takes the project.
 //
 // WHAT THE ASSERTION CANNOT SEE: a subquery. `WHERE slug = @slug AND NOT EXISTS (SELECT 1 FROM session
 // WHERE slug = @slug)` names @project_id nowhere and would be refused; the same statement with the
@@ -23,7 +25,7 @@ import { namedParameters, type Statement } from "./sqlite.ts"
 // storage.test.ts's cross-project isolation case is the net for that — every method is run against one
 // project with an identical twin in another, and the twin's rows are compared before and after.
 //
-// `writes` counts every `run()` through this scope. It is what storage.ts's memoised whole-table read
+// `writes` counts every write through this scope. It is what storage.ts's memoised whole-table read
 // invalidates on instead of `total_changes()`: the connection is shared, so that counter moves for
 // every project's writes and would re-read this project's rows whenever ANY project wrote. A write to
 // this project's rows can only come through this scope (or through a raw `db.exec`, which the boot
@@ -36,7 +38,13 @@ export interface ProjectScope {
   /** A statement bound to this project. Throws unless `sql` names `@project_id`. The first type
    *  parameter is the caller's own bindings, spelled the way Database.prepare spells them. */
   prepare<BindParameters extends any[] | object = any[], Row = any>(sql: string): Statement<Row>
-  /** How many `run()` calls this scope has made — see the note above. */
+  /** Runs a statement from queries.ts, bound to this project. One that does not name `:project_id` does
+   *  not typecheck, and throws. */
+  run<Params extends { project_id: string }, Row, C extends Cardinality>(
+    query: Query<Params, Row, C, "sqlite", any>,
+    ...params: ParamsArg<Omit<Params, "project_id">>
+  ): Materialize<Row, C>
+  /** How many writes this scope has made — see the note above. */
   writes(): number
 }
 
@@ -74,6 +82,13 @@ export function scopeDatabase(db: Database, projectId: string): ProjectScope {
         get: (...params: any[]) => statement.get(...bind(params)),
         all: (...params: any[]) => statement.all(...bind(params)),
       }
+    },
+    run(query, ...[params]) {
+      if (!query.params.includes("project_id")) {
+        throw new Error(`unscoped statement run through a project scope: ${query.source ?? query.raw.trim().slice(0, 120)}`)
+      }
+      if (!query.readOnly) writes++
+      return query.runSync(db.native, { ...params, project_id: projectId } as any)
     },
     writes: () => writes,
   }

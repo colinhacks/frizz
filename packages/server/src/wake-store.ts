@@ -219,10 +219,6 @@ export function createWakeDeliveryStore(scope: ProjectScope, options: WakeDelive
   const quietWindowMs = Math.max(0, options.quietWindowMs ?? WAKE_QUIET_WINDOW_MS)
 
   // The statements live in ../queries/wake and are typed from the table (scripts/generate-queries.mjs).
-  // They run on the shared connection rather than through `scope.prepare`, so each one is handed the
-  // project here, and queries.test.ts is what refuses a statement that does not name it.
-  const project_id = scope.projectId
-  const { native } = db
 
   const enqueueTxn = db.transaction((input: WakeDeliveryInput, now: number) => {
     // The quiet window, applied at enqueue and carried by `next_attempt_at` so `claim`'s due check and
@@ -236,11 +232,11 @@ export function createWakeDeliveryStore(scope: ProjectScope, options: WakeDelive
       // it, so the scalar max of the pair per row, aggregated, is the instant the thread's most recent
       // wake-turn began. Keyed on the slug alone: a session change is the same thread restarting, and it
       // is the thread's turns that are being rationed.
-      const lastHandoff = queries.lastHandoff.runSync(native, { project_id, slug: input.slug }).at ?? 0
+      const lastHandoff = scope.run(queries.lastHandoff, { slug: input.slug }).at ?? 0
       if (lastHandoff > 0) notBefore = Math.max(now, lastHandoff + quietWindowMs)
     }
-    const created = queries.insertWake.runSync(native, { ...input, project_id, now, notBefore }) !== null
-    const row = queries.getWake.runSync(native, { project_id, id: input.id })
+    const created = scope.run(queries.insertWake, { ...input, now, notBefore }) !== null
+    const row = scope.run(queries.getWake, { id: input.id })
     if (!row) throw new Error("wake delivery disappeared while it was being enqueued")
     if (
       row.thread_slug !== input.slug ||
@@ -252,51 +248,50 @@ export function createWakeDeliveryStore(scope: ProjectScope, options: WakeDelive
     ) {
       throw new Error(`wake delivery id collision for ${input.id}`)
     }
-    const count = queries.countTerminalWakes.runSync(native, { project_id }).count
-    if (count > OUTBOX_CAP) queries.pruneTerminalWakes.runSync(native, { project_id, limit: count - OUTBOX_CAP })
+    const count = scope.run(queries.countTerminalWakes).count
+    if (count > OUTBOX_CAP) scope.run(queries.pruneTerminalWakes, { limit: count - OUTBOX_CAP })
     return { effect: created ? "created" as const : "existing" as const, delivery: delivery(row) }
   })
 
   const claimTxn = db.transaction((owner: string, now: number, leaseUntil: number, maxAttempts: number) => {
-    const candidate = queries.nextDueWake.runSync(native, { project_id, now, maxAttempts })
+    const candidate = scope.run(queries.nextDueWake, { now, maxAttempts })
     if (!candidate) return undefined
-    if (queries.claimWake.runSync(native, { project_id, id: candidate.id, owner, now, leaseUntil, maxAttempts }) === null) return undefined
-    return delivery(queries.getWake.runSync(native, { project_id, id: candidate.id })!)
+    if (scope.run(queries.claimWake, { id: candidate.id, owner, now, leaseUntil, maxAttempts }) === null) return undefined
+    return delivery(scope.run(queries.getWake, { id: candidate.id })!)
   })
   const adoptTxn = db.transaction((id: string, owner: string, now: number, leaseUntil: number, maxAttempts: number) => {
-    if (queries.adoptWake.runSync(native, { project_id, id, owner, now, leaseUntil, maxAttempts }) === null) return undefined
-    return delivery(queries.getWake.runSync(native, { project_id, id })!)
+    if (scope.run(queries.adoptWake, { id, owner, now, leaseUntil, maxAttempts }) === null) return undefined
+    return delivery(scope.run(queries.getWake, { id })!)
   })
 
   return {
     enqueue: (input, now) => enqueueTxn.immediate(input, now),
     get: (id) => {
-      const row = queries.getWake.runSync(native, { project_id, id })
+      const row = scope.run(queries.getWake, { id })
       return row ? delivery(row) : undefined
     },
-    list: () => queries.listWakes.runSync(native, { project_id }).map(delivery),
-    listOpen: () => queries.listOpenWakes.runSync(native, { project_id }).map(delivery),
-    pendingFor: (slug, sessionId) => queries.pendingWakesFor.runSync(native, { project_id, slug, sessionId }).map(delivery),
+    list: () => scope.run(queries.listWakes).map(delivery),
+    listOpen: () => scope.run(queries.listOpenWakes).map(delivery),
+    pendingFor: (slug, sessionId) => scope.run(queries.pendingWakesFor, { slug, sessionId }).map(delivery),
     claim: (owner, now, leaseUntil, maxAttempts) => claimTxn.immediate(owner, now, leaseUntil, maxAttempts),
     adopt: (id, owner, now, leaseUntil, maxAttempts) => adoptTxn.immediate(id, owner, now, leaseUntil, maxAttempts),
-    deferFailure: (id, owner, now, retryAt, error) => queries.deferWakeFailure.runSync(native, {
-      project_id,
+    deferFailure: (id, owner, now, retryAt, error) => scope.run(queries.deferWakeFailure, {
       id,
       owner,
       retryAt,
       error: error.slice(0, 500),
       now,
     }) !== null,
-    release: (id, owner, now, retryAt, error) => queries.releaseWake.runSync(native, { project_id, id, owner, retryAt, error: error.slice(0, 500), now }) !== null,
-    reopenRefused: (id, error, now) => queries.reopenRefusedWake.runSync(native, { project_id, id, error, now }) !== null,
+    release: (id, owner, now, retryAt, error) => scope.run(queries.releaseWake, { id, owner, retryAt, error: error.slice(0, 500), now }) !== null,
+    reopenRefused: (id, error, now) => scope.run(queries.reopenRefusedWake, { id, error, now }) !== null,
     recoverExpired: (id, now, retryAt, maxAttempts, error) => {
-      if (queries.recoverExpiredWake.runSync(native, { project_id, id, now, retryAt, maxAttempts, error: error.slice(0, 500) }) === null) return undefined
-      const row = queries.getWake.runSync(native, { project_id, id })
+      if (scope.run(queries.recoverExpiredWake, { id, now, retryAt, maxAttempts, error: error.slice(0, 500) }) === null) return undefined
+      const row = scope.run(queries.getWake, { id })
       return row ? delivery(row) : undefined
     },
-    acknowledge: (id, owner, now) => queries.acknowledgeWake.runSync(native, { project_id, id, owner, now }) !== null,
-    markSent: (id, owner, now, confirmUntil) => queries.markWakeSent.runSync(native, { project_id, id, owner, now, confirmUntil }) !== null,
-    confirm: (id, now) => queries.confirmWake.runSync(native, { project_id, id, now }) !== null,
-    supersede: (id, now, reason) => queries.supersedeWake.runSync(native, { project_id, id, now, reason: reason.slice(0, 500) }) !== null,
+    acknowledge: (id, owner, now) => scope.run(queries.acknowledgeWake, { id, owner, now }) !== null,
+    markSent: (id, owner, now, confirmUntil) => scope.run(queries.markWakeSent, { id, owner, now, confirmUntil }) !== null,
+    confirm: (id, now) => scope.run(queries.confirmWake, { id, now }) !== null,
+    supersede: (id, now, reason) => scope.run(queries.supersedeWake, { id, now, reason: reason.slice(0, 500) }) !== null,
   }
 }
