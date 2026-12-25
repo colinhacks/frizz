@@ -3,7 +3,13 @@ import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs"
 import { join } from "node:path"
 import type { ProjectScope } from "./project-scope.ts"
 import type Database from "./sqlite.ts"
+import type { RowOf } from "./sqlite.ts"
 import { log as frizzLog } from "./logging.ts"
+import deleteTailStateQuery from "../queries/tail_state/delete_tail_state.sql"
+import getTailStateQuery from "../queries/tail_state/get_tail_state.sql"
+import listTailStateSchemasQuery from "../queries/tail_state/list_tail_state_schemas.sql"
+import listTailStatesQuery from "../queries/tail_state/list_tail_states.sql"
+import upsertTailStateQuery from "../queries/tail_state/upsert_tail_state.sql"
 
 // ── The durable tail-state cache ───────────────────────────────────────────────────────────────────
 // The tailer's FIRST tick primes every registry row by folding its ENTIRE JSONL from byte 0. On the
@@ -245,20 +251,7 @@ export function fenceMatches(entry: TailCacheFence, current: TailCacheFence): bo
 
 // ── the store ──────────────────────────────────────────────────────────────────────────────────────
 
-interface CacheRow {
-  slug: string
-  session_id: string
-  native_session_id: string
-  runtime_generation: number
-  path: string
-  offset_bytes: number
-  size_bytes: number
-  mtime_ms: number
-  ino: string
-  content_digest: string
-  fold_schema: string
-  state: string
-}
+type CacheRow = RowOf<typeof getTailStateQuery>
 
 /** The cache table, idempotent; frizz-db.ts creates it ahead of a legacy import. */
 export const TAIL_STATE_TABLES = ["tail_state"] as const
@@ -293,38 +286,6 @@ export function createTailStateCache(scope: ProjectScope, schema = foldSchemaDig
   }
 
   const refused = new Set<string>() // threads whose state was too large to save, so each is reported once
-  const selectAll = (): CacheRow[] => scope.prepare<[string], CacheRow>(
-    "SELECT * FROM tail_state WHERE project_id = @project_id AND fold_schema = ?",
-  ).all(schema)
-
-  const upsert = usable
-    ? (() => {
-        try {
-          return scope.prepare(`
-            INSERT INTO tail_state (project_id, slug, session_id, native_session_id, runtime_generation, path,
-                                    offset_bytes, size_bytes, mtime_ms, ino, content_digest, fold_schema, state)
-            VALUES (@project_id, @slug, @session_id, @native_session_id, @runtime_generation, @path,
-                    @offset_bytes, @size_bytes, @mtime_ms, @ino, @content_digest, @fold_schema, @state)
-            ON CONFLICT(project_id, slug) DO UPDATE SET
-              session_id = excluded.session_id,
-              native_session_id = excluded.native_session_id,
-              runtime_generation = excluded.runtime_generation,
-              path = excluded.path,
-              offset_bytes = excluded.offset_bytes,
-              size_bytes = excluded.size_bytes,
-              mtime_ms = excluded.mtime_ms,
-              ino = excluded.ino,
-              content_digest = excluded.content_digest,
-              fold_schema = excluded.fold_schema,
-              state = excluded.state
-          `)
-        } catch {
-          usable = false
-          return null
-        }
-      })()
-    : null
-
   const entryOf = (row: CacheRow): TailCacheEntry => ({
     slug: row.slug,
     sessionId: row.session_id,
@@ -344,7 +305,7 @@ export function createTailStateCache(scope: ProjectScope, schema = foldSchemaDig
       const map = new Map<string, TailCacheEntry>()
       if (!usable) return map
       try {
-        for (const row of selectAll()) map.set(row.slug, entryOf(row))
+        for (const row of scope.run(listTailStatesQuery, { schema })) map.set(row.slug, entryOf(row))
       } catch {
         // A corrupt/absent table reads as an empty cache: correct, just slow.
         return new Map()
@@ -354,16 +315,14 @@ export function createTailStateCache(scope: ProjectScope, schema = foldSchemaDig
     get(slug) {
       if (!usable) return undefined
       try {
-        const row = scope.prepare<[string, string], CacheRow>(
-          "SELECT * FROM tail_state WHERE project_id = @project_id AND slug = ? AND fold_schema = ?",
-        ).get(slug, schema)
+        const row = scope.run(getTailStateQuery, { slug, schema })
         return row ? entryOf(row) : undefined
       } catch {
         return undefined
       }
     },
     put(entries) {
-      if (!usable || !upsert || entries.length === 0) return
+      if (!usable || entries.length === 0) return
       try {
         const write = db.transaction((batch: TailCacheEntry[]) => {
           for (const entry of batch) {
@@ -377,7 +336,7 @@ export function createTailStateCache(scope: ProjectScope, schema = foldSchemaDig
               continue
             }
             refused.delete(entry.slug)
-            upsert.run({
+            scope.run(upsertTailStateQuery, {
               slug: entry.slug,
               session_id: entry.sessionId,
               native_session_id: entry.nativeSessionId,
@@ -402,15 +361,12 @@ export function createTailStateCache(scope: ProjectScope, schema = foldSchemaDig
       if (!usable) return
       try {
         const stale: string[] = []
-        for (const row of scope.prepare<[], { slug: string; fold_schema: string }>(
-          "SELECT slug, fold_schema FROM tail_state WHERE project_id = @project_id",
-        ).all()) {
+        for (const row of scope.run(listTailStateSchemasQuery)) {
           if (row.fold_schema !== schema || !liveSlugs.has(row.slug)) stale.push(row.slug)
         }
         if (stale.length === 0) return
-        const del = scope.prepare("DELETE FROM tail_state WHERE project_id = @project_id AND slug = ?")
         const drop = db.transaction((slugs: string[]) => {
-          for (const slug of slugs) del.run(slug)
+          for (const slug of slugs) scope.run(deleteTailStateQuery, { slug })
         })
         drop(stale)
       } catch {

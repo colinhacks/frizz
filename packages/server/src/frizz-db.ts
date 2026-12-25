@@ -9,6 +9,8 @@ import { log as frizzLog } from "./logging.ts"
 import { STORAGE_TABLES, ensureStorageSchema } from "./storage.ts"
 import { TAIL_STATE_TABLES, ensureTailStateSchema } from "./tail-cache.ts"
 import { WAKE_DELIVERY_TABLES, ensureWakeDeliverySchema } from "./wake-store.ts"
+import listImportedProjectsQuery from "../queries/imported_project/list_imported_projects.sql"
+import recordImportedProjectQuery from "../queries/imported_project/record_imported_project.sql"
 
 // ONE DATABASE FOR THE MACHINE — `<data>/ui.db` (2026-08-27).
 //
@@ -99,7 +101,7 @@ export function ensureFrizzSchema(db: Database): void {
   // The import ledger — see THE IMPORT above. One row per legacy file ever copied in.
   db.exec(`
     CREATE TABLE IF NOT EXISTS imported_project (
-      project_id  TEXT PRIMARY KEY,
+      project_id  TEXT PRIMARY KEY NOT NULL,
       source      TEXT NOT NULL,
       rows        INTEGER NOT NULL,
       imported_at TEXT NOT NULL
@@ -123,7 +125,7 @@ export function openFrizzDatabase(options: OpenFrizzDatabaseOptions = {}): Frizz
   const imported: { projectId: string; rows: number }[] = []
   if (options.importLegacy !== false && projectsDir !== undefined) {
     const alreadyImported = new Set(
-      db.prepare<[], { project_id: string }>("SELECT project_id FROM imported_project").all().map((r) => r.project_id),
+      db.run(listImportedProjectsQuery).map((r) => r.project_id),
     )
     // THE FEW HOURS OF `ui.db.imported` (2026-08-27, 13:14–20:23 on the maintainer's machine): the
     // first cut renamed a file after copying it, and one real boot ran that way before the ledger
@@ -135,8 +137,7 @@ export function openFrizzDatabase(options: OpenFrizzDatabaseOptions = {}): Frizz
       const dir = join(projectsDir, projectId)
       try {
         renameSync(join(dir, "ui.db.imported"), join(dir, "ui.db"))
-        db.prepare("INSERT INTO imported_project (project_id, source, rows, imported_at) VALUES (?, ?, 0, ?)")
-          .run(projectId, join(dir, "ui.db"), new Date().toISOString())
+        db.run(recordImportedProjectQuery, { projectId, source: join(dir, "ui.db"), rows: 0, at: new Date().toISOString() })
         alreadyImported.add(projectId)
         frizzLog.info("frizz-db", `${projectId}: restored ui.db.imported to ui.db and recorded it as imported`)
       } catch (error) {
@@ -236,8 +237,7 @@ function importLegacyProject(db: Database, projectId: string, legacyPath: string
           `INSERT OR IGNORE INTO main."${table}" (project_id, ${list}) SELECT ?, ${list} FROM legacy."${table}"`,
         ).run(projectId).changes
       }
-      db.prepare("INSERT INTO imported_project (project_id, source, rows, imported_at) VALUES (?, ?, ?, ?)")
-        .run(projectId, legacyPath, rows, new Date().toISOString())
+      db.run(recordImportedProjectQuery, { projectId, source: legacyPath, rows, at: new Date().toISOString() })
     })
     copy.immediate()
   } finally {

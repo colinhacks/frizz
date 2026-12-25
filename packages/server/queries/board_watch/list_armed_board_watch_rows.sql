@@ -1,0 +1,4 @@
+SELECT *
+FROM board_watch
+WHERE project_id = :project_id AND thread_slug = :to AND state = 'armed'
+ORDER BY created_at, id

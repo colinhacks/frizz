@@ -2,12 +2,286 @@ import { randomUUID } from "node:crypto"
 import Database from "./sqlite.ts"
 import { ThreadSlug, slugify, threadIdentityName } from "@frizz/shared"
 import { createInteractionStore, type InteractionStore } from "./interaction-store.ts"
-import { scopeDatabase, type ProjectScope } from "./project-scope.ts"
+import { scopeDatabase, written, type ProjectScope } from "./project-scope.ts"
 import { ensureChangeTracking, pruneSessionChanges, registryRevision, sessionChangesSince, sessionLogHead, trackingIntact, type TrackedRegistryTable } from "./change-tracking.ts"
 import { log } from "./logging.ts"
 import { ensureWakeDeliverySchema } from "./wake-store.ts"
 import { parseHumanSteps, type HumanStep, type RegisteredHumanSteps } from "./human-todos.ts"
 import type { SnoozeWrite } from "./thread-snooze.ts"
+import beginAdoptionRecoveryQuery from "../queries/adoption_claim/begin_adoption_recovery.sql"
+import deleteAbandonedAdoptionClaimQuery from "../queries/adoption_claim/delete_abandoned_adoption_claim.sql"
+import deleteFinalizedAdoptionClaimQuery from "../queries/adoption_claim/delete_finalized_adoption_claim.sql"
+import deleteRecoveredAdoptionClaimQuery from "../queries/adoption_claim/delete_recovered_adoption_claim.sql"
+import finalizeAdoptionClaimQuery from "../queries/adoption_claim/finalize_adoption_claim.sql"
+import finalizeAdoptionRespawnClaimQuery from "../queries/adoption_claim/finalize_adoption_respawn_claim.sql"
+import getAdoptionClaimQuery from "../queries/adoption_claim/get_adoption_claim.sql"
+import listAllAdoptionClaimsQuery from "../queries/adoption_claim/list_all_adoption_claims.sql"
+import rearmFinalizedAdoptionClaimQuery from "../queries/adoption_claim/rearm_finalized_adoption_claim.sql"
+import recordAdoptionPaneQuery from "../queries/adoption_claim/record_adoption_pane.sql"
+import renewAdoptionSpawnFenceQuery from "../queries/adoption_claim/renew_adoption_spawn_fence.sql"
+import reserveAdoptionClaimQuery from "../queries/adoption_claim/reserve_adoption_claim.sql"
+import restoreAdoptionNoPaneQuery from "../queries/adoption_claim/restore_adoption_no_pane.sql"
+import restoreRecoveredAdoptionNoPaneQuery from "../queries/adoption_claim/restore_recovered_adoption_no_pane.sql"
+import retireFinalizedAdoptionClaimQuery from "../queries/adoption_claim/retire_finalized_adoption_claim.sql"
+import getRetiredAdoptionAttemptQuery from "../queries/adoption_retired_attempt/get_retired_adoption_attempt.sql"
+import insertRetiredAdoptionAttemptQuery from "../queries/adoption_retired_attempt/insert_retired_adoption_attempt.sql"
+import listAllRetiredAdoptionAttemptsQuery from "../queries/adoption_retired_attempt/list_all_retired_adoption_attempts.sql"
+import armBoardWatchQuery from "../queries/board_watch/arm_board_watch.sql"
+import deleteBoardWatchesQuery from "../queries/board_watch/delete_board_watches.sql"
+import dropBoardWatchQuery from "../queries/board_watch/drop_board_watch.sql"
+import dropMovedBoardWatchQuery from "../queries/board_watch/drop_moved_board_watch.sql"
+import expireBoardWatchQuery from "../queries/board_watch/expire_board_watch.sql"
+import getBoardWatchByIdQuery from "../queries/board_watch/get_board_watch_by_id.sql"
+import listArmedBoardWatchRowsQuery from "../queries/board_watch/list_armed_board_watch_rows.sql"
+import listArmedBoardWatchesQuery from "../queries/board_watch/list_armed_board_watches.sql"
+import listArmedBoardWatchesBySlugQuery from "../queries/board_watch/list_armed_board_watches_by_slug.sql"
+import listBoardWatchesBySlugQuery from "../queries/board_watch/list_board_watches_by_slug.sql"
+import moveBoardWatchQuery from "../queries/board_watch/move_board_watch.sql"
+import setBoardWatchCursorQuery from "../queries/board_watch/set_board_watch_cursor.sql"
+import updateBoardWatchQuery from "../queries/board_watch/update_board_watch.sql"
+import detachCodexSessionQuery from "../queries/codex_app_server_session/detach_codex_session.sql"
+import hasCodexSessionTableQuery from "../queries/codex_app_server_session/has_codex_session_table.sql"
+import armCommandWatchQuery from "../queries/command_watch/arm_command_watch.sql"
+import armMonitorQuery from "../queries/command_watch/arm_monitor.sql"
+import deleteCommandWatchesQuery from "../queries/command_watch/delete_command_watches.sql"
+import dropCommandWatchQuery from "../queries/command_watch/drop_command_watch.sql"
+import getCommandWatchByIdQuery from "../queries/command_watch/get_command_watch_by_id.sql"
+import listArmedCommandWatchIdsQuery from "../queries/command_watch/list_armed_command_watch_ids.sql"
+import listArmedCommandWatchesQuery from "../queries/command_watch/list_armed_command_watches.sql"
+import listArmedCommandWatchesBySlugQuery from "../queries/command_watch/list_armed_command_watches_by_slug.sql"
+import listCommandWatchesBySlugQuery from "../queries/command_watch/list_command_watches_by_slug.sql"
+import listExpiredCommandWatchesQuery from "../queries/command_watch/list_expired_command_watches.sql"
+import moveCommandWatchesQuery from "../queries/command_watch/move_command_watches.sql"
+import noteMonitorStartQuery from "../queries/command_watch/note_monitor_start.sql"
+import recordCommandWatchRunQuery from "../queries/command_watch/record_command_watch_run.sql"
+import recordMonitorEventQuery from "../queries/command_watch/record_monitor_event.sql"
+import recordMonitorExitQuery from "../queries/command_watch/record_monitor_exit.sql"
+import settleCommandWatchQuery from "../queries/command_watch/settle_command_watch.sql"
+import armPrWatchQuery from "../queries/pr_watch/arm_pr_watch.sql"
+import deletePrWatchesQuery from "../queries/pr_watch/delete_pr_watches.sql"
+import dropPrWatchQuery from "../queries/pr_watch/drop_pr_watch.sql"
+import getPrWatchByIdQuery from "../queries/pr_watch/get_pr_watch_by_id.sql"
+import listArmedPrWatchIdsQuery from "../queries/pr_watch/list_armed_pr_watch_ids.sql"
+import listArmedPrWatchesQuery from "../queries/pr_watch/list_armed_pr_watches.sql"
+import listArmedPrWatchesBySlugQuery from "../queries/pr_watch/list_armed_pr_watches_by_slug.sql"
+import listExpiredPrWatchesQuery from "../queries/pr_watch/list_expired_pr_watches.sql"
+import listPrWatchesBySlugQuery from "../queries/pr_watch/list_pr_watches_by_slug.sql"
+import movePrWatchesQuery from "../queries/pr_watch/move_pr_watches.sql"
+import resolveRunWatchQuery from "../queries/pr_watch/resolve_run_watch.sql"
+import setPrWatchCursorQuery from "../queries/pr_watch/set_pr_watch_cursor.sql"
+import settlePrWatchQuery from "../queries/pr_watch/settle_pr_watch.sql"
+import deleteRetiredOpQuery from "../queries/retired_op/delete_retired_op.sql"
+import deleteRetiredOpsQuery from "../queries/retired_op/delete_retired_ops.sql"
+import listRetiredOpsQuery from "../queries/retired_op/list_retired_ops.sql"
+import upsertRetiredOpQuery from "../queries/retired_op/upsert_retired_op.sql"
+import armProfileChangeQuery from "../queries/session/arm_profile_change.sql"
+import beginRuntimeControlQuery from "../queries/session/begin_runtime_control.sql"
+import beginRuntimeGenerationQuery from "../queries/session/begin_runtime_generation.sql"
+import blockProfileChangeQuery from "../queries/session/block_profile_change.sql"
+import changeParentQuery from "../queries/session/change_parent.sql"
+import checkpointProfileChangeQuery from "../queries/session/checkpoint_profile_change.sql"
+import clearClockSnoozeQuery from "../queries/session/clear_clock_snooze.sql"
+import clearContinuedFromQuery from "../queries/session/clear_continued_from.sql"
+import clearExpiredSnoozesQuery from "../queries/session/clear_expired_snoozes.sql"
+import clearGoalQuery from "../queries/session/clear_goal.sql"
+import clearPinQuery from "../queries/session/clear_pin.sql"
+import commitProfileChangeQuery from "../queries/session/commit_profile_change.sql"
+import completeSessionIfCurrentQuery from "../queries/session/complete_session_if_current.sql"
+import copyGoalQuery from "../queries/session/copy_goal.sql"
+import copyTitleQuery from "../queries/session/copy_title.sql"
+import countNudgeQuery from "../queries/session/count_nudge.sql"
+import countParkBumpQuery from "../queries/session/count_park_bump.sql"
+import deleteSessionQuery from "../queries/session/delete_session.sql"
+import endActivitySnoozeQuery from "../queries/session/end_activity_snooze.sql"
+import failProfileChangeQuery from "../queries/session/fail_profile_change.sql"
+import getContinuedFromQuery from "../queries/session/get_continued_from.sql"
+import getSessionQuery from "../queries/session/get_session.sql"
+import getSessionTitleQuery from "../queries/session/get_session_title.sql"
+import insertSessionIfAbsentQuery from "../queries/session/insert_session_if_absent.sql"
+import linkContinuedQuery from "../queries/session/link_continued.sql"
+import listChildSlugsQuery from "../queries/session/list_child_slugs.sql"
+import listContinuedIntoQuery from "../queries/session/list_continued_into.sql"
+import listPinnedSessionsQuery from "../queries/session/list_pinned_sessions.sql"
+import listSessionsQuery from "../queries/session/list_sessions.sql"
+import markSessionReadQuery from "../queries/session/mark_session_read.sql"
+import moveChildrenQuery from "../queries/session/move_children.sql"
+import movePinQuery from "../queries/session/move_pin.sql"
+import placePinQuery from "../queries/session/place_pin.sql"
+import releaseRuntimeControlQuery from "../queries/session/release_runtime_control.sql"
+import resetNudgesQuery from "../queries/session/reset_nudges.sql"
+import resetParkBumpsQuery from "../queries/session/reset_park_bumps.sql"
+import restoreProfileChangeQuery from "../queries/session/restore_profile_change.sql"
+import setAcpAgentQuery from "../queries/session/set_acp_agent.sql"
+import setAgentSessionQuery from "../queries/session/set_agent_session.sql"
+import setAgentTitleQuery from "../queries/session/set_agent_title.sql"
+import setAutoTitleIfCurrentQuery from "../queries/session/set_auto_title_if_current.sql"
+import setBackendQuery from "../queries/session/set_backend.sql"
+import setChildReportedAtQuery from "../queries/session/set_child_reported_at.sql"
+import setClaudeRuntimeQuery from "../queries/session/set_claude_runtime.sql"
+import setCodexRuntimeQuery from "../queries/session/set_codex_runtime.sql"
+import setControlErrorQuery from "../queries/session/set_control_error.sql"
+import setControlErrorIfCurrentQuery from "../queries/session/set_control_error_if_current.sql"
+import setDeliveryLedgerQuery from "../queries/session/set_delivery_ledger.sql"
+import setExitedQuery from "../queries/session/set_exited.sql"
+import setExitedIfCurrentQuery from "../queries/session/set_exited_if_current.sql"
+import setForkedFromQuery from "../queries/session/set_forked_from.sql"
+import setHeldReleasesQuery from "../queries/session/set_held_releases.sql"
+import setLabelsQuery from "../queries/session/set_labels.sql"
+import setLeavePinnedAtQuery from "../queries/session/set_leave_pinned_at.sql"
+import setObservedPermissionIfCurrentQuery from "../queries/session/set_observed_permission_if_current.sql"
+import setObservedProfileIfCurrentQuery from "../queries/session/set_observed_profile_if_current.sql"
+import setParentSlugQuery from "../queries/session/set_parent_slug.sql"
+import setPermissionModeQuery from "../queries/session/set_permission_mode.sql"
+import setPermissionPendingQuery from "../queries/session/set_permission_pending.sql"
+import setPermissionStateIfCurrentQuery from "../queries/session/set_permission_state_if_current.sql"
+import setPinnedAtQuery from "../queries/session/set_pinned_at.sql"
+import setProfileQuery from "../queries/session/set_profile.sql"
+import setProfileTargetIfCurrentQuery from "../queries/session/set_profile_target_if_current.sql"
+import setRecurringQuery from "../queries/session/set_recurring.sql"
+import setRestedAtQuery from "../queries/session/set_rested_at.sql"
+import setRestedAtIfCurrentQuery from "../queries/session/set_rested_at_if_current.sql"
+import setRunningSinceQuery from "../queries/session/set_running_since.sql"
+import setSeenAtQuery from "../queries/session/set_seen_at.sql"
+import setSnoozeQuery from "../queries/session/set_snooze.sql"
+import setStateQuery from "../queries/session/set_state.sql"
+import setTitleQuery from "../queries/session/set_title.sql"
+import setTitleIfCurrentQuery from "../queries/session/set_title_if_current.sql"
+import setTranscriptIdQuery from "../queries/session/set_transcript_id.sql"
+import setTranscriptIdIfCurrentQuery from "../queries/session/set_transcript_id_if_current.sql"
+import setUnreadQuery from "../queries/session/set_unread.sql"
+import setUnreadIfCurrentQuery from "../queries/session/set_unread_if_current.sql"
+import setWorkerSurfaceQuery from "../queries/session/set_worker_surface.sql"
+import stampRecurringCompactFiredQuery from "../queries/session/stamp_recurring_compact_fired.sql"
+import stampRecurringRestFiredQuery from "../queries/session/stamp_recurring_rest_fired.sql"
+import stampRecurringScheduleFiredQuery from "../queries/session/stamp_recurring_schedule_fired.sql"
+import upsertSessionQuery from "../queries/session/upsert_session.sql"
+import deleteSettingQuery from "../queries/settings/delete_setting.sql"
+import getSettingQuery from "../queries/settings/get_setting.sql"
+import upsertSettingQuery from "../queries/settings/upsert_setting.sql"
+import deleteSubAgentSteersQuery from "../queries/subagent_steer/delete_sub_agent_steers.sql"
+import listSubAgentSteersQuery from "../queries/subagent_steer/list_sub_agent_steers.sql"
+import recordSubAgentSteerQuery from "../queries/subagent_steer/record_sub_agent_steer.sql"
+import addThreadAsideQuery from "../queries/thread_aside/add_thread_aside.sql"
+import deleteThreadAsidesQuery from "../queries/thread_aside/delete_thread_asides.sql"
+import getThreadAsideQuery from "../queries/thread_aside/get_thread_aside.sql"
+import listThreadAsidesQuery from "../queries/thread_aside/list_thread_asides.sql"
+import pruneThreadAsidesQuery from "../queries/thread_aside/prune_thread_asides.sql"
+import updateThreadAsideQuery from "../queries/thread_aside/update_thread_aside.sql"
+import deferThreadAskQuery from "../queries/thread_ask/defer_thread_ask.sql"
+import deleteSettledAsksQuery from "../queries/thread_ask/delete_settled_asks.sql"
+import deliverThreadAskQuery from "../queries/thread_ask/deliver_thread_ask.sql"
+import getThreadAskQuery from "../queries/thread_ask/get_thread_ask.sql"
+import listAllAsksOutQuery from "../queries/thread_ask/list_all_asks_out.sql"
+import listAllOwedAsksQuery from "../queries/thread_ask/list_all_owed_asks.sql"
+import listAsksOutQuery from "../queries/thread_ask/list_asks_out.sql"
+import listOwedAsksQuery from "../queries/thread_ask/list_owed_asks.sql"
+import listSettledAsksOutQuery from "../queries/thread_ask/list_settled_asks_out.sql"
+import moveAskOutQuery from "../queries/thread_ask/move_ask_out.sql"
+import moveOwedAskQuery from "../queries/thread_ask/move_owed_ask.sql"
+import noteAskReminderQuery from "../queries/thread_ask/note_ask_reminder.sql"
+import openThreadAskQuery from "../queries/thread_ask/open_thread_ask.sql"
+import settleThreadAskQuery from "../queries/thread_ask/settle_thread_ask.sql"
+import clearThreadDoneQuery from "../queries/thread_done/clear_thread_done.sql"
+import deleteThreadDoneQuery from "../queries/thread_done/delete_thread_done.sql"
+import getThreadDoneQuery from "../queries/thread_done/get_thread_done.sql"
+import listAllThreadDoneQuery from "../queries/thread_done/list_all_thread_done.sql"
+import listPendingDoneArchivesQuery from "../queries/thread_done/list_pending_done_archives.sql"
+import markThreadDoneQuery from "../queries/thread_done/mark_thread_done.sql"
+import settleDoneArchiveQuery from "../queries/thread_done/settle_done_archive.sql"
+import deleteHumanInteractionsQuery from "../queries/thread_human_interaction/delete_human_interactions.sql"
+import insertHumanInteractionQuery from "../queries/thread_human_interaction/insert_human_interaction.sql"
+import listHumanInteractionsQuery from "../queries/thread_human_interaction/list_human_interactions.sql"
+import deleteHumanStepsQuery from "../queries/thread_human_steps/delete_human_steps.sql"
+import listHumanStepsQuery from "../queries/thread_human_steps/list_human_steps.sql"
+import upsertHumanStepsQuery from "../queries/thread_human_steps/upsert_human_steps.sql"
+import deleteHumanTodosQuery from "../queries/thread_human_todo/delete_human_todos.sql"
+import listHumanTodoTicksQuery from "../queries/thread_human_todo/list_human_todo_ticks.sql"
+import reportHumanTodoQuery from "../queries/thread_human_todo/report_human_todo.sql"
+import setHumanTodoQuery from "../queries/thread_human_todo/set_human_todo.sql"
+import deleteInboxQuery from "../queries/thread_inbox/delete_inbox.sql"
+import deleteThreadLinksQuery from "../queries/thread_link/delete_thread_links.sql"
+import dropLinkQuery from "../queries/thread_link/drop_link.sql"
+import dropThreadLinkQuery from "../queries/thread_link/drop_thread_link.sql"
+import getLinkByLabelQuery from "../queries/thread_link/get_link_by_label.sql"
+import listThreadLinksQuery from "../queries/thread_link/list_thread_links.sql"
+import listLinkRowsQuery from "../queries/thread_link/list_link_rows.sql"
+import listAllThreadLinksQuery from "../queries/thread_link/list_all_thread_links.sql"
+import moveLinkQuery from "../queries/thread_link/move_link.sql"
+import upsertThreadLinkQuery from "../queries/thread_link/upsert_thread_link.sql"
+import answerThreadQuestionQuery from "../queries/thread_question/answer_thread_question.sql"
+import askThreadQuestionQuery from "../queries/thread_question/ask_thread_question.sql"
+import assignSettlementDeliveryQuery from "../queries/thread_question/assign_settlement_delivery.sql"
+import deleteThreadQuestionsQuery from "../queries/thread_question/delete_thread_questions.sql"
+import dismissThreadQuestionQuery from "../queries/thread_question/dismiss_thread_question.sql"
+import getThreadQuestionByIdQuery from "../queries/thread_question/get_thread_question_by_id.sql"
+import growThreadQuestionSpecQuery from "../queries/thread_question/grow_thread_question_spec.sql"
+import insertCarriedSettlementQuery from "../queries/thread_question/insert_carried_settlement.sql"
+import listAllThreadQuestionsQuery from "../queries/thread_question/list_all_thread_questions.sql"
+import listCallerQuestionRowsQuery from "../queries/thread_question/list_caller_question_rows.sql"
+import listOpenQuestionRowsQuery from "../queries/thread_question/list_open_question_rows.sql"
+import listOpenThreadQuestionsQuery from "../queries/thread_question/list_open_thread_questions.sql"
+import listOpenThreadQuestionsBySlugQuery from "../queries/thread_question/list_open_thread_questions_by_slug.sql"
+import listThreadQuestionsBySlugQuery from "../queries/thread_question/list_thread_questions_by_slug.sql"
+import listUndeliveredSettlementRowsQuery from "../queries/thread_question/list_undelivered_settlement_rows.sql"
+import listUndeliveredSettlementsQuery from "../queries/thread_question/list_undelivered_settlements.sql"
+import markCarriedSettlementQuery from "../queries/thread_question/mark_carried_settlement.sql"
+import markSettlementDeliveredQuery from "../queries/thread_question/mark_settlement_delivered.sql"
+import markSettlementsDeliveredByQuery from "../queries/thread_question/mark_settlements_delivered_by.sql"
+import reopenAnsweredQuestionQuery from "../queries/thread_question/reopen_answered_question.sql"
+import undeliverDismissalQuery from "../queries/thread_question/undeliver_dismissal.sql"
+import withdrawMovedQuestionQuery from "../queries/thread_question/withdraw_moved_question.sql"
+import withdrawThreadQuestionQuery from "../queries/thread_question/withdraw_thread_question.sql"
+import armThreadStatusWatchQuery from "../queries/thread_status_watch/arm_thread_status_watch.sql"
+import deleteThreadStatusWatchesQuery from "../queries/thread_status_watch/delete_thread_status_watches.sql"
+import dropMovedThreadStatusWatchQuery from "../queries/thread_status_watch/drop_moved_thread_status_watch.sql"
+import dropThreadStatusWatchQuery from "../queries/thread_status_watch/drop_thread_status_watch.sql"
+import getThreadStatusWatchByIdQuery from "../queries/thread_status_watch/get_thread_status_watch_by_id.sql"
+import listArmedThreadStatusWatchRowsQuery from "../queries/thread_status_watch/list_armed_thread_status_watch_rows.sql"
+import listArmedThreadStatusWatchesQuery from "../queries/thread_status_watch/list_armed_thread_status_watches.sql"
+import listArmedThreadStatusWatchesBySlugQuery from "../queries/thread_status_watch/list_armed_thread_status_watches_by_slug.sql"
+import listThreadStatusWatchesBySlugQuery from "../queries/thread_status_watch/list_thread_status_watches_by_slug.sql"
+import moveThreadStatusWatchQuery from "../queries/thread_status_watch/move_thread_status_watch.sql"
+import setThreadStatusWatchCursorQuery from "../queries/thread_status_watch/set_thread_status_watch_cursor.sql"
+import settleThreadStatusWatchQuery from "../queries/thread_status_watch/settle_thread_status_watch.sql"
+import updateThreadStatusWatchQuery from "../queries/thread_status_watch/update_thread_status_watch.sql"
+import deleteThreadSteersQuery from "../queries/thread_steer/delete_thread_steers.sql"
+import listAllThreadSteersQuery from "../queries/thread_steer/list_all_thread_steers.sql"
+import listThreadSteersQuery from "../queries/thread_steer/list_thread_steers.sql"
+import recordThreadSteerQuery from "../queries/thread_steer/record_thread_steer.sql"
+import recordThreadSteerReplyQuery from "../queries/thread_steer/record_thread_steer_reply.sql"
+import armTimerQuery from "../queries/thread_timer/arm_timer.sql"
+import cancelTimerQuery from "../queries/thread_timer/cancel_timer.sql"
+import deleteThreadTimersQuery from "../queries/thread_timer/delete_thread_timers.sql"
+import fireTimerQuery from "../queries/thread_timer/fire_timer.sql"
+import getTimerByIdQuery from "../queries/thread_timer/get_timer_by_id.sql"
+import listArmedTimerIdsQuery from "../queries/thread_timer/list_armed_timer_ids.sql"
+import listArmedTimersQuery from "../queries/thread_timer/list_armed_timers.sql"
+import listArmedTimersBySlugQuery from "../queries/thread_timer/list_armed_timers_by_slug.sql"
+import listDueTimersQuery from "../queries/thread_timer/list_due_timers.sql"
+import listTimersBySlugQuery from "../queries/thread_timer/list_timers_by_slug.sql"
+import moveTimersQuery from "../queries/thread_timer/move_timers.sql"
+import armThreadWatchQuery from "../queries/thread_watch/arm_thread_watch.sql"
+import deleteThreadWatchesQuery from "../queries/thread_watch/delete_thread_watches.sql"
+import dropThreadWatchQuery from "../queries/thread_watch/drop_thread_watch.sql"
+import getArmedThreadWatchQuery from "../queries/thread_watch/get_armed_thread_watch.sql"
+import getThreadWatchByIdQuery from "../queries/thread_watch/get_thread_watch_by_id.sql"
+import listArmedThreadWatchesQuery from "../queries/thread_watch/list_armed_thread_watches.sql"
+import listArmedThreadWatchesBySlugQuery from "../queries/thread_watch/list_armed_thread_watches_by_slug.sql"
+import listExpiredThreadWatchesQuery from "../queries/thread_watch/list_expired_thread_watches.sql"
+import listThreadWatchesBySlugQuery from "../queries/thread_watch/list_thread_watches_by_slug.sql"
+import settleThreadWatchQuery from "../queries/thread_watch/settle_thread_watch.sql"
+import deleteThreadWorktreesQuery from "../queries/thread_worktree/delete_thread_worktrees.sql"
+import dropThreadWorktreeQuery from "../queries/thread_worktree/drop_thread_worktree.sql"
+import dropWorktreesQuery from "../queries/thread_worktree/drop_worktrees.sql"
+import findThreadWorktreeQuery from "../queries/thread_worktree/find_thread_worktree.sql"
+import insertThreadWorktreeQuery from "../queries/thread_worktree/insert_thread_worktree.sql"
+import listAllThreadWorktreesQuery from "../queries/thread_worktree/list_all_thread_worktrees.sql"
+import listRegisteredCheckoutPathsQuery from "../queries/thread_worktree/list_registered_checkout_paths.sql"
+import listWorktreeRowsQuery from "../queries/thread_worktree/list_worktree_rows.sql"
+import moveWorktreesQuery from "../queries/thread_worktree/move_worktrees.sql"
+import insertTombstoneQuery from "../queries/tombstone/insert_tombstone.sql"
+import listTombstonesQuery from "../queries/tombstone/list_tombstones.sql"
+import getWakeDueAtQuery from "../queries/wake/get_wake_due_at.sql"
 
 // The UI-state store (never .frizz/): session registry + settings. ONE SQLite file for the whole
 // machine, `<data>/ui.db` (frizz-db.ts), every row tagged with its project and every statement here
@@ -189,7 +463,7 @@ export interface SessionRow {
   // When the OPERATOR last set model/effort (ISO). Sibling of permission_set_at: only setProfile stamps
   // it — never the tailer's observed write-back. Its PRESENCE is what separates a chosen pair from an
   // observed one, and both readers turn on that: the board keeps the composer selector on the pick
-  // (resolveSessionProfile) and the write-back stays off the row entirely (observedProfileIfCurrentStmt).
+  // (resolveSessionProfile) and the write-back stays off the row entirely (set_observed_profile_if_current.sql).
   // Both backends' setThreadProfile paths stamp it — the "codex-only" this used to claim was never true
   // of the shipped router, and reading it that way is what let a claude pick be silently overwritten.
   // Null on pre-migration rows and on any row whose profile nobody has set by hand.
@@ -1774,7 +2048,7 @@ export const STORAGE_SCHEMA = `
     -- then 'fired' — which is what stops a second delivery once the outbox has pruned the terminal row
     -- that would otherwise dedupe it — or 'cancelled' when the worker withdraws it.
     CREATE TABLE IF NOT EXISTS thread_timer (
-      id          TEXT PRIMARY KEY,
+      id          TEXT PRIMARY KEY NOT NULL,
       project_id  TEXT NOT NULL,
       thread_slug TEXT NOT NULL,
       prompt      TEXT NOT NULL,
@@ -1795,7 +2069,7 @@ export const STORAGE_SCHEMA = `
     -- every later review or comment, and the PR's own state moving — a label, a conflict, a review
     -- request — so it stays armed and carries a cursor; only a merge or a close settles it.
     CREATE TABLE IF NOT EXISTS pr_watch (
-      id          TEXT PRIMARY KEY,
+      id          TEXT PRIMARY KEY NOT NULL,
       project_id  TEXT NOT NULL,
       thread_slug TEXT NOT NULL,
       owner       TEXT NOT NULL,
@@ -1830,7 +2104,7 @@ export const STORAGE_SCHEMA = `
     -- the worker and capped at a week. The last_* columns are the most recent check, so the read-back and
     -- the expiry wake can say why it has not passed.
     CREATE TABLE IF NOT EXISTS command_watch (
-      id           TEXT PRIMARY KEY,
+      id           TEXT PRIMARY KEY NOT NULL,
       project_id   TEXT NOT NULL,
       thread_slug  TEXT NOT NULL,
       command      TEXT NOT NULL,
@@ -1854,7 +2128,7 @@ export const STORAGE_SCHEMA = `
     -- comes to rest in the human's queue or hands them a new question or step. Repeating, with a cursor of what
     -- was reported; expires_at is REQUIRED, chosen by the worker.
     CREATE TABLE IF NOT EXISTS board_watch (
-      id           TEXT PRIMARY KEY,
+      id           TEXT PRIMARY KEY NOT NULL,
       project_id   TEXT NOT NULL,
       thread_slug  TEXT NOT NULL,
       board        TEXT,
@@ -1874,7 +2148,7 @@ export const STORAGE_SCHEMA = `
     -- thread changes in a way its events ask for. Repeating with a cursor unless \`once\`; expires_at is
     -- REQUIRED, chosen by the worker. Not \`thread_watch\`, which is a thread's wait on its own shell or agent.
     CREATE TABLE IF NOT EXISTS thread_status_watch (
-      id             TEXT PRIMARY KEY,
+      id             TEXT PRIMARY KEY NOT NULL,
       project_id     TEXT NOT NULL,
       thread_slug    TEXT NOT NULL,
       target_project TEXT,
@@ -1894,7 +2168,7 @@ export const STORAGE_SCHEMA = `
       ON thread_status_watch(project_id, thread_slug, state, created_at);
     -- Saved destinations have no liveness or expiry. The label is a stable slot within one thread.
     CREATE TABLE IF NOT EXISTS thread_link (
-      id          TEXT PRIMARY KEY,
+      id          TEXT PRIMARY KEY NOT NULL,
       project_id  TEXT NOT NULL,
       thread_slug TEXT NOT NULL,
       kind        TEXT NOT NULL CHECK (kind IN ('link', 'file')),
@@ -1907,7 +2181,7 @@ export const STORAGE_SCHEMA = `
     -- copy of its conversation. Kept so a page polling one reads it from any server process, and one a
     -- restart cut off reads as lost; the router keeps a thread's newest ASIDE_KEEP and drops older ones.
     CREATE TABLE IF NOT EXISTS thread_aside (
-      id          TEXT PRIMARY KEY,
+      id          TEXT PRIMARY KEY NOT NULL,
       project_id  TEXT NOT NULL,
       thread_slug TEXT NOT NULL,
       question    TEXT NOT NULL,
@@ -1922,7 +2196,7 @@ export const STORAGE_SCHEMA = `
     -- Checkouts a thread registered as its own (2026-11-14, worktree-changes.ts). Like a saved link, no
     -- liveness and no expiry: the rail diffs each one on read, and one removed from disk says so there.
     CREATE TABLE IF NOT EXISTS thread_worktree (
-      id          TEXT PRIMARY KEY,
+      id          TEXT PRIMARY KEY NOT NULL,
       project_id  TEXT NOT NULL,
       thread_slug TEXT NOT NULL,
       path        TEXT NOT NULL,
@@ -1962,7 +2236,7 @@ export const STORAGE_SCHEMA = `
     -- way an un-restated fence never could. (An earlier thread_watch, retired 2026-08-14 with different
     -- kinds and no expiry, is dropped from a legacy file before import — see legacy-project-db.ts.)
     CREATE TABLE IF NOT EXISTS thread_watch (
-      id          TEXT PRIMARY KEY,
+      id          TEXT PRIMARY KEY NOT NULL,
       project_id  TEXT NOT NULL,
       thread_slug TEXT NOT NULL,
       kind        TEXT NOT NULL CHECK (kind IN ('shell', 'agent')),
@@ -1997,7 +2271,7 @@ export const STORAGE_SCHEMA = `
     -- work, which ends; a question waits on a PERSON, and a person owes an answer until they give one.
     -- A timing-out question either re-asks as noise or silently drops something a human still owed.
     CREATE TABLE IF NOT EXISTS thread_question (
-      id          TEXT PRIMARY KEY,
+      id          TEXT PRIMARY KEY NOT NULL,
       project_id  TEXT NOT NULL,
       thread_slug TEXT NOT NULL,
       -- The question TREE as the worker submitted it, validated at the RPC boundary and stored verbatim
@@ -2089,7 +2363,7 @@ export const STORAGE_SCHEMA = `
     -- A question one thread asked another, owed an answer before the thread asked may rest (2026-12-15,
     -- ThreadAskRow). project_id and thread_slug are the thread ASKED; from_project is the asker's.
     CREATE TABLE IF NOT EXISTS thread_ask (
-      id            TEXT PRIMARY KEY,
+      id            TEXT PRIMARY KEY NOT NULL,
       project_id    TEXT NOT NULL,
       thread_slug   TEXT NOT NULL,
       from_project  TEXT NOT NULL,
@@ -2111,7 +2385,7 @@ export const STORAGE_SCHEMA = `
     -- Human lifecycle interactions (Snooze / Mark as done): spliced into the transcript projection as
     -- boundary="human" dividers so stretches before them collapse and newer activity lands cleanly.
     CREATE TABLE IF NOT EXISTS thread_human_interaction (
-      id          TEXT PRIMARY KEY,
+      id          TEXT PRIMARY KEY NOT NULL,
       project_id  TEXT NOT NULL,
       thread_slug TEXT NOT NULL,
       kind        TEXT NOT NULL CHECK (kind IN ('snooze', 'done')),
@@ -2232,16 +2506,10 @@ export function createStorage(source: string | Database, projectId: string): Sto
   const emitSessionLifecycle = (event: SessionLifecycleEvent) => {
     for (const listener of [...lifecycleListeners]) listener(event)
   }
-
-  const selOne = scope.prepare<[string], SessionRow>("SELECT * FROM session WHERE project_id = @project_id AND slug = ?")
-  // ORDER BY slug: a stated order, so a cache patched row by row (below) is the same sequence a fresh
-  // read returns. Without it the order was the planner's — `session_snoozed_until_idx` on a populated
-  // table, so a snooze reordered the registry — which nothing may depend on (the board's client
-  // re-sorts every render) but which no incremental cache could reproduce. The primary key's index
-  // serves both the predicate and this order, so it costs no sort.
-  const selAll = scope.prepare<[], SessionRow>("SELECT * FROM session WHERE project_id = @project_id ORDER BY slug")
   ensureChangeTracking(db)
 
+  const readSession = (slug: string): SessionRow | undefined => scope.run(getSessionQuery, { slug }) ?? undefined
+  const readAdoptionClaim = (slug: string) => (scope.run(getAdoptionClaimQuery, { slug }) as AdoptionClaimRow | null) ?? undefined
   // ---- the whole-table read, memoised --------------------------------------------------------------
   // `allSessions()` is the single hottest operation in the server. It is not a background chore: the
   // tailer calls it TWICE per tick (once at the top of tick(), once inside scanForeign), and the tick
@@ -2283,7 +2551,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
   // The session-log sequence number the cache reflects (change-tracking.ts).
   let cachedAtLogSeq = 0
   const validSlug = (row: SessionRow) => ThreadSlug.safeParse(row.slug).success
-  const readAllSessions = () => selAll.all().filter(validSlug)
+  const readAllSessions = () => scope.run(listSessionsQuery).filter(validSlug)
   // Patch the cached snapshot with the rows written since its watermark. False when the log cannot
   // answer (pruned past the watermark, or a trigger went missing) and the table must be re-read.
   const patchCache = (logHead: number): boolean => {
@@ -2298,7 +2566,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     const next = cachedSessions.slice()
     for (const slug of slugs) {
       const before = cachedBySlug.get(slug)
-      const fresh = ThreadSlug.safeParse(slug).success ? selOne.get(slug) : undefined
+      const fresh = ThreadSlug.safeParse(slug).success ? readSession(slug) : undefined
       const at = sortedIndex(next, slug)
       // The snapshot and its index disagreeing would be a bug here, not a database state; re-read.
       if (before && next[at] !== before) return false
@@ -2352,10 +2620,10 @@ export function createStorage(source: string | Database, projectId: string): Sto
   // speak for. Freshness is identical to allSessions() by construction: same probes, same invalidation.
   const getSession = (slug: string): SessionRow | undefined => {
     if (!ThreadSlug.safeParse(slug).success) return undefined
-    if (db.inTransaction) return selOne.get(slug)
-    if (!cacheIsCurrent() || !cachedSessions) return selOne.get(slug)
+    if (db.inTransaction) return readSession(slug)
+    if (!cacheIsCurrent() || !cachedSessions) return readSession(slug)
     if (!cachedBySlug) cachedBySlug = new Map(cachedSessions.map((row) => [row.slug, row]))
-    return cachedBySlug.get(slug) ?? selOne.get(slug)
+    return cachedBySlug.get(slug) ?? readSession(slug)
   }
 
   // ---- the board's batched registry reads, memoised per table ------------------------------------------
@@ -2383,260 +2651,15 @@ export function createStorage(source: string | Database, projectId: string): Sto
     registryMemo.set(table, { rev, dataVersion, value: fresh })
     return fresh
   }
-  const upsertStmt = scope.prepare(`
-    INSERT INTO session (project_id, slug, session_id, thread_name, spawned_at, last_read_at, unread, exited, title_auto, title_locked, title, state, snoozed_until, snooze_prompt, indefinite_snooze_at, indefinite_snooze_crashed, undated_snooze_by_agent, meta, seen_at, transcript_id, model, effort, profile_pending_model, profile_pending_effort, profile_revision, profile_handoff, permission_mode, permission_pending, control_error, runtime_generation, runtime_control, runtime_control_revision)
-    VALUES (@project_id, @slug, @session_id, @thread_name, @spawned_at, @last_read_at, @unread, @exited, @title_auto, @title_locked, @title, @state, @snoozed_until, @snooze_prompt, @indefinite_snooze_at, @indefinite_snooze_crashed, @undated_snooze_by_agent, @meta, @seen_at, @transcript_id, @model, @effort, @profile_pending_model, @profile_pending_effort, @profile_revision, @profile_handoff, @permission_mode, @permission_pending, @control_error, @runtime_generation, @runtime_control, @runtime_control_revision)
-    ON CONFLICT(project_id, slug) DO UPDATE SET
-      session_id = excluded.session_id,
-      thread_name  = excluded.thread_name,
-      spawned_at = excluded.spawned_at,
-      last_read_at = excluded.last_read_at,
-      unread = excluded.unread,
-      exited = excluded.exited,
-      title_auto = excluded.title_auto,
-      title_locked = excluded.title_locked,
-      title = excluded.title,
-      -- This statement REPLACES the title text, so the provenance of the old one cannot survive it: a
-      -- re-dispatch over a slug whose worker had already named itself would otherwise keep reading as
-      -- agent-written while displaying the fresh dispatch chop. The next title signal sets it again.
-      title_agent = 0,
-      snoozed_until = excluded.snoozed_until,
-      -- Always moves WITH the instant: a spread row carries both, a re-dispatch clears both. An armed
-      -- prompt outliving its deadline would be a wake nothing can ever fire.
-      snooze_prompt = excluded.snooze_prompt,
-      indefinite_snooze_at = excluded.indefinite_snooze_at,
-      indefinite_snooze_crashed = excluded.indefinite_snooze_crashed,
-      undated_snooze_by_agent = excluded.undated_snooze_by_agent,
-      model = excluded.model,
-      effort = excluded.effort,
-      profile_pending_model = excluded.profile_pending_model,
-      profile_pending_effort = excluded.profile_pending_effort,
-      profile_revision = excluded.profile_revision,
-      profile_handoff = excluded.profile_handoff,
-      permission_mode = excluded.permission_mode,
-      permission_pending = excluded.permission_pending,
-      control_error = excluded.control_error,
-      runtime_generation = CASE
-        WHEN session.session_id = excluded.session_id THEN MAX(session.runtime_generation, excluded.runtime_generation)
-        ELSE excluded.runtime_generation
-      END,
-      runtime_control = excluded.runtime_control,
-      runtime_control_revision = excluded.runtime_control_revision,
-      -- A re-dispatch/adopt carries a FRESH session_id, so the old discovered path is stale → adopt the
-      -- incoming value (NULL for a fresh spawn); a resume spreads the existing row, preserving its cache.
-      transcript_id = excluded.transcript_id,
-      archived = 0,
-      state = 'open'
-  `)
-  const insertSessionIfAbsentStmt = scope.prepare(`
-    INSERT INTO session (
-      project_id, slug, session_id, thread_name, spawned_at, last_read_at, unread, exited, archived, rested_at,
-      title_auto, title_locked, title, transcript_id, state, snoozed_until, snooze_prompt,
-      meta, seen_at, backend, agent_session_id,
-      model, effort, profile_pending_model, profile_pending_effort, profile_revision, profile_handoff,
-      permission_mode, permission_pending, control_error,
-      runtime_generation, runtime_control, runtime_control_revision
-    )
-    VALUES (
-      @project_id, @slug, @session_id, @thread_name, @spawned_at, @last_read_at, @unread, @exited, @archived,
-      @rested_at, @title_auto, @title_locked, @title, @transcript_id, @state, @snoozed_until, @snooze_prompt,
-      @meta, @seen_at,
-      @backend, @agent_session_id, @model, @effort, @profile_pending_model,
-      @profile_pending_effort, @profile_revision, @profile_handoff, @permission_mode, @permission_pending,
-      @control_error, @runtime_generation, @runtime_control,
-      @runtime_control_revision
-    )
-    ON CONFLICT(project_id, slug) DO NOTHING
-  `)
-  const selAdoptionClaim = scope.prepare<[string], AdoptionClaimRow>(
-    "SELECT * FROM adoption_claim WHERE project_id = @project_id AND slug = ?",
-  )
-  const selAllAdoptionClaims = scope.prepare<[], AdoptionClaimRow>("SELECT * FROM adoption_claim WHERE project_id = @project_id")
-  const selAllRetiredAdoptionAttempts = scope.prepare<[], RetiredAdoptionAttemptRow>(
-    "SELECT * FROM adoption_retired_attempt WHERE project_id = @project_id ORDER BY retired_at_ms, attempt_token",
-  )
-  const selRetiredAdoptionAttempt = scope.prepare<[string], RetiredAdoptionAttemptRow>(
-    "SELECT * FROM adoption_retired_attempt WHERE project_id = @project_id AND attempt_token = ?",
-  )
-  const putRetiredAdoptionAttempt = scope.prepare(`
-    INSERT OR IGNORE INTO adoption_retired_attempt (project_id, attempt_token, slug, session_id, retired_at_ms)
-    VALUES (@project_id, ?, ?, ?, ?)
-  `)
-  const reserveAdoptionClaimStmt = scope.prepare(`
-    INSERT INTO adoption_claim (
-      project_id, slug, attempt_token, session_id, state, reserved_at_ms, lease_expires_at_ms,
-      recovery_token, pane_id, pane_pid, session_created, finalized_at_ms
-    )
-    SELECT @project_id, @slug, @attempt_token, @session_id, 'reserved', @reserved_at_ms, @lease_expires_at_ms,
-           NULL, NULL, NULL, NULL, NULL
-    WHERE NOT EXISTS (SELECT 1 FROM session WHERE project_id = @project_id AND slug = @slug)
-      AND NOT EXISTS (
-        SELECT 1 FROM adoption_retired_attempt WHERE project_id = @project_id AND attempt_token = @attempt_token
-      )
-    ON CONFLICT DO NOTHING
-  `)
-  const recordAdoptionPaneStmt = scope.prepare(`
-    UPDATE adoption_claim
-    SET state = 'spawned', pane_id = @pane_id, pane_pid = @pane_pid,
-        session_created = @session_created, lease_expires_at_ms = @lease_expires_at_ms
-    WHERE project_id = @project_id AND slug = @slug AND attempt_token = @attempt_token
-      AND state IN ('reserved', 'spawned')
-      AND (
-        pane_id IS NULL OR
-        (pane_id = @pane_id AND pane_pid = @pane_pid AND session_created = @session_created)
-      )
-  `)
-  const renewAdoptionSpawnFenceStmt = scope.prepare(`
-    UPDATE adoption_claim
-    SET lease_expires_at_ms = ?
-    WHERE project_id = @project_id AND slug = ? AND attempt_token = ? AND state IN ('reserved', 'spawned')
-      AND recovery_token IS NULL
-      AND NOT EXISTS (
-        SELECT 1 FROM adoption_retired_attempt
-        WHERE adoption_retired_attempt.project_id = adoption_claim.project_id AND attempt_token = adoption_claim.attempt_token
-      )
-  `)
-  const finalizeAdoptionClaimStmt = scope.prepare(`
-    UPDATE adoption_claim
-    SET state = 'finalized', finalized_at_ms = ?, recovery_token = NULL
-    WHERE project_id = @project_id AND slug = ? AND attempt_token = ? AND session_id = ? AND state IN ('reserved', 'spawned')
-  `)
-  const rearmFinalizedAdoptionClaimStmt = scope.prepare(`
-    UPDATE adoption_claim
-    SET attempt_token = @attempt_token, state = 'reserved', reserved_at_ms = @reserved_at_ms,
-        lease_expires_at_ms = @lease_expires_at_ms, recovery_token = NULL,
-        pane_id = NULL, pane_pid = NULL, session_created = NULL, finalized_at_ms = NULL
-    WHERE project_id = @project_id AND slug = @slug AND session_id = @session_id AND attempt_token = @previous_attempt_token
-      AND state = 'finalized'
-      AND EXISTS (
-        SELECT 1 FROM session
-        WHERE session.project_id = adoption_claim.project_id AND session.slug = adoption_claim.slug AND session.session_id = adoption_claim.session_id
-      )
-  `)
-  const finalizeAdoptionRespawnClaimStmt = scope.prepare(`
-    UPDATE adoption_claim
-    SET state = 'finalized', finalized_at_ms = ?, recovery_token = NULL
-    WHERE project_id = @project_id AND slug = ? AND attempt_token = ? AND session_id = ? AND state IN ('reserved', 'spawned')
-      AND EXISTS (
-        SELECT 1 FROM session
-        WHERE session.project_id = adoption_claim.project_id AND session.slug = adoption_claim.slug AND session.session_id = adoption_claim.session_id
-      )
-  `)
-  const restoreAdoptionNoPaneStmt = scope.prepare(`
-    UPDATE adoption_claim
-    SET state = 'finalized', recovery_token = NULL,
-        pane_id = NULL, pane_pid = NULL, session_created = NULL,
-        finalized_at_ms = COALESCE(finalized_at_ms, reserved_at_ms)
-    WHERE project_id = @project_id AND slug = ? AND attempt_token = ? AND state IN ('reserved', 'spawned')
-      AND EXISTS (
-        SELECT 1 FROM session
-        WHERE session.project_id = adoption_claim.project_id AND session.slug = adoption_claim.slug AND session.session_id = adoption_claim.session_id
-      )
-  `)
-  const deleteAbandonedAdoptionClaimStmt = scope.prepare(`
-    DELETE FROM adoption_claim
-    WHERE project_id = @project_id AND slug = ? AND attempt_token = ? AND state IN ('reserved', 'spawned')
-  `)
-  const beginAdoptionRecoveryStmt = scope.prepare(`
-    UPDATE adoption_claim
-    SET state = 'recovering', recovery_token = ?, lease_expires_at_ms = ?
-    WHERE project_id = @project_id AND slug = ? AND attempt_token = ? AND state != 'finalized' AND lease_expires_at_ms <= ?
-  `)
-  const restoreRecoveredAdoptionNoPaneStmt = scope.prepare(`
-    UPDATE adoption_claim
-    SET state = 'finalized', recovery_token = NULL,
-        pane_id = NULL, pane_pid = NULL, session_created = NULL,
-        finalized_at_ms = COALESCE(finalized_at_ms, reserved_at_ms)
-    WHERE project_id = @project_id AND slug = ? AND attempt_token = ? AND state = 'recovering' AND recovery_token = ?
-      AND EXISTS (
-        SELECT 1 FROM session
-        WHERE session.project_id = adoption_claim.project_id AND session.slug = adoption_claim.slug AND session.session_id = adoption_claim.session_id
-      )
-  `)
-  const deleteRecoveredAdoptionClaimStmt = scope.prepare(`
-    DELETE FROM adoption_claim
-    WHERE project_id = @project_id AND slug = ? AND attempt_token = ? AND state = 'recovering' AND recovery_token = ?
-  `)
-  const delFinalizedAdoptionClaim = scope.prepare(`
-    DELETE FROM adoption_claim WHERE project_id = @project_id AND slug = ? AND session_id = ? AND state = 'finalized'
-  `)
-  const retireFinalizedAdoptionClaimStmt = scope.prepare(`
-    DELETE FROM adoption_claim
-    WHERE project_id = @project_id AND slug = ? AND session_id = ? AND attempt_token = ? AND state = 'finalized'
-  `)
-  const readStmt = scope.prepare("UPDATE session SET last_read_at = ?, unread = 0 WHERE project_id = @project_id AND slug = ?")
-  const unreadStmt = scope.prepare("UPDATE session SET unread = ? WHERE project_id = @project_id AND slug = ?")
-  const unreadIfCurrentStmt = scope.prepare(`
-    UPDATE session SET unread = ?
-    WHERE project_id = @project_id AND slug = ? AND session_id = ? AND runtime_generation = ?
-  `)
-  const exitedStmt = scope.prepare("UPDATE session SET exited = ? WHERE project_id = @project_id AND slug = ?")
-  const exitedIfCurrentStmt = scope.prepare(`
-    UPDATE session SET exited = ?
-    WHERE project_id = @project_id AND slug = ? AND session_id = ? AND runtime_generation = ?
-  `)
-  // Marking done ends the human's snooze, whichever kind. `bg_snooze_rested_at` stays: it records which
-  // handoffs the human has reached (board.ts reachedSince), and it snoozes nothing.
-  const CLEAR_SNOOZE = "snoozed_until = NULL, snooze_prompt = NULL, indefinite_snooze_at = NULL, indefinite_snooze_crashed = 0"
-  const completeIfCurrentStmt = scope.prepare(`
-    UPDATE session
-    SET exited = 1, state = 'archived', archived = 1, unread = 0, ${CLEAR_SNOOZE},
-      archived_at = CASE WHEN state = 'archived' AND archived_at IS NOT NULL THEN archived_at ELSE ? END
-    WHERE project_id = @project_id AND slug = ? AND session_id = ? AND runtime_generation = ?
-  `)
-  const restedStmt = scope.prepare("UPDATE session SET rested_at = ? WHERE project_id = @project_id AND slug = ?")
-  const restedIfCurrentStmt = scope.prepare(`
-    UPDATE session SET rested_at = ?
-    WHERE project_id = @project_id AND slug = ? AND session_id = ? AND runtime_generation = ?
-  `)
-  const seenStmt = scope.prepare("UPDATE session SET seen_at = ? WHERE project_id = @project_id AND slug = ?")
-  const transcriptIdStmt = scope.prepare("UPDATE session SET transcript_id = ? WHERE project_id = @project_id AND slug = ?")
-  const transcriptIdIfCurrentStmt = scope.prepare(`
-    UPDATE session SET transcript_id = ?
-    WHERE project_id = @project_id AND slug = ? AND session_id = ? AND runtime_generation = ?
-  `)
-  // The Done band's order key, written by every archiving statement: archiving stamps the instant it is
-  // handed, unless the row is ALREADY archived with one (a second Mark as done does not move the row to
-  // the top of Done), and opening clears it. SET reads the row as it was before the update, so `state`
-  // and `archived_at` here are the old values. Takes two parameters: the archiving flag, then the instant.
-  const ARCHIVED_AT_SET = "archived_at = CASE WHEN ? = 1 THEN CASE WHEN state = 'archived' AND archived_at IS NOT NULL THEN archived_at ELSE ? END ELSE NULL END"
-  // CLEAR_SNOOZE, only where the write archives: three flags, one per column.
-  const END_SNOOZE_IF_ARCHIVING = "snoozed_until = CASE WHEN ? = 1 THEN NULL ELSE snoozed_until END, snooze_prompt = CASE WHEN ? = 1 THEN NULL ELSE snooze_prompt END, indefinite_snooze_at = CASE WHEN ? = 1 THEN NULL ELSE indefinite_snooze_at END"
-  const stateStmt = scope.prepare(
-    `UPDATE session SET state = ?, archived = ?, unread = CASE WHEN ? = 1 THEN 0 ELSE unread END, ${END_SNOOZE_IF_ARCHIVING}, ${ARCHIVED_AT_SET} WHERE project_id = @project_id AND slug = ?`,
-  )
-  const stateIfCurrentStmt = scope.prepare(`
-    UPDATE session SET state = ?, archived = ?,
-      unread = CASE WHEN ? = 1 THEN 0 ELSE unread END,
-      ${END_SNOOZE_IF_ARCHIVING},
-      ${ARCHIVED_AT_SET}
-    WHERE project_id = @project_id AND slug = ? AND session_id = ? AND runtime_generation = ?
-  `)
-  const runningSinceStmt = scope.prepare("UPDATE session SET running_since = ? WHERE project_id = @project_id AND slug = ?")
-  // THE ONE WRITER OF THE HUMAN'S SNOOZE, whichever kind (shared ThreadSnooze): every column in one
-  // statement, so a kind that replaces another can never leave the old one standing beside it. The guard is
-  // for a write bound to the session the caller read.
-  const snoozeStmt = scope.prepare(`
-    UPDATE session SET snoozed_until = @until, snooze_prompt = @prompt, bg_snooze_rested_at = @since,
-      indefinite_snooze_at = @since, indefinite_snooze_crashed = @crashed, undated_snooze_by_agent = @by_agent
-    WHERE project_id = @project_id AND slug = @slug
-      AND (@session_id IS NULL OR (session_id = @session_id AND runtime_generation = @generation))
-  `)
-  const clearClockSnoozeStmt = scope.prepare("UPDATE session SET snoozed_until = NULL, snooze_prompt = NULL WHERE project_id = @project_id AND slug = ?")
-  const endActivitySnoozeStmt = scope.prepare("UPDATE session SET indefinite_snooze_at = NULL, indefinite_snooze_crashed = 0 WHERE project_id = @project_id AND slug = ? AND indefinite_snooze_at = ?")
-  const pinnedAtStmt = scope.prepare("UPDATE session SET pinned_at = ? WHERE project_id = @project_id AND slug = ?")
-  // THE PINNED BAND'S ORDER IS ITS INSTANTS (web groups.ts sectionThreads: oldest pin first, slug on a
-  // tie), so a drag in the band is written as those same instants dealt back out in the new order: the
-  // earliest goes to the top row, the next to the second, and so on. Nothing reads `pinned_at` as a time
-  // — it is a sort key and a flag — and dealing out the SAME instants keeps the one rule a new pin needs:
-  // it is stamped now, later than every instant on the shelf, so it still lands at the bottom.
-  // Strictly increasing, so a same-millisecond pair cannot fall back on the slug order and undo the drag.
-  // Read and write are one transaction, so the shelf cannot change between them.
-  const pinShelfStmt = scope.prepare<[], { slug: string; pinned_at: string }>(
-    "SELECT slug, pinned_at FROM session WHERE project_id = @project_id AND pinned_at IS NOT NULL ORDER BY pinned_at, slug",
-  )
   const reorderPinned = db.transaction((slugs: readonly string[]) => {
-    const shelf = pinShelfStmt.all() as { slug: string; pinned_at: string }[]
+    // THE PINNED BAND'S ORDER IS ITS INSTANTS (web groups.ts sectionThreads: oldest pin first, slug on a
+    // tie), so a drag in the band is written as those same instants dealt back out in the new order: the
+    // earliest goes to the top row, the next to the second, and so on. Nothing reads `pinned_at` as a time
+    // — it is a sort key and a flag — and dealing out the SAME instants keeps the one rule a new pin needs:
+    // it is stamped now, later than every instant on the shelf, so it still lands at the bottom.
+    // Strictly increasing, so a same-millisecond pair cannot fall back on the slug order and undo the drag.
+    // Read and write are one transaction, so the shelf cannot change between them.
+    const shelf = scope.run(listPinnedSessionsQuery) as { slug: string; pinned_at: string }[]
     const current = shelf.map((row) => row.slug)
     const onShelf = new Set(current)
     const listed = [...new Set(slugs)].filter((slug) => onShelf.has(slug))
@@ -2646,679 +2669,93 @@ export function createStorage(source: string | Database, projectId: string): Sto
     order.forEach((slug, index) => {
       const parsed = Date.parse(shelf[index]!.pinned_at)
       previous = Number.isFinite(parsed) && parsed > previous ? parsed : previous + 1
-      pinnedAtStmt.run(new Date(previous).toISOString(), slug)
+      scope.run(setPinnedAtQuery, { pinnedAt: new Date(previous).toISOString(), slug })
     })
   })
-  const leavePinnedAtStmt = scope.prepare("UPDATE session SET leave_pinned_at = ? WHERE project_id = @project_id AND slug = ?")
-  const labelsStmt = scope.prepare("UPDATE session SET labels = ? WHERE project_id = @project_id AND slug = ?")
-  const placePinStmt = scope.prepare(
-    "UPDATE session SET pinned_at = ? WHERE project_id = @project_id AND slug = ? AND pinned_at IS NOT NULL",
-  )
   const placePins = db.transaction((pins: readonly { slug: string; at: string }[]) => {
-    for (const pin of pins) placePinStmt.run(pin.at, pin.slug)
+    for (const pin of pins) scope.run(placePinQuery, { pinnedAt: pin.at, slug: pin.slug })
   })
-  // Every SET expression here reads the ORIGINAL row (SQLite evaluates the whole SET list against the
-  // pre-update values), which is what lets one statement decide whether this write is a new arming or
-  // an edit of the existing one. The generation — and with it the last-fired stamp — is preserved
-  // exactly when the TEXT is unchanged, so toggling off and on again does not supersede a bump already
-  // in flight for those same words, while editing the text does.
-  // THE RECURRING PROMPT'S SET LIST, shared verbatim by the session-guarded and the by-slug statements
-  // so the operator's path and the worker's path can never drift in behaviour — only in their WHERE.
-  //
-  // Every expression on the right reads the ORIGINAL row, so ONE statement decides whether this write is
-  // a fresh arming or an edit: the generation survives exactly when the text AND the interval are both
-  // unchanged. That is what makes a bare trigger flip non-destructive.
-  //
-  // The three fired-stamps clear ASYMMETRICALLY, and deliberately. A prompt edit invalidates all three
-  // (the words that fired are gone). An interval-only change invalidates only the SCHEDULE's clock — the
-  // rest and post-compaction triggers have no cadence for the interval to describe, so wiping their
-  // "last sent" readout would be a lie about when the operator's text last reached the worker.
-  const RECURRING_SET = `
-      recurring_prompt = ?,
-      recurring_interval_ms = CASE WHEN ? IS NULL THEN NULL ELSE ? END,
-      recurring_on_rest = ?,
-      recurring_on_schedule = ?,
-      recurring_on_compact = ?,
-      recurring_armed_at = CASE
-        WHEN ? IS NULL THEN NULL
-        WHEN recurring_armed_at IS NOT NULL AND recurring_prompt IS ? AND recurring_interval_ms IS ? THEN recurring_armed_at
-        ELSE ? END,
-      recurring_rest_fired_at = CASE
-        WHEN ? IS NULL THEN NULL
-        WHEN recurring_armed_at IS NOT NULL AND recurring_prompt IS ? THEN recurring_rest_fired_at
-        ELSE NULL END,
-      recurring_schedule_fired_at = CASE
-        WHEN ? IS NULL THEN NULL
-        WHEN recurring_armed_at IS NOT NULL AND recurring_prompt IS ? AND recurring_interval_ms IS ? THEN recurring_schedule_fired_at
-        ELSE NULL END,
-      recurring_compact_fired_at = CASE
-        WHEN ? IS NULL THEN NULL
-        WHEN recurring_armed_at IS NOT NULL AND recurring_prompt IS ? THEN recurring_compact_fired_at
-        ELSE NULL END`
-  // The 17 bound values RECURRING_SET consumes, in order. Factored out for the same reason the SET list
-  // is: writing this argument list twice is how the two paths silently diverge.
+  // The operator's path and the worker's path both bind this and run set_recurring.sql.
   const recurringArgs = ({ prompt, stopHook, heartbeat, postCompaction, intervalMs, armedAt }: RecurringWrite) => {
     // A cleared row keeps nothing: no cadence, and every trigger off. No trigger can be left on over a
     // null prompt, or the scheduler would hold an armed row with nothing to say.
     const ms = prompt === null ? null : intervalMs
     const flag = (on: boolean) => (prompt === null || !on ? 0 : 1)
-    return [
-      prompt,
-      ms, ms,
-      flag(stopHook),
-      flag(heartbeat),
-      flag(postCompaction),
-      prompt, prompt, ms, armedAt,
-      prompt, prompt,
-      prompt, prompt, ms,
-      prompt, prompt,
-    ] as const
+    return { prompt, intervalMs: ms, onRest: flag(stopHook), onSchedule: flag(heartbeat), onCompact: flag(postCompaction), armedAt }
   }
-  const recurringStmt = scope.prepare(`UPDATE session SET ${RECURRING_SET}
-    WHERE project_id = @project_id AND slug = ? AND session_id = ? AND runtime_generation = ?`)
-  const recurringBySlugStmt = scope.prepare(`UPDATE session SET ${RECURRING_SET} WHERE project_id = @project_id AND slug = ?`)
-  const recurringRestFiredStmt = scope.prepare(`
-    UPDATE session SET recurring_rest_fired_at = ?
-    WHERE project_id = @project_id AND slug = ? AND recurring_armed_at = ?
-  `)
-  const recurringScheduleFiredStmt = scope.prepare(`
-    UPDATE session SET recurring_schedule_fired_at = ?
-    WHERE project_id = @project_id AND slug = ? AND recurring_armed_at = ?
-  `)
-  const recurringCompactFiredStmt = scope.prepare(`
-    UPDATE session SET recurring_compact_fired_at = ?
-    WHERE project_id = @project_id AND slug = ? AND recurring_armed_at = ?
-  `)
-  // ---- ONE-OFF TIMERS ----------------------------------------------------------------------------
-  const armTimerStmt = scope.prepare(`
-    INSERT INTO thread_timer (project_id, id, thread_slug, prompt, description, fire_at, state, created_at, settled_at)
-    VALUES (@project_id, @id, @slug, @prompt, @description, @fireAtMs, 'armed', @createdAtMs, NULL)
-  `)
-  const timersBySlugStmt = scope.prepare<[string], ThreadTimerRow>(
-    "SELECT * FROM thread_timer WHERE project_id = @project_id AND thread_slug = ? ORDER BY fire_at, id",
-  )
-  const armedTimersBySlugStmt = scope.prepare<[string], ThreadTimerRow>(
-    "SELECT * FROM thread_timer WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed' ORDER BY fire_at, id",
-  )
-  // The board's batched read of the same rows: every armed timer this project holds, in the SAME
-  // `fire_at, id` order the per-slug statement above uses, so grouping it by slug reproduces that
-  // statement's answer for every thread at once. Distinct from `dueTimersStmt` directly below, which
-  // is the scheduler's and carries a deadline predicate this one must not.
-  const armedTimersStmt = scope.prepare<[], ThreadTimerRow>(
-    "SELECT * FROM thread_timer WHERE project_id = @project_id AND state = 'armed' ORDER BY fire_at, id",
-  )
-  const timerByIdStmt = scope.prepare<[string], ThreadTimerRow>("SELECT * FROM thread_timer WHERE project_id = @project_id AND id = ?")
-  const dueTimersStmt = scope.prepare<[number], ThreadTimerRow>(
-    "SELECT * FROM thread_timer WHERE project_id = @project_id AND state = 'armed' AND fire_at <= ? ORDER BY fire_at, id",
-  )
-  const cancelTimerStmt = scope.prepare(`
-    UPDATE thread_timer SET state = 'cancelled', settled_at = ?
-    WHERE project_id = @project_id AND id = ? AND thread_slug = ? AND state = 'armed'
-  `)
-  const fireTimerStmt = scope.prepare(`
-    UPDATE thread_timer SET state = 'fired', settled_at = ?
-    WHERE project_id = @project_id AND id = ? AND state = 'armed'
-  `)
-  const delThreadTimers = scope.prepare("DELETE FROM thread_timer WHERE project_id = @project_id AND thread_slug = ?")
-  // IDEMPOTENT PER ANCHOR, which is what `settleSignoffNudge` has always claimed ("a retry of the same
-  // delivery cannot count twice while a genuinely new fenceless rest does") and what the statement did
-  // not do — it incremented unconditionally. That gap was harmless only while exactly one call site
-  // counted; a nudge is now counted when it is SENT, and the confirm path that runs later for the same
-  // item would otherwise count it a second time. `IS NOT` rather than `<>` so a NULL anchor (a fresh row,
-  // or one just cleared by `resetSignoffNudges`) still counts.
-  const countNudgeStmt = scope.prepare(`
-    UPDATE session SET signoff_nudges = signoff_nudges + 1, signoff_nudge_anchor = ?
-    WHERE project_id = @project_id AND slug = ? AND signoff_nudge_anchor IS NOT ?
-  `)
-  const resetNudgesStmt = scope.prepare(`
-    UPDATE session SET signoff_nudges = 0, signoff_nudge_anchor = NULL
-    WHERE project_id = @project_id AND slug = ? AND signoff_nudges > 0
-  `)
-  // IDEMPOTENT PER ANCHOR, like the nudge's count above, and the anchor is the REST being corrected
-  // (2026-10-13). It incremented unconditionally while each correction passed its own delivery id, so a
-  // rest with two things wrong spent two of the three bumps (scheduler parkCapSpent).
-  const countParkBumpStmt = scope.prepare(`
-    UPDATE session SET park_bumps = park_bumps + 1, park_bump_anchor = ?
-    WHERE project_id = @project_id AND slug = ? AND park_bump_anchor IS NOT ?
-  `)
-  const resetParkBumpsStmt = scope.prepare(`
-    UPDATE session SET park_bumps = 0, park_bump_anchor = NULL
-    WHERE project_id = @project_id AND slug = ? AND park_bumps > 0
-  `)
-  const armPrWatchStmt = scope.prepare(`
-    INSERT INTO pr_watch (project_id, id, thread_slug, kind, owner, repo, number, state, created_at, settled_at, cursor, expires_at, run_sha, run_workflow, run_node_id)
-    VALUES (@project_id, @id, @slug, @kind, @owner, @repo, @number, 'armed', @createdAtMs, NULL, @cursor, @expiresAtMs, @runSha, @runWorkflow, @runNodeId)
-  `)
-  const resolveRunWatchStmt = scope.prepare(
-    "UPDATE pr_watch SET number = ?, run_node_id = ? WHERE project_id = @project_id AND id = ? AND state = 'armed' AND kind = 'run'",
-  )
-  const expiredPrWatchesStmt = scope.prepare<[number], PrWatchRow>(
-    "SELECT * FROM pr_watch WHERE project_id = @project_id AND state = 'armed' AND expires_at IS NOT NULL AND expires_at <= ? ORDER BY expires_at, id",
-  )
-  const prWatchesBySlugStmt = scope.prepare<[string], PrWatchRow>(
-    "SELECT * FROM pr_watch WHERE project_id = @project_id AND thread_slug = ? ORDER BY created_at, id",
-  )
-  const armedPrWatchesBySlugStmt = scope.prepare<[string], PrWatchRow>(
-    "SELECT * FROM pr_watch WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed' ORDER BY created_at, id",
-  )
-  const prWatchByIdStmt = scope.prepare<[string], PrWatchRow>("SELECT * FROM pr_watch WHERE project_id = @project_id AND id = ?")
-  const armedPrWatchesStmt = scope.prepare<[], PrWatchRow>(
-    "SELECT * FROM pr_watch WHERE project_id = @project_id AND state = 'armed' ORDER BY created_at, id",
-  )
-  const dropPrWatchStmt = scope.prepare(`
-    UPDATE pr_watch SET state = 'dropped', settled_at = ?
-    WHERE project_id = @project_id AND id = ? AND thread_slug = ? AND state = 'armed'
-  `)
-  const settlePrWatchStmt = scope.prepare(`
-    UPDATE pr_watch SET state = 'settled', settled_at = ?
-    WHERE project_id = @project_id AND id = ? AND state = 'armed'
-  `)
-  const prWatchCursorStmt = scope.prepare("UPDATE pr_watch SET cursor = ? WHERE project_id = @project_id AND id = ? AND state = 'armed'")
-  const delPrWatches = scope.prepare("DELETE FROM pr_watch WHERE project_id = @project_id AND thread_slug = ?")
-  const armCommandWatchStmt = scope.prepare<{
-    id: string; slug: string; command: string; description: string | null; everyMs: number; createdAtMs: number; expiresAtMs: number
-    runs: number; lastRunAt: number | null; lastOutcome: string | null; lastExit: number | null; lastOutput: string | null
-  }, CommandWatchRow>(`
-    INSERT INTO command_watch (project_id, id, thread_slug, command, description, every_ms, state, created_at, expires_at, settled_at,
-                               runs, last_run_at, last_outcome, last_exit, last_output)
-    VALUES (@project_id, @id, @slug, @command, @description, @everyMs, 'armed', @createdAtMs, @expiresAtMs, NULL,
-            @runs, @lastRunAt, @lastOutcome, @lastExit, @lastOutput)
-    RETURNING *
-  `)
-  const commandWatchesBySlugStmt = scope.prepare<[string], CommandWatchRow>(
-    "SELECT * FROM command_watch WHERE project_id = @project_id AND thread_slug = ? ORDER BY created_at, id",
-  )
-  const armedCommandWatchesBySlugStmt = scope.prepare<[string], CommandWatchRow>(
-    "SELECT * FROM command_watch WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed' ORDER BY created_at, id",
-  )
-  const commandWatchByIdStmt = scope.prepare<[string], CommandWatchRow>(
-    "SELECT * FROM command_watch WHERE project_id = @project_id AND id = ?",
-  )
-  const armedCommandWatchesStmt = scope.prepare<[], CommandWatchRow>(
-    "SELECT * FROM command_watch WHERE project_id = @project_id AND state = 'armed' ORDER BY created_at, id",
-  )
-  const expiredCommandWatchesStmt = scope.prepare<[number], CommandWatchRow>(
-    "SELECT * FROM command_watch WHERE project_id = @project_id AND state = 'armed' AND expires_at <= ? ORDER BY expires_at, id",
-  )
-  const recordCommandWatchRunStmt = scope.prepare(`
-    UPDATE command_watch SET runs = runs + 1, last_run_at = ?, last_outcome = ?, last_exit = ?, last_output = ?
-    WHERE project_id = @project_id AND id = ? AND state = 'armed'
-  `)
-  const dropCommandWatchStmt = scope.prepare(`
-    UPDATE command_watch SET state = 'dropped', settled_at = ?
-    WHERE project_id = @project_id AND id = ? AND thread_slug = ? AND state = 'armed'
-  `)
-  const settleCommandWatchStmt = scope.prepare(`
-    UPDATE command_watch SET state = ?, settled_at = ?
-    WHERE project_id = @project_id AND id = ? AND state = 'armed'
-  `)
-  const delCommandWatches = scope.prepare("DELETE FROM command_watch WHERE project_id = @project_id AND thread_slug = ?")
-  const armBoardWatchStmt = scope.prepare<{
-    id: string; slug: string; board: string | null; settleMs: number; createdAtMs: number; expiresAtMs: number; cursor: string
-    events: string | null; allBoards: number; urgentSettleMs: number | null; label: string | null
-  }, BoardWatchRow>(`
-    INSERT INTO board_watch (project_id, id, thread_slug, board, settle_ms, state, created_at, expires_at, settled_at, cursor, events, all_boards, urgent_settle_ms, label)
-    VALUES (@project_id, @id, @slug, @board, @settleMs, 'armed', @createdAtMs, @expiresAtMs, NULL, @cursor, @events, @allBoards, @urgentSettleMs, @label)
-    RETURNING *
-  `)
-  const updateBoardWatchStmt = scope.prepare<{
-    id: string; settleMs: number; expiresAtMs: number; cursor: string; events: string | null; urgentSettleMs: number | null; label: string | null
-  }>(`
-    UPDATE board_watch SET settle_ms = @settleMs, expires_at = @expiresAtMs, cursor = @cursor, events = @events, urgent_settle_ms = @urgentSettleMs, label = @label
-    WHERE project_id = @project_id AND id = @id AND state = 'armed'
-  `)
-  const boardWatchesBySlugStmt = scope.prepare<[string], BoardWatchRow>(
-    "SELECT * FROM board_watch WHERE project_id = @project_id AND thread_slug = ? ORDER BY created_at, id",
-  )
-  const armedBoardWatchesBySlugStmt = scope.prepare<[string], BoardWatchRow>(
-    "SELECT * FROM board_watch WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed' ORDER BY created_at, id",
-  )
-  const boardWatchByIdStmt = scope.prepare<[string], BoardWatchRow>("SELECT * FROM board_watch WHERE project_id = @project_id AND id = ?")
-  const armedBoardWatchesStmt = scope.prepare<[], BoardWatchRow>(
-    "SELECT * FROM board_watch WHERE project_id = @project_id AND state = 'armed' ORDER BY created_at, id",
-  )
-  const boardWatchCursorStmt = scope.prepare("UPDATE board_watch SET cursor = ? WHERE project_id = @project_id AND id = ? AND state = 'armed'")
-  const dropBoardWatchStmt = scope.prepare(`
-    UPDATE board_watch SET state = 'dropped', settled_at = ?
-    WHERE project_id = @project_id AND id = ? AND thread_slug = ? AND state = 'armed'
-  `)
-  const expireBoardWatchStmt = scope.prepare(`
-    UPDATE board_watch SET state = 'expired', settled_at = ?
-    WHERE project_id = @project_id AND id = ? AND state = 'armed'
-  `)
-  const delBoardWatches = scope.prepare("DELETE FROM board_watch WHERE project_id = @project_id AND thread_slug = ?")
-  const armThreadStatusWatchStmt = scope.prepare<{
-    id: string; slug: string; targetProject: string | null; targetSlug: string; events: string; settleMs: number; once: number; createdAtMs: number; expiresAtMs: number; cursor: string
-  }, ThreadStatusWatchRow>(`
-    INSERT INTO thread_status_watch (project_id, id, thread_slug, target_project, target_slug, events, settle_ms, once, state, created_at, expires_at, settled_at, cursor)
-    VALUES (@project_id, @id, @slug, @targetProject, @targetSlug, @events, @settleMs, @once, 'armed', @createdAtMs, @expiresAtMs, NULL, @cursor)
-    RETURNING *
-  `)
-  const updateThreadStatusWatchStmt = scope.prepare<{ id: string; events: string; settleMs: number; once: number; expiresAtMs: number; cursor: string }>(`
-    UPDATE thread_status_watch SET events = @events, settle_ms = @settleMs, once = @once, expires_at = @expiresAtMs, cursor = @cursor
-    WHERE project_id = @project_id AND id = @id AND state = 'armed'
-  `)
-  const threadStatusWatchesBySlugStmt = scope.prepare<[string], ThreadStatusWatchRow>(
-    "SELECT * FROM thread_status_watch WHERE project_id = @project_id AND thread_slug = ? ORDER BY created_at, id",
-  )
-  const armedThreadStatusWatchesBySlugStmt = scope.prepare<[string], ThreadStatusWatchRow>(
-    "SELECT * FROM thread_status_watch WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed' ORDER BY created_at, id",
-  )
-  const threadStatusWatchByIdStmt = scope.prepare<[string], ThreadStatusWatchRow>("SELECT * FROM thread_status_watch WHERE project_id = @project_id AND id = ?")
-  const armedThreadStatusWatchesStmt = scope.prepare<[], ThreadStatusWatchRow>(
-    "SELECT * FROM thread_status_watch WHERE project_id = @project_id AND state = 'armed' ORDER BY created_at, id",
-  )
-  const threadStatusWatchCursorStmt = scope.prepare("UPDATE thread_status_watch SET cursor = ? WHERE project_id = @project_id AND id = ? AND state = 'armed'")
-  const dropThreadStatusWatchStmt = scope.prepare(`
-    UPDATE thread_status_watch SET state = 'dropped', settled_at = ?
-    WHERE project_id = @project_id AND id = ? AND thread_slug = ? AND state = 'armed'
-  `)
-  const settleThreadStatusWatchStmt = scope.prepare(`
-    UPDATE thread_status_watch SET state = ?, settled_at = ?
-    WHERE project_id = @project_id AND id = ? AND state = 'armed'
-  `)
-  const delThreadStatusWatches = scope.prepare("DELETE FROM thread_status_watch WHERE project_id = @project_id AND thread_slug = ?")
-  const armMonitorStmt = scope.prepare<{
-    id: string; slug: string; command: string; description: string | null; createdAtMs: number; expiresAtMs: number
-  }, CommandWatchRow>(`
-    INSERT INTO command_watch (project_id, id, thread_slug, command, every_ms, state, created_at, expires_at, settled_at,
-                               runs, kind, description, events)
-    VALUES (@project_id, @id, @slug, @command, 0, 'armed', @createdAtMs, @expiresAtMs, NULL, 0, 'monitor', @description, 0)
-    RETURNING *
-  `)
-  const noteMonitorStartStmt = scope.prepare(`
-    UPDATE command_watch SET runs = runs + 1, pid = ?, pid_started_at = ?
-    WHERE project_id = @project_id AND id = ? AND state = 'armed' AND kind = 'monitor'
-  `)
-  const recordMonitorEventStmt = scope.prepare<[number, string, string], { events: number }>(`
-    UPDATE command_watch SET events = events + 1, last_event_at = ?, last_event = ?
-    WHERE project_id = @project_id AND id = ? AND state = 'armed' AND kind = 'monitor'
-    RETURNING events
-  `)
-  const recordMonitorExitStmt = scope.prepare(`
-    UPDATE command_watch SET pid = NULL, pid_started_at = NULL, last_run_at = ?, last_outcome = ?, last_exit = ?, last_output = ?
-    WHERE project_id = @project_id AND id = ? AND kind = 'monitor'
-  `)
-  const upsertThreadLinkStmt = scope.prepare<{
-    id: string; slug: string; kind: "link" | "file"; label: string; target: string; createdAtMs: number
-  }, ThreadLinkRow>(`
-    INSERT INTO thread_link (project_id, id, thread_slug, kind, label, target, created_at)
-    VALUES (@project_id, @id, @slug, @kind, @label, @target, @createdAtMs)
-    ON CONFLICT (project_id, thread_slug, label) DO UPDATE SET kind = excluded.kind, target = excluded.target
-    RETURNING *
-  `)
-  const threadLinksStmt = scope.prepare<[], ThreadLinkRow>(
-    "SELECT * FROM thread_link WHERE project_id = @project_id ORDER BY created_at, rowid",
-  )
-  const threadLinksBySlugStmt = scope.prepare<[string], ThreadLinkRow>(
-    "SELECT * FROM thread_link WHERE project_id = @project_id AND thread_slug = ? ORDER BY created_at, rowid",
-  )
-  const dropThreadLinkStmt = scope.prepare("DELETE FROM thread_link WHERE project_id = @project_id AND thread_slug = ? AND id = ?")
-  const delThreadLinks = scope.prepare("DELETE FROM thread_link WHERE project_id = @project_id AND thread_slug = ?")
-  const addThreadAsideStmt = scope.prepare<{ id: string; slug: string; question: string; askedAtMs: number }>(`
-    INSERT INTO thread_aside (project_id, id, thread_slug, question, status, asked_at)
-    VALUES (@project_id, @id, @slug, @question, 'waiting', @askedAtMs)
-  `)
-  const pruneThreadAsidesStmt = scope.prepare<[string, string, number]>(`
-    DELETE FROM thread_aside WHERE project_id = @project_id AND thread_slug = ? AND id IN (
-      SELECT id FROM thread_aside WHERE project_id = @project_id AND thread_slug = ?
-      ORDER BY asked_at DESC, rowid DESC LIMIT -1 OFFSET ?
-    )
-  `)
-  const updateThreadAsideStmt = scope.prepare<[string, string, string, string | null, string]>(
-    "UPDATE thread_aside SET status = ?, answer = ?, steps = ?, error = ? WHERE project_id = @project_id AND id = ?",
-  )
-  const getThreadAsideStmt = scope.prepare<[string], ThreadAsideRow>("SELECT * FROM thread_aside WHERE project_id = @project_id AND id = ?")
-  const listThreadAsidesStmt = scope.prepare<[string, number], ThreadAsideRow>(
-    "SELECT * FROM thread_aside WHERE project_id = @project_id AND thread_slug = ? ORDER BY asked_at DESC, rowid DESC LIMIT ?",
-  )
-  const delThreadAsides = scope.prepare("DELETE FROM thread_aside WHERE project_id = @project_id AND thread_slug = ?")
-  const findThreadWorktreeStmt = scope.prepare<[string, string], ThreadWorktreeRow>(
-    "SELECT * FROM thread_worktree WHERE project_id = @project_id AND thread_slug = ? AND path = ?",
-  )
-  const insertThreadWorktreeStmt = scope.prepare<{ id: string; slug: string; path: string; base: string | null; createdAtMs: number }, ThreadWorktreeRow>(`
-    INSERT INTO thread_worktree (project_id, id, thread_slug, path, base, created_at)
-    VALUES (@project_id, @id, @slug, @path, @base, @createdAtMs)
-    ON CONFLICT (project_id, thread_slug, path) DO UPDATE SET base = COALESCE(excluded.base, thread_worktree.base)
-    RETURNING *
-  `)
-  const registeredCheckoutPathsStmt = db.prepare<[], { path: string }>("SELECT DISTINCT path FROM thread_worktree ORDER BY path")
-  const threadWorktreesBySlugStmt = scope.prepare<[string], ThreadWorktreeRow>(
-    "SELECT * FROM thread_worktree WHERE project_id = @project_id AND thread_slug = ? ORDER BY created_at, rowid",
-  )
-  const dropThreadWorktreeStmt = scope.prepare(
-    "DELETE FROM thread_worktree WHERE project_id = @project_id AND thread_slug = ? AND (id = ? OR path = ?)",
-  )
-  const delThreadWorktrees = scope.prepare("DELETE FROM thread_worktree WHERE project_id = @project_id AND thread_slug = ?")
-  const setHumanTodoStmt = scope.prepare<[string, string, number | null]>(`
-    INSERT INTO thread_human_todo (project_id, thread_slug, item_id, done_at) VALUES (@project_id, ?, ?, ?)
-    ON CONFLICT (project_id, thread_slug, item_id) DO UPDATE SET done_at = excluded.done_at
-  `)
-  // COALESCE keeps the instant of the human's own tick: a tick no later than its report is what
-  // human-todos.ts reads as the one that report covered.
-  const reportHumanTodoStmt = scope.prepare<[string, string, number | null, number | null]>(`
-    INSERT INTO thread_human_todo (project_id, thread_slug, item_id, done_at, reported_at) VALUES (@project_id, ?, ?, ?, ?)
-    ON CONFLICT (project_id, thread_slug, item_id) DO UPDATE SET
-      done_at = CASE WHEN excluded.done_at IS NULL THEN NULL ELSE COALESCE(thread_human_todo.done_at, excluded.done_at) END,
-      reported_at = excluded.reported_at
-  `)
-  const humanTodoTicksStmt = scope.prepare<[], ThreadHumanTodoRow>(
-    "SELECT thread_slug, item_id, done_at, reported_at FROM thread_human_todo WHERE project_id = @project_id ORDER BY thread_slug, item_id",
-  )
-  const delHumanTodos = scope.prepare("DELETE FROM thread_human_todo WHERE project_id = @project_id AND thread_slug = ?")
-  const putHumanStepsStmt = scope.prepare<[string, number, string]>(`
-    INSERT INTO thread_human_steps (project_id, thread_slug, at, steps) VALUES (@project_id, ?, ?, ?)
-    ON CONFLICT (project_id, thread_slug) DO UPDATE SET at = excluded.at, steps = excluded.steps
-  `)
-  const humanStepsStmt = scope.prepare<[], { thread_slug: string; at: number; steps: string }>(
-    "SELECT thread_slug, at, steps FROM thread_human_steps WHERE project_id = @project_id",
-  )
-  const delHumanSteps = scope.prepare("DELETE FROM thread_human_steps WHERE project_id = @project_id AND thread_slug = ?")
-  const insertHumanInteractionStmt = scope.prepare<{ id: string; slug: string; kind: ThreadHumanInteractionKind; at: string }, ThreadHumanInteractionRow>(`
-    INSERT INTO thread_human_interaction (project_id, id, thread_slug, kind, at)
-    VALUES (@project_id, @id, @slug, @kind, @at)
-    RETURNING id, thread_slug, kind, at
-  `)
-  const listHumanInteractionsStmt = scope.prepare<[string], ThreadHumanInteractionRow>(
-    "SELECT id, thread_slug, kind, at FROM thread_human_interaction WHERE project_id = @project_id AND thread_slug = ? ORDER BY at, rowid",
-  )
-  const delHumanInteractions = scope.prepare("DELETE FROM thread_human_interaction WHERE project_id = @project_id AND thread_slug = ?")
-  const armThreadWatchStmt = scope.prepare(`
-    INSERT INTO thread_watch (project_id, id, thread_slug, kind, target, state, created_at, expires_at, settled_at)
-    VALUES (@project_id, @id, @slug, @kind, @target, 'armed', @createdAtMs, @expiresAtMs, NULL)
-  `)
-  const armedThreadWatchStmt = scope.prepare<[string, string, string], ThreadWatchRow>(
-    "SELECT * FROM thread_watch WHERE project_id = @project_id AND thread_slug = ? AND kind = ? AND target = ? AND state = 'armed'",
-  )
-  const threadWatchesBySlugStmt = scope.prepare<[string], ThreadWatchRow>(
-    "SELECT * FROM thread_watch WHERE project_id = @project_id AND thread_slug = ? ORDER BY created_at, id",
-  )
-  const armedThreadWatchesBySlugStmt = scope.prepare<[string], ThreadWatchRow>(
-    "SELECT * FROM thread_watch WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed' ORDER BY created_at, id",
-  )
-  const threadWatchByIdStmt = scope.prepare<[string], ThreadWatchRow>("SELECT * FROM thread_watch WHERE project_id = @project_id AND id = ?")
-  const armedThreadWatchesStmt = scope.prepare<[], ThreadWatchRow>(
-    "SELECT * FROM thread_watch WHERE project_id = @project_id AND state = 'armed' ORDER BY created_at, id",
-  )
-  const expiredThreadWatchesStmt = scope.prepare<[number], ThreadWatchRow>(
-    "SELECT * FROM thread_watch WHERE project_id = @project_id AND state = 'armed' AND expires_at <= ? ORDER BY expires_at, id",
-  )
-  const dropThreadWatchStmt = scope.prepare(`
-    UPDATE thread_watch SET state = 'dropped', settled_at = ?
-    WHERE project_id = @project_id AND id = ? AND thread_slug = ? AND state = 'armed'
-  `)
-  const settleThreadWatchStmt = scope.prepare(`
-    UPDATE thread_watch SET state = ?, settled_at = ?
-    WHERE project_id = @project_id AND id = ? AND state = 'armed'
-  `)
-  const delThreadWatches = scope.prepare("DELETE FROM thread_watch WHERE project_id = @project_id AND thread_slug = ?")
-  const askThreadQuestionStmt = scope.prepare(`
-    INSERT INTO thread_question (project_id, id, thread_slug, spec, state, answer, delivered, handle, asked_at, settled_at)
-    VALUES (@project_id, @id, @slug, @spec, 'open', NULL, 0, @handle, @askedAtMs, NULL)
-  `)
-  const growThreadQuestionSpecStmt = scope.prepare(
-    "UPDATE thread_question SET spec = ? WHERE project_id = @project_id AND id = ? AND thread_slug = ? AND state = 'open'",
-  )
-  // TIEBREAK ON ROWID, NOT ID. Every question of one `ask` call shares its `asked_at` — the router stamps
-  // one `now` for the batch — and `qst_…` is random, so ordering by id read a batch back SHUFFLED: the
-  // worker's own first/second was lost, on the card stack and in the `activity` readout alike. rowid is
-  // insertion order, which is the order the worker wrote them (2026-08-28).
-  const threadQuestionsBySlugStmt = scope.prepare<[string], ThreadQuestionRow>(
-    "SELECT * FROM thread_question WHERE project_id = @project_id AND thread_slug = ? ORDER BY asked_at, rowid",
-  )
-  const openThreadQuestionsBySlugStmt = scope.prepare<[string], ThreadQuestionRow>(
-    "SELECT * FROM thread_question WHERE project_id = @project_id AND thread_slug = ? AND state = 'open' ORDER BY asked_at, rowid",
-  )
-  const threadQuestionByIdStmt = scope.prepare<[string], ThreadQuestionRow>("SELECT * FROM thread_question WHERE project_id = @project_id AND id = ?")
-  const openThreadQuestionsStmt = scope.prepare<[], ThreadQuestionRow>(
-    "SELECT * FROM thread_question WHERE project_id = @project_id AND state = 'open' ORDER BY asked_at, rowid",
-  )
-  // The board's batched read. UNFILTERED by state, unlike the statement directly above: the board takes
-  // both halves off one list — the open questions the card asks, and the just-answered ones still on
-  // their way to the worker — so this is the whole-project twin of `threadQuestionsBySlugStmt`, right
-  // down to the rowid tiebreak that keeps one ask's questions in the order the worker wrote them.
-  const allThreadQuestionsStmt = scope.prepare<[], ThreadQuestionRow>(
-    "SELECT * FROM thread_question WHERE project_id = @project_id ORDER BY asked_at, rowid",
-  )
-  const answerThreadQuestionStmt = scope.prepare(`
-    UPDATE thread_question SET state = 'answered', answer = ?, settled_at = ?
-    WHERE project_id = @project_id AND id = ? AND state = 'open'
-  `)
-  // Settled but not yet told to the worker. ANSWERED and DISMISSED, never WITHDRAWN: a withdrawal is the
-  // worker's own act, so telling it about one would be reading its own move back to it.
-  //
-  // ASKED order, not settled order — the same trap as the rowid tiebreak above, one statement over. The
-  // delivery composes the Answers card the human reads back, and the question cards rendered in asked
-  // order; answering a card stamps ONE `settled_at` for the whole batch (router.answerQuestions) and
-  // `qst_…` is random, so `ORDER BY settled_at, id` read a batch back SHUFFLED against the questions —
-  // and against the board's in-flight copy of the same card, which composes from the asked-ordered
-  // listThreadQuestions (2026-09-02).
-  const undeliveredSettlementsStmt = scope.prepare<[], ThreadQuestionRow>(
-    "SELECT * FROM thread_question WHERE project_id = @project_id AND state IN ('answered', 'dismissed') AND delivered = 0 ORDER BY asked_at, rowid",
-  )
-  const markSettlementDeliveredStmt = scope.prepare(
-    "UPDATE thread_question SET delivered = 1 WHERE project_id = @project_id AND id = ? AND delivered = 0",
-  )
-  const assignSettlementDeliveryStmt = scope.prepare(
-    "UPDATE thread_question SET delivery_id = ? WHERE project_id = @project_id AND id = ? AND delivered = 0",
-  )
-  const markSettlementsDeliveredByStmt = scope.prepare(
-    "UPDATE thread_question SET delivered = 1 WHERE project_id = @project_id AND delivery_id = ? AND delivered = 0",
-  )
-  const withdrawThreadQuestionStmt = scope.prepare(`
-    UPDATE thread_question SET state = 'withdrawn', settled_at = ?
-    WHERE project_id = @project_id AND id = ? AND thread_slug = ? AND state = 'open'
-  `)
-  const dismissThreadQuestionStmt = scope.prepare(`
-    UPDATE thread_question SET state = 'dismissed', settled_at = ?
-    WHERE project_id = @project_id AND id = ? AND state = 'open'
-  `)
-  const reopenAnsweredStmt = scope.prepare(`
-    UPDATE thread_question SET state = 'open', answer = NULL, settled_at = NULL, delivered = 0, delivery_id = NULL
-    WHERE project_id = @project_id AND id = ? AND thread_slug = ? AND state = 'answered'
-  `)
-  const undeliverDismissalStmt = scope.prepare(`
-    UPDATE thread_question SET delivered = 0, delivery_id = NULL
-    WHERE project_id = @project_id AND id = ? AND thread_slug = ? AND state = 'dismissed'
-  `)
-  const delThreadQuestions = scope.prepare("DELETE FROM thread_question WHERE project_id = @project_id AND thread_slug = ?")
-  const delThreadDone = scope.prepare("DELETE FROM thread_done WHERE project_id = @project_id AND thread_slug = ?")
-  const delSubAgentSteers = scope.prepare("DELETE FROM subagent_steer WHERE project_id = @project_id AND thread_slug = ?")
-  const markThreadDoneStmt = scope.prepare(`
-    INSERT INTO thread_done (project_id, thread_slug, body, done_at, archive_at_rest) VALUES (@project_id, ?, ?, ?, ?)
-    ON CONFLICT(project_id, thread_slug) DO UPDATE SET body = excluded.body, done_at = excluded.done_at, archive_at_rest = excluded.archive_at_rest
-  `)
-  const getThreadDoneStmt = scope.prepare("SELECT body, done_at, archive_at_rest FROM thread_done WHERE project_id = @project_id AND thread_slug = ?")
-  const pendingDoneArchivesStmt = scope.prepare<[], { thread_slug: string }>(
-    "SELECT thread_slug FROM thread_done WHERE project_id = @project_id AND archive_at_rest = 1",
-  )
-  const settleDoneArchiveStmt = scope.prepare(
-    "UPDATE thread_done SET archive_at_rest = 0 WHERE project_id = @project_id AND thread_slug = ? AND archive_at_rest = 1",
-  )
-  // The board's batched read. No ORDER BY to match: the table's primary key is (project_id,
-  // thread_slug), so a slug selects at most one row and there is nothing for an order to decide.
-  const wakeDueAtStmt = scope.prepare<[string], { at: number | null }>(`
-    SELECT MAX(next_attempt_at) AS at FROM wake_delivery
-    WHERE project_id = @project_id AND thread_slug = ? AND ((state = 'pending' AND attempts = 0) OR (state = 'leased' AND attempts = 1))
-  `)
-  const allThreadDoneStmt = scope.prepare<[], { thread_slug: string; body: string; done_at: number }>(
-    "SELECT thread_slug, body, done_at FROM thread_done WHERE project_id = @project_id",
-  )
-  const clearThreadDoneStmt = scope.prepare("DELETE FROM thread_done WHERE project_id = @project_id AND thread_slug = ?")
-  const recordSubAgentSteerStmt = scope.prepare(`
-    INSERT OR IGNORE INTO subagent_steer (
-      project_id, thread_slug, subagent_id, delivery_id, message, sent_at
-    ) VALUES (@project_id, @slug, @subAgentId, @deliveryId, @message, @sentAtMs)
-  `)
-  const delThreadSteers = scope.prepare("DELETE FROM thread_steer WHERE project_id = @project_id AND thread_slug = ?")
-  const delInbox = scope.prepare("DELETE FROM thread_inbox WHERE project_id = @project_id AND thread_slug = ?")
-  // A forgotten thread's TAKEOVER LINK goes with it (SessionRow.continued_from_slug): a slug is reused, and a
-  // link left behind would name the next thread to take the slug as the one that was continued.
-  const clearContinuedFromStmt = scope.prepare("UPDATE session SET continued_from_slug = NULL, continued_at = NULL WHERE project_id = @project_id AND continued_from_slug = ?")
-  const recordThreadSteerStmt = scope.prepare(`
-    INSERT INTO thread_steer (project_id, thread_slug, to_project, to_slug, sent_at, replied_at)
-    VALUES (@project_id, @slug, @toProject, @toSlug, @sentAtMs, NULL)
-    ON CONFLICT (project_id, thread_slug, to_project, to_slug) DO UPDATE SET sent_at = excluded.sent_at, replied_at = NULL
-  `)
-  const recordThreadSteerReplyStmt = scope.prepare(`
-    UPDATE thread_steer SET replied_at = @atMs
-    WHERE project_id = @project_id AND thread_slug = @slug AND to_project = @fromProject AND to_slug = @fromSlug
-      AND sent_at <= @atMs AND (replied_at IS NULL OR replied_at < sent_at)
-  `)
-  const threadSteersStmt = scope.prepare<[string], ThreadSteerRow>(
-    "SELECT thread_slug, to_project, to_slug, sent_at, replied_at FROM thread_steer WHERE project_id = @project_id AND thread_slug = ? ORDER BY sent_at, rowid",
-  )
-  const allThreadSteersStmt = scope.prepare<[], ThreadSteerRow>(
-    "SELECT thread_slug, to_project, to_slug, sent_at, replied_at FROM thread_steer WHERE project_id = @project_id ORDER BY sent_at, rowid",
-  )
-  // QUESTIONS BETWEEN THREADS (ThreadAskRow). A row belongs to the project of the thread ASKED; the asker's
-  // reads and its takeover go by `from_project`, which is this project's id seen from the other end.
-  const openThreadAskStmt = scope.prepare(`
-    INSERT INTO thread_ask (id, project_id, thread_slug, from_project, from_slug, from_title, to_title, question, asked_at, held_since)
-    VALUES (@id, @project_id, @slug, @fromProject, @fromSlug, @fromTitle, @toTitle, @question, @askedAtMs, @askedAtMs)
-  `)
-  const getThreadAskStmt = scope.prepare<[string], ThreadAskRow>("SELECT * FROM thread_ask WHERE (project_id = @project_id OR from_project = @project_id) AND id = ?")
-  const owedAsksStmt = scope.prepare<[string], ThreadAskRow>("SELECT * FROM thread_ask WHERE project_id = @project_id AND state = 'open' AND thread_slug = ? ORDER BY asked_at, rowid")
-  const allOwedAsksStmt = scope.prepare<[], ThreadAskRow>("SELECT * FROM thread_ask WHERE project_id = @project_id AND state = 'open' ORDER BY asked_at, rowid")
-  const asksOutStmt = scope.prepare<[string], ThreadAskRow>("SELECT * FROM thread_ask WHERE from_project = @project_id AND state = 'open' AND from_slug = ? ORDER BY asked_at, rowid")
-  const settledAsksOutStmt = scope.prepare<[string], ThreadAskRow>("SELECT * FROM thread_ask WHERE from_project = @project_id AND state != 'open' AND from_slug = ? ORDER BY settled_at, rowid")
-  const allAsksOutStmt = scope.prepare<[], ThreadAskRow>("SELECT * FROM thread_ask WHERE from_project = @project_id AND state = 'open' ORDER BY asked_at, rowid")
-  const settleThreadAskStmt = scope.prepare("UPDATE thread_ask SET state = ?, settled_at = ? WHERE (project_id = @project_id OR from_project = @project_id) AND id = ? AND state = 'open'")
-  const deferThreadAskStmt = scope.prepare("UPDATE thread_ask SET deferred_at = ? WHERE project_id = @project_id AND id = ? AND state = 'open'")
-  const noteAskReminderStmt = scope.prepare("UPDATE thread_ask SET reminders = reminders + 1, reminded_rest = @restMs WHERE project_id = @project_id AND id = @id AND state = 'open' AND reminded_rest IS NOT @restMs")
-  const deliverThreadAskStmt = scope.prepare("UPDATE thread_ask SET delivered_at = ? WHERE (project_id = @project_id OR from_project = @project_id) AND id = ?")
-  // A takeover stamps what it moves as held from NOW: a question older than its thread's row reads as that
-  // thread being gone (thread-asks.ts threadAskEnd), and the thread taking over can be the younger one.
-  const moveOwedAskStmt = scope.prepare("UPDATE thread_ask SET thread_slug = ?, held_since = ?, reminders = 0, reminded_rest = NULL, deferred_at = NULL WHERE project_id = @project_id AND id = ? AND state = 'open'")
-  const moveAskOutStmt = scope.prepare("UPDATE thread_ask SET from_slug = ?, held_since = ? WHERE from_project = @project_id AND id = ? AND state = 'open'")
-  // A forgotten thread's OPEN questions stay for the scheduler, which tells whoever is waiting before it
-  // settles them (evalAskSettlements); only the settled ones go with the row. The slug can be taken again
-  // meanwhile, so the scheduler reads a question older than its thread's row as that thread being gone.
-  const delSettledAsks = scope.prepare("DELETE FROM thread_ask WHERE project_id = @project_id AND thread_slug = ? AND state != 'open'")
-  const listSubAgentSteersStmt = scope.prepare<[string, string], SubAgentSteerRow>(`
-    SELECT thread_slug, subagent_id, delivery_id, message, sent_at
-    FROM subagent_steer
-    WHERE project_id = @project_id AND thread_slug = ? AND subagent_id = ?
-    ORDER BY sent_at, rowid
-  `)
-  // Only a PROMPTLESS snooze expires here. One that carries a prompt still owes the thread a bump, and
-  // the scheduler — not the board — clears it once that wake reaches a terminal state. Erasing it on
-  // elapse (the board refreshes far more often than the waker ticks) would drop the follow-up entirely.
-  const clearExpiredSnoozesStmt = scope.prepare(`
-    UPDATE session SET snoozed_until = NULL
-    WHERE project_id = @project_id AND snoozed_until IS NOT NULL AND snoozed_until <= ? AND snooze_prompt IS NULL
-  `)
-  // Both human-title writers LOCK as they write: the text, the "not a guess" flag, and the lock move in
-  // one statement, so no concurrent tail tick can land a backend auto-title between them.
-  const titleStmt = scope.prepare("UPDATE session SET title = ?, title_auto = 0, title_locked = 1, title_agent = 0 WHERE project_id = @project_id AND slug = ?")
-  const titleCasStmt = scope.prepare(
-    "UPDATE session SET title = ?, title_auto = 0, title_locked = 1, title_agent = 0 WHERE project_id = @project_id AND slug = ? AND session_id = ? AND title IS ? AND title_auto = ?",
-  )
-  // Gated on the LOCK, not on title_auto: a caller-supplied dispatch title (`Investigate acme/app#391`,
-  // a parent agent's guess) is unlocked, so the worker's own title supersedes it. title_auto is left
-  // alone — the row's DISPLAY provenance is unchanged by which machine produced the current text.
-  // `title_agent` IS moved, because it describes the text this statement is writing: the worker's own
-  // name. It is what lets the display trust a persisted codex title once the live telemetry is gone.
-  const autoTitleCasStmt = scope.prepare(`
-    UPDATE session SET title = ?, title_agent = 1
-    WHERE project_id = @project_id AND slug = ? AND session_id = ? AND agent_session_id IS ?
-      AND runtime_generation = ? AND title_locked = 0
-  `)
-  // The WORKER's own considered name for its thread, from `frizzctl title`. Writes exactly what the
-  // auto-title CAS writes — the text plus `title_agent = 1`, gated on the LOCK so a human rename always
-  // outranks it — but keyed on the SLUG alone. The caller is the live worker's own MCP server, which
-  // knows the slug frizz stamped into its env and nothing about the session id underneath it; that env
-  // survives every resume, while the session id does not.
-  const agentTitleStmt = scope.prepare(`
-    UPDATE session SET title = ?, title_agent = 1
-    WHERE project_id = @project_id AND slug = ? AND title_locked = 0
-  `)
-  const delSession = scope.prepare("DELETE FROM session WHERE project_id = @project_id AND slug = ?")
-  const putRetiredOp = scope.prepare("INSERT OR IGNORE INTO retired_op (project_id, slug, session_id, op_id, retired_at) VALUES (@project_id, ?, ?, ?, ?)")
-  const getRetiredOps = scope.prepare<[string, string], { op_id: string }>("SELECT op_id FROM retired_op WHERE project_id = @project_id AND slug = ? AND session_id = ?")
-  const delRetiredOps = scope.prepare("DELETE FROM retired_op WHERE project_id = @project_id AND slug = ?")
-  const delRetiredOp = scope.prepare("DELETE FROM retired_op WHERE project_id = @project_id AND slug = ? AND session_id = ? AND op_id = ?")
-  const putTomb = scope.prepare("INSERT OR IGNORE INTO tombstone (project_id, transcript_id, slug, forgotten_at) VALUES (@project_id, ?, ?, ?)")
-  const allTombs = scope.prepare<[], { transcript_id: string }>("SELECT transcript_id FROM tombstone WHERE project_id = @project_id")
   // Storage is constructed before the disabled app-server bridge, so this table may appear later in
   // the process. Resolve it lazily inside the same registry transaction. Detaching first makes a
   // matching native binding non-actionable even if the post-commit process cleanup is interrupted.
   const detachCodexBinding = (threadSlug: string, sessionId: string, at: string) => {
-    const exists = db.prepare<[], { present: number }>(`
-      SELECT 1 AS present FROM sqlite_master
-      WHERE type = 'table' AND name = 'codex_app_server_session'
-    `).get()
-    if (!exists) return
-    scope.prepare(`
-      UPDATE codex_app_server_session
-      SET state = 'detached', current_turn_id = NULL, updated_at = ?
-      WHERE project_id = @project_id AND thread_slug = ? AND frizz_session_id = ?
-    `).run(at, threadSlug, sessionId)
+    if (!db.run(hasCodexSessionTableQuery)) return
+    scope.run(detachCodexSessionQuery, { at, threadSlug, sessionId })
   }
   const forgetOwnedRow = (existing: SessionRow): SessionRow => {
     const at = new Date().toISOString()
     interactions.cancelForSession(existing.slug, existing.session_id, "session-deleted")
     detachCodexBinding(existing.slug, existing.session_id, at)
-    putTomb.run(existing.session_id, existing.slug, at)
-    if (existing.transcript_id) putTomb.run(existing.transcript_id, existing.slug, at)
-    if (existing.agent_session_id) putTomb.run(existing.agent_session_id, existing.slug, at)
-    const claim = selAdoptionClaim.get(existing.slug)
+    scope.run(insertTombstoneQuery, { transcriptId: existing.session_id, slug: existing.slug, at })
+    if (existing.transcript_id) scope.run(insertTombstoneQuery, { transcriptId: existing.transcript_id, slug: existing.slug, at })
+    if (existing.agent_session_id) scope.run(insertTombstoneQuery, { transcriptId: existing.agent_session_id, slug: existing.slug, at })
+    const claim = readAdoptionClaim(existing.slug)
     if (claim?.state === "finalized" && claim.session_id === existing.session_id) {
       retireAdoptionAttempt(claim)
-      delFinalizedAdoptionClaim.run(existing.slug, existing.session_id)
+      scope.run(deleteFinalizedAdoptionClaimQuery, { slug: existing.slug, sessionId: existing.session_id })
     }
     // Retirements are scoped to a session that no longer exists. Dropping them with the row keeps the
     // table from growing forever across re-dispatches of a busy slug; the (slug, session_id) key means
     // a replacement session could never have read them anyway.
-    delRetiredOps.run(existing.slug)
+    scope.run(deleteRetiredOpsQuery, { slug: existing.slug })
     // Its child threads report to the human from now on, on the record: read off a parent that is merely gone,
     // every question they were refused as children would come alive on the next pass (SessionRow.parent_changes).
-    for (const child of childSlugsStmt.all(existing.slug)) changeParent(child.slug, null, at)
+    for (const child of scope.run(listChildSlugsQuery, { parentSlug: existing.slug })) changeParent(child.slug, null, at)
     // Same reasoning for the thread's one-off timers: an alarm set for a thread that no longer exists
     // has nothing to wake, and the scheduler would otherwise carry the armed row for up to a year.
-    delThreadTimers.run(existing.slug)
+    scope.run(deleteThreadTimersQuery, { threadSlug: existing.slug })
     // And its PR watchers, for the same reason: a watcher on a thread that no longer exists has nothing
     // to wake, and the scheduler polls every armed row.
-    delPrWatches.run(existing.slug)
+    scope.run(deletePrWatchesQuery, { threadSlug: existing.slug })
     // Its command watches too — and here the cost of leaving one is not a poll but a SHELL COMMAND the
     // server would keep running for a thread nobody can be woken for.
-    delCommandWatches.run(existing.slug)
-    delBoardWatches.run(existing.slug)
-    delThreadStatusWatches.run(existing.slug)
-    delThreadWatches.run(existing.slug)
-    delThreadLinks.run(existing.slug)
-    delThreadAsides.run(existing.slug)
-    delThreadWorktrees.run(existing.slug)
-    delHumanTodos.run(existing.slug)
-    delHumanSteps.run(existing.slug)
-    delHumanInteractions.run(existing.slug)
-    delThreadQuestions.run(existing.slug)
-    delThreadDone.run(existing.slug)
-    delSubAgentSteers.run(existing.slug)
-    delThreadSteers.run(existing.slug)
-    delInbox.run(existing.slug)
-    delSettledAsks.run(existing.slug)
-    clearContinuedFromStmt.run(existing.slug)
-    delSession.run(existing.slug)
+    scope.run(deleteCommandWatchesQuery, { threadSlug: existing.slug })
+    scope.run(deleteBoardWatchesQuery, { threadSlug: existing.slug })
+    scope.run(deleteThreadStatusWatchesQuery, { threadSlug: existing.slug })
+    scope.run(deleteThreadWatchesQuery, { threadSlug: existing.slug })
+    scope.run(deleteThreadLinksQuery, { threadSlug: existing.slug })
+    scope.run(deleteThreadAsidesQuery, { threadSlug: existing.slug })
+    scope.run(deleteThreadWorktreesQuery, { threadSlug: existing.slug })
+    scope.run(deleteHumanTodosQuery, { threadSlug: existing.slug })
+    scope.run(deleteHumanStepsQuery, { threadSlug: existing.slug })
+    scope.run(deleteHumanInteractionsQuery, { threadSlug: existing.slug })
+    scope.run(deleteThreadQuestionsQuery, { threadSlug: existing.slug })
+    scope.run(deleteThreadDoneQuery, { threadSlug: existing.slug })
+    scope.run(deleteSubAgentSteersQuery, { threadSlug: existing.slug })
+    scope.run(deleteThreadSteersQuery, { threadSlug: existing.slug })
+    scope.run(deleteInboxQuery, { threadSlug: existing.slug })
+    scope.run(deleteSettledAsksQuery, { threadSlug: existing.slug })
+    // A forgotten thread's TAKEOVER LINK goes with it (SessionRow.continued_from_slug): a slug is reused, and a
+    // link left behind would name the next thread to take the slug as the one that was continued.
+    scope.run(clearContinuedFromQuery, { continuedFromSlug: existing.slug })
+    scope.run(deleteSessionQuery, { slug: existing.slug })
     return existing
   }
 
   // One transaction: drop the row and graveyard its transcript id(s), so a rescan mid-delete can never see
   // a half-forgotten state (row gone but transcript un-tombstoned, or vice-versa).
   const forget = db.transaction((slug: string): SessionRow | undefined => {
-    const existing = selOne.get(slug)
+    const existing = readSession(slug)
     return existing ? forgetOwnedRow(existing) : undefined
   })
 
   const forgetIfCurrent = db.transaction(
     (slug: string, expected: ForgetSessionExpectation): SessionRow | undefined => {
-      const existing = selOne.get(slug)
+      const existing = readSession(slug)
       if (
         !existing ||
         existing.session_id !== expected.sessionId ||
         (existing.runtime_generation ?? 0) !== expected.runtimeGeneration
       ) return undefined
-      const claim = selAdoptionClaim.get(slug)
+      const claim = readAdoptionClaim(slug)
       if (expected.adoptionAttemptToken === null) {
         if (claim) return undefined
       } else if (
@@ -3330,77 +2767,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
       return forgetOwnedRow(existing)
     },
   )
-  const backendStmt = scope.prepare("UPDATE session SET backend = ? WHERE project_id = @project_id AND slug = ?")
-  const agentSessionStmt = scope.prepare("UPDATE session SET agent_session_id = ? WHERE project_id = @project_id AND slug = ?")
-  const codexRuntimeStmt = scope.prepare("UPDATE session SET codex_runtime = ? WHERE project_id = @project_id AND slug = ?")
-  const claudeRuntimeStmt = scope.prepare("UPDATE session SET claude_runtime = ? WHERE project_id = @project_id AND slug = ?")
-  const acpAgentStmt = scope.prepare("UPDATE session SET acp_agent = ? WHERE project_id = @project_id AND slug = ?")
-  const workerSurfaceStmt = scope.prepare("UPDATE session SET worker_surface = ? WHERE project_id = @project_id AND slug = ?")
-  const parentSlugStmt = scope.prepare("UPDATE session SET parent_slug = ? WHERE project_id = @project_id AND slug = ?")
-  const changeParentStmt = scope.prepare(`
-    UPDATE session SET
-      parent_changes = json_insert(CASE WHEN json_valid(parent_changes) THEN parent_changes ELSE '[]' END, '$[#]', json_object('at', ?, 'from', parent_slug)),
-      parent_slug = ?,
-      -- What the last parent was told, the next one has not been.
-      child_reported_at = NULL,
-      child_handoff_at = NULL
-    WHERE project_id = @project_id AND slug = ? AND parent_slug IS NOT ?
-  `)
-  const changeParent = (slug: string, parentSlug: string | null, at: string) => void changeParentStmt.run(at, parentSlug, slug, parentSlug)
-  const forkedFromStmt = scope.prepare("UPDATE session SET forked_from_slug = ?, forked_at = ?, fork_cut_at = ? WHERE project_id = @project_id AND slug = ?")
-  const childReportedStmt = scope.prepare("UPDATE session SET child_reported_at = ?, child_handoff_at = CASE WHEN ? THEN ? ELSE child_handoff_at END WHERE project_id = @project_id AND slug = ?")
-  // ---- A TAKEOVER (router takeoverThread) ----
-  const continuedFromStmt = scope.prepare<[string], { slug: string; title: string | null; continued_from_slug: string; continued_at: string | null }>(
-    "SELECT slug, title, continued_from_slug, continued_at FROM session WHERE project_id = @project_id AND slug = ? AND continued_from_slug IS NOT NULL",
-  )
-  const continuedIntoStmt = scope.prepare<[string], { slug: string; title: string | null; continued_at: string | null }>(
-    "SELECT slug, title, continued_at FROM session WHERE project_id = @project_id AND continued_from_slug = ? ORDER BY continued_at, slug",
-  )
-  const sessionTitleStmt = scope.prepare<[string], { title: string | null }>("SELECT title FROM session WHERE project_id = @project_id AND slug = ?")
-  // Only what is still LIVE moves: an armed timer or watcher, an open question. A fired, dropped or
-  // answered row is the source's history, and stays with the transcript it belongs to.
-  const armedTimerIdsStmt = scope.prepare<[string], { id: string }>("SELECT id FROM thread_timer WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed'")
-  const moveTimersStmt = scope.prepare("UPDATE thread_timer SET thread_slug = ? WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed'")
-  const armedPrWatchIdsStmt = scope.prepare<[string], { id: string }>("SELECT id FROM pr_watch WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed'")
-  const movePrWatchesStmt = scope.prepare("UPDATE pr_watch SET thread_slug = ? WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed'")
-  const armedCommandWatchIdsStmt = scope.prepare<[string], { id: string }>("SELECT id FROM command_watch WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed'")
-  // BOARD AND THREAD WATCHES move too (2026-12-10; a takeover dropped them before). One per board (or one
-  // over every board) and one per watched thread is the rule they are registered by, so where the caller
-  // already holds one the source's is dropped; and a thread watch on the caller itself is dropped, since no
-  // thread watches its own.
-  const armedBoardWatchRowsStmt = scope.prepare<[string], BoardWatchRow>("SELECT * FROM board_watch WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed' ORDER BY created_at, id")
-  const moveBoardWatchStmt = scope.prepare("UPDATE board_watch SET thread_slug = ? WHERE project_id = @project_id AND id = ? AND state = 'armed'")
-  const dropMovedBoardWatchStmt = scope.prepare("UPDATE board_watch SET state = 'dropped', settled_at = ? WHERE project_id = @project_id AND id = ? AND state = 'armed'")
-  const armedThreadStatusWatchRowsStmt = scope.prepare<[string], ThreadStatusWatchRow>("SELECT * FROM thread_status_watch WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed' ORDER BY created_at, id")
-  const moveThreadStatusWatchStmt = scope.prepare("UPDATE thread_status_watch SET thread_slug = ? WHERE project_id = @project_id AND id = ? AND state = 'armed'")
-  const dropMovedThreadStatusWatchStmt = scope.prepare("UPDATE thread_status_watch SET state = 'dropped', settled_at = ? WHERE project_id = @project_id AND id = ? AND state = 'armed'")
-  const moveCommandWatchesStmt = scope.prepare("UPDATE command_watch SET thread_slug = ? WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed'")
-  // An open question is WITHDRAWN on the source and asked again on the caller, rather than re-keyed. The
-  // source's own transcript still carries the fence that asked it, and a withdrawn row is what draws that
-  // fence as closed (threadSettledQuestions `closed`), takes no answer (answerThreadQuestion is guarded on
-  // `open`), and keeps a refold of the source from registering it again (question-fences handleIndex). The
-  // copy keeps the spec and the worker's handle, so the new worker can restate it under the same id.
-  // RE-STAMPED to the takeover: a card sits at the rest after the instant it was asked (web questionAnchor),
-  // and the new thread's transcript holds nothing that old. Asked "now", it draws at the new worker's next
-  // rest, and it stands as the thread's ask until the human next types (question-fences standingQuestions).
-  const openQuestionRowsStmt = scope.prepare<[string], { id: string; spec: string; handle: string | null }>(
-    "SELECT id, spec, handle FROM thread_question WHERE project_id = @project_id AND thread_slug = ? AND state = 'open' ORDER BY asked_at, id",
-  )
-  const withdrawMovedQuestionStmt = scope.prepare("UPDATE thread_question SET state = 'withdrawn', settled_at = ? WHERE project_id = @project_id AND id = ? AND state = 'open'")
-  // A SETTLEMENT NOT YET DELIVERED: the human answered (or dismissed) while the source was stopped on its
-  // limit, so the answer is stored and waits for a worker to hand it to. The scheduler never hands it to an
-  // archived thread (evalQuestionAnswers), so on the source it would wait forever. It is COPIED onto the
-  // caller, settled as it was and undelivered, and the scheduler delivers the copy there like any other.
-  // The source keeps its row, answer and all, for its own history, marked delivered so a reopened source
-  // never delivers it a second time: it was delivered, to the thread now doing the work.
-  const undeliveredSettlementRowsStmt = scope.prepare<[string], { id: string; spec: string; handle: string | null; carried_handle: string | null; carried_spec: string | null; state: string; answer: string | null; settled_at: number | null }>(
-    "SELECT id, spec, handle, carried_handle, carried_spec, state, answer, settled_at FROM thread_question WHERE project_id = @project_id AND thread_slug = ? AND state IN ('answered', 'dismissed') AND delivered = 0 ORDER BY asked_at, rowid",
-  )
-  const insertCarriedSettlementStmt = scope.prepare(`
-    INSERT INTO thread_question (project_id, id, thread_slug, spec, state, answer, delivered, handle, carried_handle, carried_spec, asked_at, settled_at)
-    VALUES (@project_id, @id, @slug, @spec, @state, @answer, 0, NULL, @carriedHandle, @carriedSpec, @askedAtMs, @settledAtMs)
-  `)
-  const markCarriedSettlementStmt = scope.prepare("UPDATE thread_question SET delivered = 1 WHERE project_id = @project_id AND id = ? AND delivered = 0")
+  const changeParent = (slug: string, parentSlug: string | null, at: string) => void scope.run(changeParentQuery, { at, parentSlug, slug })
   // THE CARRIED COPY SHARES NO NAME WITH THE CALLER'S QUESTIONS. The old thread's ids are its worker's,
   // and the new worker writes its own, so one id can mean two questions; a copy answering to it would be
   // found by the new thread's fences, references and `unask` in place of its own question. So the copy's
@@ -3423,7 +2790,6 @@ export function createStorage(source: string | Database, projectId: string): Sto
   // in its tree (the carried spec where there is one), lowercased, as the fence index reads them
   // (question-fences rowNames).
   type NamedRow = { handle: string | null; spec: string; carried_handle?: string | null; carried_spec?: string | null }
-  const callerQuestionRowsStmt = scope.prepare<[string], NamedRow>("SELECT handle, spec, carried_handle, carried_spec FROM thread_question WHERE project_id = @project_id AND thread_slug = ?")
   const questionIds = (row: NamedRow): string[] => {
     const root = row.carried_handle ?? row.handle
     const out = root ? [root] : []
@@ -3465,128 +2831,80 @@ export function createStorage(source: string | Database, projectId: string): Sto
     }
     try { return JSON.stringify(walk(JSON.parse(spec) as Record<string, unknown>)) } catch { return spec }
   }
-  const worktreeRowsStmt = scope.prepare<[string], { id: string; path: string }>("SELECT id, path FROM thread_worktree WHERE project_id = @project_id AND thread_slug = ? ORDER BY created_at")
-  // OR IGNORE, then the leftovers dropped: a checkout (or a link label) the caller already registered keeps
-  // the caller's own row.
-  const moveWorktreesStmt = scope.prepare("UPDATE OR IGNORE thread_worktree SET thread_slug = ? WHERE project_id = @project_id AND thread_slug = ?")
-  const dropWorktreesStmt = scope.prepare("DELETE FROM thread_worktree WHERE project_id = @project_id AND thread_slug = ?")
-  // A saved link moves under its own label, unless the caller already saved one by that label. The same
-  // target twice is one link, and the source's copy goes. A DIFFERENT target keeps both: the source's
-  // moves under the first free `<label> (2)`, `(3)`, … so neither URL is lost.
-  const linkRowsStmt = scope.prepare<[string], { id: string; label: string; target: string }>("SELECT id, label, target FROM thread_link WHERE project_id = @project_id AND thread_slug = ? ORDER BY created_at, id")
-  const linkByLabelStmt = scope.prepare<[string, string], { target: string }>("SELECT target FROM thread_link WHERE project_id = @project_id AND thread_slug = ? AND label = ?")
-  const moveLinkStmt = scope.prepare("UPDATE thread_link SET thread_slug = ?, label = ? WHERE project_id = @project_id AND id = ?")
-  const dropLinkStmt = scope.prepare("DELETE FROM thread_link WHERE project_id = @project_id AND id = ?")
-  const childSlugsStmt = scope.prepare<[string], { slug: string }>("SELECT slug FROM session WHERE project_id = @project_id AND parent_slug = ?")
-  // The caller is left out of its own move: were it the source's child, the move would make it its own
-  // parent. Its own parent is cleared only when the move would close a loop (below); any other stays.
-  const moveChildrenStmt = scope.prepare("UPDATE session SET parent_slug = ? WHERE project_id = @project_id AND parent_slug = ? AND slug != ?")
-  // The goal is COPIED as a fresh arming (armed now, nothing fired yet) onto a caller with none, then
-  // cleared on the source. A caller that already has a goal of its own keeps it.
-  const copyGoalStmt = scope.prepare(`
-    UPDATE session SET
-      recurring_prompt = src.recurring_prompt,
-      recurring_on_rest = src.recurring_on_rest,
-      recurring_on_schedule = src.recurring_on_schedule,
-      recurring_on_compact = src.recurring_on_compact,
-      recurring_interval_ms = src.recurring_interval_ms,
-      recurring_armed_at = @at,
-      recurring_rest_fired_at = NULL,
-      recurring_schedule_fired_at = NULL,
-      recurring_compact_fired_at = NULL
-    FROM (SELECT recurring_prompt, recurring_on_rest, recurring_on_schedule, recurring_on_compact, recurring_interval_ms
-          FROM session WHERE project_id = @project_id AND slug = @from) AS src
-    WHERE session.project_id = @project_id AND session.slug = @to
-  `)
-  const clearGoalStmt = scope.prepare(`
-    UPDATE session SET recurring_prompt = NULL, recurring_on_rest = 0, recurring_on_schedule = 0, recurring_on_compact = 0,
-      recurring_interval_ms = NULL, recurring_armed_at = NULL, recurring_rest_fired_at = NULL,
-      recurring_schedule_fired_at = NULL, recurring_compact_fired_at = NULL
-    WHERE project_id = @project_id AND slug = ?
-  `)
-  // The title travels with its provenance, so a worker title stays the worker's to change and a human's
-  // stays locked: the new thread is the same work under the same name. Only onto a caller whose own name
-  // is still the machine's (takeOverThreadTxn decides).
-  const copyTitleStmt = scope.prepare(`
-    UPDATE session SET title = src.title, title_auto = src.title_auto, title_locked = src.title_locked, title_agent = src.title_agent
-    FROM (SELECT title, title_auto, title_locked, title_agent FROM session WHERE project_id = @project_id AND slug = @from AND title IS NOT NULL) AS src
-    WHERE session.project_id = @project_id AND session.slug = @to
-  `)
-  const movePinStmt = scope.prepare(`
-    UPDATE session SET pinned_at = src.pinned_at
-    FROM (SELECT pinned_at FROM session WHERE project_id = @project_id AND slug = @from AND pinned_at IS NOT NULL) AS src
-    WHERE session.project_id = @project_id AND session.slug = @to
-  `)
-  const clearPinStmt = scope.prepare("UPDATE session SET pinned_at = NULL WHERE project_id = @project_id AND slug = ?")
-  const linkContinuedStmt = scope.prepare("UPDATE session SET continued_from_slug = ?, continued_at = ?, continued_moves = ? WHERE project_id = @project_id AND slug = ?")
   const takeOverThreadTxn = db.transaction((move: { from: string; to: string; atMs: number }): TakeoverMoves => {
     const { from, to, atMs } = move
     const at = new Date(atMs).toISOString()
     // Asked again INSIDE the transaction, so two takeovers racing past the router's own checks cannot both
     // commit: the second finds the first's link and moves nothing.
-    if (continuedIntoStmt.all(from).length > 0) throw new Error(`${from} was already taken over`)
-    if (continuedFromStmt.get(to)) throw new Error(`${to} already continues another thread`)
+    if (scope.run(listContinuedIntoQuery, { from }).length > 0) throw new Error(`${from} was already taken over`)
+    if (scope.run(getContinuedFromQuery, { to })) throw new Error(`${to} already continues another thread`)
     const ids = (rows: { id: string }[]) => rows.map((r) => r.id)
-    const timers = ids(armedTimerIdsStmt.all(from))
-    moveTimersStmt.run(to, from)
-    const prWatches = ids(armedPrWatchIdsStmt.all(from))
-    movePrWatchesStmt.run(to, from)
-    const commandWatches = ids(armedCommandWatchIdsStmt.all(from))
-    moveCommandWatchesStmt.run(to, from)
+    // Only what is still LIVE moves: an armed timer or watcher, an open question. A fired, dropped or
+    // answered row is the source's history, and stays with the transcript it belongs to.
+    const timers = ids(scope.run(listArmedTimerIdsQuery, { from }))
+    scope.run(moveTimersQuery, { to, from })
+    const prWatches = ids(scope.run(listArmedPrWatchIdsQuery, { from }))
+    scope.run(movePrWatchesQuery, { to, from })
+    const commandWatches = ids(scope.run(listArmedCommandWatchIdsQuery, { from }))
+    scope.run(moveCommandWatchesQuery, { to, from })
+    // BOARD AND THREAD WATCHES move too (2026-12-10; a takeover dropped them before). One per board (or one
+    // over every board) and one per watched thread is the rule they are registered by, so where the caller
+    // already holds one the source's is dropped; and a thread watch on the caller itself is dropped, since no
+    // thread watches its own.
     const boardKey = (w: BoardWatchRow) => (w.all_boards ? "*" : w.board ?? "")
-    const callerBoards = new Set(armedBoardWatchRowsStmt.all(to).map(boardKey))
+    const callerBoards = new Set((scope.run(listArmedBoardWatchRowsQuery, { to }) as BoardWatchRow[]).map(boardKey))
     const boardWatches: string[] = []
-    for (const w of armedBoardWatchRowsStmt.all(from)) {
+    for (const w of scope.run(listArmedBoardWatchRowsQuery, { to: from }) as BoardWatchRow[]) {
       if (callerBoards.has(boardKey(w))) {
-        dropMovedBoardWatchStmt.run(atMs, w.id)
+        scope.run(dropMovedBoardWatchQuery, { atMs, id: w.id })
         continue
       }
-      moveBoardWatchStmt.run(to, w.id)
+      scope.run(moveBoardWatchQuery, { to, id: w.id })
       callerBoards.add(boardKey(w))
       boardWatches.push(w.id)
     }
     const targetKey = (w: ThreadStatusWatchRow) => `${w.target_project ?? ""}/${w.target_slug}`
     const onThisBoard = (w: ThreadStatusWatchRow, slug: string) => (w.target_project === null || w.target_project === projectId) && w.target_slug === slug
     // The caller IS the source's continuation now, so its own watch on the source has nothing left to report.
-    const callerRows = armedThreadStatusWatchRowsStmt.all(to).filter((w) => {
+    const callerRows = (scope.run(listArmedThreadStatusWatchRowsQuery, { to }) as ThreadStatusWatchRow[]).filter((w) => {
       if (!onThisBoard(w, from)) return true
-      dropMovedThreadStatusWatchStmt.run(atMs, w.id)
+      scope.run(dropMovedThreadStatusWatchQuery, { atMs, id: w.id })
       return false
     })
     const callerTargets = new Set(callerRows.map(targetKey))
     const threadWatches: string[] = []
-    for (const w of armedThreadStatusWatchRowsStmt.all(from)) {
+    for (const w of scope.run(listArmedThreadStatusWatchRowsQuery, { to: from }) as ThreadStatusWatchRow[]) {
       if (onThisBoard(w, to) || callerTargets.has(targetKey(w))) {
-        dropMovedThreadStatusWatchStmt.run(atMs, w.id)
+        scope.run(dropMovedThreadStatusWatchQuery, { atMs, id: w.id })
         continue
       }
-      moveThreadStatusWatchStmt.run(to, w.id)
+      scope.run(moveThreadStatusWatchQuery, { to, id: w.id })
       callerTargets.add(targetKey(w))
       threadWatches.push(w.id)
     }
     // A question between the two threads has nobody left on the other end of it: they are one thread now.
     const asksOwed: string[] = []
-    for (const ask of owedAsksStmt.all(from)) {
+    for (const ask of scope.run(listOwedAsksQuery, { from }) as ThreadAskRow[]) {
       if (ask.from_project === projectId && ask.from_slug === to) {
-        settleThreadAskStmt.run("withdrawn", atMs, ask.id)
+        scope.run(settleThreadAskQuery, { state: "withdrawn", atMs, id: ask.id })
         continue
       }
-      moveOwedAskStmt.run(to, atMs, ask.id)
+      scope.run(moveOwedAskQuery, { to, atMs, id: ask.id })
       asksOwed.push(ask.id)
     }
     const asksOut: string[] = []
-    for (const ask of asksOutStmt.all(from)) {
+    for (const ask of scope.run(listAsksOutQuery, { from }) as ThreadAskRow[]) {
       if (ask.project_id === projectId && ask.thread_slug === to) {
-        settleThreadAskStmt.run("withdrawn", atMs, ask.id)
+        scope.run(settleThreadAskQuery, { state: "withdrawn", atMs, id: ask.id })
         continue
       }
-      moveAskOutStmt.run(to, atMs, ask.id)
+      scope.run(moveAskOutQuery, { to, atMs, id: ask.id })
       asksOut.push(ask.id)
     }
     const newQuestionId = () => `qst_${randomUUID().replace(/-/g, "").slice(0, 12)}`
     // Every name the caller already answers to, then each item placed (allocateQuestionIds): the open
     // questions first, since the new worker will name those, then the settlements still owed.
-    const reserved = new Set(callerQuestionRowsStmt.all(to).flatMap(questionIds))
+    const reserved = new Set(scope.run(listCallerQuestionRowsQuery, { to }).flatMap(questionIds))
     const renamedQuestions: QuestionRename[] = []
     const placed = (row: NamedRow, state: QuestionRename["state"]) => {
       const renames = allocateQuestionIds(questionIds(row), reserved)
@@ -3594,20 +2912,34 @@ export function createStorage(source: string | Database, projectId: string): Sto
       return renames
     }
     const renamed = (name: string | null | undefined, renames: ReadonlyMap<string, string>) => name ? renames.get(name.toLowerCase()) ?? name : null
-    const questions = openQuestionRowsStmt.all(from).map((q) => {
-      withdrawMovedQuestionStmt.run(atMs, q.id)
+    // An open question is WITHDRAWN on the source and asked again on the caller, rather than re-keyed. The
+    // source's own transcript still carries the fence that asked it, and a withdrawn row is what draws that
+    // fence as closed (threadSettledQuestions `closed`), takes no answer (answerThreadQuestion is guarded on
+    // `open`), and keeps a refold of the source from registering it again (question-fences handleIndex). The
+    // copy keeps the spec and the worker's handle, so the new worker can restate it under the same id.
+    // RE-STAMPED to the takeover: a card sits at the rest after the instant it was asked (web questionAnchor),
+    // and the new thread's transcript holds nothing that old. Asked "now", it draws at the new worker's next
+    // rest, and it stands as the thread's ask until the human next types (question-fences standingQuestions).
+    const questions = scope.run(listOpenQuestionRowsQuery, { from }).map((q) => {
+      scope.run(withdrawMovedQuestionQuery, { atMs, id: q.id })
       const id = newQuestionId()
       const renames = placed(q, "open")
       const handle = renamed(q.handle, renames)
-      askThreadQuestionStmt.run({ id, slug: to, spec: renames.size ? renameQuestionIds(q.spec, renames) : q.spec, handle, askedAtMs: atMs })
+      scope.run(askThreadQuestionQuery, { id, slug: to, spec: renames.size ? renameQuestionIds(q.spec, renames) : q.spec, handle, askedAtMs: atMs })
       return { id, name: handle }
     })
-    const answers = undeliveredSettlementRowsStmt.all(from).map((q) => {
+    // A SETTLEMENT NOT YET DELIVERED: the human answered (or dismissed) while the source was stopped on its
+    // limit, so the answer is stored and waits for a worker to hand it to. The scheduler never hands it to an
+    // archived thread (evalQuestionAnswers), so on the source it would wait forever. It is COPIED onto the
+    // caller, settled as it was and undelivered, and the scheduler delivers the copy there like any other.
+    // The source keeps its row, answer and all, for its own history, marked delivered so a reopened source
+    // never delivers it a second time: it was delivered, to the thread now doing the work.
+    const answers = scope.run(listUndeliveredSettlementRowsQuery, { from }).map((q) => {
       const id = `${CARRIED_QUESTION_ID_PREFIX}${randomUUID().replace(/-/g, "").slice(0, 12)}`
       // A settlement already carried here from an earlier takeover keeps the ids it was carried with.
       const renames = placed(q, q.state === "dismissed" ? "dismissed" : "answered")
       const spec = q.carried_spec ?? q.spec
-      insertCarriedSettlementStmt.run({
+      scope.run(insertCarriedSettlementQuery, {
         id, slug: to, spec: withoutQuestionIds(q.spec), state: q.state, answer: q.answer,
         carriedHandle: renamed(q.carried_handle ?? q.handle, renames), carriedSpec: renames.size ? renameQuestionIds(spec, renames) : spec,
         // Settled, as far as the new thread can tell, when it got it: its answer-in-flight card and the
@@ -3615,27 +2947,30 @@ export function createStorage(source: string | Database, projectId: string): Sto
         // thread that took over is always later than the old answer (board.ts answersInFlight).
         askedAtMs: atMs, settledAtMs: atMs,
       })
-      markCarriedSettlementStmt.run(q.id)
+      scope.run(markCarriedSettlementQuery, { id: q.id })
       return id
     })
-    const worktrees = worktreeRowsStmt.all(from)
-    moveWorktreesStmt.run(to, from)
-    dropWorktreesStmt.run(from)
+    const worktrees = scope.run(listWorktreeRowsQuery, { from })
+    scope.run(moveWorktreesQuery, { to, from })
+    scope.run(dropWorktreesQuery, { from })
+    // A saved link moves under its own label, unless the caller already saved one by that label. The same
+    // target twice is one link, and the source's copy goes. A DIFFERENT target keeps both: the source's
+    // moves under the first free `<label> (2)`, `(3)`, … so neither URL is lost.
     const links: string[] = []
     const relabeledLinks: { id: string; label: string }[] = []
-    for (const link of linkRowsStmt.all(from)) {
-      const taken = linkByLabelStmt.get(to, link.label)
+    for (const link of scope.run(listLinkRowsQuery, { from })) {
+      const taken = scope.run(getLinkByLabelQuery, { to, label: link.label })
       if (taken?.target === link.target) {
-        dropLinkStmt.run(link.id)
+        scope.run(dropLinkQuery, { id: link.id })
         continue
       }
       let label = link.label
-      for (let n = 2; taken && linkByLabelStmt.get(to, label); n++) label = `${link.label} (${n})`
-      moveLinkStmt.run(to, label, link.id)
+      for (let n = 2; taken && scope.run(getLinkByLabelQuery, { to, label }); n++) label = `${link.label} (${n})`
+      scope.run(moveLinkQuery, { to, label, id: link.id })
       links.push(link.id)
       if (label !== link.label) relabeledLinks.push({ id: link.id, label })
     }
-    const children = childSlugsStmt.all(from).map((r) => r.slug).filter((slug) => slug !== to)
+    const children = scope.run(listChildSlugsQuery, { parentSlug: from }).map((r) => r.slug).filter((slug) => slug !== to)
     // NO PARENT CYCLE. The source's children now report to the caller, so if the caller's own chain of
     // parents runs through the source or one of those children, the move closes a loop and a handoff
     // would go round it for ever: the caller as the source's child (its parent becomes itself), or as a
@@ -3645,21 +2980,21 @@ export function createStorage(source: string | Database, projectId: string): Sto
     const moving = new Set([from, ...children])
     const seen = new Set([to])
     let closesLoop = false
-    for (let up = selOne.get(to)?.parent_slug; up && !seen.has(up); up = selOne.get(up)?.parent_slug) {
+    for (let up = readSession(to)?.parent_slug; up && !seen.has(up); up = readSession(up)?.parent_slug) {
       if (moving.has(up)) { closesLoop = true; break }
       seen.add(up)
     }
-    moveChildrenStmt.run(to, from, to)
-    const leftParent = closesLoop ? selOne.get(to)?.parent_slug ?? undefined : undefined
+    scope.run(moveChildrenQuery, { to, from })
+    const leftParent = closesLoop ? readSession(to)?.parent_slug ?? undefined : undefined
     if (closesLoop) changeParent(to, null, at)
-    const source = selOne.get(from)
-    const target = selOne.get(to)
+    const source = readSession(from)
+    const target = readSession(to)
     const sourceGoal = !!source?.recurring_prompt
     const goalKept = sourceGoal && !!target?.recurring_prompt
     const goal = sourceGoal && !goalKept
     if (goal) {
-      copyGoalStmt.run({ from, to, at })
-      clearGoalStmt.run(from)
+      scope.run(copyGoalQuery, { from, to, at })
+      scope.run(clearGoalQuery, { from })
     }
     // THE CALLER'S OWN NAME STAYS WHEN THE HUMAN GAVE IT ONE (2026-12-14). The title move is for a fresh
     // thread started from the prompt box to continue the old one, whose name is still the prompt's chop or
@@ -3670,157 +3005,17 @@ export function createStorage(source: string | Database, projectId: string): Sto
     const sourceTitle = !!source?.title
     const titleKept = sourceTitle && !!target?.title && (sessionTitleLocked(target) || !!target.pinned_at)
     const title = sourceTitle && !titleKept
-    if (title) copyTitleStmt.run({ from, to })
+    if (title) scope.run(copyTitleQuery, { from, to })
     const pinned = !!source?.pinned_at
     if (pinned) {
-      movePinStmt.run({ from, to })
-      clearPinStmt.run(from)
+      scope.run(movePinQuery, { from, to })
+      scope.run(clearPinQuery, { from })
     }
     const moves: TakeoverMoves = { timers, prWatches, commandWatches, boardWatches, threadWatches, asksOwed, asksOut, questions, renamedQuestions, answers, worktrees, links, relabeledLinks, children, ...(leftParent ? { leftParent } : {}), goal, goalKept, title, titleKept, pinned }
     const committed: CommittedTakeover = { ...moves, ...(source ? { source: { slug: from, sessionId: source.session_id } } : {}) }
-    linkContinuedStmt.run(from, at, JSON.stringify(committed), to)
+    scope.run(linkContinuedQuery, { from, at, continuedMoves: JSON.stringify(committed), to })
     return moves
   })
-  // Stamps profile_set_at alongside model/effort: the OPERATOR's set-time. Both backends' setThreadProfile
-  // paths write through here, and the stamp is what marks the pair as CHOSEN rather than observed — the
-  // board reads it to keep the composer selector on the pick (resolveSessionProfile), and the observed
-  // write-back reads it to stay off a row the operator has claimed (observedProfileIfCurrentStmt, which
-  // carries the account of what happened when it did not). Sibling of permissionModeStmt.
-  const profileStmt = scope.prepare("UPDATE session SET model = ?, effort = ?, profile_set_at = ? WHERE project_id = @project_id AND slug = ?")
-  // Stamps permission_set_at alongside the mode: this is the OPERATOR's set-time, which the board uses
-  // to outrank an older observed telemetry reading (see resolveSessionPermission). The tailer's
-  // observed write-back uses observedPermissionIfCurrentStmt and deliberately does NOT touch it.
-  const permissionModeStmt = scope.prepare("UPDATE session SET permission_mode = ?, permission_set_at = ? WHERE project_id = @project_id AND slug = ?")
-  const permissionPendingStmt = scope.prepare("UPDATE session SET permission_pending = ? WHERE project_id = @project_id AND slug = ?")
-  const beginRuntimeControlStmt = scope.prepare(`
-    UPDATE session
-    SET runtime_control = ?, runtime_control_revision = runtime_control_revision + 1
-    WHERE project_id = @project_id AND slug = ? AND session_id = ? AND agent_session_id IS ? AND runtime_generation = ?
-      AND runtime_control IS NULL AND permission_pending IS NULL
-      AND profile_pending_model IS NULL AND profile_pending_effort IS NULL
-  `)
-  const releaseRuntimeControlStmt = scope.prepare(`
-    UPDATE session SET runtime_control = NULL
-    WHERE project_id = @project_id AND slug = ? AND session_id = ? AND runtime_generation = ?
-      AND runtime_control = ? AND runtime_control_revision = ?
-  `)
-  const profileTargetIfCurrentStmt = scope.prepare(`
-    UPDATE session
-    SET model = ?, effort = ?, profile_revision = profile_revision + 1, control_error = NULL
-    WHERE project_id = @project_id AND slug = ? AND session_id = ? AND agent_session_id IS ? AND runtime_generation = ?
-      AND runtime_control IS NULL AND permission_pending IS NULL
-      AND profile_pending_model IS NULL AND profile_pending_effort IS NULL
-  `)
-  const armProfileChangeStmt = scope.prepare(`
-    UPDATE session
-    SET profile_pending_model = ?, profile_pending_effort = ?,
-        profile_revision = profile_revision + 1,
-        profile_handoff = ?,
-        runtime_control = 'profile', runtime_control_revision = runtime_control_revision + 1,
-        control_error = NULL
-    WHERE project_id = @project_id AND slug = ? AND session_id = ? AND agent_session_id IS ? AND runtime_generation = ?
-      AND runtime_control IS NULL AND permission_pending IS NULL
-      AND profile_pending_model IS NULL AND profile_pending_effort IS NULL
-  `)
-  const checkpointProfileChangeStmt = scope.prepare(`
-    UPDATE session SET profile_handoff = ?, control_error = NULL
-    WHERE project_id = @project_id AND slug = ? AND session_id = ? AND agent_session_id IS ? AND runtime_generation = ?
-      AND profile_revision = ? AND runtime_control = 'profile' AND runtime_control_revision = ?
-      AND profile_pending_model = ? AND profile_pending_effort = ? AND profile_handoff IS ?
-  `)
-  const commitProfileChangeStmt = scope.prepare(`
-    UPDATE session
-    SET model = ?, effort = ?, profile_pending_model = NULL, profile_pending_effort = NULL,
-        profile_handoff = NULL, runtime_control = NULL, control_error = NULL
-    WHERE project_id = @project_id AND slug = ? AND session_id = ? AND agent_session_id IS ? AND runtime_generation = ?
-      AND profile_revision = ? AND runtime_control = 'profile' AND runtime_control_revision = ?
-      AND profile_pending_model = ? AND profile_pending_effort = ? AND profile_handoff IS ?
-  `)
-  const restoreProfileChangeStmt = scope.prepare(`
-    UPDATE session
-    SET model = ?, effort = ?, profile_pending_model = NULL, profile_pending_effort = NULL,
-        profile_handoff = NULL, runtime_control = NULL, control_error = ?
-    WHERE project_id = @project_id AND slug = ? AND session_id = ? AND agent_session_id IS ? AND runtime_generation = ?
-      AND profile_revision = ? AND runtime_control = 'profile' AND runtime_control_revision = ?
-      AND profile_pending_model = ? AND profile_pending_effort = ? AND profile_handoff IS ?
-  `)
-  const blockProfileChangeStmt = scope.prepare(`
-    UPDATE session SET control_error = ?
-    WHERE project_id = @project_id AND slug = ? AND session_id = ? AND agent_session_id IS ? AND runtime_generation = ?
-      AND profile_revision = ? AND runtime_control = 'profile' AND runtime_control_revision = ?
-      AND profile_pending_model = ? AND profile_pending_effort = ? AND profile_handoff IS ?
-  `)
-  const failProfileChangeStmt = scope.prepare(`
-    UPDATE session
-    SET profile_pending_model = NULL, profile_pending_effort = NULL,
-        profile_handoff = NULL, runtime_control = NULL, control_error = ?
-    WHERE project_id = @project_id AND slug = ? AND session_id = ? AND agent_session_id IS ? AND runtime_generation = ?
-      AND profile_revision = ? AND runtime_control = 'profile' AND runtime_control_revision = ?
-      AND profile_pending_model = ? AND profile_pending_effort = ? AND profile_handoff IS ?
-  `)
-  // ON A CLAUDE ROW THE WRITE-BACK ONLY EVER FILLS IN A PROFILE NOBODY CHOSE — it must never overwrite
-  // one the operator did choose, which is what the `profile_set_at IS NULL OR backend = 'codex'` clause
-  // fences. (`backend = 'codex'` is false for a NULL backend, so a migrated row is treated as claude —
-  // the same `row.backend ?? "claude"` convention every other reader uses.)
-  //
-  // THE ASYMMETRY IS THE WHOLE POINT, and it is about WHEN each backend can honour a pick. Codex takes
-  // model/effort per turn, so the very next turn runs on the new pair and the turn_context it writes is
-  // a true reading of the operator's choice having landed — observed authority is meaningful there, and
-  // the convergence it buys is deliberate (see resolveSessionProfile's tests). Claude fixes them at FORK
-  // time: the SDK takes them at query start, so setThreadProfile persists the intent and a live daemon
-  // goes on running what it was forked with (router.ts, and the bridge's `held ?? attach`). Every record
-  // that daemon writes carries the OLD model and is therefore a reading of a session that STRUCTURALLY
-  // cannot have honoured the pick — converging on it overwrites an instruction with a stale fact.
-  //
-  // Which is what it did, silently, until 2026-09-03: `opus` set on a live thread at 22:36:28 was back
-  // to `fable` before 22:40 (`profile_revision` 0 → 1), and the composer's selector reads the same row,
-  // so the pick simply vanished with nothing said. The identical write to the same thread once it had
-  // stopped emitting held indefinitely — which is the tell that the guard cannot be a timestamp test.
-  // "Skip while the pick is newer than the observation" lapses on the very next record a mid-turn thread
-  // writes, and the clobber lands anyway.
-  //
-  // COST, stated because it is real: on a claude row whose profile was set by hand, a model change frizz
-  // never made and cannot see — a worker's own `/model`, a provider substituting silently — is no longer
-  // learned back. The scheduler's model-scoped fallback is unaffected: it goes through setProfile
-  // (evalLimits), which re-stamps the target rather than needing to be observed.
-  const observedProfileIfCurrentStmt = scope.prepare(`
-    UPDATE session
-    SET model = ?, effort = ?, profile_revision = profile_revision + 1
-    WHERE project_id = @project_id AND slug = ? AND session_id = ? AND runtime_generation = ?
-      AND runtime_control IS NULL AND profile_pending_model IS NULL AND profile_pending_effort IS NULL
-      AND (profile_set_at IS NULL OR backend = 'codex')
-      AND (model IS NOT ? OR effort IS NOT ?)
-  `)
-  const beginRuntimeGenerationStmt = scope.prepare(`
-    UPDATE session
-    SET runtime_generation = runtime_generation + 1, spawned_at = ?, exited = 0
-    WHERE project_id = @project_id AND slug = ? AND session_id = ? AND runtime_generation = ? AND permission_pending IS ?
-      AND runtime_control IS ?
-  `)
-  const permissionStateIfCurrentStmt = scope.prepare(`
-    UPDATE session
-    SET exited = ?, permission_mode = ?, permission_pending = ?, control_error = ?,
-        runtime_control = CASE
-          WHEN ? IS NULL AND runtime_control = 'permission' THEN NULL
-          ELSE runtime_control
-        END
-    WHERE project_id = @project_id AND slug = ? AND session_id = ? AND runtime_generation = ? AND permission_pending IS ?
-      AND runtime_control IS ?
-  `)
-  const observedPermissionIfCurrentStmt = scope.prepare(
-    "UPDATE session SET permission_mode = ? WHERE project_id = @project_id AND slug = ? AND session_id = ? AND runtime_generation = ? AND permission_mode IS NOT ?",
-  )
-  const controlErrorIfCurrentStmt = scope.prepare(
-    "UPDATE session SET control_error = ? WHERE project_id = @project_id AND slug = ? AND session_id = ? AND runtime_generation = ?",
-  )
-  const controlErrorStmt = scope.prepare("UPDATE session SET control_error = ? WHERE project_id = @project_id AND slug = ?")
-  const deliveryLedgerStmt = scope.prepare("UPDATE session SET delivery_ledger = ? WHERE project_id = @project_id AND slug = ?")
-  const heldReleasesStmt = scope.prepare("UPDATE session SET held_releases = ? WHERE project_id = @project_id AND slug = ?")
-  const getSet = scope.prepare<[string], { value: string }>("SELECT value FROM settings WHERE project_id = @project_id AND key = ?")
-  const putSet = scope.prepare(
-    "INSERT INTO settings (project_id, key, value) VALUES (@project_id, ?, ?) ON CONFLICT(project_id, key) DO UPDATE SET value = excluded.value",
-  )
-  const delSet = scope.prepare("DELETE FROM settings WHERE project_id = @project_id AND key = ?")
 
   const normalizeSessionRow = (row: SessionRow) => ({
     ...row,
@@ -3867,8 +3062,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
   const getAdoptionRuntimeSnapshot = db.transaction((slug: string) => ({
     // Claim first is intentional: a finalized claim disappearing before the current-row validation
     // must never make a stale adopted row look like an unbound legacy runtime.
-    claim: selAdoptionClaim.get(slug),
-    session: selOne.get(slug),
+    claim: readAdoptionClaim(slug),
+    session: readSession(slug),
   }))
 
   const validateSessionIdentity = (row: SessionRow) => {
@@ -3906,7 +3101,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
   }
 
   const retireAdoptionAttempt = (claim: AdoptionClaimRow, retiredAtMs = Date.now()): void => {
-    putRetiredAdoptionAttempt.run(claim.attempt_token, claim.slug, claim.session_id, retiredAtMs)
+    scope.run(insertRetiredAdoptionAttemptQuery, { attemptToken: claim.attempt_token, slug: claim.slug, sessionId: claim.session_id, retiredAtMs })
   }
 
   const withAdoptionSpawnFence = <T>(
@@ -3920,18 +3115,18 @@ export function createStorage(source: string | Database, projectId: string): Sto
     db.exec("BEGIN IMMEDIATE")
     let bound = false
     try {
-      const claim = selAdoptionClaim.get(slug)
+      const claim = readAdoptionClaim(slug)
       if (
         !claim ||
         claim.attempt_token !== attemptToken ||
         (claim.state !== "reserved" && claim.state !== "spawned") ||
         claim.recovery_token !== null ||
-        selRetiredAdoptionAttempt.get(attemptToken)
+        scope.run(getRetiredAdoptionAttemptQuery, { attemptToken })
       ) {
         db.exec("ROLLBACK")
         return { acquired: false }
       }
-      if (renewAdoptionSpawnFenceStmt.run(leaseExpiresAtMs, slug, attemptToken).changes !== 1) {
+      if (written(scope.run(renewAdoptionSpawnFenceQuery, { leaseExpiresAtMs, slug, attemptToken })) !== 1) {
         db.exec("ROLLBACK")
         return { acquired: false }
       }
@@ -3945,14 +3140,14 @@ export function createStorage(source: string | Database, projectId: string): Sto
         if (bound || !db.inTransaction) return false
         validateAdoptionPane(identity)
         if (!Number.isSafeInteger(nextLeaseExpiresAtMs)) return false
-        const changed = recordAdoptionPaneStmt.run({
+        const changed = written(scope.run(recordAdoptionPaneQuery, {
           slug,
           attempt_token: attemptToken,
           pane_id: identity.paneId,
           pane_pid: identity.panePid,
           session_created: identity.sessionCreated,
           lease_expires_at_ms: nextLeaseExpiresAtMs,
-        }).changes === 1
+        })) === 1
         if (!changed) return false
         db.exec("COMMIT")
         bound = true
@@ -3973,7 +3168,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
 
   const finalizeAdoptionClaimTxn = db.transaction(
     (slug: string, attemptToken: string, row: SessionRow, finalizedAtMs: number): boolean => {
-      const claim = selAdoptionClaim.get(slug)
+      const claim = readAdoptionClaim(slug)
       if (
         !claim ||
         claim.attempt_token !== attemptToken ||
@@ -3984,8 +3179,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
       ) {
         return false
       }
-      if (insertSessionIfAbsentStmt.run(normalizeSessionRow(row)).changes !== 1) return false
-      if (finalizeAdoptionClaimStmt.run(finalizedAtMs, slug, attemptToken, row.session_id).changes !== 1) {
+      if (written(scope.run(insertSessionIfAbsentQuery, normalizeSessionRow(row))) !== 1) return false
+      if (written(scope.run(finalizeAdoptionClaimQuery, { finalizedAtMs, slug, attemptToken, sessionId: row.session_id })) !== 1) {
         throw new Error("adoption claim changed during finalization")
       }
       return true
@@ -3994,39 +3189,39 @@ export function createStorage(source: string | Database, projectId: string): Sto
 
   const rearmFinalizedAdoptionClaimTxn = db.transaction(
     (reservation: AdoptionReservation, previousAttemptToken: string): boolean => {
-      const claim = selAdoptionClaim.get(reservation.slug)
+      const claim = readAdoptionClaim(reservation.slug)
       if (
         !claim ||
         claim.state !== "finalized" ||
         claim.session_id !== reservation.sessionId ||
         claim.attempt_token !== previousAttemptToken ||
-        Boolean(selRetiredAdoptionAttempt.get(reservation.attemptToken))
+        Boolean(scope.run(getRetiredAdoptionAttemptQuery, { attemptToken: reservation.attemptToken }))
       ) return false
       retireAdoptionAttempt(claim, reservation.reservedAtMs)
-      return rearmFinalizedAdoptionClaimStmt.run({
+      return written(scope.run(rearmFinalizedAdoptionClaimQuery, {
         slug: reservation.slug,
         session_id: reservation.sessionId,
         attempt_token: reservation.attemptToken,
         previous_attempt_token: previousAttemptToken,
         reserved_at_ms: reservation.reservedAtMs,
         lease_expires_at_ms: reservation.leaseExpiresAtMs,
-      }).changes === 1
+      })) === 1
     },
   )
 
   const abandonAdoptionClaimTxn = db.transaction((slug: string, attemptToken: string): boolean => {
-    const claim = selAdoptionClaim.get(slug)
+    const claim = readAdoptionClaim(slug)
     if (!claim || claim.attempt_token !== attemptToken || (claim.state !== "reserved" && claim.state !== "spawned")) {
       return false
     }
     retireAdoptionAttempt(claim)
-    if (restoreAdoptionNoPaneStmt.run(slug, attemptToken).changes === 1) return true
-    return deleteAbandonedAdoptionClaimStmt.run(slug, attemptToken).changes === 1
+    if (written(scope.run(restoreAdoptionNoPaneQuery, { slug, attemptToken })) === 1) return true
+    return written(scope.run(deleteAbandonedAdoptionClaimQuery, { slug, attemptToken })) === 1
   })
 
   const finishAdoptionRecoveryTxn = db.transaction(
     (slug: string, attemptToken: string, recoveryToken: string): boolean => {
-      const claim = selAdoptionClaim.get(slug)
+      const claim = readAdoptionClaim(slug)
       if (
         !claim ||
         claim.attempt_token !== attemptToken ||
@@ -4034,20 +3229,20 @@ export function createStorage(source: string | Database, projectId: string): Sto
         claim.recovery_token !== recoveryToken
       ) return false
       retireAdoptionAttempt(claim)
-      if (restoreRecoveredAdoptionNoPaneStmt.run(slug, attemptToken, recoveryToken).changes === 1) return true
-      return deleteRecoveredAdoptionClaimStmt.run(slug, attemptToken, recoveryToken).changes === 1
+      if (written(scope.run(restoreRecoveredAdoptionNoPaneQuery, { slug, attemptToken, recoveryToken })) === 1) return true
+      return written(scope.run(deleteRecoveredAdoptionClaimQuery, { slug, attemptToken, recoveryToken })) === 1
     },
   )
 
   const retireFinalizedAdoptionClaimTxn = db.transaction(
     (slug: string, sessionId: string, attemptToken: string): boolean => {
-      const claim = selAdoptionClaim.get(slug)
+      const claim = readAdoptionClaim(slug)
       if (
         !claim || claim.state !== "finalized" || claim.session_id !== sessionId ||
         claim.attempt_token !== attemptToken
       ) return false
       retireAdoptionAttempt(claim)
-      return retireFinalizedAdoptionClaimStmt.run(slug, sessionId, attemptToken).changes === 1
+      return written(scope.run(retireFinalizedAdoptionClaimQuery, { slug, sessionId, attemptToken })) === 1
     },
   )
 
@@ -4059,29 +3254,23 @@ export function createStorage(source: string | Database, projectId: string): Sto
       nowMs: number,
       leaseExpiresAtMs: number,
     ): AdoptionClaimRow | undefined => {
-      const changed = beginAdoptionRecoveryStmt.run(
-        recoveryToken,
-        leaseExpiresAtMs,
-        slug,
-        attemptToken,
-        nowMs,
-      ).changes === 1
-      return changed ? selAdoptionClaim.get(slug) : undefined
+      const changed = written(scope.run(beginAdoptionRecoveryQuery, { recoveryToken, leaseExpiresAtMs, slug, attemptToken, nowMs })) === 1
+      return changed ? readAdoptionClaim(slug) : undefined
     },
   )
 
   const upsertSessionTxn = db.transaction((row: SessionRow): SessionLifecycleEvent | undefined => {
-    const existing = selOne.get(row.slug)
-    upsertStmt.run(normalizeSessionRow(row))
+    const existing = readSession(row.slug)
+    scope.run(upsertSessionQuery, normalizeSessionRow(row))
     if (existing && existing.session_id !== row.session_id) {
       interactions.cancelForSession(existing.slug, existing.session_id, "session-replaced")
       detachCodexBinding(existing.slug, existing.session_id, new Date().toISOString())
-      const replacedClaim = selAdoptionClaim.get(existing.slug)
+      const replacedClaim = readAdoptionClaim(existing.slug)
       if (replacedClaim?.state === "finalized" && replacedClaim.session_id === existing.session_id) {
         retireAdoptionAttempt(replacedClaim)
       }
-      delFinalizedAdoptionClaim.run(existing.slug, existing.session_id)
-      return { type: "replaced", previous: existing, current: selOne.get(row.slug)! }
+      scope.run(deleteFinalizedAdoptionClaimQuery, { slug: existing.slug, sessionId: existing.session_id })
+      return { type: "replaced", previous: existing, current: scope.run(getSessionQuery, { slug: row.slug })! }
     }
     return undefined
   })
@@ -4112,45 +3301,45 @@ export function createStorage(source: string | Database, projectId: string): Sto
       lifecycleListeners.add(listener)
       return () => lifecycleListeners.delete(listener)
     },
-    retireOp: (slug, sessionId, opId) => void putRetiredOp.run(slug, sessionId, opId, new Date().toISOString()),
-    retiredOps: (slug, sessionId) => new Set(getRetiredOps.all(slug, sessionId).map((r) => r.op_id)),
-    unretireOp: (slug, sessionId, opId) => void delRetiredOp.run(slug, sessionId, opId),
+    retireOp: (slug, sessionId, opId) => void scope.run(upsertRetiredOpQuery, { slug, sessionId, opId, retiredAt: new Date().toISOString() }),
+    retiredOps: (slug, sessionId) => new Set(scope.run(listRetiredOpsQuery, { slug, sessionId }).map((r) => r.op_id)),
+    unretireOp: (slug, sessionId, opId) => void scope.run(deleteRetiredOpQuery, { slug, sessionId, opId }),
     // Profile fields are optional in SessionRow so pre-migration fixtures/callers still typecheck;
     // normalize them for better-sqlite3, whose named statement requires every referenced parameter.
     upsertSession: (row) => void upsertSession(row),
     insertSessionIfAbsent: (row) => {
       validateSessionIdentity(row)
-      return insertSessionIfAbsentStmt.run(normalizeSessionRow(row)).changes === 1
+      return written(scope.run(insertSessionIfAbsentQuery, normalizeSessionRow(row))) === 1
     },
-    getAdoptionClaim: (slug) => ThreadSlug.safeParse(slug).success ? selAdoptionClaim.get(slug) : undefined,
+    getAdoptionClaim: (slug) => ThreadSlug.safeParse(slug).success ? readAdoptionClaim(slug) : undefined,
     getAdoptionRuntimeSnapshot: (slug) => ThreadSlug.safeParse(slug).success
       ? getAdoptionRuntimeSnapshot.deferred(slug)
       : { session: undefined, claim: undefined },
-    allAdoptionClaims: () => selAllAdoptionClaims.all().filter((claim) => ThreadSlug.safeParse(claim.slug).success),
-    allRetiredAdoptionAttempts: () => selAllRetiredAdoptionAttempts.all()
+    allAdoptionClaims: () => (scope.run(listAllAdoptionClaimsQuery) as AdoptionClaimRow[]).filter((claim) => ThreadSlug.safeParse(claim.slug).success),
+    allRetiredAdoptionAttempts: () => scope.run(listAllRetiredAdoptionAttemptsQuery)
       .filter((attempt) => ThreadSlug.safeParse(attempt.slug).success),
     reserveAdoptionClaim: (reservation) => {
       validateAdoptionReservation(reservation)
-      return reserveAdoptionClaimStmt.run({
+      return written(scope.run(reserveAdoptionClaimQuery, {
         slug: reservation.slug,
         attempt_token: reservation.attemptToken,
         session_id: reservation.sessionId,
         reserved_at_ms: reservation.reservedAtMs,
         lease_expires_at_ms: reservation.leaseExpiresAtMs,
-      }).changes === 1
+      })) === 1
     },
     recordAdoptionPane: (slug, attemptToken, identity, leaseExpiresAtMs) => {
       ThreadSlug.parse(slug)
       validateAdoptionPane(identity)
       if (!Number.isSafeInteger(leaseExpiresAtMs)) throw new Error("invalid adoption lease")
-      return recordAdoptionPaneStmt.run({
+      return written(scope.run(recordAdoptionPaneQuery, {
         slug,
         attempt_token: attemptToken,
         pane_id: identity.paneId,
         pane_pid: identity.panePid,
         session_created: identity.sessionCreated,
         lease_expires_at_ms: leaseExpiresAtMs,
-      }).changes === 1
+      })) === 1
     },
     withAdoptionSpawnFence,
     finalizeAdoptionClaim: (slug, attemptToken, row, finalizedAtMs) => {
@@ -4166,7 +3355,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     finalizeAdoptionRespawnClaim: (slug, attemptToken, sessionId, finalizedAtMs) =>
       ThreadSlug.safeParse(slug).success &&
       Number.isSafeInteger(finalizedAtMs) &&
-      finalizeAdoptionRespawnClaimStmt.run(finalizedAtMs, slug, attemptToken, sessionId).changes === 1,
+      written(scope.run(finalizeAdoptionRespawnClaimQuery, { finalizedAtMs, slug, attemptToken, sessionId })) === 1,
     abandonAdoptionClaim: (slug, attemptToken) =>
       ThreadSlug.safeParse(slug).success && abandonAdoptionClaimTxn(slug, attemptToken),
     beginAdoptionRecovery: (slug, attemptToken, recoveryToken, nowMs, leaseExpiresAtMs) => {
@@ -4187,52 +3376,30 @@ export function createStorage(source: string | Database, projectId: string): Sto
     retireFinalizedAdoptionClaim: (slug, sessionId, attemptToken) =>
       ThreadSlug.safeParse(slug).success &&
       retireFinalizedAdoptionClaimTxn(slug, sessionId, attemptToken),
-    markRead: (slug, at = new Date().toISOString()) => void readStmt.run(at, slug),
-    setUnread: (slug, unread) => void unreadStmt.run(unread ? 1 : 0, slug),
+    markRead: (slug, at = new Date().toISOString()) => void scope.run(markSessionReadQuery, { at, slug }),
+    setUnread: (slug, unread) => void scope.run(setUnreadQuery, { unread: unread ? 1 : 0, slug }),
     setUnreadIfCurrent: (slug, sessionId, generation, unread) =>
-      unreadIfCurrentStmt.run(unread ? 1 : 0, slug, sessionId, generation).changes === 1,
-    setExited: (slug, exited) => void exitedStmt.run(exited ? 1 : 0, slug),
+      written(scope.run(setUnreadIfCurrentQuery, { unread: unread ? 1 : 0, slug, sessionId, generation })) === 1,
+    setExited: (slug, exited) => void scope.run(setExitedQuery, { exited: exited ? 1 : 0, slug }),
     setExitedIfCurrent: (slug, sessionId, generation, exited) =>
-      exitedIfCurrentStmt.run(exited ? 1 : 0, slug, sessionId, generation).changes === 1,
+      written(scope.run(setExitedIfCurrentQuery, { exited: exited ? 1 : 0, slug, sessionId, generation })) === 1,
     completeIfCurrent: (slug, sessionId, generation, at = new Date().toISOString()) =>
-      completeIfCurrentStmt.run(at, slug, sessionId, generation).changes === 1,
-    setRestedAt: (slug, at) => void restedStmt.run(at, slug),
+      written(scope.run(completeSessionIfCurrentQuery, { at, slug, sessionId, generation })) === 1,
+    setRestedAt: (slug, at) => void scope.run(setRestedAtQuery, { at, slug }),
     setRestedAtIfCurrent: (slug, sessionId, generation, at) =>
-      restedIfCurrentStmt.run(at, slug, sessionId, generation).changes === 1,
-    setSeenAt: (slug, at) => void seenStmt.run(at, slug),
-    setTranscriptId: (slug, transcriptId) => void transcriptIdStmt.run(transcriptId, slug),
+      written(scope.run(setRestedAtIfCurrentQuery, { at, slug, sessionId, generation })) === 1,
+    setSeenAt: (slug, at) => void scope.run(setSeenAtQuery, { at, slug }),
+    setTranscriptId: (slug, transcriptId) => void scope.run(setTranscriptIdQuery, { transcriptId, slug }),
     setTranscriptIdIfCurrent: (slug, sessionId, generation, transcriptId) =>
-      transcriptIdIfCurrentStmt.run(transcriptId, slug, sessionId, generation).changes === 1,
+      written(scope.run(setTranscriptIdIfCurrentQuery, { transcriptId, slug, sessionId, generation })) === 1,
     // Six flags: archived, then the unread / snoozed_until / snooze_prompt / indefinite_snooze_at /
     // archived_at CASE guards,
     // in statement order, with archived_at's instant after its flag.
     setState: (slug, state, at = new Date().toISOString()) =>
-      void stateStmt.run(
-        state,
-        state === "archived" ? 1 : 0,
-        state === "archived" ? 1 : 0,
-        state === "archived" ? 1 : 0,
-        state === "archived" ? 1 : 0,
-        state === "archived" ? 1 : 0,
-        state === "archived" ? 1 : 0,
-        at,
-        slug,
-      ),
+      void scope.run(setStateQuery, { state, archived: state === "archived" ? 1 : 0, at, slug, sessionId: null, generation: 0 }),
     setStateIfCurrent: (slug, sessionId, generation, state, at = new Date().toISOString()) =>
-      stateIfCurrentStmt.run(
-        state,
-        state === "archived" ? 1 : 0,
-        state === "archived" ? 1 : 0,
-        state === "archived" ? 1 : 0,
-        state === "archived" ? 1 : 0,
-        state === "archived" ? 1 : 0,
-        state === "archived" ? 1 : 0,
-        at,
-        slug,
-        sessionId,
-        generation,
-      ).changes === 1,
-    setSnooze: (slug, snooze, ifCurrent) => snoozeStmt.run({
+      written(scope.run(setStateQuery, { state, archived: state === "archived" ? 1 : 0, at, slug, sessionId, generation })) === 1,
+    setSnooze: (slug, snooze, ifCurrent) => written(scope.run(setSnoozeQuery, {
       slug,
       until: snooze?.kind === "until" ? snooze.until : null,
       prompt: snooze?.kind === "until" ? snooze.prompt ?? null : null,
@@ -4241,42 +3408,42 @@ export function createStorage(source: string | Database, projectId: string): Sto
       by_agent: snooze?.kind === "activity" && snooze.byAgent ? 1 : 0,
       session_id: ifCurrent?.sessionId ?? null,
       generation: ifCurrent?.generation ?? 0,
-    }).changes === 1,
-    clearClockSnooze: (slug) => void clearClockSnoozeStmt.run(slug),
-    endActivitySnooze: (slug, since) => endActivitySnoozeStmt.run(slug, since).changes === 1,
-    setPinnedAt: (slug, at) => void pinnedAtStmt.run(at, slug),
-    setRunningSince: (slug, at) => void runningSinceStmt.run(at, slug),
+    })) === 1,
+    clearClockSnooze: (slug) => void scope.run(clearClockSnoozeQuery, { slug }),
+    endActivitySnooze: (slug, since) => written(scope.run(endActivitySnoozeQuery, { slug, since })) === 1,
+    setPinnedAt: (slug, at) => void scope.run(setPinnedAtQuery, { pinnedAt: at, slug }),
+    setRunningSince: (slug, at) => void scope.run(setRunningSinceQuery, { at, slug }),
     reorderPinned: (slugs) => reorderPinned(slugs),
-    setLeavePinnedAt: (slug, at) => void leavePinnedAtStmt.run(at, slug),
+    setLeavePinnedAt: (slug, at) => void scope.run(setLeavePinnedAtQuery, { at, slug }),
     placePins: (pins) => placePins(pins),
-    setLabels: (slug, labels) => void labelsStmt.run(labels.length > 0 ? JSON.stringify(labels) : null, slug),
+    setLabels: (slug, labels) => void scope.run(setLabelsQuery, { labels: labels.length > 0 ? JSON.stringify(labels) : null, slug }),
     setRecurringPromptIfCurrent: (slug, sessionId, generation, write) =>
-      recurringStmt.run(...recurringArgs(write), slug, sessionId, generation).changes === 1,
+      written(scope.run(setRecurringQuery, { ...recurringArgs(write), slug, sessionId, generation })) === 1,
     setRecurringPromptBySlug: (slug, write) =>
-      recurringBySlugStmt.run(...recurringArgs(write), slug).changes === 1,
-    countSignoffNudge: (slug, anchor) => void countNudgeStmt.run(anchor, slug, anchor),
-    resetSignoffNudges: (slug) => void resetNudgesStmt.run(slug),
-    countParkBump: (slug, anchor) => void countParkBumpStmt.run(anchor, slug, anchor),
-    resetParkBumps: (slug) => void resetParkBumpsStmt.run(slug),
-    armPrWatch: (watch) => void armPrWatchStmt.run({
+      written(scope.run(setRecurringQuery, { ...recurringArgs(write), slug, sessionId: null, generation: 0 })) === 1,
+    countSignoffNudge: (slug, anchor) => void scope.run(countNudgeQuery, { anchor, slug }),
+    resetSignoffNudges: (slug) => void scope.run(resetNudgesQuery, { slug }),
+    countParkBump: (slug, anchor) => void scope.run(countParkBumpQuery, { anchor, slug }),
+    resetParkBumps: (slug) => void scope.run(resetParkBumpsQuery, { slug }),
+    armPrWatch: (watch) => void scope.run(armPrWatchQuery, {
       id: watch.id, slug: watch.slug, owner: watch.owner, repo: watch.repo, number: watch.number,
       createdAtMs: watch.createdAtMs, expiresAtMs: watch.expiresAtMs, kind: watch.kind ?? "pull",
       cursor: watch.cursor ?? null, runSha: watch.runSha ?? null, runWorkflow: watch.runWorkflow ?? null, runNodeId: watch.runNodeId ?? null,
     }),
-    resolveRunWatch: (id, runId, nodeId) => resolveRunWatchStmt.run(runId, nodeId, id).changes === 1,
+    resolveRunWatch: (id, runId, nodeId) => written(scope.run(resolveRunWatchQuery, { runId, nodeId, id })) === 1,
     listPrWatches: (slug, opts) =>
-      (opts?.armedOnly ? armedPrWatchesBySlugStmt : prWatchesBySlugStmt).all(slug),
-    // Grouped off `armedPrWatchesStmt` — the scheduler's own whole-project read, which already carries
+      (opts?.armedOnly ? scope.run(listArmedPrWatchesBySlugQuery, { slug }) as PrWatchRow[] : scope.run(listPrWatchesBySlugQuery, { slug }) as PrWatchRow[]),
+    // Grouped off list_armed_pr_watches.sql — the scheduler's own whole-project read, which already carries
     // the identical `state = 'armed'` predicate and `created_at, id` order the per-slug statement uses.
-    armedPrWatchesBySlug: () => registryBySlug("pr_watch", () => groupBySlug(armedPrWatchesStmt.all()), sameRows),
-    getPrWatch: (id) => prWatchByIdStmt.get(id),
-    armedPrWatches: () => armedPrWatchesStmt.all(),
-    expiredPrWatches: (nowMs) => expiredPrWatchesStmt.all(nowMs),
-    dropPrWatch: (slug, id, settledAtMs) => dropPrWatchStmt.run(settledAtMs, id, slug).changes === 1,
-    settlePrWatch: (id, settledAtMs) => settlePrWatchStmt.run(settledAtMs, id).changes === 1,
-    setPrWatchCursor: (id, cursor) => prWatchCursorStmt.run(cursor, id).changes === 1,
+    armedPrWatchesBySlug: () => registryBySlug("pr_watch", () => groupBySlug((scope.run(listArmedPrWatchesQuery) as PrWatchRow[])), sameRows),
+    getPrWatch: (id) => (scope.run(getPrWatchByIdQuery, { id }) as PrWatchRow | null) ?? undefined,
+    armedPrWatches: () => (scope.run(listArmedPrWatchesQuery) as PrWatchRow[]),
+    expiredPrWatches: (nowMs) => (scope.run(listExpiredPrWatchesQuery, { nowMs }) as PrWatchRow[]),
+    dropPrWatch: (slug, id, settledAtMs) => written(scope.run(dropPrWatchQuery, { settledAtMs, id, slug })) === 1,
+    settlePrWatch: (id, settledAtMs) => written(scope.run(settlePrWatchQuery, { settledAtMs, id })) === 1,
+    setPrWatchCursor: (id, cursor) => written(scope.run(setPrWatchCursorQuery, { cursor, id })) === 1,
     armCommandWatch: (watch) =>
-      armCommandWatchStmt.get({
+      (scope.run(armCommandWatchQuery, {
         id: watch.id,
         slug: watch.slug,
         command: watch.command,
@@ -4289,80 +3456,80 @@ export function createStorage(source: string | Database, projectId: string): Sto
         lastOutcome: watch.firstRun?.outcome ?? null,
         lastExit: watch.firstRun?.exitCode ?? null,
         lastOutput: watch.firstRun?.output ?? null,
-      })!,
+      }) as CommandWatchRow | null)!,
     listCommandWatches: (slug, opts) =>
-      (opts?.armedOnly ? armedCommandWatchesBySlugStmt : commandWatchesBySlugStmt).all(slug),
-    armedCommandWatchesBySlug: () => registryBySlug("command_watch", () => groupBySlug(armedCommandWatchesStmt.all()), sameRows),
-    getCommandWatch: (id) => commandWatchByIdStmt.get(id),
-    armedCommandWatches: () => armedCommandWatchesStmt.all(),
-    expiredCommandWatches: (nowMs) => expiredCommandWatchesStmt.all(nowMs),
+      (opts?.armedOnly ? scope.run(listArmedCommandWatchesBySlugQuery, { slug }) as CommandWatchRow[] : scope.run(listCommandWatchesBySlugQuery, { slug }) as CommandWatchRow[]),
+    armedCommandWatchesBySlug: () => registryBySlug("command_watch", () => groupBySlug((scope.run(listArmedCommandWatchesQuery) as CommandWatchRow[])), sameRows),
+    getCommandWatch: (id) => (scope.run(getCommandWatchByIdQuery, { id }) as CommandWatchRow | null) ?? undefined,
+    armedCommandWatches: () => (scope.run(listArmedCommandWatchesQuery) as CommandWatchRow[]),
+    expiredCommandWatches: (nowMs) => (scope.run(listExpiredCommandWatchesQuery, { nowMs }) as CommandWatchRow[]),
     recordCommandWatchRun: (id, run) =>
-      recordCommandWatchRunStmt.run(run.atMs, run.outcome, run.exitCode, run.output, id).changes === 1,
-    dropCommandWatch: (slug, id, settledAtMs) => dropCommandWatchStmt.run(settledAtMs, id, slug).changes === 1,
-    settleCommandWatch: (id, state, settledAtMs) => settleCommandWatchStmt.run(state, settledAtMs, id).changes === 1,
-    armBoardWatch: (watch) => armBoardWatchStmt.get({
+      written(scope.run(recordCommandWatchRunQuery, { lastRunAt: run.atMs, lastOutcome: run.outcome, lastExit: run.exitCode, lastOutput: run.output, id })) === 1,
+    dropCommandWatch: (slug, id, settledAtMs) => written(scope.run(dropCommandWatchQuery, { settledAtMs, id, slug })) === 1,
+    settleCommandWatch: (id, state, settledAtMs) => written(scope.run(settleCommandWatchQuery, { state, settledAtMs, id })) === 1,
+    armBoardWatch: (watch) => (scope.run(armBoardWatchQuery, {
       id: watch.id, slug: watch.slug, board: watch.board, settleMs: watch.settleMs, createdAtMs: watch.createdAtMs, expiresAtMs: watch.expiresAtMs, cursor: watch.cursor,
       events: watch.events ?? null, allBoards: watch.allBoards ? 1 : 0, urgentSettleMs: watch.urgentSettleMs ?? null, label: watch.label ?? null,
-    })!,
-    updateBoardWatch: (id, watch) => updateBoardWatchStmt.run({ id, ...watch }).changes === 1,
-    listBoardWatches: (slug, opts) => (opts?.armedOnly ? armedBoardWatchesBySlugStmt : boardWatchesBySlugStmt).all(slug),
-    getBoardWatch: (id) => boardWatchByIdStmt.get(id),
-    armedBoardWatches: () => armedBoardWatchesStmt.all(),
-    armedBoardWatchesBySlug: () => registryBySlug("board_watch", () => groupBySlug(armedBoardWatchesStmt.all()), sameRows),
-    setBoardWatchCursor: (id, cursor) => boardWatchCursorStmt.run(cursor, id).changes === 1,
-    dropBoardWatch: (slug, id, settledAtMs) => dropBoardWatchStmt.run(settledAtMs, id, slug).changes === 1,
-    expireBoardWatch: (id, settledAtMs) => expireBoardWatchStmt.run(settledAtMs, id).changes === 1,
-    armThreadStatusWatch: (watch) => armThreadStatusWatchStmt.get({ ...watch, once: watch.once ? 1 : 0 })!,
-    updateThreadStatusWatch: (id, watch) => updateThreadStatusWatchStmt.run({ id, ...watch, once: watch.once ? 1 : 0 }).changes === 1,
-    listThreadStatusWatches: (slug, opts) => (opts?.armedOnly ? armedThreadStatusWatchesBySlugStmt : threadStatusWatchesBySlugStmt).all(slug),
-    getThreadStatusWatch: (id) => threadStatusWatchByIdStmt.get(id),
-    armedThreadStatusWatches: () => armedThreadStatusWatchesStmt.all(),
-    armedThreadStatusWatchesBySlug: () => registryBySlug("thread_status_watch", () => groupBySlug(armedThreadStatusWatchesStmt.all()), sameRows),
-    setThreadStatusWatchCursor: (id, cursor) => threadStatusWatchCursorStmt.run(cursor, id).changes === 1,
-    dropThreadStatusWatch: (slug, id, settledAtMs) => dropThreadStatusWatchStmt.run(settledAtMs, id, slug).changes === 1,
-    settleThreadStatusWatch: (id, state, settledAtMs) => settleThreadStatusWatchStmt.run(state, settledAtMs, id).changes === 1,
+    }) as BoardWatchRow | null)!,
+    updateBoardWatch: (id, watch) => written(scope.run(updateBoardWatchQuery, { id, ...watch })) === 1,
+    listBoardWatches: (slug, opts) => (opts?.armedOnly ? scope.run(listArmedBoardWatchesBySlugQuery, { slug }) as BoardWatchRow[] : scope.run(listBoardWatchesBySlugQuery, { slug }) as BoardWatchRow[]),
+    getBoardWatch: (id) => (scope.run(getBoardWatchByIdQuery, { id }) as BoardWatchRow | null) ?? undefined,
+    armedBoardWatches: () => (scope.run(listArmedBoardWatchesQuery) as BoardWatchRow[]),
+    armedBoardWatchesBySlug: () => registryBySlug("board_watch", () => groupBySlug((scope.run(listArmedBoardWatchesQuery) as BoardWatchRow[])), sameRows),
+    setBoardWatchCursor: (id, cursor) => written(scope.run(setBoardWatchCursorQuery, { cursor, id })) === 1,
+    dropBoardWatch: (slug, id, settledAtMs) => written(scope.run(dropBoardWatchQuery, { settledAtMs, id, slug })) === 1,
+    expireBoardWatch: (id, settledAtMs) => written(scope.run(expireBoardWatchQuery, { settledAtMs, id })) === 1,
+    armThreadStatusWatch: (watch) => (scope.run(armThreadStatusWatchQuery, { ...watch, once: watch.once ? 1 : 0 }) as ThreadStatusWatchRow | null)!,
+    updateThreadStatusWatch: (id, watch) => written(scope.run(updateThreadStatusWatchQuery, { id, ...watch, once: watch.once ? 1 : 0 })) === 1,
+    listThreadStatusWatches: (slug, opts) => (opts?.armedOnly ? scope.run(listArmedThreadStatusWatchesBySlugQuery, { slug }) as ThreadStatusWatchRow[] : scope.run(listThreadStatusWatchesBySlugQuery, { slug }) as ThreadStatusWatchRow[]),
+    getThreadStatusWatch: (id) => (scope.run(getThreadStatusWatchByIdQuery, { id }) as ThreadStatusWatchRow | null) ?? undefined,
+    armedThreadStatusWatches: () => (scope.run(listArmedThreadStatusWatchesQuery) as ThreadStatusWatchRow[]),
+    armedThreadStatusWatchesBySlug: () => registryBySlug("thread_status_watch", () => groupBySlug((scope.run(listArmedThreadStatusWatchesQuery) as ThreadStatusWatchRow[])), sameRows),
+    setThreadStatusWatchCursor: (id, cursor) => written(scope.run(setThreadStatusWatchCursorQuery, { cursor, id })) === 1,
+    dropThreadStatusWatch: (slug, id, settledAtMs) => written(scope.run(dropThreadStatusWatchQuery, { settledAtMs, id, slug })) === 1,
+    settleThreadStatusWatch: (id, state, settledAtMs) => written(scope.run(settleThreadStatusWatchQuery, { state, settledAtMs, id })) === 1,
     armMonitor: (monitor) =>
-      armMonitorStmt.get({
+      (scope.run(armMonitorQuery, {
         id: monitor.id,
         slug: monitor.slug,
         command: monitor.command,
         description: monitor.description?.trim() || null,
         createdAtMs: monitor.createdAtMs,
         expiresAtMs: monitor.expiresAtMs,
-      })!,
-    noteMonitorStart: (id, pid, startedAtMs) => noteMonitorStartStmt.run(pid, pid === null ? null : startedAtMs, id).changes === 1,
-    recordMonitorEvent: (id, event) => recordMonitorEventStmt.get(event.atMs, event.text, id)?.events,
+      }) as CommandWatchRow | null)!,
+    noteMonitorStart: (id, pid, startedAtMs) => written(scope.run(noteMonitorStartQuery, { pid, pidStartedAt: pid === null ? null : startedAtMs, id })) === 1,
+    recordMonitorEvent: (id, event) => scope.run(recordMonitorEventQuery, { lastEventAt: event.atMs, lastEvent: event.text, id })?.events,
     recordMonitorExit: (id, run) =>
-      recordMonitorExitStmt.run(run.atMs, run.outcome, run.exitCode, run.output, id).changes === 1,
-    upsertThreadLink: (link) => upsertThreadLinkStmt.get(link)!,
+      written(scope.run(recordMonitorExitQuery, { lastRunAt: run.atMs, lastOutcome: run.outcome, lastExit: run.exitCode, lastOutput: run.output, id })) === 1,
+    upsertThreadLink: (link) => (scope.run(upsertThreadLinkQuery, link) as ThreadLinkRow | null)!,
     addThreadAside: (aside, keep) => {
-      addThreadAsideStmt.run(aside)
-      pruneThreadAsidesStmt.run(aside.slug, aside.slug, keep)
+      scope.run(addThreadAsideQuery, aside)
+      scope.run(pruneThreadAsidesQuery, { threadSlug: aside.slug, keep })
     },
-    updateThreadAside: (id, p) => updateThreadAsideStmt.run(p.status, p.answer, p.steps, p.error, id).changes > 0,
-    getThreadAside: (id) => getThreadAsideStmt.get(id),
-    listThreadAsides: (slug, limit) => listThreadAsidesStmt.all(slug, limit),
-    listThreadLinks: (slug) => threadLinksBySlugStmt.all(slug),
-    threadLinksBySlug: () => registryBySlug("thread_link", () => groupBySlug(threadLinksStmt.all()), sameRows),
-    dropThreadLink: (slug, id) => dropThreadLinkStmt.run(slug, id).changes === 1,
+    updateThreadAside: (id, p) => written(scope.run(updateThreadAsideQuery, { status: p.status, answer: p.answer, steps: p.steps, error: p.error, id })) > 0,
+    getThreadAside: (id) => (scope.run(getThreadAsideQuery, { id }) as ThreadAsideRow | null) ?? undefined,
+    listThreadAsides: (slug, limit) => (scope.run(listThreadAsidesQuery, { slug, limit }) as ThreadAsideRow[]),
+    listThreadLinks: (slug) => (scope.run(listThreadLinksQuery, { slug }) as ThreadLinkRow[]),
+    threadLinksBySlug: () => registryBySlug("thread_link", () => groupBySlug((scope.run(listAllThreadLinksQuery) as ThreadLinkRow[])), sameRows),
+    dropThreadLink: (slug, id) => written(scope.run(dropThreadLinkQuery, { slug, id })) === 1,
     upsertThreadWorktree: (worktree) => {
-      const existed = findThreadWorktreeStmt.get(worktree.slug, worktree.path) !== undefined
-      return { row: insertThreadWorktreeStmt.get(worktree)!, existed }
+      const existed = scope.run(findThreadWorktreeQuery, { threadSlug: worktree.slug, path: worktree.path }) !== null
+      return { row: scope.run(insertThreadWorktreeQuery, worktree)!, existed }
     },
-    listThreadWorktrees: (slug) => threadWorktreesBySlugStmt.all(slug),
-    registeredCheckoutPaths: () => registeredCheckoutPathsStmt.all().map((row) => row.path),
-    dropThreadWorktree: (slug, idOrPath) => dropThreadWorktreeStmt.run(slug, idOrPath, idOrPath).changes > 0,
-    setHumanTodo: (slug, itemId, done, atMs) => void setHumanTodoStmt.run(slug, itemId, done ? atMs : null),
+    listThreadWorktrees: (slug) => scope.run(listAllThreadWorktreesQuery, { slug }),
+    registeredCheckoutPaths: () => db.run(listRegisteredCheckoutPathsQuery).map((row) => row.path),
+    dropThreadWorktree: (slug, idOrPath) => written(scope.run(dropThreadWorktreeQuery, { slug, idOrPath })) > 0,
+    setHumanTodo: (slug, itemId, done, atMs) => void scope.run(setHumanTodoQuery, { slug, itemId, doneAt: done ? atMs : null }),
     reportHumanTodos: db.transaction((slug: string, todos: readonly { id: string; done: boolean }[], atMs: number) => {
-      for (const todo of todos) reportHumanTodoStmt.run(slug, todo.id, todo.done ? atMs : null, todo.done ? atMs : null)
+      for (const todo of todos) scope.run(reportHumanTodoQuery, { slug, itemId: todo.id, doneAt: todo.done ? atMs : null })
     }),
-    humanTodoTicksBySlug: () => registryBySlug("thread_human_todo", () => groupBySlug(humanTodoTicksStmt.all()), sameRows),
-    putHumanSteps: (slug, atMs, steps) => void putHumanStepsStmt.run(slug, atMs, JSON.stringify(steps)),
+    humanTodoTicksBySlug: () => registryBySlug("thread_human_todo", () => groupBySlug(scope.run(listHumanTodoTicksQuery)), sameRows),
+    putHumanSteps: (slug, atMs, steps) => void scope.run(upsertHumanStepsQuery, { slug, atMs, steps: JSON.stringify(steps) }),
     // Parsed once per change: a row that did not move keeps its object, so the board's merge memo
     // (human-todos humanStepsNow) holds across reads.
     humanStepsBySlug: () => registryBySlug("thread_human_steps", () => {
       const bySlug = new Map<string, RegisteredHumanSteps & { raw: string }>()
-      for (const row of humanStepsStmt.all()) {
+      for (const row of scope.run(listHumanStepsQuery)) {
         const steps = parseHumanSteps(row.steps)
         if (steps) bySlug.set(row.thread_slug, { at: row.at, steps, raw: row.steps })
       }
@@ -4373,106 +3540,100 @@ export function createStorage(source: string | Database, projectId: string): Sto
     // up with two rows to drop — so an existing armed row is RETURNED rather than replaced. Replacing
     // would silently move an expiry the human may already be reading on the card.
     armThreadWatch: (w) => {
-      const existing = armedThreadWatchStmt.get(w.slug, w.kind, w.target)
+      const existing = (scope.run(getArmedThreadWatchQuery, { threadSlug: w.slug, kind: w.kind, target: w.target }) as ThreadWatchRow | null) ?? undefined
       if (existing) return existing
-      armThreadWatchStmt.run(w)
-      return threadWatchByIdStmt.get(w.id)!
+      scope.run(armThreadWatchQuery, w)
+      return (scope.run(getThreadWatchByIdQuery, { id: w.id }) as ThreadWatchRow | null)!
     },
     listThreadWatches: (slug, opts) =>
-      (opts?.armedOnly ? armedThreadWatchesBySlugStmt : threadWatchesBySlugStmt).all(slug),
-    // Grouped off `armedThreadWatchesStmt`, for the same reason as the PR watchers above: it is already
+      (opts?.armedOnly ? scope.run(listArmedThreadWatchesBySlugQuery, { slug }) as ThreadWatchRow[] : scope.run(listThreadWatchesBySlugQuery, { slug }) as ThreadWatchRow[]),
+    // Grouped off list_armed_thread_watches.sql, for the same reason as the PR watchers above: it is already
     // the identical predicate and order, asked of the whole project instead of one slug.
-    armedThreadWatchesBySlug: () => registryBySlug("thread_watch", () => groupBySlug(armedThreadWatchesStmt.all()), sameRows),
-    getThreadWatch: (id) => threadWatchByIdStmt.get(id),
-    expiredThreadWatches: (nowMs) => expiredThreadWatchesStmt.all(nowMs),
-    armedThreadWatches: () => armedThreadWatchesStmt.all(),
+    armedThreadWatchesBySlug: () => registryBySlug("thread_watch", () => groupBySlug((scope.run(listArmedThreadWatchesQuery) as ThreadWatchRow[])), sameRows),
+    getThreadWatch: (id) => (scope.run(getThreadWatchByIdQuery, { id }) as ThreadWatchRow | null) ?? undefined,
+    expiredThreadWatches: (nowMs) => (scope.run(listExpiredThreadWatchesQuery, { nowMs }) as ThreadWatchRow[]),
+    armedThreadWatches: () => (scope.run(listArmedThreadWatchesQuery) as ThreadWatchRow[]),
     askThreadQuestion: (q) => {
-      askThreadQuestionStmt.run({ ...q, handle: q.handle ?? null })
-      return threadQuestionByIdStmt.get(q.id)!
+      scope.run(askThreadQuestionQuery, { ...q, handle: q.handle ?? null })
+      return (scope.run(getThreadQuestionByIdQuery, { id: q.id }) as ThreadQuestionRow | null)!
     },
-    growThreadQuestionSpec: (slug, id, spec) => growThreadQuestionSpecStmt.run(spec, id, slug).changes === 1,
+    growThreadQuestionSpec: (slug, id, spec) => written(scope.run(growThreadQuestionSpecQuery, { spec, id, slug })) === 1,
     listThreadQuestions: (slug, opts) =>
-      (opts?.openOnly ? openThreadQuestionsBySlugStmt : threadQuestionsBySlugStmt).all(slug),
-    threadQuestionsBySlug: () => registryBySlug("thread_question", () => groupBySlug(allThreadQuestionsStmt.all()), sameRows),
-    getThreadQuestion: (id) => threadQuestionByIdStmt.get(id),
-    openThreadQuestions: () => openThreadQuestionsStmt.all(),
-    answerThreadQuestion: (id, answer, atMs) => answerThreadQuestionStmt.run(answer, atMs, id).changes === 1,
-    undeliveredSettlements: () => undeliveredSettlementsStmt.all(),
-    assignSettlementDelivery: (id, deliveryId) => assignSettlementDeliveryStmt.run(deliveryId, id).changes === 1,
-    markSettlementsDeliveredBy: (deliveryId) => Number(markSettlementsDeliveredByStmt.run(deliveryId).changes),
-    markSettlementDelivered: (id) => markSettlementDeliveredStmt.run(id).changes === 1,
-    withdrawThreadQuestion: (slug, id, atMs) => withdrawThreadQuestionStmt.run(atMs, id, slug).changes === 1,
-    dismissThreadQuestion: (id, atMs) => dismissThreadQuestionStmt.run(atMs, id).changes === 1,
-    unsettleUndelivered: (slug, id) => reopenAnsweredStmt.run(id, slug).changes === 1 || undeliverDismissalStmt.run(id, slug).changes === 1,
-    markThreadDone: (slug, body, atMs, archiveAtRest = false) => { markThreadDoneStmt.run(slug, body, atMs, archiveAtRest ? 1 : 0) },
-    wakeDueAt: (slug) => wakeDueAtStmt.get(slug)?.at ?? undefined,
+      (opts?.openOnly ? scope.run(listOpenThreadQuestionsBySlugQuery, { slug }) as ThreadQuestionRow[] : scope.run(listThreadQuestionsBySlugQuery, { slug }) as ThreadQuestionRow[]),
+    threadQuestionsBySlug: () => registryBySlug("thread_question", () => groupBySlug((scope.run(listAllThreadQuestionsQuery) as ThreadQuestionRow[])), sameRows),
+    getThreadQuestion: (id) => (scope.run(getThreadQuestionByIdQuery, { id }) as ThreadQuestionRow | null) ?? undefined,
+    openThreadQuestions: () => (scope.run(listOpenThreadQuestionsQuery) as ThreadQuestionRow[]),
+    answerThreadQuestion: (id, answer, atMs) => written(scope.run(answerThreadQuestionQuery, { answer, atMs, id })) === 1,
+    undeliveredSettlements: () => (scope.run(listUndeliveredSettlementsQuery) as ThreadQuestionRow[]),
+    assignSettlementDelivery: (id, deliveryId) => written(scope.run(assignSettlementDeliveryQuery, { deliveryId, id })) === 1,
+    markSettlementsDeliveredBy: (deliveryId) => Number(written(scope.run(markSettlementsDeliveredByQuery, { deliveryId }))),
+    markSettlementDelivered: (id) => written(scope.run(markSettlementDeliveredQuery, { id })) === 1,
+    withdrawThreadQuestion: (slug, id, atMs) => written(scope.run(withdrawThreadQuestionQuery, { atMs, id, slug })) === 1,
+    dismissThreadQuestion: (id, atMs) => written(scope.run(dismissThreadQuestionQuery, { atMs, id })) === 1,
+    unsettleUndelivered: (slug, id) => written(scope.run(reopenAnsweredQuestionQuery, { id, slug })) === 1 || written(scope.run(undeliverDismissalQuery, { id, slug })) === 1,
+    markThreadDone: (slug, body, atMs, archiveAtRest = false) => { scope.run(markThreadDoneQuery, { slug, body, atMs, archiveAtRest: archiveAtRest ? 1 : 0 }) },
+    wakeDueAt: (slug) => scope.run(getWakeDueAtQuery, { slug })?.at ?? undefined,
     getThreadDone: (slug) => {
-      const row = getThreadDoneStmt.get(slug) as { body: string; done_at: number; archive_at_rest: number } | undefined
+      const row = scope.run(getThreadDoneQuery, { slug })
       return row ? { body: row.body, doneAt: row.done_at, ...(row.archive_at_rest === 1 ? { archiveAtRest: true } : {}) } : undefined
     },
-    threadDoneArchivesPending: () => pendingDoneArchivesStmt.all().map((r) => r.thread_slug),
-    settleThreadDoneArchive: (slug) => settleDoneArchiveStmt.run(slug).changes > 0,
+    threadDoneArchivesPending: () => scope.run(listPendingDoneArchivesQuery).map((r) => r.thread_slug),
+    settleThreadDoneArchive: (slug) => written(scope.run(settleDoneArchiveQuery, { slug })) > 0,
     // The same ms→`doneAt` mapping as `getThreadDone`, applied once per row instead of once per call,
     // so the board reads the identical shape out of the map that it read out of the single-row call.
     threadDoneBySlug: () => registryBySlug("thread_done", () => {
       const bySlug = new Map<string, { body: string; doneAt: number }>()
-      for (const row of allThreadDoneStmt.all()) bySlug.set(row.thread_slug, { body: row.body, doneAt: row.done_at })
+      for (const row of scope.run(listAllThreadDoneQuery)) bySlug.set(row.thread_slug, { body: row.body, doneAt: row.done_at })
       return bySlug
     }, (a, b) => a.body === b.body && a.doneAt === b.doneAt),
-    clearThreadDone: (slug) => clearThreadDoneStmt.run(slug).changes > 0,
-    recordSubAgentSteer: (row) => { recordSubAgentSteerStmt.run(row) },
-    listSubAgentSteers: (slug, subAgentId) => listSubAgentSteersStmt.all(slug, subAgentId),
-    recordThreadSteer: (steer) => { recordThreadSteerStmt.run(steer) },
-    recordThreadSteerReply: (reply) => recordThreadSteerReplyStmt.run(reply).changes > 0,
-    listThreadSteers: (slug) => threadSteersStmt.all(slug),
-    threadSteersBySlug: () => registryBySlug("thread_steer", () => groupBySlug(allThreadSteersStmt.all()), sameRows),
+    clearThreadDone: (slug) => written(scope.run(clearThreadDoneQuery, { slug })) > 0,
+    recordSubAgentSteer: (row) => { scope.run(recordSubAgentSteerQuery, row) },
+    listSubAgentSteers: (slug, subAgentId) => scope.run(listSubAgentSteersQuery, { slug, subAgentId }),
+    recordThreadSteer: (steer) => { scope.run(recordThreadSteerQuery, steer) },
+    recordThreadSteerReply: (reply) => written(scope.run(recordThreadSteerReplyQuery, reply)) > 0,
+    listThreadSteers: (slug) => scope.run(listThreadSteersQuery, { slug }),
+    threadSteersBySlug: () => registryBySlug("thread_steer", () => groupBySlug(scope.run(listAllThreadSteersQuery)), sameRows),
     openThreadAsk: (ask) => {
-      openThreadAskStmt.run(ask)
-      return getThreadAskStmt.get(ask.id)!
+      scope.run(openThreadAskQuery, ask)
+      return (scope.run(getThreadAskQuery, { id: ask.id }) as ThreadAskRow | null)!
     },
-    getThreadAsk: (id) => getThreadAskStmt.get(id),
-    listOwedAsks: (slug) => owedAsksStmt.all(slug),
-    openOwedAsks: () => allOwedAsksStmt.all(),
-    listAsksOut: (slug) => asksOutStmt.all(slug),
-    listSettledAsksOut: (slug) => settledAsksOutStmt.all(slug),
-    asksOutBySlug: () => registryBySlug("thread_ask", () => groupBySlug(allAsksOutStmt.all(), (row) => row.from_slug), sameRows),
-    deliverThreadAsk: (id, atMs) => void deliverThreadAskStmt.run(atMs, id),
-    settleThreadAsk: (id, state, settledAtMs) => settleThreadAskStmt.run(state, settledAtMs, id).changes === 1,
-    deferThreadAsk: (id, atMs) => deferThreadAskStmt.run(atMs, id).changes === 1,
-    noteAskReminder: (id, restMs) => noteAskReminderStmt.run({ id, restMs }).changes === 1,
+    getThreadAsk: (id) => (scope.run(getThreadAskQuery, { id }) as ThreadAskRow | null) ?? undefined,
+    listOwedAsks: (slug) => (scope.run(listOwedAsksQuery, { from: slug }) as ThreadAskRow[]),
+    openOwedAsks: () => (scope.run(listAllOwedAsksQuery) as ThreadAskRow[]),
+    listAsksOut: (slug) => (scope.run(listAsksOutQuery, { from: slug }) as ThreadAskRow[]),
+    listSettledAsksOut: (slug) => (scope.run(listSettledAsksOutQuery, { slug }) as ThreadAskRow[]),
+    asksOutBySlug: () => registryBySlug("thread_ask", () => groupBySlug((scope.run(listAllAsksOutQuery) as ThreadAskRow[]), (row) => row.from_slug), sameRows),
+    deliverThreadAsk: (id, atMs) => void scope.run(deliverThreadAskQuery, { atMs, id }),
+    settleThreadAsk: (id, state, settledAtMs) => written(scope.run(settleThreadAskQuery, { state, atMs: settledAtMs, id })) === 1,
+    deferThreadAsk: (id, atMs) => written(scope.run(deferThreadAskQuery, { atMs, id })) === 1,
+    noteAskReminder: (id, restMs) => written(scope.run(noteAskReminderQuery, { id, restMs })) === 1,
     recordHumanInteraction: (slug, kind, at = new Date().toISOString(), id = `hi_${randomUUID().replace(/-/g, "").slice(0, 12)}`) =>
-      insertHumanInteractionStmt.get({ id, slug, kind, at })!,
-    listHumanInteractions: (slug) => listHumanInteractionsStmt.all(slug),
-    dropThreadWatch: (slug, id, settledAtMs) => dropThreadWatchStmt.run(settledAtMs, id, slug).changes === 1,
-    settleThreadWatch: (id, settledAtMs, state = "settled") => settleThreadWatchStmt.run(state, settledAtMs, id).changes === 1,
-    armThreadTimer: (timer) => void armTimerStmt.run({ ...timer, description: timer.description?.trim() || null }),
+      (scope.run(insertHumanInteractionQuery, { id, slug, kind, at }) as ThreadHumanInteractionRow | null)!,
+    listHumanInteractions: (slug) => (scope.run(listHumanInteractionsQuery, { slug }) as ThreadHumanInteractionRow[]),
+    dropThreadWatch: (slug, id, settledAtMs) => written(scope.run(dropThreadWatchQuery, { settledAtMs, id, slug })) === 1,
+    settleThreadWatch: (id, settledAtMs, state = "settled") => written(scope.run(settleThreadWatchQuery, { state, settledAtMs, id })) === 1,
+    armThreadTimer: (timer) => void scope.run(armTimerQuery, { ...timer, description: timer.description?.trim() || null }),
     listThreadTimers: (slug, opts) =>
-      (opts?.armedOnly ? armedTimersBySlugStmt : timersBySlugStmt).all(slug),
-    armedThreadTimersBySlug: () => registryBySlug("thread_timer", () => groupBySlug(armedTimersStmt.all()), sameRows),
-    getThreadTimer: (id) => timerByIdStmt.get(id),
-    dueThreadTimers: (nowMs) => dueTimersStmt.all(nowMs),
+      (opts?.armedOnly ? scope.run(listArmedTimersBySlugQuery, { slug }) as ThreadTimerRow[] : scope.run(listTimersBySlugQuery, { slug }) as ThreadTimerRow[]),
+    armedThreadTimersBySlug: () => registryBySlug("thread_timer", () => groupBySlug((scope.run(listArmedTimersQuery) as ThreadTimerRow[])), sameRows),
+    getThreadTimer: (id) => (scope.run(getTimerByIdQuery, { id }) as ThreadTimerRow | null) ?? undefined,
+    dueThreadTimers: (nowMs) => (scope.run(listDueTimersQuery, { nowMs }) as ThreadTimerRow[]),
     cancelThreadTimer: (slug, id, settledAtMs) =>
-      cancelTimerStmt.run(settledAtMs, id, slug).changes === 1,
-    markThreadTimerFired: (id, settledAtMs) => fireTimerStmt.run(settledAtMs, id).changes === 1,
+      written(scope.run(cancelTimerQuery, { settledAtMs, id, slug })) === 1,
+    markThreadTimerFired: (id, settledAtMs) => written(scope.run(fireTimerQuery, { settledAtMs, id })) === 1,
     stampRecurringRestFired: (slug, armedAt, firedAt) =>
-      recurringRestFiredStmt.run(firedAt, slug, armedAt).changes === 1,
+      written(scope.run(stampRecurringRestFiredQuery, { firedAt, slug, armedAt })) === 1,
     stampRecurringScheduleFired: (slug, armedAt, firedAt) =>
-      recurringScheduleFiredStmt.run(firedAt, slug, armedAt).changes === 1,
+      written(scope.run(stampRecurringScheduleFiredQuery, { firedAt, slug, armedAt })) === 1,
     stampRecurringCompactFired: (slug, armedAt, firedAt) =>
-      recurringCompactFiredStmt.run(firedAt, slug, armedAt).changes === 1,
-    clearExpiredSnoozes: (now) => clearExpiredSnoozesStmt.run(now).changes,
-    setTitle: (slug, title) => void titleStmt.run(title, slug),
-    setAgentTitle: (slug, title) => agentTitleStmt.run(title, slug).changes === 1,
+      written(scope.run(stampRecurringCompactFiredQuery, { firedAt, slug, armedAt })) === 1,
+    clearExpiredSnoozes: (now) => written(scope.run(clearExpiredSnoozesQuery, { now })),
+    setTitle: (slug, title) => void scope.run(setTitleQuery, { title, slug }),
+    setAgentTitle: (slug, title) => written(scope.run(setAgentTitleQuery, { title, slug })) === 1,
     setTitleIfCurrent: (slug, title, expected) =>
-      titleCasStmt.run(title, slug, expected.sessionId, expected.title, expected.titleAuto).changes === 1,
+      written(scope.run(setTitleIfCurrentQuery, { title, slug, sessionId: expected.sessionId, expectedTitle: expected.title, titleAuto: expected.titleAuto })) === 1,
     setAutoTitleIfCurrent: (slug, title, expected) =>
-      autoTitleCasStmt.run(
-        title,
-        slug,
-        expected.sessionId,
-        expected.nativeSessionId,
-        expected.runtimeGeneration,
-      ).changes === 1,
+      written(scope.run(setAutoTitleIfCurrentQuery, { title, slug, sessionId: expected.sessionId, agentSessionId: expected.nativeSessionId, runtimeGeneration: expected.runtimeGeneration })) === 1,
     forgetSession,
     forgetSessionIfCurrent: (slug, expected) => {
       if (!ThreadSlug.safeParse(slug).success || !Number.isSafeInteger(expected.runtimeGeneration)) return undefined
@@ -4480,77 +3641,50 @@ export function createStorage(source: string | Database, projectId: string): Sto
       if (previous) emitSessionLifecycle({ type: "deleted", previous })
       return previous
     },
-    forgottenIds: () => new Set(allTombs.all().map((r) => r.transcript_id)),
-    setBackend: (slug, backend) => void backendStmt.run(backend, slug),
-    setAgentSession: (slug, agentSessionId) => void agentSessionStmt.run(agentSessionId, slug),
-    setCodexRuntime: (slug, runtime) => void codexRuntimeStmt.run(runtime, slug),
-    setClaudeRuntime: (slug, runtime) => void claudeRuntimeStmt.run(runtime, slug),
-    setAcpAgent: (slug, agentId) => void acpAgentStmt.run(agentId, slug),
-    setWorkerSurface: (slug, surface) => void workerSurfaceStmt.run(surface, slug),
-    setParentSlug: (slug, parentSlug) => void parentSlugStmt.run(parentSlug, slug),
+    forgottenIds: () => new Set(scope.run(listTombstonesQuery).map((r) => r.transcript_id)),
+    setBackend: (slug, backend) => void scope.run(setBackendQuery, { backend, slug }),
+    setAgentSession: (slug, agentSessionId) => void scope.run(setAgentSessionQuery, { agentSessionId, slug }),
+    setCodexRuntime: (slug, runtime) => void scope.run(setCodexRuntimeQuery, { runtime, slug }),
+    setClaudeRuntime: (slug, runtime) => void scope.run(setClaudeRuntimeQuery, { runtime, slug }),
+    setAcpAgent: (slug, agentId) => void scope.run(setAcpAgentQuery, { agentId, slug }),
+    setWorkerSurface: (slug, surface) => void scope.run(setWorkerSurfaceQuery, { surface, slug }),
+    setParentSlug: (slug, parentSlug) => void scope.run(setParentSlugQuery, { parentSlug, slug }),
     changeParent,
-    setForkedFrom: (slug, fromSlug, at, cutAt) => void forkedFromStmt.run(fromSlug, at, cutAt, slug),
+    setForkedFrom: (slug, fromSlug, at, cutAt) => void scope.run(setForkedFromQuery, { fromSlug, at, cutAt, slug }),
     threadContinuations: (slug) => {
       const titled = (s: string, title: string | null | undefined) => title?.trim() || s
-      const own = continuedFromStmt.get(slug)
+      const own = scope.run(getContinuedFromQuery, { to: slug })
       const from = own
-        ? { slug: own.continued_from_slug, title: titled(own.continued_from_slug, sessionTitleStmt.get(own.continued_from_slug)?.title), at: own.continued_at ?? new Date(0).toISOString() }
+        ? { slug: own.continued_from_slug, title: titled(own.continued_from_slug, scope.run(getSessionTitleQuery, { slug: own.continued_from_slug })?.title), at: own.continued_at ?? new Date(0).toISOString() }
         : undefined
-      const into = continuedIntoStmt.all(slug).map((r) => ({ slug: r.slug, title: titled(r.slug, r.title), at: r.continued_at ?? new Date(0).toISOString() }))
+      const into = scope.run(listContinuedIntoQuery, { from: slug }).map((r) => ({ slug: r.slug, title: titled(r.slug, r.title), at: r.continued_at ?? new Date(0).toISOString() }))
       return { ...(from ? { from } : {}), into }
     },
     takeOverThread: (move) => takeOverThreadTxn(move),
     continuedMoves: (slug) => {
-      const raw = selOne.get(slug)?.continued_moves
+      const raw = scope.run(getSessionQuery, { slug })?.continued_moves
       if (!raw) return undefined
       try { return JSON.parse(raw) as CommittedTakeover } catch { return undefined }
     },
-    setChildReportedAt: (slug, at, handoff) => void childReportedStmt.run(at, handoff ? 1 : 0, at, slug),
-    setProfile: (slug, model, effort) => void profileStmt.run(model, effort, new Date().toISOString(), slug),
-    setPermissionMode: (slug, permissionMode) => void permissionModeStmt.run(permissionMode, new Date().toISOString(), slug),
-    setPermissionPending: (slug, permissionMode) => void permissionPendingStmt.run(permissionMode, slug),
+    setChildReportedAt: (slug, at, handoff) => void scope.run(setChildReportedAtQuery, { at, childHandoffAt: handoff ? 1 : 0, slug }),
+    setProfile: (slug, model, effort) => void scope.run(setProfileQuery, { model, effort, profileSetAt: new Date().toISOString(), slug }),
+    setPermissionMode: (slug, permissionMode) => void scope.run(setPermissionModeQuery, { permissionMode, permissionSetAt: new Date().toISOString(), slug }),
+    setPermissionPending: (slug, permissionMode) => void scope.run(setPermissionPendingQuery, { permissionMode, slug }),
     beginRuntimeControl: (slug, expected, kind) => {
-      const changed = beginRuntimeControlStmt.run(
-        kind,
-        slug,
-        expected.sessionId,
-        expected.nativeSessionId,
-        expected.generation,
-      ).changes === 1
+      const changed = written(scope.run(beginRuntimeControlQuery, { kind, slug, sessionId: expected.sessionId, agentSessionId: expected.nativeSessionId, runtimeGeneration: expected.generation })) === 1
       if (!changed) return null
-      const current = selOne.get(slug)
+      const current = readSession(slug)
       return current?.runtime_control === kind ? current.runtime_control_revision ?? null : null
     },
     releaseRuntimeControl: (slug, expected) =>
-      releaseRuntimeControlStmt.run(
-        slug,
-        expected.sessionId,
-        expected.generation,
-        expected.kind,
-        expected.revision,
-      ).changes === 1,
+      written(scope.run(releaseRuntimeControlQuery, { slug, sessionId: expected.sessionId, runtimeGeneration: expected.generation, runtimeControl: expected.kind, runtimeControlRevision: expected.revision })) === 1,
     setProfileTargetIfCurrent: (slug, expected, profile) =>
-      profileTargetIfCurrentStmt.run(
-        profile.model,
-        profile.effort,
-        slug,
-        expected.sessionId,
-        expected.nativeSessionId,
-        expected.generation,
-      ).changes === 1,
+      written(scope.run(setProfileTargetIfCurrentQuery, { model: profile.model, effort: profile.effort, slug, sessionId: expected.sessionId, agentSessionId: expected.nativeSessionId, runtimeGeneration: expected.generation })) === 1,
     armProfileChange: (slug, expected, profile, handoff) => {
       const serialized = JSON.stringify(handoff)
-      const changed = armProfileChangeStmt.run(
-        profile.model,
-        profile.effort,
-        serialized,
-        slug,
-        expected.sessionId,
-        expected.nativeSessionId,
-        expected.generation,
-      ).changes === 1
+      const changed = written(scope.run(armProfileChangeQuery, { profilePendingModel: profile.model, profilePendingEffort: profile.effort, serialized, slug, sessionId: expected.sessionId, agentSessionId: expected.nativeSessionId, runtimeGeneration: expected.generation })) === 1
       if (!changed) return null
-      const current = selOne.get(slug)
+      const current = readSession(slug)
       if (!current || current.runtime_control !== "profile") return null
       return {
         profileRevision: current.profile_revision ?? 0,
@@ -4560,118 +3694,34 @@ export function createStorage(source: string | Database, projectId: string): Sto
     },
     checkpointProfileChange: (slug, expected, handoff) => {
       const serialized = JSON.stringify(handoff)
-      const changed = checkpointProfileChangeStmt.run(
-        serialized,
-        slug,
-        expected.sessionId,
-        expected.nativeSessionId,
-        expected.generation,
-        expected.profileRevision,
-        expected.controlRevision,
-        expected.model,
-        expected.effort,
-        expected.profileHandoff,
-      ).changes === 1
+      const changed = written(scope.run(checkpointProfileChangeQuery, { serialized, slug, sessionId: expected.sessionId, agentSessionId: expected.nativeSessionId, runtimeGeneration: expected.generation, profileRevision: expected.profileRevision, runtimeControlRevision: expected.controlRevision, profilePendingModel: expected.model, profilePendingEffort: expected.effort, profileHandoff: expected.profileHandoff })) === 1
       return changed ? serialized : null
     },
     commitProfileChange: (slug, expected) =>
-      commitProfileChangeStmt.run(
-        expected.model,
-        expected.effort,
-        slug,
-        expected.sessionId,
-        expected.nativeSessionId,
-        expected.generation,
-        expected.profileRevision,
-        expected.controlRevision,
-        expected.model,
-        expected.effort,
-        expected.profileHandoff,
-      ).changes === 1,
+      written(scope.run(commitProfileChangeQuery, { model: expected.model, effort: expected.effort, slug, sessionId: expected.sessionId, agentSessionId: expected.nativeSessionId, runtimeGeneration: expected.generation, profileRevision: expected.profileRevision, runtimeControlRevision: expected.controlRevision, profileHandoff: expected.profileHandoff })) === 1,
     restoreProfileChange: (slug, expected, previous, error) =>
-      restoreProfileChangeStmt.run(
-        previous.model,
-        previous.effort,
-        error,
-        slug,
-        expected.sessionId,
-        expected.nativeSessionId,
-        expected.generation,
-        expected.profileRevision,
-        expected.controlRevision,
-        expected.model,
-        expected.effort,
-        expected.profileHandoff,
-      ).changes === 1,
+      written(scope.run(restoreProfileChangeQuery, { model: previous.model, effort: previous.effort, error, slug, sessionId: expected.sessionId, agentSessionId: expected.nativeSessionId, runtimeGeneration: expected.generation, profileRevision: expected.profileRevision, runtimeControlRevision: expected.controlRevision, profilePendingModel: expected.model, profilePendingEffort: expected.effort, profileHandoff: expected.profileHandoff })) === 1,
     blockProfileChange: (slug, expected, error) =>
-      blockProfileChangeStmt.run(
-        error,
-        slug,
-        expected.sessionId,
-        expected.nativeSessionId,
-        expected.generation,
-        expected.profileRevision,
-        expected.controlRevision,
-        expected.model,
-        expected.effort,
-        expected.profileHandoff,
-      ).changes === 1,
+      written(scope.run(blockProfileChangeQuery, { error, slug, sessionId: expected.sessionId, agentSessionId: expected.nativeSessionId, runtimeGeneration: expected.generation, profileRevision: expected.profileRevision, runtimeControlRevision: expected.controlRevision, profilePendingModel: expected.model, profilePendingEffort: expected.effort, profileHandoff: expected.profileHandoff })) === 1,
     failProfileChange: (slug, expected, error) =>
-      failProfileChangeStmt.run(
-        error,
-        slug,
-        expected.sessionId,
-        expected.nativeSessionId,
-        expected.generation,
-        expected.profileRevision,
-        expected.controlRevision,
-        expected.model,
-        expected.effort,
-        expected.profileHandoff,
-      ).changes === 1,
+      written(scope.run(failProfileChangeQuery, { error, slug, sessionId: expected.sessionId, agentSessionId: expected.nativeSessionId, runtimeGeneration: expected.generation, profileRevision: expected.profileRevision, runtimeControlRevision: expected.controlRevision, profilePendingModel: expected.model, profilePendingEffort: expected.effort, profileHandoff: expected.profileHandoff })) === 1,
     setObservedProfileIfCurrent: (slug, expected, profile) =>
-      observedProfileIfCurrentStmt.run(
-        profile.model,
-        profile.effort,
-        slug,
-        expected.sessionId,
-        expected.generation,
-        profile.model,
-        profile.effort,
-      ).changes === 1,
+      written(scope.run(setObservedProfileIfCurrentQuery, { model: profile.model, effort: profile.effort, slug, sessionId: expected.sessionId, runtimeGeneration: expected.generation })) === 1,
     beginRuntimeGeneration: (slug, expected, spawnedAt) => {
-      const changed = beginRuntimeGenerationStmt.run(
-        spawnedAt,
-        slug,
-        expected.sessionId,
-        expected.generation,
-        expected.permissionPending,
-        expected.runtimeControl ?? null,
-      ).changes === 1
+      const changed = written(scope.run(beginRuntimeGenerationQuery, { spawnedAt, slug, sessionId: expected.sessionId, runtimeGeneration: expected.generation, permissionPending: expected.permissionPending, runtimeControl: expected.runtimeControl ?? null })) === 1
       return changed ? expected.generation + 1 : null
     },
     setPermissionStateIfCurrent: (slug, expected, state) =>
-      permissionStateIfCurrentStmt.run(
-        state.exited ? 1 : 0,
-        state.permissionMode,
-        state.permissionPending,
-        state.controlError,
-        state.permissionPending,
-        slug,
-        expected.sessionId,
-        expected.generation,
-        expected.permissionPending,
-        expected.runtimeControl ?? null,
-      ).changes === 1,
+      written(scope.run(setPermissionStateIfCurrentQuery, { exited: state.exited ? 1 : 0, permissionMode: state.permissionMode, permissionPending: state.permissionPending, controlError: state.controlError, slug, sessionId: expected.sessionId, generation: expected.generation, expectedPending: expected.permissionPending, expectedControl: expected.runtimeControl ?? null })) === 1,
     setObservedPermissionIfCurrent: (slug, sessionId, generation, permissionMode) =>
-      observedPermissionIfCurrentStmt.run(permissionMode, slug, sessionId, generation, permissionMode).changes === 1,
+      written(scope.run(setObservedPermissionIfCurrentQuery, { permissionMode, slug, sessionId, generation })) === 1,
     setControlErrorIfCurrent: (slug, sessionId, generation, error) =>
-      controlErrorIfCurrentStmt.run(error, slug, sessionId, generation).changes === 1,
-    setControlError: (slug, error) => void controlErrorStmt.run(error, slug),
-    setDeliveryLedger: (slug, ledger) => void deliveryLedgerStmt.run(ledger, slug),
-    setHeldReleases: (slug, releases) => void heldReleasesStmt.run(releases, slug),
+      written(scope.run(setControlErrorIfCurrentQuery, { error, slug, sessionId, generation })) === 1,
+    setControlError: (slug, error) => void scope.run(setControlErrorQuery, { error, slug }),
+    setDeliveryLedger: (slug, ledger) => void scope.run(setDeliveryLedgerQuery, { ledger, slug }),
+    setHeldReleases: (slug, releases) => void scope.run(setHeldReleasesQuery, { releases, slug }),
     getSetting: (key) => {
-      const row = getSet.get(key)
+      const row = scope.run(getSettingQuery, { key })
       if (!row) return undefined
       try {
         return JSON.parse(row.value)
@@ -4679,8 +3729,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
         return undefined
       }
     },
-    setSetting: (key, value) => void putSet.run(key, JSON.stringify(value)),
-    deleteSetting: (key) => void delSet.run(key),
+    setSetting: (key, value) => void scope.run(upsertSettingQuery, { key, value: JSON.stringify(value) }),
+    deleteSetting: (key) => void scope.run(deleteSettingQuery, { key }),
     close: () => {
       if (closed) return
       closed = true

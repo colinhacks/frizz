@@ -39,7 +39,7 @@ export function ensureCodexAppServerSchema(db: Database): void {
   try {
     db.exec(`
       CREATE TABLE IF NOT EXISTS codex_app_server_meta (
-        project_id            TEXT PRIMARY KEY,
+        project_id            TEXT PRIMARY KEY NOT NULL,
         connection_epoch      INTEGER NOT NULL CHECK (connection_epoch >= 0),
         capability_revision   INTEGER NOT NULL CHECK (capability_revision >= 0),
         protocol_fingerprint  TEXT NOT NULL,
@@ -47,7 +47,7 @@ export function ensureCodexAppServerSchema(db: Database): void {
       );
 
       CREATE TABLE IF NOT EXISTS codex_app_server_session (
-        frizz_session_id      TEXT PRIMARY KEY,
+        frizz_session_id      TEXT PRIMARY KEY NOT NULL,
         project_id            TEXT NOT NULL,
         thread_slug           TEXT NOT NULL,
         codex_thread_id       TEXT NOT NULL,
@@ -72,7 +72,7 @@ export function ensureCodexAppServerSchema(db: Database): void {
         ON codex_app_server_session (project_id, codex_thread_id, state);
 
       CREATE TABLE IF NOT EXISTS codex_app_server_delivery (
-        delivery_id           TEXT PRIMARY KEY,
+        delivery_id           TEXT PRIMARY KEY NOT NULL,
         project_id            TEXT NOT NULL,
         thread_slug           TEXT NOT NULL,
         turn_id               TEXT NOT NULL,
