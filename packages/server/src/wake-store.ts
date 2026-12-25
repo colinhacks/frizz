@@ -222,6 +222,7 @@ export function createWakeDeliveryStore(scope: ProjectScope, options: WakeDelive
   // They run on the shared connection rather than through `scope.prepare`, so each one is handed the
   // project here, and queries.test.ts is what refuses a statement that does not name it.
   const project_id = scope.projectId
+  const { native } = db
 
   const enqueueTxn = db.transaction((input: WakeDeliveryInput, now: number) => {
     // The quiet window, applied at enqueue and carried by `next_attempt_at` so `claim`'s due check and
@@ -235,11 +236,11 @@ export function createWakeDeliveryStore(scope: ProjectScope, options: WakeDelive
       // it, so the scalar max of the pair per row, aggregated, is the instant the thread's most recent
       // wake-turn began. Keyed on the slug alone: a session change is the same thread restarting, and it
       // is the thread's turns that are being rationed.
-      const lastHandoff = queries.lastHandoff.runSync(db, { project_id, slug: input.slug }).at ?? 0
+      const lastHandoff = queries.lastHandoff.runSync(native, { project_id, slug: input.slug }).at ?? 0
       if (lastHandoff > 0) notBefore = Math.max(now, lastHandoff + quietWindowMs)
     }
-    const created = queries.insertWake.runSync(db, { ...input, project_id, now, notBefore }) !== null
-    const row = queries.getWake.runSync(db, { project_id, id: input.id })
+    const created = queries.insertWake.runSync(native, { ...input, project_id, now, notBefore }) !== null
+    const row = queries.getWake.runSync(native, { project_id, id: input.id })
     if (!row) throw new Error("wake delivery disappeared while it was being enqueued")
     if (
       row.thread_slug !== input.slug ||
@@ -251,34 +252,34 @@ export function createWakeDeliveryStore(scope: ProjectScope, options: WakeDelive
     ) {
       throw new Error(`wake delivery id collision for ${input.id}`)
     }
-    const count = queries.countTerminalWakes.runSync(db, { project_id }).count
-    if (count > OUTBOX_CAP) queries.pruneTerminalWakes.runSync(db, { project_id, limit: count - OUTBOX_CAP })
+    const count = queries.countTerminalWakes.runSync(native, { project_id }).count
+    if (count > OUTBOX_CAP) queries.pruneTerminalWakes.runSync(native, { project_id, limit: count - OUTBOX_CAP })
     return { effect: created ? "created" as const : "existing" as const, delivery: delivery(row) }
   })
 
   const claimTxn = db.transaction((owner: string, now: number, leaseUntil: number, maxAttempts: number) => {
-    const candidate = queries.nextDueWake.runSync(db, { project_id, now, maxAttempts })
+    const candidate = queries.nextDueWake.runSync(native, { project_id, now, maxAttempts })
     if (!candidate) return undefined
-    if (queries.claimWake.runSync(db, { project_id, id: candidate.id, owner, now, leaseUntil, maxAttempts }) === null) return undefined
-    return delivery(queries.getWake.runSync(db, { project_id, id: candidate.id })!)
+    if (queries.claimWake.runSync(native, { project_id, id: candidate.id, owner, now, leaseUntil, maxAttempts }) === null) return undefined
+    return delivery(queries.getWake.runSync(native, { project_id, id: candidate.id })!)
   })
   const adoptTxn = db.transaction((id: string, owner: string, now: number, leaseUntil: number, maxAttempts: number) => {
-    if (queries.adoptWake.runSync(db, { project_id, id, owner, now, leaseUntil, maxAttempts }) === null) return undefined
-    return delivery(queries.getWake.runSync(db, { project_id, id })!)
+    if (queries.adoptWake.runSync(native, { project_id, id, owner, now, leaseUntil, maxAttempts }) === null) return undefined
+    return delivery(queries.getWake.runSync(native, { project_id, id })!)
   })
 
   return {
     enqueue: (input, now) => enqueueTxn.immediate(input, now),
     get: (id) => {
-      const row = queries.getWake.runSync(db, { project_id, id })
+      const row = queries.getWake.runSync(native, { project_id, id })
       return row ? delivery(row) : undefined
     },
-    list: () => queries.listWakes.runSync(db, { project_id }).map(delivery),
-    listOpen: () => queries.listOpenWakes.runSync(db, { project_id }).map(delivery),
-    pendingFor: (slug, sessionId) => queries.pendingWakesFor.runSync(db, { project_id, slug, sessionId }).map(delivery),
+    list: () => queries.listWakes.runSync(native, { project_id }).map(delivery),
+    listOpen: () => queries.listOpenWakes.runSync(native, { project_id }).map(delivery),
+    pendingFor: (slug, sessionId) => queries.pendingWakesFor.runSync(native, { project_id, slug, sessionId }).map(delivery),
     claim: (owner, now, leaseUntil, maxAttempts) => claimTxn.immediate(owner, now, leaseUntil, maxAttempts),
     adopt: (id, owner, now, leaseUntil, maxAttempts) => adoptTxn.immediate(id, owner, now, leaseUntil, maxAttempts),
-    deferFailure: (id, owner, now, retryAt, error) => queries.deferWakeFailure.runSync(db, {
+    deferFailure: (id, owner, now, retryAt, error) => queries.deferWakeFailure.runSync(native, {
       project_id,
       id,
       owner,
@@ -286,16 +287,16 @@ export function createWakeDeliveryStore(scope: ProjectScope, options: WakeDelive
       error: error.slice(0, 500),
       now,
     }) !== null,
-    release: (id, owner, now, retryAt, error) => queries.releaseWake.runSync(db, { project_id, id, owner, retryAt, error: error.slice(0, 500), now }) !== null,
-    reopenRefused: (id, error, now) => queries.reopenRefusedWake.runSync(db, { project_id, id, error, now }) !== null,
+    release: (id, owner, now, retryAt, error) => queries.releaseWake.runSync(native, { project_id, id, owner, retryAt, error: error.slice(0, 500), now }) !== null,
+    reopenRefused: (id, error, now) => queries.reopenRefusedWake.runSync(native, { project_id, id, error, now }) !== null,
     recoverExpired: (id, now, retryAt, maxAttempts, error) => {
-      if (queries.recoverExpiredWake.runSync(db, { project_id, id, now, retryAt, maxAttempts, error: error.slice(0, 500) }) === null) return undefined
-      const row = queries.getWake.runSync(db, { project_id, id })
+      if (queries.recoverExpiredWake.runSync(native, { project_id, id, now, retryAt, maxAttempts, error: error.slice(0, 500) }) === null) return undefined
+      const row = queries.getWake.runSync(native, { project_id, id })
       return row ? delivery(row) : undefined
     },
-    acknowledge: (id, owner, now) => queries.acknowledgeWake.runSync(db, { project_id, id, owner, now }) !== null,
-    markSent: (id, owner, now, confirmUntil) => queries.markWakeSent.runSync(db, { project_id, id, owner, now, confirmUntil }) !== null,
-    confirm: (id, now) => queries.confirmWake.runSync(db, { project_id, id, now }) !== null,
-    supersede: (id, now, reason) => queries.supersedeWake.runSync(db, { project_id, id, now, reason: reason.slice(0, 500) }) !== null,
+    acknowledge: (id, owner, now) => queries.acknowledgeWake.runSync(native, { project_id, id, owner, now }) !== null,
+    markSent: (id, owner, now, confirmUntil) => queries.markWakeSent.runSync(native, { project_id, id, owner, now, confirmUntil }) !== null,
+    confirm: (id, now) => queries.confirmWake.runSync(native, { project_id, id, now }) !== null,
+    supersede: (id, now, reason) => queries.supersedeWake.runSync(native, { project_id, id, now, reason: reason.slice(0, 500) }) !== null,
   }
 }

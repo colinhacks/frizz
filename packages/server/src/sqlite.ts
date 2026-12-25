@@ -235,6 +235,15 @@ export class Database {
   get compiledStatements(): number {
     return this.#statements.size
   }
+  /**
+   * node:sqlite's own connection, for the queries Reylo runs (queries.ts). It reads rows as arrays and
+   * builds each object once; through this class every row would be copied to an ordinary object and then
+   * built again. Same connection, so the same transaction. Its statements are its own, one per SQL text.
+   */
+  get native(): DatabaseSyncType {
+    return this.#db
+  }
+
   /** better-sqlite3 exposes the database file here; the scheduler tests reopen a store through it. */
   readonly name: string
 

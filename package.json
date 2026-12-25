@@ -36,6 +36,7 @@
     "frizz-dev:check": "nub scripts/install-global-cli.mjs --check",
     "frizz-dev:uninstall": "nub scripts/install-global-cli.mjs --uninstall",
     "install:global": "nub scripts/install-global-cli.mjs",
+    "pretypecheck": "nub scripts/generate-queries.mjs",
     "typecheck": "node node_modules/typescript7/bin/tsc -b packages/shared packages/rpc packages/claude-agent-sdk-runtime packages/server packages/registrar packages/relay cc-worker . packages/web packages/web/tsconfig.test.json",
     "typecheck:artifact": "node node_modules/typescript7/bin/tsc -b packages/shared packages/rpc packages/claude-agent-sdk-runtime packages/server packages/registrar packages/relay cc-worker . packages/web",
     "test": "nub scripts/run-tests.mjs",
