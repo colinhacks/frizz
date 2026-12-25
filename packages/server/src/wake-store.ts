@@ -1,5 +1,23 @@
 import type { ProjectScope } from "./project-scope.ts"
-import * as queries from "./queries.ts"
+import acknowledgeWake from "../queries/wake/acknowledge_wake.sql"
+import adoptWake from "../queries/wake/adopt_wake.sql"
+import claimWake from "../queries/wake/claim_wake.sql"
+import confirmWake from "../queries/wake/confirm_wake.sql"
+import countTerminalWakes from "../queries/wake/count_terminal_wakes.sql"
+import deferWakeFailure from "../queries/wake/defer_wake_failure.sql"
+import getWake from "../queries/wake/get_wake.sql"
+import insertWake from "../queries/wake/insert_wake.sql"
+import readLastHandoff from "../queries/wake/last_handoff.sql"
+import listOpenWakes from "../queries/wake/list_open_wakes.sql"
+import listWakes from "../queries/wake/list_wakes.sql"
+import markWakeSent from "../queries/wake/mark_wake_sent.sql"
+import nextDueWake from "../queries/wake/next_due_wake.sql"
+import pendingWakesFor from "../queries/wake/pending_wakes_for.sql"
+import pruneTerminalWakes from "../queries/wake/prune_terminal_wakes.sql"
+import recoverExpiredWake from "../queries/wake/recover_expired_wake.sql"
+import releaseWake from "../queries/wake/release_wake.sql"
+import reopenRefusedWake from "../queries/wake/reopen_refused_wake.sql"
+import supersedeWake from "../queries/wake/supersede_wake.sql"
 import type Database from "./sqlite.ts"
 
 export type WakeDeliveryState = "pending" | "leased" | "delivered" | "superseded" | "exhausted"
@@ -159,7 +177,7 @@ export interface WakeDeliveryStore {
 
 const OUTBOX_CAP = 2_000
 
-function delivery(row: queries.getWake.Row): WakeDelivery {
+function delivery(row: NonNullable<ReturnType<typeof getWake.runSync>>): WakeDelivery {
   return {
     id: row.id,
     slug: row.thread_slug,
@@ -218,7 +236,7 @@ export function createWakeDeliveryStore(scope: ProjectScope, options: WakeDelive
   ensureWakeDeliverySchema(db)
   const quietWindowMs = Math.max(0, options.quietWindowMs ?? WAKE_QUIET_WINDOW_MS)
 
-  // The statements live in ../queries/wake and are typed from the table (scripts/generate-queries.mjs).
+  // The statements live in ../queries/wake and are typed from the table (../queries/database.mjs).
 
   const enqueueTxn = db.transaction((input: WakeDeliveryInput, now: number) => {
     // The quiet window, applied at enqueue and carried by `next_attempt_at` so `claim`'s due check and
@@ -232,11 +250,11 @@ export function createWakeDeliveryStore(scope: ProjectScope, options: WakeDelive
       // it, so the scalar max of the pair per row, aggregated, is the instant the thread's most recent
       // wake-turn began. Keyed on the slug alone: a session change is the same thread restarting, and it
       // is the thread's turns that are being rationed.
-      const lastHandoff = scope.run(queries.lastHandoff, { slug: input.slug }).at ?? 0
+      const lastHandoff = scope.run(readLastHandoff, { slug: input.slug }).at ?? 0
       if (lastHandoff > 0) notBefore = Math.max(now, lastHandoff + quietWindowMs)
     }
-    const created = scope.run(queries.insertWake, { ...input, now, notBefore }) !== null
-    const row = scope.run(queries.getWake, { id: input.id })
+    const created = scope.run(insertWake, { ...input, now, notBefore }) !== null
+    const row = scope.run(getWake, { id: input.id })
     if (!row) throw new Error("wake delivery disappeared while it was being enqueued")
     if (
       row.thread_slug !== input.slug ||
@@ -248,50 +266,50 @@ export function createWakeDeliveryStore(scope: ProjectScope, options: WakeDelive
     ) {
       throw new Error(`wake delivery id collision for ${input.id}`)
     }
-    const count = scope.run(queries.countTerminalWakes).count
-    if (count > OUTBOX_CAP) scope.run(queries.pruneTerminalWakes, { limit: count - OUTBOX_CAP })
+    const count = scope.run(countTerminalWakes).count
+    if (count > OUTBOX_CAP) scope.run(pruneTerminalWakes, { limit: count - OUTBOX_CAP })
     return { effect: created ? "created" as const : "existing" as const, delivery: delivery(row) }
   })
 
   const claimTxn = db.transaction((owner: string, now: number, leaseUntil: number, maxAttempts: number) => {
-    const candidate = scope.run(queries.nextDueWake, { now, maxAttempts })
+    const candidate = scope.run(nextDueWake, { now, maxAttempts })
     if (!candidate) return undefined
-    if (scope.run(queries.claimWake, { id: candidate.id, owner, now, leaseUntil, maxAttempts }) === null) return undefined
-    return delivery(scope.run(queries.getWake, { id: candidate.id })!)
+    if (scope.run(claimWake, { id: candidate.id, owner, now, leaseUntil, maxAttempts }) === null) return undefined
+    return delivery(scope.run(getWake, { id: candidate.id })!)
   })
   const adoptTxn = db.transaction((id: string, owner: string, now: number, leaseUntil: number, maxAttempts: number) => {
-    if (scope.run(queries.adoptWake, { id, owner, now, leaseUntil, maxAttempts }) === null) return undefined
-    return delivery(scope.run(queries.getWake, { id })!)
+    if (scope.run(adoptWake, { id, owner, now, leaseUntil, maxAttempts }) === null) return undefined
+    return delivery(scope.run(getWake, { id })!)
   })
 
   return {
     enqueue: (input, now) => enqueueTxn.immediate(input, now),
     get: (id) => {
-      const row = scope.run(queries.getWake, { id })
+      const row = scope.run(getWake, { id })
       return row ? delivery(row) : undefined
     },
-    list: () => scope.run(queries.listWakes).map(delivery),
-    listOpen: () => scope.run(queries.listOpenWakes).map(delivery),
-    pendingFor: (slug, sessionId) => scope.run(queries.pendingWakesFor, { slug, sessionId }).map(delivery),
+    list: () => scope.run(listWakes).map(delivery),
+    listOpen: () => scope.run(listOpenWakes).map(delivery),
+    pendingFor: (slug, sessionId) => scope.run(pendingWakesFor, { slug, sessionId }).map(delivery),
     claim: (owner, now, leaseUntil, maxAttempts) => claimTxn.immediate(owner, now, leaseUntil, maxAttempts),
     adopt: (id, owner, now, leaseUntil, maxAttempts) => adoptTxn.immediate(id, owner, now, leaseUntil, maxAttempts),
-    deferFailure: (id, owner, now, retryAt, error) => scope.run(queries.deferWakeFailure, {
+    deferFailure: (id, owner, now, retryAt, error) => scope.run(deferWakeFailure, {
       id,
       owner,
       retryAt,
       error: error.slice(0, 500),
       now,
     }) !== null,
-    release: (id, owner, now, retryAt, error) => scope.run(queries.releaseWake, { id, owner, retryAt, error: error.slice(0, 500), now }) !== null,
-    reopenRefused: (id, error, now) => scope.run(queries.reopenRefusedWake, { id, error, now }) !== null,
+    release: (id, owner, now, retryAt, error) => scope.run(releaseWake, { id, owner, retryAt, error: error.slice(0, 500), now }) !== null,
+    reopenRefused: (id, error, now) => scope.run(reopenRefusedWake, { id, error, now }) !== null,
     recoverExpired: (id, now, retryAt, maxAttempts, error) => {
-      if (scope.run(queries.recoverExpiredWake, { id, now, retryAt, maxAttempts, error: error.slice(0, 500) }) === null) return undefined
-      const row = scope.run(queries.getWake, { id })
+      if (scope.run(recoverExpiredWake, { id, now, retryAt, maxAttempts, error: error.slice(0, 500) }) === null) return undefined
+      const row = scope.run(getWake, { id })
       return row ? delivery(row) : undefined
     },
-    acknowledge: (id, owner, now) => scope.run(queries.acknowledgeWake, { id, owner, now }) !== null,
-    markSent: (id, owner, now, confirmUntil) => scope.run(queries.markWakeSent, { id, owner, now, confirmUntil }) !== null,
-    confirm: (id, now) => scope.run(queries.confirmWake, { id, now }) !== null,
-    supersede: (id, now, reason) => scope.run(queries.supersedeWake, { id, now, reason: reason.slice(0, 500) }) !== null,
+    acknowledge: (id, owner, now) => scope.run(acknowledgeWake, { id, owner, now }) !== null,
+    markSent: (id, owner, now, confirmUntil) => scope.run(markWakeSent, { id, owner, now, confirmUntil }) !== null,
+    confirm: (id, now) => scope.run(confirmWake, { id, now }) !== null,
+    supersede: (id, now, reason) => scope.run(supersedeWake, { id, now, reason: reason.slice(0, 500) }) !== null,
   }
 }

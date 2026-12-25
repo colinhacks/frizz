@@ -1,1 +1,6 @@
-{ "extends": "../../tsconfig.base.json", "include": ["src"] }
+{
+  "extends": "../../tsconfig.base.json",
+  "include": ["src"],
+  // .sql imports are typed from the tables packages/server/queries/database.mjs creates.
+  "contentMappers": [{ "package": "reylo" }]
+}

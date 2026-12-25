@@ -1,0 +1,4 @@
+{
+  // Lets the server's .sql imports load wherever it runs from source.
+  "preload": ["./scripts/sql-imports.mjs"]
+}

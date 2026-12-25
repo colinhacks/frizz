@@ -3,6 +3,7 @@
 // memory exactly as a release does and then start it (scripts/build-package.test.mjs).
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import reylo from "reylo/esbuild"
 import { RUNTIME_NATIVE_EXTERNALS } from "../../src/runtime-native-externals.ts"
 
 export const WORKSPACE = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
@@ -24,6 +25,8 @@ const common = {
     js: 'import { createRequire as __frizzCreateRequire } from "node:module"; const require = __frizzCreateRequire(import.meta.url);',
   },
   logLevel: "silent",
+  // Turns each .sql import into the query it runs, typed and checked as the bundle is built.
+  plugins: [reylo()],
 }
 
 // The shell installs nothing. It may name a native package and Vite only in an `import()` it never runs.
