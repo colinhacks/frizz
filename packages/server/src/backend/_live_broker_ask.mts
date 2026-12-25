@@ -31,13 +31,13 @@ const claudeBin = execFileSync("which", ["claude"], { encoding: "utf8" }).trim()
 const stateDir = mkdtempSync(join(tmpdir(), "ask-state-"))
 const cwd = realpathSync(mkdtempSync(join(tmpdir(), "ask-repo-"))); execFileSync("git", ["init", "-q", cwd])
 const db = new Database(join(stateDir, "ui.db")); db.pragma("journal_mode = WAL")
-const interactions = createInteractionStore(db)
+const projectId = "live-ask"
+const interactions = createInteractionStore(db, { projectId })
 
 let failures = 0
 const ok = (label: string, cond: boolean, detail = "") => { if (!cond) failures++; console.log(`${cond ? "PASS" : "FAIL"}  ${label}${detail ? ` — ${detail}` : ""}`) }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-const projectId = "live-ask"
 const slug = "ask-live"
 const sessionId = randomUUID()
 const scope = { projectId, threadSlug: slug, sessionId }

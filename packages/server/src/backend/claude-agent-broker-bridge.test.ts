@@ -55,7 +55,7 @@ async function runCase(decisionId: string, expectBehavior: "allow" | "deny") {
   const dir = mkdtempSync(join(tmpdir(), "cbrk-perm-"))
   const exe = join(dir, "fake-claude--permission.mjs")
   copyFileSync(fakeCli, exe); chmodSync(exe, 0o700)
-  const store = createInteractionStore(new Database(":memory:"))
+  const store = createInteractionStore(new Database(":memory:"), { projectId: "proj-1" })
   let results = 0
   const bridge = createClaudeAgentBrokerBridge({
     stateDir: dir, executablePath: exe,
@@ -104,7 +104,7 @@ test("a card whose request the CLI settles is withdrawn from the journal before 
   const exe = join(dir, "fake-claude--permission-settled-late.mjs")
   copyFileSync(fakeCli, exe); chmodSync(exe, 0o700)
   const db = new Database(":memory:")
-  const store = createInteractionStore(db)
+  const store = createInteractionStore(db, { projectId: "proj-1" })
   let results = 0
   const bridge = createClaudeAgentBrokerBridge({
     stateDir: dir, executablePath: exe,
@@ -148,7 +148,7 @@ async function lapseCase() {
   const dir = mkdtempSync(join(tmpdir(), "cbrk-lapse-"))
   const exe = join(dir, "fake-claude--permission.mjs")
   copyFileSync(fakeCli, exe); chmodSync(exe, 0o700)
-  const store = createInteractionStore(new Database(":memory:"))
+  const store = createInteractionStore(new Database(":memory:"), { projectId: "proj-1" })
   let results = 0
   const bridge = createClaudeAgentBrokerBridge({
     stateDir: dir, executablePath: exe,
@@ -214,7 +214,7 @@ for (const [title, requested, noted] of [
     const dir = mkdtempSync(join(tmpdir(), "cbrk-note-"))
     const exe = join(dir, "fake-claude--permission.mjs")
     copyFileSync(fakeCli, exe); chmodSync(exe, 0o700)
-    const store = createInteractionStore(new Database(":memory:"))
+    const store = createInteractionStore(new Database(":memory:"), { projectId: "proj-1" })
     const bridge = createClaudeAgentBrokerBridge({
       stateDir: dir, executablePath: exe,
       env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" },
@@ -430,7 +430,7 @@ test("a refused input fails the follow-up with the daemon's reason, and still re
   const bridge = createClaudeAgentBrokerBridge({
     stateDir: dir, executablePath: exe,
     env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" },
-    interactions: createInteractionStore(new Database(":memory:")), projectId: "proj-1",
+    interactions: createInteractionStore(new Database(":memory:"), { projectId: "proj-1" }), projectId: "proj-1",
     onEvent: () => {},
     onDiagnostic: (slug, _sid, d) => { if (d.kind === "stderr") seen.push({ slug, message: d.message }) },
   })

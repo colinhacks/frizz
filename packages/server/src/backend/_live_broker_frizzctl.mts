@@ -43,7 +43,7 @@ const stateDir = join(root, "projects", projectId)
 mkdirSync(stateDir, { recursive: true })
 const cwd = realpathSync(mkdtempSync(join(tmpdir(), "frizzctl-repo-"))); execFileSync("git", ["init", "-q", cwd])
 const db = new Database(join(stateDir, "ui.db")); db.pragma("journal_mode = WAL")
-const interactions = createInteractionStore(db)
+const interactions = createInteractionStore(db, { projectId })
 
 let failures = 0
 const ok = (label: string, cond: boolean, detail = "") => { if (!cond) failures++; console.log(`${cond ? "PASS" : "FAIL"}  ${label}${detail ? ` — ${detail}` : ""}`) }

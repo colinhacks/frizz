@@ -222,10 +222,9 @@ interface InteractionStoreOptions {
    * The project this store belongs to. Every project's store is built over ONE shared connection, and
    * a card's owner names its project, but several statements reach rows by something else: a deadline,
    * a session, a provider's RPC id, an interaction id. Bound, each of those sees this project's rows
-   * alone (see `own`). `createStorage` always binds it. Unset, they see every project's, which is what
-   * a test driving several projects through one store wants and nothing else should.
+   * alone (see `own`).
    */
-  projectId?: string
+  projectId: string
 }
 
 function iso(now: () => Date): string {
@@ -673,7 +672,7 @@ function dropMachineWideRpcUniqueness(db: Database): void {
   })()
 }
 
-export function createInteractionStore(db: Database, options: InteractionStoreOptions = {}): InteractionStore {
+export function createInteractionStore(db: Database, options: InteractionStoreOptions): InteractionStore {
   const now = options.now ?? (() => new Date())
   const makeId = options.id ?? randomUUID
   const listeners = new Set<(change: InteractionChange) => void>()
@@ -746,16 +745,17 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
   // (epoch, request id), which every project's bridge counts from 1.
   //
   // So every statement here runs through `own`, which takes only a query that names `:project_id`, the way
-  // ProjectScope does for the rest of the registry. A query that already names its owner's project binds
-  // that id as `:projectId` too, and `COALESCE(:project_id, project_id)` is this store's project when it has
-  // one and any project when it has none (a test's store). The two INSERTs name their project as a VALUE,
-  // the owner's, so there is no row to filter: `ownOwner` refuses another project's owner before either runs.
-  const boundProject = options.projectId ?? null
+  // ProjectScope does for the rest of the registry, and binds this store's project to it. A call that also
+  // names its owner's project (`projectId`) finds nothing when that is another one: no project has an empty
+  // id. The two INSERTs name the owner's project as a VALUE, so there is no row to filter: `ownOwner`
+  // refuses another project's owner before either runs.
+  const boundProject = options.projectId
   const own = <Params, Row, C extends Cardinality>(
     query: Query<Params, Row, C, "sqlite", any> & ("project_id" extends keyof Params ? unknown : never),
-    ...[params]: ParamsArg<Omit<Params, "project_id">>
+    ...[params]: ParamsArg<Omit<Params, "project_id">> | [Omit<Params, "project_id"> & { projectId: string }]
   ): Materialize<Row, C> => {
-    return db.run(query, { ...params, project_id: boundProject } as any)
+    const { projectId = boundProject, ...rest } = (params ?? {}) as { projectId?: string }
+    return db.run(query, { ...rest, project_id: projectId === boundProject ? boundProject : "" } as any)
   }
 
   function changeKey(change: InteractionChange): string {
@@ -822,7 +822,7 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
   /** A store bound to a project journals for that project alone (see `own`). `createProviderRequest`
    *  journals through `createTxn` too, so this one check covers both INSERTs. */
   function ownOwner(owner: { projectId: string }): void {
-    if (boundProject !== null && owner.projectId !== boundProject) {
+    if (owner.projectId !== boundProject) {
       throw new InteractionStoreError("owner-mismatch", "interaction belongs to another project")
     }
   }

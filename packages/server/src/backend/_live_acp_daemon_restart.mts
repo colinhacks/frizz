@@ -26,7 +26,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const scope = { projectId: "live", threadSlug: "t1", sessionId: "s1" }
 
 function bridge(label: string): { bridge: AcpBridge; store: ReturnType<typeof createInteractionStore> } {
-  const store = createInteractionStore(new Database(":memory:"))
+  const store = createInteractionStore(new Database(":memory:"), { projectId: "live" })
   const b = createAcpBridge({
     projectId: "live", stateDir, interactions: store, env: process.env,
     onDiagnostic: (d) => { if (d.kind !== "stderr") console.log(`DIAG  ${at()} ${label} ${d.kind}: ${d.message.slice(0, 160)}`) },

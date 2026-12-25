@@ -51,7 +51,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 interface Rig { bridge: AntigravityBridge; store: InteractionStore; diagnostics: string[] }
 /** `storePath`: the store in a file, as the server's is, so a second rig reads what the first journaled. */
 function rig(storePath = ":memory:"): Rig {
-  const store = createInteractionStore(new Database(storePath))
+  const store = createInteractionStore(new Database(storePath), { projectId: "proj-1" })
   const diagnostics: string[] = []
   const bridge = createAntigravityBridge({
     projectId: "proj-1", stateDir, interactions: store, env: process.env,

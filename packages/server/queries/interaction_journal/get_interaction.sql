@@ -1,2 +1,1 @@
-SELECT * FROM interaction_journal WHERE id = :id
-  AND project_id = COALESCE(:project_id::nullable(text), project_id)
+SELECT * FROM interaction_journal WHERE project_id = :project_id AND id = :id
