@@ -88,8 +88,8 @@ const quota =
             helper: "accounts-helper",
             active: "b",
             accounts: [
-              { id: "a", label: "personal@example.com", state: "spent", detail: "weekly 100%", windows: windows(60, 100, undefined, 3.5, 1.3) },
-              { id: "b", label: "work@example.com", state: "ok", windows: windows(17, 38, undefined, 1.25, 4.2) },
+              { id: "a", label: "personal@example.com", state: "spent", detail: "weekly 100%", renewsAt: nowSeconds + 9 * 86400, windows: windows(60, 100, undefined, 3.5, 1.3) },
+              { id: "b", label: "work@example.com", state: "ok", renewsAt: nowSeconds + 24.6 * 86400, windows: windows(17, 38, undefined, 1.25, 4.2) },
               { id: "c", label: "a-long-address-to-show-truncation@example.com", state: "ok", windows: windows(0, 0, undefined, 4.99, 0.999) },
               { id: "f", label: "burst@example.com", state: "spent", detail: "5h 100%", windows: windows(100, 45, undefined, 0.75, 2.4) },
               { id: "e", label: "new@example.com", state: "ok", windows: windows(0, 82, undefined, 2, 5.1).slice(1) },

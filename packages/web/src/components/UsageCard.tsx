@@ -37,6 +37,7 @@ interface Scale {
   head: string
   sub: string
   plan: string
+  renewal: string
   row: string
   grid: string
   gap: string
@@ -54,6 +55,8 @@ const PHONE: Scale = {
   head: "min-h-[21px] text-[15.5px] leading-[21px]",
   sub: "text-[13px] leading-[17px]",
   plan: "h-[20px] px-2 pb-0.5 text-[11px] [&>span]:translate-y-[0.038em]",
+  // Down with the pill's text, so the two keep one baseline.
+  renewal: "text-[12px] translate-y-[0.035em]",
   row: "text-[13.5px] leading-[18px]",
   grid: "text-[13.5px] grid-cols-[minmax(52px,max-content)_minmax(40px,1fr)_40px_minmax(5em,max-content)] gap-y-2.5",
   gap: "gap-2.5",
@@ -68,6 +71,7 @@ const DESKTOP: Scale = {
   head: "min-h-[17px] text-[12px] leading-[17px]",
   sub: "text-[10.5px] leading-[15px]",
   plan: "h-[17px] px-1.5 pb-0.5 text-[10px]",
+  renewal: "text-[10.5px]",
   row: "text-[11px] leading-[15px]",
   grid: "text-[11px] grid-cols-[minmax(44px,max-content)_minmax(40px,1fr)_34px_minmax(5em,max-content)] gap-y-1.5",
   gap: "gap-1.5",
@@ -180,9 +184,11 @@ export function UsageCard({ phone, lead, activeModel, reading, rechecking }: {
 const LOGO_SLOT = "w-[18px] mr-[3px]"
 const UNDER_NAME = "pl-[26px]"
 
-function BlockHead({ provider, plan, subtitle, email, inactive, fetching, scale }: {
+function BlockHead({ provider, plan, renewsAt, subtitle, email, inactive, fetching, scale }: {
   provider: UsageProvider
   plan?: string
+  /** When that plan next renews (unix seconds). */
+  renewsAt?: number
   subtitle?: string
   email?: string
   inactive: boolean
@@ -204,19 +210,33 @@ function BlockHead({ provider, plan, subtitle, email, inactive, fetching, scale 
         {subtitle && <span className={`min-w-0 truncate text-muted ${scale.sub}`}>· {subtitle}</span>}
         {fetching && <Loader2 size={11} className="shrink-0 self-center animate-spin text-muted" aria-label="Rechecking" />}
       </span>
-      {plan && (
-        <span
-          data-quota-plan=""
-          className={`inline-flex shrink-0 items-center rounded-full border font-medium leading-none ${scale.plan} ${
-            inactive
-              ? "border-fg/[0.07] bg-fg/[0.04] text-muted"
-              : "border-fg/[0.09] bg-fg/[0.08] text-fg/80"
-          }`}
-        >
-          <span>{plan}</span>
-        </span>
-      )}
+      <span className="inline-flex shrink-0 items-baseline gap-[9px]">
+        {renewsAt !== undefined && <Renewal at={renewsAt} scale={scale} />}
+        {plan && (
+          <span
+            data-quota-plan=""
+            className={`inline-flex shrink-0 items-center rounded-full border font-medium leading-none ${scale.plan} ${
+              inactive
+                ? "border-fg/[0.07] bg-fg/[0.04] text-muted"
+                : "border-fg/[0.09] bg-fg/[0.08] text-fg/80"
+            }`}
+          >
+            <span>{plan}</span>
+          </span>
+        )}
+      </span>
     </div>
+  )
+}
+
+/** When the plan in the pill renews. In lowercase, as a note on the pill rather than a heading of its own (maintainer
+ *  2026-12-25). A date already past is a stale answer and is left out, as a past reset is. */
+function Renewal({ at, scale }: { at: number; scale: Scale }) {
+  if (at * 1000 <= useNowMs()) return null
+  return (
+    <span data-plan-renews="" className={`whitespace-nowrap leading-none tabular-nums text-muted ${scale.renewal}`}>
+      renews {new Date(at * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+    </span>
   )
 }
 
@@ -247,6 +267,8 @@ function LimitsBlock({ provider, phone, quota, checkedAt, signedIn, email, inact
   // with the tick, rather than the gauge's bars above a list of the rest (maintainer).
   // The Weekly column takes the cap binding the model in the prompt box, or the one new threads start on.
   const accounts = signedIn !== "signed-out" && quota?.helperAccounts && quota.helperAccounts.accounts.length > 0 ? quota.helperAccounts : undefined
+  // The pill names the plan of the account in use, so the renewal beside it is that account's alone.
+  const renewsAt = accounts?.accounts.find((account) => account.id === accounts.active)?.renewsAt
   let body
   if (signedIn === "signed-out") body = <p className={`m-0 text-muted ${scale.note}`}>Signed out</p>
   else if (!quota) body = <Placeholder rows={2} note={scale.reserveNote} scale={scale} />
@@ -295,7 +317,7 @@ function LimitsBlock({ provider, phone, quota, checkedAt, signedIn, email, inact
   }
   return (
     <div data-usage-provider={provider} data-usage-active={inactive ? undefined : ""} className={inactive ? scale.inactiveBlock : scale.block}>
-      <BlockHead provider={provider} plan={plan} subtitle={scoped?.subtitle} email={signedIn !== "signed-out" ? email : undefined} inactive={inactive} fetching={fetching} scale={scale} />
+      <BlockHead provider={provider} plan={plan} renewsAt={renewsAt} subtitle={scoped?.subtitle} email={signedIn !== "signed-out" ? email : undefined} inactive={inactive} fetching={fetching} scale={scale} />
       {/* Phone Settings has no hover tooltip, so the signed-in account stays visible there; desktop carries
           it on the header's title to keep the hover popover scannable. An account list says it with its tick. */}
       {phone && email && signedIn !== "signed-out" && !accounts && <div data-quota-account="" className={`truncate text-muted select-text ${UNDER_NAME} ${scale.note}`} title={email}>{email}</div>}

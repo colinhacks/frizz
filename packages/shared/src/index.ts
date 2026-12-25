@@ -6326,6 +6326,8 @@ export const HelperAccount = z.object({
   // The window spans ("5h", "weekly") the account has no cap on at all: some Claude plans have no 5h limit.
   // The list draws "no limit" there instead of the dash it draws for a window that simply was not read.
   unlimited: z.array(z.string()).optional(),
+  // When the account's plan next renews (unix seconds, as a window's `resetsAt`).
+  renewsAt: z.number().optional(),
   windows: z.array(QuotaWindow),
 })
 export type HelperAccount = z.infer<typeof HelperAccount>

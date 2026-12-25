@@ -72,6 +72,8 @@ Valid `state` values are `ok`, `spent`, `reserved`, `needs-login`, and `error`. 
 
 An account whose plan has no cap on a window can say so with the optional `unlimited` field, a list of window spans (`5h`, `weekly`), and leave that window out of `windows`: `"unlimited": ["5h"]` for a Claude plan with no five-hour limit. Without it, a missing window reads as one the helper could not read.
 
+The optional `renewsAt` field is when the account's plan next renews, in unix seconds. The usage card shows the active account's date beside its plan. Leave it out when the helper cannot tell.
+
 ### `handover`
 
 When a thread hits a usage limit, Frizz asks the helper to switch accounts:

@@ -290,3 +290,35 @@ test("an account the helper says has no cap on a window says so in place of the 
   assert.doesNotMatch(cell("c", "weekly"), /data-unlimited/, "a window of that span wins over the marker")
   assert.match(cell("c", "weekly"), /data-quota-trail=""[^>]*width:75%.*>75%</)
 })
+
+test("the plan's renewal is the account in use's own, and only while it is still ahead", () => {
+  const renewal = (active: string) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const inDays = (days: number) => Math.round(Date.now() / 1000) + days * 86400
+    client.setQueryData(["dispatchPreferencesGet"], { backend: "claude", claude: {}, codex: {} })
+    client.setQueryData(["authStatus"], { claude: "authed", codex: "signed-out", emails: { claude: "a@example.com" } })
+    client.setQueryData(["quota"], {
+      claude: {
+        status: "ok",
+        planType: "max",
+        windows: [],
+        helperAccounts: {
+          helper: "accounts-helper",
+          active,
+          accounts: [
+            { id: "ahead", label: "a@example.com", state: "ok", renewsAt: inDays(40), windows: [] },
+            { id: "past", label: "b@example.com", state: "ok", renewsAt: inDays(-1), windows: [] },
+            { id: "unknown", label: "c@example.com", state: "ok", windows: [] },
+          ],
+        },
+      },
+      codex: { status: "unavailable", windows: [] },
+    })
+    const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(UsageCard, { phone: true })))
+    return { shown: /data-plan-renews=""[^>]*>([^<]*(?:<!-- -->[^<]*)*)</.exec(html)?.[1], date: new Date(inDays(40) * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" }) }
+  }
+  const ahead = renewal("ahead")
+  assert.ok(ahead.shown?.includes(ahead.date), `the date it renews: ${ahead.shown}`)
+  assert.equal(renewal("past").shown, undefined, "a date already past is a stale answer")
+  assert.equal(renewal("unknown").shown, undefined, "another account's date is not this plan's")
+})
