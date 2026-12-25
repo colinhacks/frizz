@@ -3,8 +3,10 @@
 // none is ever rewritten. Run by plain node, never nub, whose preload would send it back here.
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, renameSync } from "node:fs"
-import { registerHooks } from "node:module"
+import { enableCompileCache, registerHooks } from "node:module"
 import { join } from "node:path"
+
+enableCompileCache() // every process that runs from source runs this once
 
 // The stores that create the tables import .sql files. Creating a table runs none of those, so here they
 // load as nothing.
