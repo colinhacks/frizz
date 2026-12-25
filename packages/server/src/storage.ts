@@ -29,10 +29,8 @@ import listAllRetiredAdoptionAttemptsQuery from "../queries/adoption_retired_att
 import armBoardWatchQuery from "../queries/board_watch/arm_board_watch.sql"
 import deleteBoardWatchesQuery from "../queries/board_watch/delete_board_watches.sql"
 import dropBoardWatchQuery from "../queries/board_watch/drop_board_watch.sql"
-import dropMovedBoardWatchQuery from "../queries/board_watch/drop_moved_board_watch.sql"
 import expireBoardWatchQuery from "../queries/board_watch/expire_board_watch.sql"
 import getBoardWatchByIdQuery from "../queries/board_watch/get_board_watch_by_id.sql"
-import listArmedBoardWatchRowsQuery from "../queries/board_watch/list_armed_board_watch_rows.sql"
 import listArmedBoardWatchesQuery from "../queries/board_watch/list_armed_board_watches.sql"
 import listArmedBoardWatchesBySlugQuery from "../queries/board_watch/list_armed_board_watches_by_slug.sql"
 import listBoardWatchesBySlugQuery from "../queries/board_watch/list_board_watches_by_slug.sql"
@@ -77,15 +75,12 @@ import upsertRetiredOpQuery from "../queries/retired_op/upsert_retired_op.sql"
 import armProfileChangeQuery from "../queries/session/arm_profile_change.sql"
 import beginRuntimeControlQuery from "../queries/session/begin_runtime_control.sql"
 import beginRuntimeGenerationQuery from "../queries/session/begin_runtime_generation.sql"
-import blockProfileChangeQuery from "../queries/session/block_profile_change.sql"
 import changeParentQuery from "../queries/session/change_parent.sql"
-import checkpointProfileChangeQuery from "../queries/session/checkpoint_profile_change.sql"
 import clearClockSnoozeQuery from "../queries/session/clear_clock_snooze.sql"
 import clearContinuedFromQuery from "../queries/session/clear_continued_from.sql"
 import clearExpiredSnoozesQuery from "../queries/session/clear_expired_snoozes.sql"
 import clearGoalQuery from "../queries/session/clear_goal.sql"
 import clearPinQuery from "../queries/session/clear_pin.sql"
-import commitProfileChangeQuery from "../queries/session/commit_profile_change.sql"
 import completeSessionIfCurrentQuery from "../queries/session/complete_session_if_current.sql"
 import copyGoalQuery from "../queries/session/copy_goal.sql"
 import copyTitleQuery from "../queries/session/copy_title.sql"
@@ -93,8 +88,8 @@ import countNudgeQuery from "../queries/session/count_nudge.sql"
 import countParkBumpQuery from "../queries/session/count_park_bump.sql"
 import deleteSessionQuery from "../queries/session/delete_session.sql"
 import endActivitySnoozeQuery from "../queries/session/end_activity_snooze.sql"
-import failProfileChangeQuery from "../queries/session/fail_profile_change.sql"
 import getContinuedFromQuery from "../queries/session/get_continued_from.sql"
+import finishProfileChangeQuery from "../queries/session/finish_profile_change.sql"
 import getSessionQuery from "../queries/session/get_session.sql"
 import getSessionTitleQuery from "../queries/session/get_session_title.sql"
 import insertSessionIfAbsentQuery from "../queries/session/insert_session_if_absent.sql"
@@ -110,7 +105,6 @@ import placePinQuery from "../queries/session/place_pin.sql"
 import releaseRuntimeControlQuery from "../queries/session/release_runtime_control.sql"
 import resetNudgesQuery from "../queries/session/reset_nudges.sql"
 import resetParkBumpsQuery from "../queries/session/reset_park_bumps.sql"
-import restoreProfileChangeQuery from "../queries/session/restore_profile_change.sql"
 import setAcpAgentQuery from "../queries/session/set_acp_agent.sql"
 import setAgentSessionQuery from "../queries/session/set_agent_session.sql"
 import setAgentTitleQuery from "../queries/session/set_agent_title.sql"
@@ -120,10 +114,8 @@ import setChildReportedAtQuery from "../queries/session/set_child_reported_at.sq
 import setClaudeRuntimeQuery from "../queries/session/set_claude_runtime.sql"
 import setCodexRuntimeQuery from "../queries/session/set_codex_runtime.sql"
 import setControlErrorQuery from "../queries/session/set_control_error.sql"
-import setControlErrorIfCurrentQuery from "../queries/session/set_control_error_if_current.sql"
 import setDeliveryLedgerQuery from "../queries/session/set_delivery_ledger.sql"
 import setExitedQuery from "../queries/session/set_exited.sql"
-import setExitedIfCurrentQuery from "../queries/session/set_exited_if_current.sql"
 import setForkedFromQuery from "../queries/session/set_forked_from.sql"
 import setHeldReleasesQuery from "../queries/session/set_held_releases.sql"
 import setLabelsQuery from "../queries/session/set_labels.sql"
@@ -139,7 +131,6 @@ import setProfileQuery from "../queries/session/set_profile.sql"
 import setProfileTargetIfCurrentQuery from "../queries/session/set_profile_target_if_current.sql"
 import setRecurringQuery from "../queries/session/set_recurring.sql"
 import setRestedAtQuery from "../queries/session/set_rested_at.sql"
-import setRestedAtIfCurrentQuery from "../queries/session/set_rested_at_if_current.sql"
 import setRunningSinceQuery from "../queries/session/set_running_since.sql"
 import setSeenAtQuery from "../queries/session/set_seen_at.sql"
 import setSnoozeQuery from "../queries/session/set_snooze.sql"
@@ -147,14 +138,13 @@ import setStateQuery from "../queries/session/set_state.sql"
 import setTitleQuery from "../queries/session/set_title.sql"
 import setTitleIfCurrentQuery from "../queries/session/set_title_if_current.sql"
 import setTranscriptIdQuery from "../queries/session/set_transcript_id.sql"
-import setTranscriptIdIfCurrentQuery from "../queries/session/set_transcript_id_if_current.sql"
 import setUnreadQuery from "../queries/session/set_unread.sql"
-import setUnreadIfCurrentQuery from "../queries/session/set_unread_if_current.sql"
 import setWorkerSurfaceQuery from "../queries/session/set_worker_surface.sql"
 import stampRecurringCompactFiredQuery from "../queries/session/stamp_recurring_compact_fired.sql"
 import stampRecurringRestFiredQuery from "../queries/session/stamp_recurring_rest_fired.sql"
 import stampRecurringScheduleFiredQuery from "../queries/session/stamp_recurring_schedule_fired.sql"
 import upsertSessionQuery from "../queries/session/upsert_session.sql"
+import updateProfileChangeQuery from "../queries/session/update_profile_change.sql"
 import deleteSettingQuery from "../queries/settings/delete_setting.sql"
 import getSettingQuery from "../queries/settings/get_setting.sql"
 import upsertSettingQuery from "../queries/settings/upsert_setting.sql"
@@ -225,7 +215,6 @@ import listOpenThreadQuestionsBySlugQuery from "../queries/thread_question/list_
 import listThreadQuestionsBySlugQuery from "../queries/thread_question/list_thread_questions_by_slug.sql"
 import listUndeliveredSettlementRowsQuery from "../queries/thread_question/list_undelivered_settlement_rows.sql"
 import listUndeliveredSettlementsQuery from "../queries/thread_question/list_undelivered_settlements.sql"
-import markCarriedSettlementQuery from "../queries/thread_question/mark_carried_settlement.sql"
 import markSettlementDeliveredQuery from "../queries/thread_question/mark_settlement_delivered.sql"
 import markSettlementsDeliveredByQuery from "../queries/thread_question/mark_settlements_delivered_by.sql"
 import reopenAnsweredQuestionQuery from "../queries/thread_question/reopen_answered_question.sql"
@@ -234,10 +223,8 @@ import withdrawMovedQuestionQuery from "../queries/thread_question/withdraw_move
 import withdrawThreadQuestionQuery from "../queries/thread_question/withdraw_thread_question.sql"
 import armThreadStatusWatchQuery from "../queries/thread_status_watch/arm_thread_status_watch.sql"
 import deleteThreadStatusWatchesQuery from "../queries/thread_status_watch/delete_thread_status_watches.sql"
-import dropMovedThreadStatusWatchQuery from "../queries/thread_status_watch/drop_moved_thread_status_watch.sql"
 import dropThreadStatusWatchQuery from "../queries/thread_status_watch/drop_thread_status_watch.sql"
 import getThreadStatusWatchByIdQuery from "../queries/thread_status_watch/get_thread_status_watch_by_id.sql"
-import listArmedThreadStatusWatchRowsQuery from "../queries/thread_status_watch/list_armed_thread_status_watch_rows.sql"
 import listArmedThreadStatusWatchesQuery from "../queries/thread_status_watch/list_armed_thread_status_watches.sql"
 import listArmedThreadStatusWatchesBySlugQuery from "../queries/thread_status_watch/list_armed_thread_status_watches_by_slug.sql"
 import listThreadStatusWatchesBySlugQuery from "../queries/thread_status_watch/list_thread_status_watches_by_slug.sql"
@@ -273,7 +260,6 @@ import listThreadWatchesBySlugQuery from "../queries/thread_watch/list_thread_wa
 import settleThreadWatchQuery from "../queries/thread_watch/settle_thread_watch.sql"
 import deleteThreadWorktreesQuery from "../queries/thread_worktree/delete_thread_worktrees.sql"
 import dropThreadWorktreeQuery from "../queries/thread_worktree/drop_thread_worktree.sql"
-import dropWorktreesQuery from "../queries/thread_worktree/drop_worktrees.sql"
 import findThreadWorktreeQuery from "../queries/thread_worktree/find_thread_worktree.sql"
 import insertThreadWorktreeQuery from "../queries/thread_worktree/insert_thread_worktree.sql"
 import listAllThreadWorktreesQuery from "../queries/thread_worktree/list_all_thread_worktrees.sql"
@@ -689,6 +675,24 @@ export interface ProfileChangeExpectation {
   effort: string
   profileHandoff: string
 }
+
+/** The profile change these statements act on: the one still pending exactly as the caller last read it. */
+function profileChange(slug: string, expected: ProfileChangeExpectation) {
+  return {
+    slug,
+    sessionId: expected.sessionId,
+    agentSessionId: expected.nativeSessionId,
+    runtimeGeneration: expected.generation,
+    profileRevision: expected.profileRevision,
+    runtimeControlRevision: expected.controlRevision,
+    profilePendingModel: expected.model,
+    profilePendingEffort: expected.effort,
+    profileHandoff: expected.profileHandoff,
+  }
+}
+
+/** For a write that lands whichever run of the thread is current; the `IfCurrent` ones name the run. */
+const ANY_SESSION = { sessionId: null, generation: 0 }
 
 export interface AutoTitleExpectation {
   sessionId: string
@@ -1835,7 +1839,6 @@ export interface Storage {
     error: string,
   ): boolean
   blockProfileChange(slug: string, expected: ProfileChangeExpectation, error: string): boolean
-  failProfileChange(slug: string, expected: ProfileChangeExpectation, error: string): boolean
   setObservedProfileIfCurrent(
     slug: string,
     expected: { sessionId: string; generation: number },
@@ -2902,11 +2905,11 @@ export function createStorage(source: string | Database, projectId: string): Sto
     // already holds one the source's is dropped; and a thread watch on the caller itself is dropped, since no
     // thread watches its own.
     const boardKey = (w: BoardWatchRow) => (w.all_boards ? "*" : w.board ?? "")
-    const callerBoards = new Set((scope.run(listArmedBoardWatchRowsQuery, { to }) as BoardWatchRow[]).map(boardKey))
+    const callerBoards = new Set((scope.run(listArmedBoardWatchesBySlugQuery, { slug: to }) as BoardWatchRow[]).map(boardKey))
     const boardWatches: string[] = []
-    for (const w of scope.run(listArmedBoardWatchRowsQuery, { to: from }) as BoardWatchRow[]) {
+    for (const w of scope.run(listArmedBoardWatchesBySlugQuery, { slug: from }) as BoardWatchRow[]) {
       if (callerBoards.has(boardKey(w))) {
-        scope.run(dropMovedBoardWatchQuery, { atMs, id: w.id })
+        scope.run(dropBoardWatchQuery, { settledAtMs: atMs, id: w.id, slug: from })
         continue
       }
       scope.run(moveBoardWatchQuery, { to, id: w.id })
@@ -2916,16 +2919,16 @@ export function createStorage(source: string | Database, projectId: string): Sto
     const targetKey = (w: ThreadStatusWatchRow) => `${w.target_project ?? ""}/${w.target_slug}`
     const onThisBoard = (w: ThreadStatusWatchRow, slug: string) => (w.target_project === null || w.target_project === projectId) && w.target_slug === slug
     // The caller IS the source's continuation now, so its own watch on the source has nothing left to report.
-    const callerRows = (scope.run(listArmedThreadStatusWatchRowsQuery, { to }) as ThreadStatusWatchRow[]).filter((w) => {
+    const callerRows = (scope.run(listArmedThreadStatusWatchesBySlugQuery, { slug: to }) as ThreadStatusWatchRow[]).filter((w) => {
       if (!onThisBoard(w, from)) return true
-      scope.run(dropMovedThreadStatusWatchQuery, { atMs, id: w.id })
+      scope.run(dropThreadStatusWatchQuery, { settledAtMs: atMs, id: w.id, slug: to })
       return false
     })
     const callerTargets = new Set(callerRows.map(targetKey))
     const threadWatches: string[] = []
-    for (const w of scope.run(listArmedThreadStatusWatchRowsQuery, { to: from }) as ThreadStatusWatchRow[]) {
+    for (const w of scope.run(listArmedThreadStatusWatchesBySlugQuery, { slug: from }) as ThreadStatusWatchRow[]) {
       if (onThisBoard(w, to) || callerTargets.has(targetKey(w))) {
-        scope.run(dropMovedThreadStatusWatchQuery, { atMs, id: w.id })
+        scope.run(dropThreadStatusWatchQuery, { settledAtMs: atMs, id: w.id, slug: from })
         continue
       }
       scope.run(moveThreadStatusWatchQuery, { to, id: w.id })
@@ -2984,12 +2987,12 @@ export function createStorage(source: string | Database, projectId: string): Sto
         // thread that took over is always later than the old answer (board.ts answersInFlight).
         askedAtMs: atMs, settledAtMs: atMs,
       })
-      scope.run(markCarriedSettlementQuery, { id: q.id })
+      scope.run(markSettlementDeliveredQuery, { id: q.id })
       return id
     })
     const worktrees = scope.run(listWorktreeRowsQuery, { from })
     scope.run(moveWorktreesQuery, { to, from })
-    scope.run(dropWorktreesQuery, { from })
+    scope.run(deleteThreadWorktreesQuery, { threadSlug: from })
     // A saved link moves under its own label, unless the caller already saved one by that label. The same
     // target twice is one link, and the source's copy goes. A DIFFERENT target keeps both: the source's
     // moves under the first free `<label> (2)`, `(3)`, … so neither URL is lost.
@@ -3414,21 +3417,21 @@ export function createStorage(source: string | Database, projectId: string): Sto
       ThreadSlug.safeParse(slug).success &&
       retireFinalizedAdoptionClaimTxn(slug, sessionId, attemptToken),
     markRead: (slug, at = new Date().toISOString()) => void scope.run(markSessionReadQuery, { at, slug }),
-    setUnread: (slug, unread) => void scope.run(setUnreadQuery, { unread: unread ? 1 : 0, slug }),
+    setUnread: (slug, unread) => void scope.run(setUnreadQuery, { unread: unread ? 1 : 0, slug, ...ANY_SESSION }),
     setUnreadIfCurrent: (slug, sessionId, generation, unread) =>
-      written(scope.run(setUnreadIfCurrentQuery, { unread: unread ? 1 : 0, slug, sessionId, generation })) === 1,
-    setExited: (slug, exited) => void scope.run(setExitedQuery, { exited: exited ? 1 : 0, slug }),
+      written(scope.run(setUnreadQuery, { unread: unread ? 1 : 0, slug, sessionId, generation })) === 1,
+    setExited: (slug, exited) => void scope.run(setExitedQuery, { exited: exited ? 1 : 0, slug, ...ANY_SESSION }),
     setExitedIfCurrent: (slug, sessionId, generation, exited) =>
-      written(scope.run(setExitedIfCurrentQuery, { exited: exited ? 1 : 0, slug, sessionId, generation })) === 1,
+      written(scope.run(setExitedQuery, { exited: exited ? 1 : 0, slug, sessionId, generation })) === 1,
     completeIfCurrent: (slug, sessionId, generation, at = new Date().toISOString()) =>
       written(scope.run(completeSessionIfCurrentQuery, { at, slug, sessionId, generation })) === 1,
-    setRestedAt: (slug, at) => void scope.run(setRestedAtQuery, { at, slug }),
+    setRestedAt: (slug, at) => void scope.run(setRestedAtQuery, { at, slug, ...ANY_SESSION }),
     setRestedAtIfCurrent: (slug, sessionId, generation, at) =>
-      written(scope.run(setRestedAtIfCurrentQuery, { at, slug, sessionId, generation })) === 1,
+      written(scope.run(setRestedAtQuery, { at, slug, sessionId, generation })) === 1,
     setSeenAt: (slug, at) => void scope.run(setSeenAtQuery, { at, slug }),
-    setTranscriptId: (slug, transcriptId) => void scope.run(setTranscriptIdQuery, { transcriptId, slug }),
+    setTranscriptId: (slug, transcriptId) => void scope.run(setTranscriptIdQuery, { transcriptId, slug, ...ANY_SESSION }),
     setTranscriptIdIfCurrent: (slug, sessionId, generation, transcriptId) =>
-      written(scope.run(setTranscriptIdIfCurrentQuery, { transcriptId, slug, sessionId, generation })) === 1,
+      written(scope.run(setTranscriptIdQuery, { transcriptId, slug, sessionId, generation })) === 1,
     // Six flags: archived, then the unread / snoozed_until / snooze_prompt / indefinite_snooze_at /
     // archived_at CASE guards,
     // in statement order, with archived_at's instant after its flag.
@@ -3733,17 +3736,15 @@ export function createStorage(source: string | Database, projectId: string): Sto
     },
     checkpointProfileChange: (slug, expected, handoff) => {
       const serialized = JSON.stringify(handoff)
-      const changed = written(scope.run(checkpointProfileChangeQuery, { serialized, slug, sessionId: expected.sessionId, agentSessionId: expected.nativeSessionId, runtimeGeneration: expected.generation, profileRevision: expected.profileRevision, runtimeControlRevision: expected.controlRevision, profilePendingModel: expected.model, profilePendingEffort: expected.effort, profileHandoff: expected.profileHandoff })) === 1
+      const changed = written(scope.run(updateProfileChangeQuery, { ...profileChange(slug, expected), nextHandoff: serialized, error: null })) === 1
       return changed ? serialized : null
     },
     commitProfileChange: (slug, expected) =>
-      written(scope.run(commitProfileChangeQuery, { model: expected.model, effort: expected.effort, slug, sessionId: expected.sessionId, agentSessionId: expected.nativeSessionId, runtimeGeneration: expected.generation, profileRevision: expected.profileRevision, runtimeControlRevision: expected.controlRevision, profileHandoff: expected.profileHandoff })) === 1,
+      written(scope.run(finishProfileChangeQuery, { ...profileChange(slug, expected), model: expected.model, effort: expected.effort, error: null })) === 1,
     restoreProfileChange: (slug, expected, previous, error) =>
-      written(scope.run(restoreProfileChangeQuery, { model: previous.model, effort: previous.effort, error, slug, sessionId: expected.sessionId, agentSessionId: expected.nativeSessionId, runtimeGeneration: expected.generation, profileRevision: expected.profileRevision, runtimeControlRevision: expected.controlRevision, profilePendingModel: expected.model, profilePendingEffort: expected.effort, profileHandoff: expected.profileHandoff })) === 1,
+      written(scope.run(finishProfileChangeQuery, { ...profileChange(slug, expected), model: previous.model, effort: previous.effort, error })) === 1,
     blockProfileChange: (slug, expected, error) =>
-      written(scope.run(blockProfileChangeQuery, { error, slug, sessionId: expected.sessionId, agentSessionId: expected.nativeSessionId, runtimeGeneration: expected.generation, profileRevision: expected.profileRevision, runtimeControlRevision: expected.controlRevision, profilePendingModel: expected.model, profilePendingEffort: expected.effort, profileHandoff: expected.profileHandoff })) === 1,
-    failProfileChange: (slug, expected, error) =>
-      written(scope.run(failProfileChangeQuery, { error, slug, sessionId: expected.sessionId, agentSessionId: expected.nativeSessionId, runtimeGeneration: expected.generation, profileRevision: expected.profileRevision, runtimeControlRevision: expected.controlRevision, profilePendingModel: expected.model, profilePendingEffort: expected.effort, profileHandoff: expected.profileHandoff })) === 1,
+      written(scope.run(updateProfileChangeQuery, { ...profileChange(slug, expected), nextHandoff: expected.profileHandoff, error })) === 1,
     setObservedProfileIfCurrent: (slug, expected, profile) =>
       written(scope.run(setObservedProfileIfCurrentQuery, { model: profile.model, effort: profile.effort, slug, sessionId: expected.sessionId, runtimeGeneration: expected.generation })) === 1,
     beginRuntimeGeneration: (slug, expected, spawnedAt) => {
@@ -3755,8 +3756,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
     setObservedPermissionIfCurrent: (slug, sessionId, generation, permissionMode) =>
       written(scope.run(setObservedPermissionIfCurrentQuery, { permissionMode, slug, sessionId, generation })) === 1,
     setControlErrorIfCurrent: (slug, sessionId, generation, error) =>
-      written(scope.run(setControlErrorIfCurrentQuery, { error, slug, sessionId, generation })) === 1,
-    setControlError: (slug, error) => void scope.run(setControlErrorQuery, { error, slug }),
+      written(scope.run(setControlErrorQuery, { error, slug, sessionId, generation })) === 1,
+    setControlError: (slug, error) => void scope.run(setControlErrorQuery, { error, slug, ...ANY_SESSION }),
     setDeliveryLedger: (slug, ledger) => void scope.run(setDeliveryLedgerQuery, { ledger, slug }),
     setHeldReleases: (slug, releases) => void scope.run(setHeldReleasesQuery, { releases, slug }),
     getSetting: (key) => {

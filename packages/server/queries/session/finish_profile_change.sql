@@ -1,3 +1,4 @@
+-- A profile change over, however it ended: the caller names the model and effort the session is left on.
 UPDATE session
 SET model = :model, effort = :effort, profile_pending_model = NULL, profile_pending_effort = NULL,
     profile_handoff = NULL, runtime_control = NULL, control_error = :error
