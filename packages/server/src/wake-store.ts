@@ -176,6 +176,8 @@ export interface WakeDeliveryStore {
 }
 
 const OUTBOX_CAP = 2_000
+/** Finding the oldest sorts every finished row, so this many go past the cap before they are deleted together. */
+const PRUNE_BATCH = 100
 
 function delivery(row: NonNullable<ReturnType<typeof getWake.runSync>>): WakeDelivery {
   return {
@@ -267,7 +269,7 @@ export function createWakeDeliveryStore(scope: ProjectScope, options: WakeDelive
       throw new Error(`wake delivery id collision for ${input.id}`)
     }
     const count = scope.run(countTerminalWakes).count
-    if (count > OUTBOX_CAP) scope.run(pruneTerminalWakes, { limit: count - OUTBOX_CAP })
+    if (count > OUTBOX_CAP + PRUNE_BATCH) scope.run(pruneTerminalWakes, { limit: count - OUTBOX_CAP })
     return { effect: created ? "created" as const : "existing" as const, delivery: delivery(row) }
   })
 
