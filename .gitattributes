@@ -1,0 +1,3 @@
+# Reylo writes a statement's own line endings into queries.ts, so both stay LF on every platform.
+packages/server/queries/**/*.sql text eol=lf
+packages/server/src/queries.ts text eol=lf
