@@ -373,8 +373,8 @@ const BADGE_PX = 16
  * (computed `1px` at dsf 1, 2 and 3, 2026-09-24), so the face painted 14px where the numbers said 13. A
  * labeled row's badge sits on the row's own fill and needs none.
  *
- * The count is the queue alone (see RailLink). With nothing queued and something running, a smaller ring
- * stands in the badge's place (LoneRing), so a project that is only working says so in either style.
+ * The count is the queue alone (see RailLink). With nothing queued and something running, a ring the size of
+ * the badge's face stands in its place (LoneRing), so a project that is only working says so in either style.
  */
 export function RailBadge({ queued, running, corner = false }: { queued: number; running: number; corner?: boolean }) {
   if (!queued && !running) return null
@@ -441,27 +441,26 @@ function RunningRing({ width, moat }: { width: number; moat: boolean }) {
   )
 }
 
-/** The lone spinner's diameter: inside the 16px place a one-digit badge takes, with 2px to spare all round. */
-const LONE_RING_PX = 12
-
 /**
- * THE SPINNER ALONE, for a project with threads in flight and nothing queued: a 12px ring centred in the
- * place a one-digit badge takes, so it lines up with the badges above and below it. It lapped that whole
- * place at the badge's own 21.5px until the maintainer saw it (2026-12-07): the size that reads as a frame round a count read as a mark of its own,
- * larger than every badge beside it.
+ * THE SPINNER ALONE, for a project with threads in flight and nothing queued: a ring centered in the place a
+ * one-digit badge takes, and exactly as wide as that badge's painted face, so the two are one size down the
+ * column. The face is the whole 16px on a labeled row and 14px on a square, inside its 1px cut-out. It was
+ * 21.5px until 2026-12-07, the ring round a badge with no badge in it, which read larger than every badge
+ * beside it, and then 12px until 2026-12-25, which read smaller than all of them.
  *
  * The same ring and lap as RunningRing, on the same whole-pixel box (the wrapper's), drawn at fractional
- * coordinates inside it. On a square it sits over the icon's corner, so `moat` fills it and 1px round it with
- * the page's colour, as the badge's cut-out does: the faint track reads the same over any icon. Left clear,
+ * coordinates inside it. On a square it sits over the icon's corner, so `moat` fills it and the 1px round it
+ * with the page's color, as the badge's cut-out does: the faint track reads the same over any icon. Left clear,
  * its middle showed the square's corner on one side of a diagonal and the rail on the other.
  */
 function LoneRing({ moat }: { moat: boolean }) {
-  const r = LONE_RING_PX / 2 - 0.625
   const centre = BADGE_PX / 2
+  // The stroke's center line, so its outer edge lands on the badge face's edge.
+  const r = centre - (moat ? 1 : 0) - 0.625
   return (
     <span ref={pauseWhileOffscreen} aria-hidden data-rail-running-ring className="absolute inset-0 overflow-hidden text-accent-fill">
       <svg width={BADGE_PX} height={BADGE_PX} viewBox={`0 0 ${BADGE_PX} ${BADGE_PX}`} className="absolute left-0 top-0 block">
-        {moat ? <circle cx={centre} cy={centre} r={LONE_RING_PX / 2 + 1} fill="var(--color-bg)" /> : null}
+        {moat ? <circle cx={centre} cy={centre} r={centre} fill="var(--color-bg)" /> : null}
         <circle cx={centre} cy={centre} r={r} pathLength={50} fill="none" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.25" />
       </svg>
       {/* A circle is a square with its corners rounded all the way. Its lap starts at twelve o'clock, where the
