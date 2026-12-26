@@ -94,7 +94,8 @@
 //         "think": 300,                      this turn's own delay
 //         "tools": [                         shell commands, run for real before the final message, in order,
 //           "frizzctl done --body 'x'",      each a Bash tool call whose result is the command's own output
-//           { "command": "…", "description": "…", "ms": 500, "timeout": 30000 } ],
+//           { "command": "…", "description": "…", "ms": 500, "timeout": 30000,
+//             "say": "…" } ],                a line of prose written just before the call
 //         "agents": [{ "description": "…", "ms": 4000, "steps": 2, "result": "…" }],   background sub-agents
 //         "shells": [{ "description": "…", "ms": 4000 }],                            and shells, launched first
 //         "text": "the final message, verbatim",
@@ -109,6 +110,9 @@
 //                                            the account's usage limit: every turn started in [from, until)
 //                                            (epoch ms) ends on that limit record before any tool runs, and
 //                                            spends no entry, as a spent account refuses whatever it is sent
+//
+// A command that prints Frizz's sign-off (`frizzctl signoff`, on a thread that keeps one in a file) is the turn's last:
+// the turn ends there with no message, as Frizz's hook ends a real one, and the entry's `text` is never written.
 //
 // Every incoming message that starts a turn (the dispatch prompt first, then each follow-up, wake, answer
 // or correction) is answered by the FIRST entry of `turns` that still has a use left and whose `on`/`onRe`
@@ -536,6 +540,14 @@ async function finishTurn(messageId, text, s) {
   handOverQueued()
 }
 
+/** The turn a hook stopped, in the records Claude Code 2.1.358 writes: no assistant message closes it. */
+async function finishOnHook(toolUseId, s) {
+  write({ type: "attachment", attachment: { type: "hook_stopped_continuation", message: "You rested here. The next message starts a new turn.", hookName: "PostToolUse:Bash", toolUseID: toolUseId, hookEvent: "PostToolUse" }, uuid: randomUUID(), timestamp: now() })
+  await sleep(s.resultlag)
+  send({ type: "result", subtype: "success", duration_ms: 1, duration_api_ms: 1, is_error: false, num_turns: 1, result: "", stop_reason: "tool_use", total_cost_usd: 0, usage: {}, modelUsage: {}, permission_denials: [], uuid: randomUUID(), session_id: sessionId })
+  handOverQueued()
+}
+
 /** The turn is over. A message that waited it out is handed over now and starts the next one. */
 function handOverQueued() {
   running = false
@@ -580,6 +592,7 @@ async function runScriptedTurn(entry, kind) {
   for (let i = 0; i < entry.tools.length; i++) {
     const tool = entry.tools[i]
     const id = `toolu_scripted_${turnNumber}_${i}`
+    if (typeof tool.say === "string" && tool.say) await assistantRecord(`msg_scripted_${turnNumber}_t${i}s`, { type: "text", text: tool.say }, null, s)
     await assistantRecord(`msg_scripted_${turnNumber}_t${i}`, { type: "tool_use", id, name: "Bash", input: { command: tool.command, description: tool.description ?? `Running step ${i + 1} of ${entry.tools.length}` } }, "tool_use", s)
     const ran = await runShell(tool)
     if (tool.ms) await sleep(tool.ms)
@@ -589,6 +602,9 @@ async function runScriptedTurn(entry, kind) {
     const resultUuid = randomUUID()
     write({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content, is_error: failed }] }, uuid: resultUuid, timestamp: now(), toolUseResult: failed ? `Error: ${content}` : { stdout: ran.stdout, stderr: ran.stderr, interrupted: false } })
     send({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content, ...(failed ? { is_error: true } : {}) }] }, parent_tool_use_id: null, uuid: resultUuid, session_id: sessionId, isSynthetic: true })
+    // `frizzctl signoff` ends the turn where it stands: Frizz's PostToolUse hook answers `continue: false`, and Claude
+    // Code asks the model for nothing more (cc-worker/hooks, plans/sign-off-file.md).
+    if (!failed && output.endsWith("<!-- frizz:signed-off end -->")) return finishOnHook(id, s)
     deliverAtToolBoundary()
   }
   if (entry.limit) return finishOnLimit(entry.limit)

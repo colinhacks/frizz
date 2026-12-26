@@ -972,3 +972,48 @@ test("an answer carried to the caller reads as on its way until the caller recei
     h.close()
   }
 })
+
+// THE SOURCE'S SIGN-OFF IS THE WORK'S (plans/sign-off-file.md). The human reads the caller's from here on, so when both
+// keep one it goes on in the caller's file, with its questions under the ids they moved under and its steps on the
+// caller's list; and it is in the handoff whichever way the caller signs off.
+test("a sign-off file goes on in the caller's, and into the handoff", async () => {
+  const text = "The resolver keys on the normalized id.\n\n```question\nid: store\nkind: choice\nquestion: Which store?\noptions:\n  - SQLite\n  - JSON\n```\n\n- [ ] Approve [the release run](https://example.com/run/1)\n"
+  for (const callerKeeps of [true, false]) {
+    const h = harness()
+    try {
+      seedStuckThread(h)
+      h.storage.setSignOffFile("x")
+      h.storage.saveSignOff("x", { atMs: Date.now() - 60_000, note: "First version", text: "Looking.\n" })
+      h.storage.saveSignOff("x", { atMs: Date.now() - 30_000, note: "Found it", text })
+      if (callerKeeps) h.storage.setSignOffFile("y")
+      // A question of the caller's own already goes by `store`, so the source's takes the next free id.
+      h.storage.askThreadQuestion({ id: "qst_own", slug: "y", spec: JSON.stringify({ question: "Mine?", kind: "question" }), askedAtMs: Date.now(), handle: "store" })
+      h.storage.withdrawThreadQuestion("y", "qst_own", Date.now())
+      const result = await h.router.takeoverThread.handler({ input: { from: "y", source: "x" } })
+      const digest = readFileSync(result.handoffPath, "utf8")
+      assert.ok(digest.includes(text.trim()), "the handoff holds it")
+
+      const mine = h.storage.signOffVersion("y")?.text
+      const file = join(h.dir, ".frizz", "threads", "sid-y", "SIGNOFF.md")
+      if (!callerKeeps) {
+        assert.equal(mine, undefined)
+        assert.equal(existsSync(file), false)
+        assert.doesNotMatch(result.orientation, /SIGNOFF\.md/)
+        continue
+      }
+      const asked = h.storage.listThreadQuestions("y").find((q) => q.state === "open")!
+      assert.notEqual(asked.handle, "store")
+      assert.equal(mine, text.replace("id: store", `id: ${asked.handle}`))
+      assert.equal(readFileSync(file, "utf8"), mine)
+      assert.deepEqual(h.storage.humanStepsBySlug().get("y")?.steps.map((s) => s.text), ["Approve [the release run](https://example.com/run/1)"])
+      assert.match(result.orientation, /which is your `SIGNOFF\.md` now/)
+      // Asked again after a handoff that failed to write, it says the same and overwrites nothing.
+      h.storage.saveSignOff("y", { atMs: Date.now(), note: "Went on", text: "Mine now.\n" })
+      const again = await h.router.takeoverThread.handler({ input: { from: "y", source: "x" } })
+      assert.equal(h.storage.signOffVersion("y")?.text, "Mine now.\n")
+      assert.match(again.orientation, /which is your `SIGNOFF\.md` now/)
+    } finally {
+      h.close()
+    }
+  }
+})

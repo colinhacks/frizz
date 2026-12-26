@@ -23,6 +23,7 @@ import { Bus, Emitter } from "./bus.ts"
 import { frizzRoots } from "./frizz-paths.ts"
 import { findById as findProjectById } from "./project-registry.ts"
 import { resolveProject, permRequestDir, type Project } from "./project.ts"
+import { threadKeepsSignOffFile } from "./sign-off-mode.ts"
 import { createStorage, isBrokerClaudeRow, isHeadlessRow, rowOwnedIds, workerTaughtMcp, type SessionRow, type Storage } from "./storage.ts"
 import { clearSecrets, rearmSecretsIn } from "./secret-files.ts"
 import type Database from "./sqlite.ts"
@@ -680,7 +681,7 @@ export function deliverClaudeBrokerWake(deps: {
   bridge: Pick<ClaudeAgentBrokerBridge, "followUp">
   slug: string
   cwd: string
-  row: { session_id: string; model?: string | null; effort?: string | null; permission_mode?: string | null }
+  row: { session_id: string; model?: string | null; effort?: string | null; permission_mode?: string | null; sign_off_file?: number | null }
   /** The operator's Settings, for the floor a row with NO persisted mode cold-resumes at (dispatch.ts coldResumePermission). */
   settings: Pick<Settings, "permissionMode"> & ContractSettings
   deliveryMessage: string
@@ -944,10 +945,10 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
         frizzCli: resolveFrizzCli(frizzMcpTarget),
         // The rest of a worker thread's config — hooks and reasoning summaries — sent with the start
         // and every resume, so a thread that comes back under this server runs on this server's.
-        workerConfig: (slug, sessionId) => codexWorkerThreadConfig(sessionId, { ...frizzMcpTarget, slug }),
+        workerConfig: (slug, sessionId) => codexWorkerThreadConfig(sessionId, { ...frizzMcpTarget, slug }, threadKeepsSignOffFile(storage, slug, sessionId)),
         // The worker contract, rebuilt for every resume exactly as dispatch builds it for the start —
         // see codexWorkerBaseInstructions for why a resume that sends none can lose it.
-        workerBaseInstructions: (_slug, sessionId) => codexWorkerBaseInstructions(sessionId, project.dir, settingsContract(getSettings(storage, home))),
+        workerBaseInstructions: (slug, sessionId) => codexWorkerBaseInstructions(sessionId, project.dir, settingsContract(getSettings(storage, home), threadKeepsSignOffFile(storage, slug, sessionId))),
         db: storage.db,
         interactions: storage.interactions,
         codexBin: opts.codexBin,
@@ -1018,7 +1019,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     // Today's contract, not the one the thread was born with: that one is gone from the session. A thread
     // born under the MCP contract keeps its mount (mountsMcp above), and its agent is forked with
     // `frizzctl` on PATH like any other (frizzCli above), so the `frizzctl` contract still holds for it.
-    contractFor: (_slug, sessionId) => acpWorkerContract(sessionId, project.dir, settingsContract(getSettings(storage, home))),
+    contractFor: (slug, sessionId) => acpWorkerContract(sessionId, project.dir, settingsContract(getSettings(storage, home), threadKeepsSignOffFile(storage, slug, sessionId))),
     onStatusChange: () => board?.refresh(),
   })
   resources.acpBridge = acpBridge
@@ -1042,7 +1043,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     frizzCli: resolveFrizzCli(frizzMcpTarget),
     interactions: storage.interactions,
     env: process.env,
-    contractFor: (_slug, sessionId) => opencodeWorkerContract(sessionId, project.dir, settingsContract(getSettings(storage, home))),
+    contractFor: (slug, sessionId) => opencodeWorkerContract(sessionId, project.dir, settingsContract(getSettings(storage, home), threadKeepsSignOffFile(storage, slug, sessionId))),
     onDelivered: (slug, deliveryId) => {
       forgetDelivery(storage, slug, deliveryId)
       transcriptChange.emit([slug])
@@ -1069,7 +1070,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     frizzCli: resolveFrizzCli(frizzMcpTarget),
     interactions: storage.interactions,
     env: process.env,
-    contractFor: (_slug, sessionId, profile) => antigravityWorkerContract(sessionId, project.dir, antigravityContractOptions(profile.permissionMode, getSettings(storage, home))),
+    contractFor: (slug, sessionId, profile) => antigravityWorkerContract(sessionId, project.dir, antigravityContractOptions(profile.permissionMode, getSettings(storage, home), threadKeepsSignOffFile(storage, slug, sessionId))),
     onStatusChange: () => board?.refresh(),
     liveSubAgents: (slug, sessionId) => {
       if (storage.getSession(slug)?.session_id !== sessionId) return undefined
@@ -1112,6 +1113,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
         // reports itself (the `context-window` event) on a daemon too old to send one.
         onCompactionWindow: (sessionId, window) => claudeRuntimeIngest?.noteCompactionWindow(sessionId, window),
         requestedPermissionMode: (slug) => storage.getSession(slug)?.permission_mode,
+        keepsSignOffFile: (slug, sessionId) => threadKeepsSignOffFile(storage, slug, sessionId),
         stateDir: project.stateDir,
         // Read at each fork, not now: a server that moves to a newer Claude Code (claude-float.ts) starts
         // new daemons on it, and opts.claudeBin is a live getter for that reason (index.ts).

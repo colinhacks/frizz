@@ -12,7 +12,7 @@ import { basename, join, win32 } from "node:path"
 import { homedir, tmpdir } from "node:os"
 import type { AskQuestion, AwaitingHint, CodexModel, LiveTool, UnconfirmedLimitResume } from "@frizz/shared"
 import { carriesNetworkResumeWake, isSubagentHandback } from "@frizz/shared"
-import { awaitingFenceTitle, awaitingNeedsInput, awaitingStatus, awaitingStepItems, BURIED_ANSWERS_HEADER, COMPACT_COMMAND, DONE_FENCE_CORRECTION_LEAD, fenceHandsBack, fenceWaitsOnHuman, isParkCorrection, SIGNOFF_CORRECTION_LEAD, repliesStepsDone, humanTypedMessagesIn, insideFence, isAllInjectedNoise, isHumanTypedMessage, isInterruptMarker, LOCAL_COMMAND_RECEIPT, mayHoldQuestionFence, parseAskUserQuestionInput, parseCrossSessionMessage, parseMergedWake, PermissionMode, promptSpawner, QUESTION_FENCE_CORRECTION_LEAD, questionFenceBlocks, questionFencesLive, saysAllDone, signalFenceBlocks, signalFenceOf, unclosedSignalFence, splitAwaitingFrontmatter, splitDoneFrontmatter, splitWakeDeliveries, stepsReportOf, stripHumanGapNote, stripSignOffMarker, carriesSignOffMarker, fromOtherThreadsOnly } from "@frizz/shared"
+import { awaitingFenceTitle, awaitingNeedsInput, awaitingStatus, awaitingStepItems, BURIED_ANSWERS_HEADER, COMPACT_COMMAND, DONE_FENCE_CORRECTION_LEAD, fenceHandsBack, fenceWaitsOnHuman, isParkCorrection, SIGNOFF_CORRECTION_LEAD, repliesStepsDone, humanTypedMessagesIn, readSignedOff, runsSignOff, saysNothingToAdd, signedOffMessage, insideFence, isAllInjectedNoise, isHumanTypedMessage, isInterruptMarker, LOCAL_COMMAND_RECEIPT, mayHoldQuestionFence, parseAskUserQuestionInput, parseCrossSessionMessage, parseMergedWake, PermissionMode, promptSpawner, QUESTION_FENCE_CORRECTION_LEAD, questionFenceBlocks, questionFencesLive, saysAllDone, signalFenceBlocks, signalFenceOf, unclosedSignalFence, splitAwaitingFrontmatter, splitDoneFrontmatter, splitWakeDeliveries, stepsReportOf, stripHumanGapNote, stripSignOffMarker, carriesSignOffMarker, fromOtherThreadsOnly } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
 import { permMarkerPath, type Project } from "./project.ts"
 import { isBrokerClaudeRow, isHeadlessRow, rowOwnedIds } from "./storage.ts"
@@ -30,7 +30,7 @@ import { opencodeLimitFault } from "./backend/opencode-usage-limit.ts"
 import { claudeBrokerDiagnosticLogPath } from "./backend/claude-broker-diagnostics.ts"
 import { claudeBrokerRecordPath, readBrokerRecord } from "./backend/claude-broker-host.ts"
 import { sessionAlive } from "./backend/daemon-identity.ts"
-import { parseDeliveryLedger, correlateDeliveryRecord, ageDeliveries, serializeDeliveryLedger, isPromptDeliveryAttachment, ledgerAwaitsTranscript, heldReleaseAt, type DeliveryLedgerItem } from "./delivery-ledger.ts"
+import { parseDeliveryLedger, correlateDeliveryRecord, ageDeliveries, serializeDeliveryLedger, attachmentPromptText, isPromptDeliveryAttachment, ledgerAwaitsTranscript, heldReleaseAt, type DeliveryLedgerItem } from "./delivery-ledger.ts"
 import { createCodexSubAgentTracker, type CodexSubAgentTracker } from "./codex-subagents.ts"
 import { createAntigravitySubAgentTracker, stripAntigravityModelEffort, type AntigravitySubAgentTracker } from "./antigravity-subagents.ts"
 import { defaultCodexHome, readCodexThreadNames, scanForeignRollouts } from "./backend/codex.ts"
@@ -987,6 +987,7 @@ export interface SessionTelemetry extends NormalizedTail {
   pendingQuestion: boolean
   lastUserAt?: string // ISO8601 of the newest USER-role record (answer/steer/dispatch) — the listing sort key
   lastFence?: FenceView // done/awaiting excusal fence on the latest assistant message (else absent)
+  restedQuietly?: boolean // it closed on "Nothing to add.", so `lastFence` is its last sign-off's (backend/types.ts FoldState)
   // The pinned transcript never materialized and discovery found no drifted one either (worker likely
   // failed to boot). Drives the board's degraded/stalled runtime instead of an eternal "Spinning up…".
   noTranscript?: boolean
@@ -1846,6 +1847,7 @@ function markedSignOff(raw: string, said: string): boolean {
 // A TURN ANOTHER THREAD STARTED (FoldState.peerTurn). The message that opens a turn decides it, and each
 // later one in the same turn can only take it away: a reply the human or Frizz also asked for is theirs.
 function notePeerTurn(state: FoldState, fromPeer: boolean): void {
+  if (state.peerTurnOpen !== false) state.humanInTurn = undefined
   state.peerTurn = state.peerTurnOpen !== false ? fromPeer : state.peerTurn === true && fromPeer
   state.peerTurnOpen = false
 }
@@ -1968,6 +1970,7 @@ function wasQueued(queued: readonly string[], message: string): boolean {
 }
 
 function noteUserRecordForQuestions(state: FoldState, text: string, at: string, uuid?: string): void {
+  if (humanTypedMessagesIn(text).length > 0) state.humanInTurn = true
   const queued = state.queuedHumanTexts ?? []
   // A message the queue already announced moved the boundary when it was typed; delivering it is not the
   // human typing again. Anything else human-typed in this record is new, and the boundary is now — or,
@@ -3210,9 +3213,62 @@ function clearAskOnResult(state: TailState, rec: Record): void {
   }
 }
 
-// Fold one record into the running derivation. Only assistant/user records are "substantive" (they
-// move the turn state); assistant/user/system records with a timestamp advance lastActivityAt.
+// Every string in a tool's input, on lines of their own. Each harness has its own name for the shell command.
+const wordsOf = (input: unknown): string =>
+  typeof input === "string" ? input : input && typeof input === "object" ? Object.values(input).flat().filter((v) => typeof v === "string").join("\n") : ""
+
+const waitsQuietly = (fence: string): boolean => ["working", "watching"].includes(awaitingStatus(parseSignalFence(fence)?.hints) ?? "")
+
+function noteSignOffCall(state: FoldState, id: unknown, input: unknown): void {
+  if (typeof id === "string" && runsSignOff(wordsOf(input))) state.signOffCall = detached(id)
+}
+
+function noteSignedOff(state: FoldState, id: unknown, result: string): boolean {
+  const signed = readSignedOff(result, id !== undefined && id === state.signOffCall)
+  if (!signed) return false
+  state.signedOff = signedOffMessage(signed)
+  if (signed.fence) state.signOffStands = signed.fence
+  return true
+}
+
+// Does a main-session record carry what `frizzctl signoff` printed? The call it answers is a record before it.
+function signsOff(state: TailState, rec: Record): boolean {
+  const content = rec.message?.content
+  if (rec.isMeta === true || !Array.isArray(content)) return false
+  for (const block of content) {
+    const b = block as { type?: string; name?: string; id?: unknown; input?: unknown; tool_use_id?: unknown; content?: unknown; is_error?: unknown } | null
+    if (rec.type === "assistant" && b?.type === "tool_use" && b.name === "Bash") noteSignOffCall(state, b.id, b.input)
+    if (rec.type === "user" && b?.type === "tool_result" && b.is_error !== true && noteSignedOff(state, b.tool_use_id, toolResultText(b.content))) return true
+  }
+  return false
+}
+
+// Fold one record into the running derivation.
+//
+// A TURN CAN END ON `frizzctl signoff`, and then no assistant message closes it: Frizz stops the turn at the call
+// (backend/claude-worker-hooks.ts), so its last record is a tool result, which reads as work still going. The
+// command printed the message the turn rested on, so the fold reads that as the assistant's closing record. It
+// folds again over whatever else the turn writes before it stops: another tool's result out of the same batch,
+// or, on a session whose hooks never loaded, a closing line of the worker's own with no fence in it.
 export function applyRecord(state: TailState, rec: Record): void {
+  foldRecord(state, rec)
+  if (rec.isSidechain === true) return
+  if (!signsOff(state, rec)) {
+    const opensTurn = rec.type === "user" ? rec.isMeta !== true && isRealUserMessage(rec.message?.content) : rec.type === "attachment" && isPromptDeliveryAttachment(rec.attachment)
+    if (opensTurn) state.signedOff = undefined
+  }
+  if (state.signedOff === undefined) return
+  const echoed = rec.type === "user" && rec.isMeta !== true
+  const closed = rec.type === "assistant" && !isSyntheticPlaceholder(rec) && rec.isApiErrorMessage !== true && state.lastStopReason === "end_turn" && !state.lastFence
+  if (!echoed && !closed) return
+  const uuid = state.lastAssistantUuid // the runtime reports the turn by the worker's own last record (turnFor)
+  foldRecord(state, { type: "assistant", timestamp: rec.timestamp, message: { stop_reason: "end_turn", content: [{ type: "text", text: state.signedOff }] } })
+  state.lastAssistantUuid = uuid
+}
+
+// Only assistant/user records are "substantive" (they move the turn state); assistant/user/system records
+// with a timestamp advance lastActivityAt.
+function foldRecord(state: TailState, rec: Record): void {
   const type = rec.type
   // A child's output cannot answer a notification or settle the parent's turn. As on the broker
   // stream (claude-runtime-ingest turnSignal), only the session's own messages move its turn.
@@ -3521,6 +3577,7 @@ export function applyRecord(state: TailState, rec: Record): void {
     state.lastMidTurnDeliveryAt = rec.timestamp
     noteWakeTokens(state, rec.attachment?.prompt)
     if (!fromOtherThreadsOnly(typeof rec.attachment?.prompt === "string" ? rec.attachment.prompt : "")) state.peerTurn = false
+    if (humanTypedMessagesIn(attachmentPromptText(rec.attachment?.prompt)).length > 0) state.humanInTurn = true
   }
   // Background work still belongs to this runtime even when its launch is on a sidechain.
   if (assistantRec) trackDispatches(state, rec)
@@ -3721,6 +3778,17 @@ export function applyEvent(state: FoldState, ev: NormalizedEvent): void {
       // `at` is the agent's rest time — the queue/at-rest-label key (see NormalizedTail.lastAssistantAt).
       state.sawRecords = true
       state.turn = "idle"
+      // …unless it ended on `frizzctl signoff`: then the turn rests on what the command said, whether Frizz cut
+      // it there or the worker went on to a closing line with no fence (applyRecord has the Claude half).
+      state.restedQuietly = undefined
+      if (state.signedOff !== undefined && !(ev.finalText !== undefined && parseSignalFence(ev.finalText))) ev = { ...ev, finalText: state.signedOff }
+      // …or had nothing to say and ran no command, on a harness whose closing message costs what the command would
+      // (workerPromptSignOff.ts): then it rests where the last one left it. One that only answered another thread
+      // is a reply to that thread, unless this one is still waiting on something.
+      else if (state.signOffStands && ev.finalText !== undefined && saysNothingToAdd(ev.finalText) && (state.peerTurn !== true || waitsQuietly(state.signOffStands))) {
+        ev = { ...ev, finalText: state.signOffStands }
+        state.restedQuietly = true
+      }
       if (typeof ev.at === "string") state.lastAssistantAt = ev.at
       // A turn no message opened (a backend's own continuation) was nobody's reply to another thread.
       if (state.peerTurnOpen === true) state.peerTurn = false
@@ -3790,6 +3858,7 @@ export function applyEvent(state: FoldState, ev: NormalizedEvent): void {
       state.sawRecords = true
       state.limitFault = undefined
       state.turn = "in-flight"
+      if (!ev.synthetic) state.signedOff = undefined
       state.lastAssistantAllDone = false
       state.lastAssistantFenceAlone = false
       state.lastAssistantMarked = false
@@ -3831,6 +3900,8 @@ export function applyEvent(state: FoldState, ev: NormalizedEvent): void {
       // from applyRecord's user arm): a tool-result does NOT clear lastFence/lastAssistantHasQuestion —
       // tool activity is mid-turn (a user-message re-open already cleared any prior-turn fence, and the
       // final message recomputes it), so a normalized backend must not let tool motion excuse a fence.
+      if (ev.kind === "tool-call") noteSignOffCall(state, ev.id, ev.input)
+      else noteSignedOff(state, ev.id, ev.text)
       state.sawRecords = true
       break
     case "agent-report":
@@ -4049,6 +4120,9 @@ export interface Tailer {
   // terminal signal arrived. Returns false if it is not live (unknown id / already gone). Optional so
   // an older server without it degrades gracefully.
   dismissOp?(slug: string, id: string): boolean
+  // Move a rest onto another signal fence, at the instant it already rested: what a thread that keeps its sign-off
+  // in a file goes back to when a quiet wake ended its wait (scheduler backFromWait). Optional like its neighbours.
+  restOn?(slug: string, fence: string): void
   // Drop a session's in-memory tail state (registered + foreign) — called when its row is hard-deleted
   // (forgetSession) so a stale TailState bound to the gone transcript can't mis-tail a later same-slug
   // re-dispatch. A no-op for an unknown slug.
@@ -7794,7 +7868,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     // thread has no row and reads as legacy, which is what `questionFencesLive` does with unknown.
     const pendingQuestion = s.lastAssistantHasQuestion && questionFencesLive(row?.spawned_at)
     const nowMs = now()
-    return { turn: s.turn, permPrompt: s.permPrompt, permPolicy: s.permPolicy, permDenies: s.permDenies, model: s.model, effort: s.effort, profileAt: s.profileAt, profileRevision: s.profileRevision, permissionMode: s.permissionMode, permissionModeAt: s.permissionModeAt, permissionModeRevision: s.permissionModeRevision, lastActivityAt: s.lastActivityAt, wakeTokens: s.wakeTokens, lastAssistantAt: s.lastAssistantAt, lastAssistant: s.lastAssistant, lastAssistantLine: s.lastAssistantLine, liveTool: newestLiveTool(s), aiTitle: s.aiTitle, customTitle: s.customTitle, customTitleRevision: s.customTitleRevision, subAgents: subAgentViews(s, nowMs, sidecarDirOnGrain(s, row)), droppedReports: [...s.queuedReports.values()], bgShells: [...bgShellViews(s), ...codexBgShellViews(s, row)], retiredShells: retiredShellViews(s), retiredSubAgents: retiredSubAgentViews(s), questionSightings: s.questionSightings, pendingAsk: s.pendingAsk, pendingQuestion, lastAssistantAllDone: s.lastAssistantAllDone, lastAssistantFenceAlone: s.lastAssistantFenceAlone, lastNewsRestAt: s.lastNewsRestAt, lastAssistantMarked: s.lastAssistantMarked, lastAssistantFencesOnly: s.lastAssistantFencesOnly, lastUserAt: s.lastUserAt, lastMidTurnDeliveryAt: s.lastMidTurnDeliveryAt, peerTurn: s.peerTurn, restFromAt: heldTypedAt(s, row), restFromSpawner: s.restFromSpawner, handoffAt: s.handoffAt, stepsDoneAt: s.stepsDoneAt, humanSteps: humanStepsOf(s), humanStepsAt: humanStepsAtOf(s), questionCorrectedAt: s.questionCorrectedAt, repairAskedAt: s.repairAskedAt, lastUserText: s.lastUserText, firstUserText: s.firstUserText, lastFence: s.lastFence, strayFence: s.strayFence, unclosedFence: s.unclosedFence, noTranscript: s.noTranscript, authFault: s.authFault, apiFault: s.apiFault, providerError: s.providerError, limitFault: s.limitFault, unconfirmedLimitResume: s.unconfirmedLimitResume, networkBlock: s.networkBlock, contextTokens: s.contextTokens, contextWindow: s.contextWindow, lastCompactionAt: s.lastCompactionAt }
+    return { turn: s.turn, permPrompt: s.permPrompt, permPolicy: s.permPolicy, permDenies: s.permDenies, model: s.model, effort: s.effort, profileAt: s.profileAt, profileRevision: s.profileRevision, permissionMode: s.permissionMode, permissionModeAt: s.permissionModeAt, permissionModeRevision: s.permissionModeRevision, lastActivityAt: s.lastActivityAt, wakeTokens: s.wakeTokens, lastAssistantAt: s.lastAssistantAt, lastAssistant: s.lastAssistant, lastAssistantLine: s.lastAssistantLine, liveTool: newestLiveTool(s), aiTitle: s.aiTitle, customTitle: s.customTitle, customTitleRevision: s.customTitleRevision, subAgents: subAgentViews(s, nowMs, sidecarDirOnGrain(s, row)), droppedReports: [...s.queuedReports.values()], bgShells: [...bgShellViews(s), ...codexBgShellViews(s, row)], retiredShells: retiredShellViews(s), retiredSubAgents: retiredSubAgentViews(s), questionSightings: s.questionSightings, pendingAsk: s.pendingAsk, pendingQuestion, lastAssistantAllDone: s.lastAssistantAllDone, lastAssistantFenceAlone: s.lastAssistantFenceAlone, lastNewsRestAt: s.lastNewsRestAt, lastAssistantMarked: s.lastAssistantMarked, lastAssistantFencesOnly: s.lastAssistantFencesOnly, lastUserAt: s.lastUserAt, lastMidTurnDeliveryAt: s.lastMidTurnDeliveryAt, peerTurn: s.peerTurn, humanInTurn: s.humanInTurn, restFromAt: heldTypedAt(s, row), restFromSpawner: s.restFromSpawner, handoffAt: s.handoffAt, stepsDoneAt: s.stepsDoneAt, humanSteps: humanStepsOf(s), humanStepsAt: humanStepsAtOf(s), questionCorrectedAt: s.questionCorrectedAt, repairAskedAt: s.repairAskedAt, lastUserText: s.lastUserText, firstUserText: s.firstUserText, lastFence: s.lastFence, restedQuietly: s.restedQuietly, strayFence: s.strayFence, unclosedFence: s.unclosedFence, noTranscript: s.noTranscript, authFault: s.authFault, apiFault: s.apiFault, providerError: s.providerError, limitFault: s.limitFault, unconfirmedLimitResume: s.unconfirmedLimitResume, networkBlock: s.networkBlock, contextTokens: s.contextTokens, contextWindow: s.contextWindow, lastCompactionAt: s.lastCompactionAt }
   }
 
   // ---- telemetryMemo: the SAME object while nothing about the thread changed ---------------------------
@@ -7958,6 +8032,14 @@ export function createTailer(deps: TailerDeps): Tailer {
     // dead — nothing here owns its process — so it answers false and its cards are left alone.
     ownerGone: (slug) => states.get(slug)?.paneDead ?? dormantStubs.get(slug)?.live.paneDead === true,
     dismissOp,
+    restOn(slug, fence) {
+      const state = registeredState(slug)
+      if (!state || state.turn !== "idle") return
+      touchState(state)
+      state.signOffStands = fence
+      applyFinalText(state, fence)
+      deps.onChange()
+    },
     forget(slug) {
       states.delete(slug)
       dormantStubs.delete(slug)

@@ -30,4 +30,5 @@ export const SETTINGS_DESCRIPTION = {
   threadLabels: "Label threads and filter by label",
   transcriptSearch: "Search finds threads by what was said in them, not only by their titles",
   interactivePages: "A page an agent links follows its rewrites, and can take your comments and edits",
+  signOffFile: "New threads keep one sign-off up to date, instead of writing another each time",
 } as const

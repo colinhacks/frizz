@@ -5,5 +5,7 @@
     "types": ["node"]
   },
   "include": ["src/**/*.test.ts", "src/vite-env.d.ts"],
-  "exclude": []
+  "exclude": [],
+  // Some of these tests import the server's code, which imports .sql files (packages/server/tsconfig.json).
+  "contentMappers": [{ "package": "reylo" }]
 }

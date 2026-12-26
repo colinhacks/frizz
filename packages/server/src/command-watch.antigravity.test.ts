@@ -66,7 +66,7 @@ function harness() {
     host: (o) => daemonAcpHost(asNode(o)),
     // context.ts's contract, built from the mode the session opens on.
     contractFor: (_slug, sessionId, profile) => {
-      const contract = antigravityWorkerContract(sessionId, projectDir, antigravityContractOptions(profile.permissionMode, {}))
+      const contract = antigravityWorkerContract(sessionId, projectDir, antigravityContractOptions(profile.permissionMode, {}, false))
       contracts.push(contract)
       return contract
     },

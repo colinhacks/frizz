@@ -11,7 +11,7 @@ import { ROOT_PATH, liveQuestionNodes, nodeAnswered, questionNeedsMachine, typed
 import { ReadAndAnswerCardNote } from "./ReadAndAnswerNote.tsx"
 import { PHONE_BAR_LABEL, PhoneReplyButton, PhoneSplitButton } from "./PhoneBarControls.tsx"
 import { RecommendedStar } from "./QuestionBlockCard.tsx"
-import { RegisteredAnsweringContext } from "./RegisteredQuestionCards.tsx"
+import { RegisteredAnsweringContext, SupersededNote } from "./RegisteredQuestionCards.tsx"
 
 // ON A PHONE THE TRANSCRIPT'S QUESTIONS ARE A READING SURFACE (mockup v2 §3, "The questions in the
 // transcript"; the maintainer's 2026-08-17 review: the questions stay visible in the context that
@@ -81,6 +81,7 @@ function CompactQuestion({ q, n }: { q: RegisteredQuestionView; n: number }) {
       {liveQuestionNodes(q.spec, answers).map((node) => (
         <CompactNode key={node.path} spec={node.spec} answer={answers.get(node.path)} n={node.path === ROOT_PATH ? n : undefined} />
       ))}
+      <SupersededNote q={q} className="px-3.5 pt-1.5" />
       {readAndAnswerHost && questionNeedsMachine(q.spec) && <ReadAndAnswerCardNote className="px-3.5 pt-1 text-[13px] text-muted">This question has to be answered on {readAndAnswerHost}.</ReadAndAnswerCardNote>}
     </>
   )

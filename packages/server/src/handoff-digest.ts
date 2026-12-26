@@ -62,6 +62,8 @@ export interface HandoffDigestInput {
   /** The WHOLE projection, oldest first — not the latest window. */
   messages: readonly TranscriptMessage[]
   compactionSummary?: string
+  /** Its `SIGNOFF.md`, on a thread that kept one (plans/sign-off-file.md): what it last told the human is true. */
+  signOff?: string
   maxChars?: number
   /** What the takeover moved under another id than the source used (storage takeOverThread's committed
    *  map), so the handoff says which id each of its fences now means. */
@@ -222,12 +224,13 @@ export function buildHandoffDigest(input: HandoffDigestInput): HandoffDigest {
         summary.length > SUMMARY_MAX_CHARS ? `${summary.slice(0, SUMMARY_MAX_CHARS)}\n… (summary cut)` : summary,
       ].join("\n")
     : ""
+  const signOffBlock = input.signOff?.trim() ? `## Its sign-off, as the human last read it\n\n${input.signOff.trim()}` : ""
   const foot = source.transcriptPath
     ? `---\n\nFull transcript: \`${source.transcriptPath}\`. Grep it for anything this leaves out.`
     : ""
 
   const entries = entriesOf(summary ? sinceCompaction(input.messages) : input.messages)
-  const fixed = [head, summaryBlock, foot].filter(Boolean).join("\n\n").length + 200
+  const fixed = [head, signOffBlock, summaryBlock, foot].filter(Boolean).join("\n\n").length + 200
   let budget = Math.max(0, maxChars - fixed)
   // Newest first until the budget runs out: the end of the work is what the new worker picks up.
   let keepFrom = entries.length
@@ -258,7 +261,7 @@ export function buildHandoffDigest(input: HandoffDigestInput): HandoffDigest {
     ...(omitted > 0 ? ["", `_(${omitted} earlier ${omitted === 1 ? "entry" : "entries"} left out to keep this under about ${Math.round(maxChars / 4000)}k tokens.)_`] : []),
     ...kept.flatMap((e) => ["", e.text]),
   ].join("\n")
-  const text = [head, summaryBlock, transcript, foot].filter(Boolean).join("\n\n") + "\n"
+  const text = [head, signOffBlock, summaryBlock, transcript, foot].filter(Boolean).join("\n\n") + "\n"
   return { text, omitted }
 }
 

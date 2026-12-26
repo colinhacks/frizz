@@ -268,6 +268,10 @@ import {
   ListOwnPrWatchesInput,
   MarkOwnDoneInput,
   MarkOwnDoneResult,
+  SaveSignOffInput,
+  SaveSignOffResult,
+  SignOffVersionInput,
+  SignOffVersionResult,
   OwnPrWatchesResult,
   PR_WATCH_MAX_ARMED,
   PR_WATCH_DEFAULT_FOR_MS,
@@ -294,6 +298,7 @@ import {
   askedQuestionFaults,
   secretAnswerText,
   type AskedQuestion,
+  questionFenceBlocks,
   questionHandles,
   type RegisteredQuestionView,
   DropOwnWatchInput,
@@ -401,7 +406,10 @@ import { adoptionRuntimeBinding, type AdoptionPaneLookup, type ExpectedAdoptionP
 import { parseIssueRef, parsePrRef, publishGithubRunStatus, readGithubIssueStatusBook, readGithubRunStatusBook, readGithubStatusBook, runBookKey, threadFenceKey, GITHUB_ISSUE_STATUS_SETTING, GITHUB_RUN_STATUS_SETTING, GITHUB_STATUS_SETTING } from "./awaiting.ts"
 import { isRunIdRef, parseRunRef, runCommitTarget, runTarget, workflowFileName, type RunProbeRun } from "./github-run.ts"
 import { isBrokerClaudeRow, type CommandWatchRow, type SessionRow, type Storage, type SubAgentSteerRow, type TakeoverMoves, type ThreadAskRow, type ThreadAsideRow, type ThreadQuestionRow, type ThreadWorktreeRow } from "./storage.ts"
-import { childOfRow, parentTimeline, syncQuestionFences } from "./question-fences.ts"
+import { autonomousAskRefusal, childOfRow, parentTimeline, syncQuestionFences } from "./question-fences.ts"
+import { carrySignOff, renameSignOffQuestions, signOffHumanSteps, wordsAnswered } from "./sign-off-files.ts"
+import { keepsSignOffFile } from "./sign-off-mode.ts"
+import { saveSignOff, type SaveSignOffDeps } from "./sign-off-save.ts"
 import { answersNoteFor, childAwaitsAnswer, handUpQuestions, liveChildThreads, movedQuestionViews, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 import { claimThreadAsk, neverDelivered, newThreadAskId, threadAskerOf, type ThreadAskProject } from "./thread-asks.ts"
 import { finishInboxDelivery, ownInbox, recordInboxMessage } from "./thread-inbox.ts"
@@ -414,7 +422,7 @@ import { projectTranscriptImageSizes } from "./image-size.ts"
 import { clearProjectIcon, customIconPath, findById, findProjectBySegment, forgetProject, listProjects, moveProjectDirectory, projectIconStatus, registryDisplayName, renameProject, reorderProjects, resolveProjectIcon, setProjectIcon, type RegistryEntry } from "./project-registry.ts"
 import { basename, dirname, relative } from "node:path"
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
-import { SetSharedDraftInput, SharedDraft } from "@frizz/shared"
+import { SetSharedDraftInput, SharedDraft, signOffProse, signOffSteps } from "@frizz/shared"
 import { addHumanStep, humanStepId, humanStepsNow, humanTodoView, removeHumanSteps, HUMAN_STEPS_MAX, type HumanStep } from "./human-todos.ts"
 import { sharedDrafts } from "./shared-drafts.ts"
 import { activeBandThread, boardAskThread, COMMAND_WATCH_FALLBACK, defaultAgentProfile, MONITOR_FALLBACK, ProjectCard, ProjectRailCounts, PROJECT_ICON_EXTENSIONS, PROJECT_ICON_MAX_BASE64_CHARS, ProjectIconChoices, boardQueuedThread } from "@frizz/shared"
@@ -1709,6 +1717,9 @@ export function createRouter(ctx: AppContext) {
             fork: { fromSlug: source.slug, fromSessionId: transcriptId, at: end.uuid, atRest: end.rest, cutAt: end.at, orientation: forkOrientation({ slug: source.slug, title: threadTitleOf(source) }) },
           },
         )
+        if (keepsSignOffFile(source)) {
+          carrySignOff(ctx.storage, ctx.project.dir, { from: source.slug, to: made, untilMs: Date.parse(end.at), words: signOffProse })
+        }
         if (ctx.storage.setAgentTitle(made.slug, title)) ctx.board.refresh()
         return { slug: made.slug, sessionId: made.sessionId }
       } finally {
@@ -2710,21 +2721,26 @@ export function createRouter(ctx: AppContext) {
   // was asked under (shared nameQuestionAnswer), so the message the follow-up path composes from it
   // names the question exactly as the scheduler's wake would. The row keeps the answer as the browser
   // sent it: the id is read off the row whenever a message is composed, and never from the request.
+  /** Open, or taken out of a sign-off file while the human was answering it: their card stood until they were
+   *  done with it, and an answer they gave is never dropped (plans/sign-off-file.md). */
+  const answerable = (q: ThreadQuestionRow): boolean =>
+    q.state === "open" || (q.state === "withdrawn" && keepsSignOffFile(ctx.storage.getSession(q.thread_slug)))
   function settleQuestionAnswers(slug: string, answers: readonly QuestionAnswer[], now: number, opts: { delivered?: boolean } = {}): NamedQuestionAnswer[] {
     const settled: NamedQuestionAnswer[] = []
     for (const answer of answers) {
       // Scoped by reading the row first: an id belonging to another thread answers nothing here.
       const q = ctx.storage.getThreadQuestion(answer.questionId)
-      if (!q || q.thread_slug !== slug || q.state !== "open") continue
+      if (!q || q.thread_slug !== slug || !answerable(q)) continue
       let stored = answer
-      const spec = parseQuestionSpec(q.spec)
+      const reworded = keepsSignOffFile(ctx.storage.getSession(slug)) ? wordsAnswered(q, answer, (rev) => ctx.storage.signOffVersion(slug, rev)) : undefined
+      const spec = reworded ?? parseQuestionSpec(q.spec)
       if (spec?.secret) {
         const value = answer.text?.trim() ?? ""
         if (!value) continue
         const path = serveSecret(ctx.project.stateDir, slug, q.id, value)
         stored = { questionId: answer.questionId, question: answer.question, chosen: [], text: secretAnswerText(path) }
       }
-      if (!ctx.storage.answerThreadQuestion(answer.questionId, JSON.stringify(stored), now)) continue
+      if (!ctx.storage.answerThreadQuestion(answer.questionId, JSON.stringify(stored), now, { evenWithdrawn: q.state === "withdrawn", ...(reworded ? { spec: JSON.stringify(reworded) } : {}) })) continue
       if (opts.delivered) ctx.storage.markSettlementDelivered(answer.questionId)
       settled.push(nameQuestionAnswer(stored, spec, q.handle))
     }
@@ -3026,11 +3042,22 @@ export function createRouter(ctx: AppContext) {
   ): TakeoverThreadResult {
     const stopped = limitStopLine(tele?.limitFault)
     const sourceView = { slug: source.slug, title: threadTitleOf(source), backend: source.backend ?? "claude", model: source.model ?? tele?.model ?? null }
+    // Its sign-off goes on in the caller's own file when both keep one, and into the handoff otherwise.
+    const signOff = keepsSignOffFile(source) ? ctx.storage.signOffVersion(source.slug)?.text ?? "" : ""
+    const keeps = keepsSignOffFile(caller)
     try {
+      const renames = new Map(moves.renamedQuestions.flatMap((r) => (r.state === "open" ? [[r.from.toLowerCase(), r.to] as const] : [])))
+      if (keeps && signOff && carrySignOff(ctx.storage, ctx.project.dir, {
+        from: source.slug, to: { slug: caller.slug, sessionId: caller.session_id }, words: (text) => renameSignOffQuestions(text, renames),
+      })) {
+        const now = Date.now()
+        ctx.storage.putHumanSteps(caller.slug, now, signOffHumanSteps([], signOffSteps(ctx.storage.signOffVersion(caller.slug)!.text), now))
+      }
       handoff.write(buildHandoffDigest({
         source: { ...sourceView, ...(whole.path ? { transcriptPath: whole.path } : {}), ...(stopped ? { stopped } : {}) },
         // Its own "Continued in" divider is the takeover itself, not history to hand over.
-        messages: whole.messages.filter((m) => !m.continuation),
+        messages: whole.messages.filter((m) => !m.continuation && !m.signOffFile),
+        ...(signOff ? { signOff } : {}),
         ...(whole.backend === "claude" && whole.path ? { compactionSummary: readClaudeCompactionSummary(whole.path) } : {}),
         renamedQuestions: moves.renamedQuestions,
       }).text)
@@ -3046,6 +3073,9 @@ export function createRouter(ctx: AppContext) {
         callerBackend: caller.backend ?? "claude",
         handoffPath: handoff.path,
         moves,
+        keepsSignOff: keeps,
+        // Read off the first version, so the same caller asking again is told the same.
+        signOffCarried: Boolean(signOff) && keeps && ctx.storage.signOffVersion(caller.slug, 1)?.text === ctx.storage.signOffVersion(source.slug, 1)?.text,
         ...(stopped ? { stopped } : {}),
       }),
     }
@@ -3441,6 +3471,7 @@ export function createRouter(ctx: AppContext) {
       sightings: ctx.tailer.get(slug)?.questionSightings,
       autonomousGoal: autonomousGoal(row),
       childOf: parentTimeline(ctx.storage, row),
+      signOffFile: keepsSignOffFile(row),
       faultBook: ctx.questionFaults,
     })
   }
@@ -3471,6 +3502,40 @@ export function createRouter(ctx: AppContext) {
     const steps = (merged ?? []).map((step) => (step.listed && !shown.has(step.id) ? { ...step, listed: false } : step))
     return { steps, todos }
   }
+
+  /** What `frizzctl signoff` reads of this project (sign-off-save.ts). */
+  const signOffDeps: SaveSignOffDeps = {
+    storage: ctx.storage,
+    tailer: ctx.tailer,
+    scheduler: ctx.scheduler,
+    projectDir: ctx.project.dir,
+    doneBlockers: (slug) => {
+      const { blockingWatches, blockingAsks } = doneBlockers(slug)
+      return [
+        ...blockingWatches.map((w) => `- \`${w.id}\`, still running or armed: ${w.what}`),
+        ...blockingAsks.map((ask) => `- \`${ask.id}\`, a question another thread is waiting on you to answer (\`frizzctl reply\`)`),
+      ]
+    },
+    humanList: (slug) => {
+      const { steps, todos } = ownHumanList(slug, false)
+      return { steps, ticked: new Set(todos.filter((todo) => todo.done).map((todo) => todo.id)) }
+    },
+    askRefusal: (row) => {
+      const parent = childOfRow(ctx.storage, row)
+      if (parent) return `this is a child thread of «${parent.title}» (\`${parent.slug}\`), so a decision goes to that thread, not the human. Write it as prose in the sign-off: Frizz hands the sign-off to your parent.`
+      const goal = autonomousGoal(row)
+      return goal ? autonomousAskRefusal(goal) : undefined
+    },
+    archiving: (slug) => selfArchiveSlugs.has(slug),
+  }
+  /** On a thread that keeps its sign-off in a file, the older ways of saying one thing in it are refused, so the
+   *  file stays the one place it is said. */
+  function refuseOnSignOffFile(slug: string, instead: string): void {
+    if (keepsSignOffFile(ctx.storage.getSession(slug))) throw new RpcRefusal(`this thread says it in its sign-off: ${instead}`)
+  }
+
+  const signOffAsks = (slug: string, q: ThreadQuestionRow): boolean =>
+    questionFenceBlocks(ctx.storage.signOffVersion(slug)?.text ?? "").some(({ read }) => read.form === "ask" && read.id === q.handle?.toLowerCase())
 
   /** A question by the id the worker knows it by: its own fence id (a follow-up's resolves to the root it
    *  rides in), or the `qst_…` an `ask` minted. The NEWEST row carrying it: an id is free again once its
@@ -6553,6 +6618,7 @@ export function createRouter(ctx: AppContext) {
         const row = ctx.storage.getSession(input.slug)
         if (!row) throw new RpcRefusal(`thread ${input.slug} is not registered`)
         if (row.state === "archived" || row.archived === 1) throw new RpcRefusal("Reopen this thread before handing the human a step")
+        refuseOnSignOffFile(input.slug, "write the step there as a `- [ ]` item, with `frizzctl signoff`")
         // A title is one paragraph, as a fence's is (shared readStep): its words are its identity.
         const text = input.text.replace(/\s+/g, " ").trim()
         const id = humanStepId(text)
@@ -6577,6 +6643,7 @@ export function createRouter(ctx: AppContext) {
       output: OwnHumanTodosResult,
       handler: async ({ input }) => {
         if (!input.all && !input.items?.length) throw new RpcRefusal("name the steps to remove (by id, number or title), or pass `all`")
+        refuseOnSignOffFile(input.slug, "take the step out of it with `frizzctl signoff`")
         const own = ownHumanList(input.slug, true)
         // Numbers count down the list as the human sees it, which is the list `list` prints.
         const key = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase()
@@ -7365,6 +7432,7 @@ export function createRouter(ctx: AppContext) {
         if (row.state === "archived" || row.archived === 1) {
           throw new Error("Reopen this thread before asking a question on it")
         }
+        refuseOnSignOffFile(input.slug, "write the question there, in a ```question block, with `frizzctl signoff`")
         // AUTONOMOUS MODE REFUSES THE ASK, and the refusal lands at the exact moment of temptation —
         // which no amount of contract text read hours earlier can do. The tool stays PRESENT rather than
         // being hidden: a worker that wants to ask and finds nowhere to put it fakes a question in prose
@@ -7382,11 +7450,7 @@ export function createRouter(ctx: AppContext) {
         // a value only the human holds — the same footing as `steps:`, which autonomous mode allows.
         if (goal && !input.questions.every((q) => q.secret)) {
           throw new Error(
-            "This thread is running autonomously — decide it yourself and proceed. Its standing " +
-            `instruction is:\n\n${goal}\n\nSay which way you went and why in your write-up, so the ` +
-            "human can course-correct. If the call is genuinely theirs — something destructive or " +
-            "irreversible — say so in your final message instead; a thread on autonomous mode is not a " +
-            "thread with no human reading it. An ACT only the human can perform (a sign-in, an approval, " +
+            `${autonomousAskRefusal(goal)} An ACT only the human can perform (a sign-in, an approval, ` +
             "a button you may not press) is not a call: list it under `steps:` in an ```awaiting fence, " +
             "which autonomous mode allows.",
           )
@@ -7437,6 +7501,8 @@ export function createRouter(ctx: AppContext) {
         // Slug-scoped in storage, so one thread can never withdraw another's question. Named by the
         // worker's own fence id since 2026-10-13, or by a legacy `qst_…`.
         const target = findOwnQuestion(input.slug, input.id)
+        // One that came from a child it adopted, or a thread it took over, is open on it and in no file of its yet.
+        if (!target || signOffAsks(input.slug, target)) refuseOnSignOffFile(input.slug, "take the question out of it with `frizzctl signoff`")
         // A FOLLOW-UP'S ID WITHDRAWS NOTHING. It rides inside its parent's row, so the only thing this
         // call could take back is the whole parent — a question the worker did not name and may still
         // want answered. It did exactly that until 2026-10-13, and the first fix only said so afterwards;
@@ -7472,7 +7538,7 @@ export function createRouter(ctx: AppContext) {
           const row = ctx.storage.getSession(input.slug)
           const answersOpenRow = input.answers.some((answer) => {
             const q = ctx.storage.getThreadQuestion(answer.questionId)
-            return q?.thread_slug === input.slug && q.state === "open"
+            return q?.thread_slug === input.slug && answerable(q)
           })
           if (row && answersOpenRow) reopenArchivedThreadForFollowUp(ctx, row)
           // …and an answer ends "UNTIL ACTIVITY", as a message does: the human has come back to the thread. A
@@ -7522,6 +7588,28 @@ export function createRouter(ctx: AppContext) {
       },
     }),
 
+    // ---- `signoff`: the sign-off file, and the end of the turn (sign-off-save.ts) ---------------
+    saveSignOff: mutation({
+      input: SaveSignOffInput,
+      output: SaveSignOffResult,
+      handler: async ({ input }) => {
+        const result = saveSignOff(signOffDeps, input)
+        ctx.board.refresh()
+        ctx.transcriptChange.emit([input.slug])
+        return result
+      },
+    }),
+    // What one saved version changed, for its row in the opened chat.
+    signOffVersion: query({
+      input: SignOffVersionInput,
+      output: SignOffVersionResult,
+      handler: async ({ input }) => {
+        const after = ctx.storage.signOffVersion(input.slug, input.rev)
+        if (!after) throw new Error("This version of the sign-off is no longer stored")
+        return { before: ctx.storage.signOffVersion(input.slug, input.rev - 1)?.text ?? "", after: after.text }
+      },
+    }),
+
     // ---- `done`: the completion verb, and the one call frizz can REFUSE --------------------------
     markOwnDone: mutation({
       input: MarkOwnDoneInput,
@@ -7529,6 +7617,7 @@ export function createRouter(ctx: AppContext) {
       handler: async ({ input }) => {
         const row = ctx.storage.getSession(input.slug)
         if (!row) throw new RpcRefusal(`thread ${input.slug} is not registered`)
+        refuseOnSignOffFile(input.slug, "send `\"done\": true` with `frizzctl signoff`")
         // THE GATE. A worker must resolve or drop what it REGISTERED before it can claim to be
         // finished: an unanswered question dies with the done card, and a live wait means the thing it
         // was waiting for has not happened yet. Both are refusals a fence could never make — a fence is

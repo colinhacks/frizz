@@ -156,6 +156,35 @@ test("loading the canonical launch replaces its synthetic pinned background-shel
   )
 })
 
+test("the sign-off file is one message at its own place, whichever pages hold it", () => {
+  const file = (rev: number, more: Partial<TranscriptMessage> = {}): TranscriptMessage => ({ ...message("assistant", "sign-off-file"), text: `v${rev}`, signOffFile: rev, ...more })
+  const ahead = (rev: number) => file(rev, { pinnedFromSourceId: "sign-off-file" })
+  const reads = (messages: readonly TranscriptMessage[]) => messages.map((m) => (m.signOffFile === undefined ? m.sourceId : `${m.text}${m.pinnedFromSourceId ? " ahead" : ""}`))
+  const latest = (messages: TranscriptMessage[]) => ({ ...page([], { beforeCursor: "cursor-2", hasEarlier: true }), messages })
+  const [u1, a1, a2, u3, a3, a4] = ["u1", "a1", "a2", "u3", "a3", "a4"].map((id) => message(id[0] === "u" ? "user" : "assistant", id)) as [TranscriptMessage, TranscriptMessage, TranscriptMessage, TranscriptMessage, TranscriptMessage, TranscriptMessage]
+
+  // A long turn since the save left the file a page away: it comes ahead of the window, and goes home with that page.
+  const loaded = prependEarlierPage(latest([ahead(1), a3]), latest([u1, a1, file(1), a2, u3]))
+  assert.deepEqual(reads(loaded.messages), ["u1", "a1", "v1", "a2", "u3", "a3"])
+  // Later windows carry it ahead of themselves still. Neither the push nor the read lines up on that copy.
+  assert.deepEqual(reads(reconcileLiveMessages(loaded, [ahead(1), a3, a4]).messages), ["u1", "a1", "v1", "a2", "u3", "a3", "a4"])
+  assert.deepEqual(reads(reconcileLatestPage(loaded, latest([ahead(1), a3, a4])).messages), ["u1", "a1", "v1", "a2", "u3", "a3", "a4"])
+  // Saved again, it stands at the turn that saved it and nowhere else.
+  assert.deepEqual(reads(reconcileLiveMessages(loaded, [a3, a4, file(2)]).messages), ["u1", "a1", "a2", "u3", "a3", "a4", "v2"])
+  // No earlier page has reached it: at the head of all that is loaded, which is all newer.
+  const short = prependEarlierPage(latest([ahead(1), a3]), latest([a2, u3]))
+  assert.deepEqual(reads(short.messages), ["v1 ahead", "a2", "u3", "a3"])
+  assert.deepEqual(reads(reconcileLiveMessages(short, [ahead(1), a3, a4]).messages), ["v1 ahead", "a2", "u3", "a3", "a4"])
+  // The human's message a long turn left behind goes the same way.
+  const asked = prependEarlierPage(latest([ahead(1), { ...u3, pinnedFromSourceId: "u3" }, a3]), latest([a2, u3]))
+  assert.deepEqual(reads(asked.messages), ["v1 ahead", "a2", "u3", "a3"])
+  assert.deepEqual(reads(reconcileLiveMessages(asked, [ahead(1), { ...u3, pinnedFromSourceId: "u3" }, a3, a4]).messages), ["v1 ahead", "a2", "u3", "a3", "a4"])
+  // Emptied, it is gone from the loaded pages too.
+  assert.deepEqual(reads(reconcileLiveMessages(loaded, [a3, a4]).messages), ["u1", "a1", "a2", "u3", "a3", "a4"])
+  // The one message that came first of all, on a thread that took another over.
+  assert.deepEqual(reads(reconcileLiveMessages({ ...latest([file(1), u1, a1]), historyLoaded: true }, [file(1), u1, a1, a2]).messages), ["v1", "u1", "a1", "a2"])
+})
+
 test("client latest reconciliation retains loaded history across concurrent append and refreshes overlap", () => {
   const loaded = prependEarlierPage(
     page([["user", "u2"], ["assistant", "a2-old"]], { beforeCursor: "cursor-2", hasEarlier: true }),

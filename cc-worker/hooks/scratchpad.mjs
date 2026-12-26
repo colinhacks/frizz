@@ -33,6 +33,7 @@
 //
 // THE WRITE-SIDE NUDGE is lib/scratch-nudge.mjs, with the reasons for its channels and its clock.
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { currentSessionId } from '../scripts/frizz/config.mjs';
 import { intFromEnv, listScratch, locateScratch, openScratch, scratchHooksOff, scratchNudge } from '../lib/scratch-nudge.mjs';
 import { resumedWhole } from '../lib/whole-resume.mjs';
@@ -40,8 +41,13 @@ import { resumedWhole } from '../lib/whole-resume.mjs';
 /** How many filenames a listing names before it summarizes the rest. A worker with 200 scratch files
  *  needs to know that, not to be handed 200 lines of them. */
 const MAX_LISTED_FILES = intFromEnv(process.env, 'FRIZZ_SCRATCH_MAX_LISTED', 40);
+/** Past this a sign-off is named and not printed: a harness cuts a long note from a hook short. */
+const MAX_SIGN_OFF_CHARS = 6_000;
 
 const argv = process.argv.slice(2);
+/** The thread keeps its sign-off in a file (plans/sign-off-file.md). Claude's hook reads it from the worker's
+ *  environment, and Codex's from the flag its config carries. */
+const keepsSignOff = process.env.FRIZZ_SIGN_OFF_FILE === '1' || argv.includes('--sign-off-file');
 /** @param {string} flag */
 const flagValue = (flag) => {
   const hit = argv.find((a) => a.startsWith(flag + '='));
@@ -116,7 +122,8 @@ if (mode === 'subagent-start') {
         '(`spawn_agent`) unless the task you were given explicitly tells you to. You are already one ' +
         'prong of the root worker’s fan-out, and another layer below you splits the context you were ' +
         'handed and buries the real work further from whoever reads the tree. A slice that feels ' +
-        'large is still yours to work through.',
+        'large is still yours to work through.' +
+        (keepsSignOff ? '\n⟦never `frizzctl signoff`⟧ The root worker alone writes the thread’s sign-off. Put what you found in your final report.' : ''),
     },
   }));
   process.exit(0);
@@ -135,6 +142,23 @@ function describe(files) {
 
 
 
+/** THE THREAD'S SIGN-OFF, HANDED BACK (plans/sign-off-file.md), on a thread that keeps one. The one exception to
+ *  "names, not content" above: the file is what the human is reading right now, its worker's next command edits it by
+ *  its own words, and those words went with the context.
+ *  @returns {string | undefined} */
+function signOffNote() {
+  if (!keepsSignOff) return undefined;
+  let text = '';
+  try {
+    text = readFileSync(join(threadDir, 'SIGNOFF.md'), 'utf8').trim();
+  } catch {
+    /* none written yet */
+  }
+  if (!text) return undefined;
+  const lead = '⟦your sign-off⟧ `' + relPath + 'SIGNOFF.md` is what the human reads as the end of this chat, as your last `frizzctl signoff` left it. ';
+  return text.length > MAX_SIGN_OFF_CHARS ? lead + 'Read it before you change it.' : lead + 'It reads:\n\n' + text;
+}
+
 /** @param {string} additionalContext @param {'SessionStart'|'UserPromptSubmit'|'PostToolUse'} hookEventName */
 function emitJson(additionalContext, hookEventName) {
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext } }));
@@ -150,7 +174,8 @@ if (mode === 'session-start') {
   // silent for the same reason, once its transcript shows the orientation is in it (whole-resume.mjs).
   if (input.source === 'resume' && argv.includes('--resume-keeps-context')) process.exit(0);
   if (resumedWhole(input, relPath)) process.exit(0);
-  const files = listScratch(threadDir);
+  const signOff = signOffNote();
+  const files = listScratch(threadDir).filter((f) => !signOff || f.name !== 'SIGNOFF.md');
   const written = files.length > 0;
 
   // The sources where the deep model of the work is actually GONE.
@@ -188,7 +213,7 @@ if (mode === 'session-start') {
         'compaction without relying on this note.)' +
         compactedNote,
     );
-  } else if (lostContext) {
+  } else if (lostContext && !signOff) {
     // Context is gone and the worker left itself nothing. Say so plainly and constrain reconstruction:
     // searching neighbouring threads' directories is both expensive and unsafe — they belong to
     // unrelated workers.
@@ -202,7 +227,7 @@ if (mode === 'session-start') {
         're-send a prompt linking them at the next compaction.' +
         compactedNote,
     );
-  } else {
+  } else if (!lostContext) {
     // A fresh start has lost nothing — say what is available and move on. The directory is offered,
     // never prescribed (maintainer 2026-08-28: stop pushing the notes-plus-arming arrangement).
     parts.push(
@@ -212,6 +237,7 @@ if (mode === 'session-start') {
         '--post-compaction` re-sends a prompt of your choosing — one that can link a file here.',
     );
   }
+  if (lostContext && signOff) parts.push(signOff + (written ? '' : compactedNote && '\n\n' + compactedNote.trim()));
   emitJson(parts.join('\n\n'), 'SessionStart');
 }
 
