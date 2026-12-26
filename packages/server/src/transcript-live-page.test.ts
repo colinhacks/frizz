@@ -20,7 +20,10 @@ import {
   readClaudeTranscriptOpening,
   readLastAssistantText,
   readThreadTranscript,
+  sweepIdleTranscriptFolds,
+  TRANSCRIPT_FOLD_IDLE_MS,
   transcriptFoldCaughtUp,
+  warmTranscriptFold,
 } from "./transcript.ts"
 import { createStorage } from "./storage.ts"
 import { captureLogRecords } from "./logging.ts"
@@ -291,6 +294,86 @@ test("many cold threads at once all finish, whatever order they queue in", async
     __clearTranscriptCacheForTests()
     await Promise.all(threads.map((id) => transcriptFoldCaughtUp(h.project, h.store, id)))
     for (const id of threads) assert.equal(catchUpTranscriptFold(h.project, h.store, id), undefined, id)
+  } finally {
+    __clearTranscriptCacheForTests()
+    h.cleanup()
+  }
+})
+
+test("a warmed thread is folded before it is read, stays past the idle drop, and warming leaves half the budget alone", async (t) => {
+  const h = harness()
+  try {
+    const ids = ["bbbbbbbb-0001", "bbbbbbbb-0002"]
+    for (const id of ids) writeFileSync(join(h.path, "..", `${id}.jsonl`), exchanges(0, 1500))
+    __clearTranscriptCacheForTests()
+
+    assert.equal(await warmTranscriptFold(h.project, h.store, ids[0]!), true)
+    assert.equal(catchUpTranscriptFold(h.project, h.store, ids[0]!), undefined, "a click has nothing left to fold")
+
+    const start = Date.now()
+    t.mock.timers.enable({ apis: ["Date"], now: start + TRANSCRIPT_FOLD_IDLE_MS - 1_000 })
+    assert.equal(await warmTranscriptFold(h.project, h.store, ids[0]!), false, "already warm")
+    assert.equal(sweepIdleTranscriptFolds(start + TRANSCRIPT_FOLD_IDLE_MS + 1_000), 0, "kept, though nobody read it")
+
+    __setTranscriptCacheBudgetForTests(1)
+    assert.equal(await warmTranscriptFold(h.project, h.store, ids[1]!), false)
+    assert.ok(catchUpTranscriptFold(h.project, h.store, ids[1]!), "past the share, a thread is folded when it is opened")
+    await transcriptFoldCaughtUp(h.project, h.store, ids[1]!)
+  } finally {
+    __setTranscriptCacheBudgetForTests()
+    __clearTranscriptCacheForTests()
+    h.cleanup()
+  }
+})
+
+test("warming stops well short of the cache's entry ceiling, so a second pass finds every fold the first one made", async () => {
+  const h = harness()
+  try {
+    const ids = Array.from({ length: 1030 }, (_, i) => `cccccccc-${String(i).padStart(4, "0")}`)
+    // Long enough to be folded ahead, nearly all of it a record no message comes from, so the folds hold little and
+    // the byte budget is nowhere near. One file on disk, under a name for each thread.
+    writeFileSync(h.path, exchanges(0, 1) + JSON.stringify({ type: "attachment", filler: "x".repeat(300_000) }) + "\n")
+    for (const id of ids) fs.linkSync(h.path, join(h.path, "..", `${id}.jsonl`))
+    __clearTranscriptCacheForTests()
+    const pass = async () => {
+      let folded = 0
+      for (const id of ids) if (await warmTranscriptFold(h.project, h.store, id)) folded++
+      return folded
+    }
+    assert.equal(await pass(), 512)
+    assert.equal(await pass(), 0)
+  } finally {
+    __clearTranscriptCacheForTests()
+    h.cleanup()
+  }
+})
+
+test("a fold made ahead stands aside for a thread someone opens, until someone opens its own", async () => {
+  const h = harness()
+  try {
+    const [ahead, opened] = ["dddddddd-0001", "dddddddd-0002"] as const
+    // The one opened is three times as long, so in turn with it the other would be done well before.
+    for (const [id, count] of [[ahead, 3000], [opened, 9000]] as const) writeFileSync(join(h.path, "..", `${id}.jsonl`), exchanges(0, count))
+    const finished = async (openAhead: boolean): Promise<string[]> => {
+      __clearTranscriptCacheForTests()
+      const order: string[] = []
+      const folds = [warmTranscriptFold(h.project, h.store, ahead).then(() => order.push("ahead"))]
+      folds.push(transcriptFoldCaughtUp(h.project, h.store, opened).then(() => order.push("opened")))
+      if (openAhead) folds.push(transcriptFoldCaughtUp(h.project, h.store, ahead).then(() => undefined as never))
+      await Promise.all(folds)
+      return order
+    }
+    assert.deepEqual(await finished(false), ["opened", "ahead"])
+    assert.deepEqual(await finished(true), ["ahead", "opened"])
+
+    // Short enough for one slice, and started second: not even that one is taken from the reader.
+    writeFileSync(join(h.path, "..", `${ahead}.jsonl`), exchanges(0, 1000))
+    __clearTranscriptCacheForTests()
+    const order: string[] = []
+    const reader = transcriptFoldCaughtUp(h.project, h.store, opened).then(() => order.push("opened"))
+    assert.equal(await warmTranscriptFold(h.project, h.store, ahead).finally(() => order.push("ahead")), true)
+    await reader
+    assert.deepEqual(order, ["opened", "ahead"])
   } finally {
     __clearTranscriptCacheForTests()
     h.cleanup()
