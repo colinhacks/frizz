@@ -26,7 +26,6 @@ import {
   parseAskUserQuestionInput,
   parseGithubWakeSteer,
   parseMergedWake,
-  sentByOthers,
   splitWakeDeliveries,
   stripHumanGapNote,
   stripWakeDeliveryToken,
@@ -64,7 +63,7 @@ import { discoverTranscriptDir, discoverTranscriptId, DISCOVERY_GRACE_MS } from 
 import { isMonitorTimeoutEvent, isSyntheticPlaceholder, parseSignalFence } from "./tailer.ts"
 import { faultSummary, log as frizzLog } from "./logging.ts"
 import { keepsSignOffFile } from "./sign-off-mode.ts"
-import { lastHumanTurn, projectSignOffs } from "./sign-offs.ts"
+import { humanCameIn, lastHumanTurn, projectSignOffs } from "./sign-offs.ts"
 import { noteSignedOff, projectSignOffFile, type CurrentSignOff } from "./sign-off-projection.ts"
 import { ENCRYPTED_PAYLOAD, redactCredentialStructure, redactToolPayload } from "./credential-redaction.ts"
 import { capTodoText, TODO_ROWS_MAX, todoRows, todoStatus } from "./todo-rows.ts"
@@ -3626,10 +3625,10 @@ function byteBoundedStart(messages: readonly TranscriptMessage[], start: number,
   return start
 }
 
-/** Where the human last came in, for a window that opens at it: something they sent (shared sentByOthers has
- *  who else writes as the user), the prompt the thread opened on, or a Snooze or Mark as done. */
+/** Where the human came in, for a window or a page that opens at it: something they sent or answered, the prompt
+ *  the thread opened on, or a Snooze or Mark as done. */
 function isHumanBoundary(m: TranscriptMessage): boolean {
-  return (m.role === "user" && !m.queued && !sentByOthers(m)) || (m.kind === "event" && m.boundary === "human")
+  return humanCameIn(m) || (m.kind === "event" && m.boundary === "human")
 }
 
 function countBoundedStart(messages: readonly TranscriptMessage[], sizeOf: (message: TranscriptMessage) => number): number {
@@ -3662,7 +3661,8 @@ function countBoundedStart(messages: readonly TranscriptMessage[], sizeOf: (mess
  *  the first sign-off under it and the work folded between them, on a phone as everywhere (web lib/openLanding), and
  *  the place a reader left a thread at is kept against it (web lib/transcriptScrollMemory). Bounded by a count alone,
  *  127 of 393 real threads that open on it would have opened on a later sign-off instead (2026-12-25). A turn even
- *  the latest window does not reach leaves that window whole.
+ *  the latest window does not reach leaves that window whole. A thread the human has not written in opens on its
+ *  first sign-off, so there it is that one that is held.
  *
  *  AND A FEW MESSAGES OVER IT. A window beginning on that turn opened the thread with "Load earlier messages" at the
  *  top of the screen, where the end of the last write-up had been out of sight above, and so near the list's top
@@ -3671,7 +3671,8 @@ export function recentWindowStart(messages: readonly TranscriptMessage[], latest
   const sizeOf = memo ? (message: TranscriptMessage) => memo.bytes(message) : messageBytes
   const tail = byteBoundedStart(messages, Math.max(latest, messages.length - RECENT_WINDOW.items), sizeOf, RECENT_WINDOW.maxBytes)
   const human = lastHumanTurn(messages)
-  return notAtSignOffFile(messages, human < 0 ? tail : Math.max(latest, Math.min(tail, human - RECENT_WINDOW.lead)))
+  const opens = human >= 0 ? human : messages.findIndex((message, i) => i >= latest && message.signOff === true)
+  return notAtSignOffFile(messages, opens < 0 ? tail : Math.max(latest, Math.min(tail, opens - RECENT_WINDOW.lead)))
 }
 
 const isPendingBackground = (call: TranscriptToolCall): boolean => call.status === "pending" && call.backgroundState === "background"
@@ -3680,7 +3681,7 @@ const isPendingBackground = (call: TranscriptToolCall): boolean => call.status =
 function aheadOfWindow(messages: readonly TranscriptMessage[], start: number): TranscriptMessage[] {
   const before = messages.slice(0, start)
   const file = before.findLast((message) => message.signOffFile !== undefined)
-  const human = before.findLast((message) => message.role === "user" && isHumanBoundary(message))
+  const human = before.findLast(humanCameIn)
   return before.filter((message) => message === file || message === human || !!message.agentInstruction || message.tools.some(isPendingBackground))
 }
 
@@ -3726,7 +3727,7 @@ export function latestTranscriptWindow(messages: readonly TranscriptMessage[], s
     const message = messages[i]
     if (message.agentInstruction) earlierInstructions.push(message)
     if (message.signOffFile !== undefined) file = i
-    if (message.role === "user" && isHumanBoundary(message)) human = i
+    if (humanCameIn(message)) human = i
     if (!message.sourceId || !message.tools.some(isPendingBackground)) continue
     const tools = message.tools.filter(isPendingBackground)
     pinned.push({
@@ -3742,7 +3743,7 @@ export function latestTranscriptWindow(messages: readonly TranscriptMessage[], s
   const window = messages.slice(start)
   const ahead: number[] = []
   if (file >= 0) ahead.push(file)
-  if (human >= 0 && (file >= 0 || window.some((m) => m.signOffFile !== undefined)) && !window.some((m) => m.role === "user" && isHumanBoundary(m))) ahead.push(human)
+  if (human >= 0 && (file >= 0 || window.some((m) => m.signOffFile !== undefined)) && !window.some(humanCameIn)) ahead.push(human)
   const copies = ahead.sort((a, b) => a - b).map((i) => ({ ...messages[i], pinnedFromSourceId: messages[i].sourceId }))
   return [...earlierInstructions, ...copies, ...window, ...pinned.slice(-MAX_PINNED_BACKGROUND_OPERATIONS)]
 }

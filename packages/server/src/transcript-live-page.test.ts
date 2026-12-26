@@ -1,4 +1,4 @@
-import { questionAnswerMessage, type TranscriptMessage } from "@frizz/shared"
+import { questionAnswerMessage, wakeDeliveryToken, type TranscriptMessage } from "@frizz/shared"
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import fs, { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
@@ -13,6 +13,7 @@ import {
   catchUpTranscriptFold,
   latestTranscriptWindow,
   latestWindowStart,
+  pageProjectedTranscript,
   readEarlierThreadTranscriptPage,
   readLatestThreadTranscriptPage,
   readLatestThreadTranscriptPageRead,
@@ -270,6 +271,34 @@ test("a recent window opens a thread where the latest one does", () => {
     assert.ok(messages.length - start >= RECENT_WINDOW.items, name)
     // The thread goes on above the turn it opens on, unless that is where the latest window ends too.
     assert.ok(start === latest || messages.findIndex((m) => m.sourceId === opens) - start >= RECENT_WINDOW.lead, name)
+  }
+})
+
+test("a recent window of a thread the human never wrote in still holds the sign-off it opens on", () => {
+  const row = (text: string, over: Partial<TranscriptMessage> = {}): TranscriptMessage => ({ sourceId: text, role: "assistant", text, tools: [], parts: [], ...over })
+  const work = (n: number, name: string) => Array.from({ length: n }, (_, i) => row(`${name} ${i}`))
+  const rounds = [...work(200, "old"), row("report", { signOff: true }), ...work(60, "step"), row("woken", { role: "user", wake: true }), row("follow-up", { signOff: true }), ...work(5, "late")]
+  assert.equal(rounds.length - recentWindowStart(rounds), 60 + 8 + RECENT_WINDOW.lead)
+  const silent = work(200, "old")
+  assert.equal(silent.length - recentWindowStart(silent), RECENT_WINDOW.items)
+})
+
+test("answering a question opens a turn, for a page back and for a message a page opens on", () => {
+  const h = harness()
+  try {
+    const answers = `${questionAnswerMessage([{ questionId: "qst_1", question: "Push it?", chosen: ["Yes"] }])}\n\n${wakeDeliveryToken("a".repeat(64))}`
+    const many = (from: number, n: number) => Array.from({ length: n }, (_, i) => ASSISTANT(`w-${from + i}`, `work ${from + i}`)).join("\n")
+    writeFileSync(h.path, `${[USER("ask"), many(0, 70), USER(answers), many(70, 50), USER("next"), many(120, 60)].join("\n")}\n`)
+    const read = readLatestThreadTranscriptPageRead(h.project, h.store, "t")!
+    const all = read.page.messages
+    const answered = all.findIndex((m) => m.wake)
+    assert.equal(all[answered + 1].text, "work 70")
+    assert.equal(read.recentPage!({ through: all[answered + 20].sourceId! }).messages[0].sourceId, all[answered - RECENT_WINDOW.lead].sourceId)
+    const page = pageProjectedTranscript(all, all.findIndex((m) => m.text === "next"))
+    assert.equal(page.start, answered)
+    assert.equal(page.reachedTurnBoundary, true)
+  } finally {
+    h.cleanup()
   }
 })
 
