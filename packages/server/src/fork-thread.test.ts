@@ -3,13 +3,14 @@
 // stack; these pin the parts that decide WHERE the cut is and WHAT the fork owns.
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
-import { DISPATCH_TASK_BANNER_MARKER } from "@frizz/shared"
+import { DISPATCH_TASK_BANNER_MARKER, signOffProse } from "@frizz/shared"
 import { sessionOptions } from "./backend/claude-agent-sdk.ts"
 import type { Project } from "./project.ts"
 import { syncQuestionFences } from "./question-fences.ts"
+import { carrySignOff } from "./sign-off-files.ts"
 import { createStorage, type SessionRow } from "./storage.ts"
 import { claudeLastTurnEnd, parseTranscript } from "./transcript.ts"
 import { asideAnswer, createAsideRunner, type AsideProgress, type StartAsideOptions } from "./aside.ts"
@@ -96,6 +97,37 @@ test("a fork remembers where it came from", () => {
     assert.equal(got?.forked_from_slug, "orig")
     assert.equal(got?.forked_at, "claude:orig:412#rest")
     assert.equal(got?.fork_cut_at, "2026-12-04T10:00:05.000Z")
+  } finally {
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// The fork's conversation is a copy up to the cut, so its sign-off is what the original's read then. The questions
+// and steps in it are the original's to settle (plans/sign-off-file.md).
+test("a fork starts from its original's sign-off as it read at the cut, without its questions and steps", () => {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-fork-sign-off-"))
+  const storage = createStorage(join(dir, "ui.db"), "p")
+  try {
+    const row = (slug: string): SessionRow => ({
+      slug, session_id: `sid-${slug}`, thread_name: `frizz-${slug}`, spawned_at: "2026-12-01T00:00:00.000Z",
+      last_read_at: null, unread: 0, exited: 0, archived: 0, rested_at: null, title_auto: 0,
+      title: slug, state: "open", meta: null, seen_at: null, transcript_id: null,
+    })
+    storage.upsertSession(row("orig"))
+    storage.upsertSession(row("f"))
+    mkdirSync(join(dir, ".frizz", "threads", "sid-f"), { recursive: true })
+    const question = "```question\nid: store\nkind: choice\nquestion: Which store?\noptions:\n  - SQLite\n  - JSON\n```"
+    storage.saveSignOff("orig", { atMs: 1_000, note: "Found it", text: `The cache key is raw.\n\n${question}\n\nBoth work.\n\n- [ ] Approve the run\n` })
+    storage.saveSignOff("orig", { atMs: 9_000, note: "Later", text: "After the cut.\n" })
+    const move = { from: "orig", to: { slug: "f", sessionId: "sid-f" }, untilMs: 5_000, words: signOffProse }
+    assert.equal(carrySignOff(storage, dir, move), true)
+    assert.equal(storage.signOffVersion("f")?.text, "The cache key is raw.\n\nBoth work.\n")
+    assert.equal(storage.signOffVersion("f")?.at, 1_000, "it says when those words were last true")
+    assert.equal(readFileSync(join(dir, ".frizz", "threads", "sid-f", "SIGNOFF.md"), "utf8"), storage.signOffVersion("f")?.text)
+    assert.equal(storage.signOffVersion("orig")?.text, "After the cut.\n", "the original's stands")
+    assert.equal(carrySignOff(storage, dir, move), false, "a thread that has one keeps it")
+    assert.equal(carrySignOff(storage, dir, { ...move, to: { slug: "g", sessionId: "sid-g" }, untilMs: 500 }), false, "none yet at the cut")
   } finally {
     storage.close()
     rmSync(dir, { recursive: true, force: true })

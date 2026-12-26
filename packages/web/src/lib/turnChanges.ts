@@ -112,8 +112,11 @@ export function turnChanges<T extends TurnTool>(
     // Opened above the loaded page: its count would be partial (see the header).
     if (start < 0) return
     if (opts.running && k === stretches.length - 1) return
-    const signOff = stretchSignOffs(messages.slice(0, end + 1), start, opts.closedOnly).at(-1)
-    if (signOff === undefined) return
+    // A turn that signed off by saving the thread's one sign-off, and said nothing beside it, ended on that save.
+    let saved = end
+    while (saved > start && messages[saved].signOffSave === undefined) saved--
+    const signOff = Math.max(stretchSignOffs(messages.slice(0, end + 1), start, opts.closedOnly).at(-1) ?? -1, saved > start ? saved : -1)
+    if (signOff < 0) return
     const files = new Map<string, TurnFile<T>>()
     while (entry < entries.length && entries[entry].messageIndex <= start) entry++
     for (; entry < entries.length && entries[entry].messageIndex <= end; entry++) {

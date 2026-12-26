@@ -366,9 +366,22 @@ export function showsRestingCard(
  *  plain words (or on a ```done fence, or under a snooze) left the step owed and the thread queued on it, the
  *  Done withheld for it, and the list folded away above the human's last message: the same thread with
  *  nothing to act on. */
-export function carriesOwedSteps(
-  thread: { readonly runtime?: ThreadView["runtime"]; readonly lastFence?: { readonly kind: string; readonly hints: readonly AwaitingHint[] }; readonly humanTodos?: readonly HumanTodo[] } | undefined,
-): boolean {
+export function carriesOwedSteps(thread: OwedStepsThread | undefined): boolean {
+  // A thread that keeps one sign-off lists its steps in it, and the chat always draws it (ThreadView.signOffFile):
+  // its tail has nothing to carry.
+  return !thread?.signOffFile && owesStepsAtRest(thread)
+}
+
+interface OwedStepsThread {
+  readonly runtime?: ThreadView["runtime"]
+  readonly lastFence?: { readonly kind: string; readonly hints: readonly AwaitingHint[] }
+  readonly humanTodos?: readonly HumanTodo[]
+  readonly signOffFile?: number
+}
+
+/** Is the thread at rest on a to-do list its newest rest does not name, with a step unticked or a tick not yet sent?
+ *  Whoever draws that list, the rest waits on the human, so it takes no Snooze and no Done. */
+export function owesStepsAtRest(thread: OwedStepsThread | undefined): boolean {
   if (thread?.runtime !== "turn-idle") return false
   // A DONE SIGN-OFF OWES NOTHING, fenced or registered: the server drops what was never ticked and keeps a
   // tick as the record, still `staged` if it was never sent (server human-todos.ts humanTodoView), and a

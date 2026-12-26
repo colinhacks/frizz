@@ -12,6 +12,8 @@
     "./relay-protocol": "./src/relay-protocol.ts",
     "./routes": "./src/routes.ts",
     "./run-at": "./src/run-at.ts",
+    "./sign-off": "./src/sign-off.ts",
+    "./signed-off": "./src/signed-off.ts",
     "./slug": "./src/slug.ts"
   },
   "dependencies": {

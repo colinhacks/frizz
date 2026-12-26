@@ -39,6 +39,7 @@ test("another thread's folder, a missing one, a symlinked one and a malformed id
   const { dir, scratch, cleanup } = project()
   try {
     writeFileSync(join(scratch, "notes.md"), "n")
+    assert.equal(scratchFiles(dir, "sid-1", ["notes.md"]), undefined, "a file the page already draws is not one of them")
     assert.equal(scratchFiles(dir, "sid-2"), undefined, "no such folder")
     assert.equal(scratchFiles(dir, "../sid-1"), undefined, "an id that walks out of threads/")
     assert.equal(scratchFiles(dir, ""), undefined)

@@ -32,8 +32,9 @@ export function scratchRoot(projectDir: string, sessionId: string): string | und
   return SESSION_ID.test(sessionId) ? path.join(projectFrizzDir(projectDir), "threads", sessionId) : undefined
 }
 
-/** Every file in the thread's scratch directory, or undefined when it holds none (or is not there). */
-export function scratchFiles(projectDir: string, sessionId: string): ScratchFiles | undefined {
+/** Every file in the thread's scratch directory, or undefined when it holds none (or is not there). `shownElsewhere`:
+ *  the names at its root that the page already draws, as it does a thread's `SIGNOFF.md`. */
+export function scratchFiles(projectDir: string, sessionId: string, shownElsewhere: readonly string[] = []): ScratchFiles | undefined {
   const named = scratchRoot(projectDir, sessionId)
   if (!named) return undefined
   let root: string
@@ -61,7 +62,7 @@ export function scratchFiles(projectDir: string, sessionId: string): ScratchFile
         truncated = true
         return
       }
-      if (SKIPPED.has(entry.name)) continue
+      if (SKIPPED.has(entry.name) || (depth === 0 && shownElsewhere.includes(entry.name))) continue
       const full = path.join(dir, entry.name)
       if (entry.isFile()) files.push({ path: full })
       else if (entry.isDirectory() && depth < MAX_DEPTH) walk(full, depth + 1)

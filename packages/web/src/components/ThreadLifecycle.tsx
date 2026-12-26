@@ -66,7 +66,7 @@ export function ThreadLifecycleActions({
         <>
           {/* What the menu reads off the clock is worked out here, at every render, and not in its memo. */}
           {available.snooze && <SnoozeMenu thread={thread} {...snoozeMenuState(thread)} onSnoozed={onSnoozed} />}
-          <StateButton thread={thread} onArchived={onArchived} onDismissCancel={onDismissCancel} onSnoozed={onSnoozed} iconOnly />
+          <StateButton thread={thread} onArchived={onArchived} onDismissCancel={onDismissCancel} onSnoozed={onSnoozed} iconOnly recommended={thread.lastFence?.kind === "done" && Boolean(thread.signOffFile)} />
         </>
       )}
     </span>

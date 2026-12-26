@@ -5,7 +5,7 @@ import { awaitingSteps, STEPS_DONE, stepsReportOf, wordsUnderAnswers } from "@fr
 import { rpc } from "../api/rpc.ts"
 import type { ChatMessage } from "../hooks.ts"
 import { showToast } from "../store.ts"
-import { carriesOwedSteps } from "./awaitingPresentation.ts"
+import { owesStepsAtRest } from "./awaitingPresentation.ts"
 import { splitFenceBlocks } from "./fenceBlocks.ts"
 import { isHumanTurn } from "./messagePresentation.ts"
 
@@ -43,13 +43,13 @@ export function restingOnSteps(thread: Omit<StepsThread, "id"> | undefined, step
  *  "archive the thread" (2026-11-11).
  *
  *  …AND SO IS A TICK NOT YET SENT, WHILE THE TAIL CARRIES THE LIST (2026-12-02, lib/awaitingPresentation
- *  carriesOwedSteps): the card there draws its Send for it, and counting only the unticked boxes put the
+ *  owesStepsAtRest): the card there draws its Send for it, and counting only the unticked boxes put the
  *  bar's Done and Snooze beside that Send the moment the last box was ticked. Since 2026-12-14 the tail
  *  carries the list at every rest, so a list withholding the Done is always one the thread page shows. */
 export function owesSteps(thread: Pick<ThreadView, "lastFence" | "humanTodos" | "runtime"> | undefined): boolean {
   if (thread?.lastFence?.kind === "awaiting" && awaitingSteps(thread.lastFence.hints).length > 0) return true
   if ((thread?.humanTodos ?? []).some((todo) => !todo.done)) return true
-  return carriesOwedSteps(thread)
+  return owesStepsAtRest(thread)
 }
 
 /** Are these the same step? A step is its own text, compared as the server keys it (human-todos.ts

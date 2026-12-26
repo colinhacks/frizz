@@ -2077,6 +2077,39 @@ test("board carries the live tool and the handoff's first line from the tailer o
   }
 })
 
+// A thread at rest on its sign-off file says what the file says, whatever closed the turn; at work, what it says now.
+test("a row of a thread that keeps a sign-off reads the sign-off's first line at rest, on every kind of rest", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-board-sign-off-line-"))
+  const project: Project = { dir, id: "board-sign-off-line", name: "fixture", label: "fixture", stateDir: dir, cwdSlug: "fixture" }
+  const storage = createStorage(join(dir, "ui.db"), "p")
+  const waits = { kind: "awaiting" as const, body: "", hints: [{ kind: "status", value: "needs_input" }] } as SessionTelemetry["lastFence"]
+  const quiet = "```awaiting status: needs_input title: Fixed ```"
+  const map: Record<string, SessionTelemetry> = {
+    replied: tele({ lastFence: waits, lastAssistant: "Yes, both.", lastAssistantLine: "Yes, both." }),
+    quiet: tele({ lastFence: waits, lastAssistant: quiet, lastAssistantLine: "```awaiting" }),
+    woken: tele({ turn: "in-flight", lastAssistant: quiet, lastAssistantLine: "```awaiting" }),
+    working: tele({ turn: "in-flight", lastAssistant: "Running the suite.", lastAssistantLine: "Running the suite." }),
+  }
+  for (const slug of Object.keys(map)) {
+    storage.upsertSession(row({ slug, session_id: `sid-${slug}`, thread_name: `frizz-${slug}`, backend: "claude" }))
+    storage.setSignOffFile(slug)
+    storage.saveSignOff(slug, { atMs: 1, note: "First", text: "```question\nid: a\n```\n\n**Fixed** the [lookup](https://example.com).\n\nMore.\n" })
+  }
+  const tailer = { get: (slug: string) => map[slug], foreignIds: () => [], subAgent: () => undefined, forget: () => {}, start: () => {}, stop: () => {}, tick: () => {} } satisfies Tailer
+  const board = createBoard(project, storage, new Bus(), tailer, "sign-off-line-boot")
+  try {
+    const line = async (slug: string) => (await board.rebuild()).threads.find((t) => t.id === slug)!.lastAssistantLine
+    for (const slug of ["replied", "quiet", "woken"]) assert.equal(await line(slug), "**Fixed** the [lookup](https://example.com).", slug)
+    assert.equal(await line("working"), "Running the suite.")
+    storage.saveSignOff("quiet", { atMs: 2, note: "Second", text: "Landed.\n" })
+    assert.equal(await line("quiet"), "Landed.", "the next save reaches the row")
+  } finally {
+    board.stop()
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 // ---- fenceWatchViews ----
 //
 // The strip under the prompt box lists what this thread has OUT — the same place its sub-agents and

@@ -27,11 +27,11 @@
 // button. A click anywhere else on it — the rules too, collapsed — toggles from a handler on the row, and
 // the chevron is the real <button> for the keyboard and the screen reader.
 import { useId, useLayoutEffect, useRef, useState, type MouseEvent } from "react"
-import { ChevronRight, MessagesSquare } from "lucide-react"
+import { MessagesSquare } from "lucide-react"
 import type { TranscriptMessage } from "@frizz/shared"
 import { useMermaidIslands } from "./CodexRichOutput.tsx"
 import { DIVIDER_LINK } from "./WakeDivider.tsx"
-import { WAKE_DIVIDER_GLYPH, WAKE_DIVIDER_WIDE_ONLY, WakeDivider, WakeDividerLabel } from "./WakeDivider.tsx"
+import { DividerChevron, WAKE_DIVIDER_WIDE_ONLY, WakeDivider, WakeDividerLabel } from "./WakeDivider.tsx"
 import { displayTitle } from "../groups.ts"
 import { outerPath, projectHref } from "../lib/base-path.ts"
 import { useInnerHtml } from "../lib/innerHtml.ts"
@@ -121,16 +121,7 @@ export function SessionMessageLine({ peer, text, queued, sourceId, at }: { peer:
       aria-label={open ? "Collapse the message" : "Expand the message"}
       className="shrink-0 rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-focus-ink-60"
     >
-      {/* TRIMMED TO ITS INK, both sides. Lucide's chevron paints 4px of its 12px box shut and 7px open
-          (rotated), so on the label's 4px gap it stood 8.86px of ink from the age (7.36px open) where every
-          other pair in the label reads 5.1–6.1px, and its right-hand dead space put 16px of ink between it
-          and the right rule against 12.64px on the left, pulling the label's ink off centre. Measured with
-          scripts/ink-gaps.mjs at 12px, sans, dsf 4, these margins leave 5.11px to the age shut and 6.11px
-          open, and 14.41px to the right rule against 12.44px on the left — 1px of that is the label's
-          `pr-px` (WakeDividerLabel, with a trailing control), which keeps the focus ring inside its clip.
-          The margins are on the svg, so the button's box, and the ring, hug the trimmed footprint. A new
-          button mounts on each toggle, so the rotation is not animated. */}
-      <ChevronRight aria-hidden="true" size={12} className={`${WAKE_DIVIDER_GLYPH} ${open ? "-mx-[0.15em] rotate-90" : "-mx-[0.275em]"}`} />
+      <DividerChevron open={open} />
     </button>
   )
 

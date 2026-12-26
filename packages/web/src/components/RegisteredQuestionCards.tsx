@@ -35,6 +35,7 @@ import { clearSteered, markAnswered, markSteered } from "../lib/steering.ts"
 import { noteTyping } from "../lib/typing.ts"
 import { SendScopeContext, usePromptBoxSends } from "../lib/sendScope.tsx"
 import type { BlockAnswer, ParsedQuestion } from "../lib/questionBlocks.ts"
+import { answerNewerWords, letGoOfQuestion, useAnswering, useFocusedQuestion, type DrawnQuestion } from "../lib/heldQuestions.ts"
 import { arrivedQuestions, type ArrivalMessage } from "../lib/questionArrival.ts"
 import { questionFaultsKey, refusalSummary, withRefusedFences, type FaultMessage } from "../lib/questionFaults.ts"
 import { withQuestionOwners, type OwnerMessage } from "../lib/questionOwners.ts"
@@ -167,6 +168,16 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
   }
   const answersOf = (q: RegisteredQuestionView): ReadonlyMap<string, BlockAnswer> =>
     new Map(allPaths(q).map((path) => [path, answerFor(q, path)]))
+  // WHAT IS BEING ANSWERED HERE keeps the words it was started on, on a thread whose sign-off file can change them
+  // (lib/heldQuestions). Read off the drafts rather than set by a handler, so a draft from before a reload counts.
+  const focused = useFocusedQuestion()
+  const started = useMemo(
+    () => (thread?.signOffFile === undefined || !slug
+      ? NO_QUESTIONS
+      : questions.filter((q) => q.id === focused || Boolean(secrets.get(q.id)) || draftKeysOf(projectDir, slug, q).some((key) => persistedText.get(key)))),
+    [thread?.signOffFile === undefined, slug, questions, focused, secrets, projectDir, persistedText], // eslint-disable-line react-hooks/exhaustive-deps
+  )
+  useAnswering(started)
   // A pick the star made that nobody has touched since.
   const starred = (q: RegisteredQuestionView, path: string): boolean =>
     slug !== undefined && !q.spec.secret && Boolean(persistedText.get(draftKey.questionStarred(projectDir, slug, q.id, path)))
@@ -227,6 +238,13 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
   // list now, and the surface stops drawing the open card for any id that list holds (see
   // withoutSettledQuestions). Waiting for the server instead left a beat where the open card had gone
   // with the board push and the settled one had not arrived — the card blinking out and back.
+  // One the worker already took back is closed on the board: closing its card here drops what was staged on it.
+  const close = (id: string) => {
+    const q: DrawnQuestion | undefined = questions.find((entry) => entry.id === id)
+    if (!slug || !q?.superseded || q.superseded.now) return dismiss.mutate(id)
+    for (const key of draftKeysOf(projectDir, slug, q)) draftStore.clear(key)
+    letGoOfQuestion(id)
+  }
   const settleOptimistically = (owner: string, pairs: typeof stagedPairs) => {
     const key = settledQuestionsKey(owner)
     void queryClient.cancelQueries({ queryKey: key })
@@ -362,7 +380,7 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
         draftStore.clear(draftKey.questionStarred(projectDir, slug, q.id, path))
       }
     },
-    dismiss: (id) => dismiss.mutate(id),
+    dismiss: close,
     dismissing: dismiss.isPending,
     submit: () => submit(),
     take,
@@ -788,6 +806,20 @@ export function DismissQuestion({ q, a }: { q: RegisteredQuestionView; a: Regist
   )
 }
 
+/** What the worker's sign-off says about a question somebody is part way through answering, when it no longer asks it
+ *  in these words (lib/heldQuestions). Nothing on the card moves until they say so. */
+export function SupersededNote({ q, className = "" }: { q: DrawnQuestion; className?: string }) {
+  if (!q.superseded) return null
+  return (
+    <p data-question-superseded role="status" className={`text-[12px] leading-[18px] text-muted ${className}`}>
+      {q.superseded.now ? "The agent has reworded this since you started. " : "The agent took this question back. You can still answer it."}
+      {q.superseded.now && (
+        <button type="button" onClick={() => answerNewerWords(q)} className={`outline-none ${CARD_LINK}`}>Show the new wording</button>
+      )}
+    </p>
+  )
+}
+
 /** ONE registered question's live questions inside its card: its root, then the follow-ups the staged
  *  answer opened, indented behind a rule and each opening and closing with the pick (FollowUps).
  *  `titled`: the card draws the root's question as its title (the questions view, QuestionsFeed.tsx), so
@@ -822,6 +854,8 @@ export function LiveSection({ q, a, titled = false }: { q: RegisteredQuestionVie
     <div className="flex min-w-0 flex-col">
       {body(nodes[0])}
       <FollowUps nodes={nodes.slice(1)} body={body} />
+      {/* Under everything, so nothing they are reading or typing in moves when it comes. */}
+      <SupersededNote q={q} className="mt-3" />
     </div>
   )
 }
