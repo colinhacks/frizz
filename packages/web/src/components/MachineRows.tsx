@@ -1,5 +1,5 @@
 import { Battery, BatteryCharging, Clock, Cpu, HardDrive, MemoryStick, type LucideIcon } from "lucide-react"
-import { useEffect } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useMachineStatus } from "../api/machineStatus.ts"
 import { formatRuntimeElapsed } from "../lib/durationLabels.ts"
 import { batteryLine, batteryTone, busyTone, coresLine, diskLine, diskTone, memoryLine, memoryTone, memoryUsed, usedFraction } from "../lib/machineReadings.ts"
@@ -103,25 +103,24 @@ export function UptimeRow({ phone }: { phone: boolean }) {
   )
 }
 
-// Whether the last reading had a battery, kept in this browser: before an opening's first reading lands, a
-// machine known to have one draws the row with a dash, so the rows below it do not jump down. It was kept only
-// until a reload while the row stood on the phone's page alone; on the desktop every setting is below it.
+// Whether the machine has a battery, as the last opening found it, kept in this browser. Undefined until one has.
 const BATTERY_KEY = "frizz-machine-battery"
-let hadBattery = readHadBattery()
+let batteryKnown = readBatteryKnown()
 
-function readHadBattery(): boolean {
+function readBatteryKnown(): boolean | undefined {
   try {
-    return localStorage.getItem(BATTERY_KEY) === "1"
+    const kept = localStorage.getItem(BATTERY_KEY)
+    return kept === null ? undefined : kept === "1"
   } catch {
-    return false
+    return undefined
   }
 }
 
-function keepHadBattery(had: boolean): void {
-  if (had === hadBattery) return
-  hadBattery = had
+function keepBatteryKnown(known: boolean): void {
+  if (known === batteryKnown) return
+  batteryKnown = known
   try {
-    localStorage.setItem(BATTERY_KEY, had ? "1" : "0")
+    localStorage.setItem(BATTERY_KEY, known ? "1" : "0")
   } catch {
     // No storage (a private window): remembered until the page reloads.
   }
@@ -129,16 +128,25 @@ function keepHadBattery(had: boolean): void {
 
 /**
  * The machine's battery, as the same ring, and whether it is draining or filling (server: machine-status.ts).
- * Nothing at all on a machine with no battery. Before the first reading it shows a dash if the last one had
- * a battery, and nothing otherwise, so only the first opening in a browser moves the rows below it.
+ * Not drawn on a machine with no battery.
+ *
+ * WHETHER THE ROW STANDS IS SETTLED AS SETTINGS OPENS, and no reading changes it until the next opening
+ * (2026-12-26): on the desktop every setting is below it, and a row that came with the first reading, or went
+ * with a missed one, moved them all under the pointer. So a machine nobody has asked about yet draws it, with a
+ * dash until a reading has a battery. One with none shows that dash for its first opening and no row after it.
  */
 function BatteryRow({ phone }: { phone: boolean }) {
   const { status } = useMachineStatus()
+  const [drawn] = useState(() => batteryKnown !== false)
+  // A missed sample reads as no battery, so one reading that has it answers for the whole opening.
+  const seen = useRef(false)
   const b = status?.battery
   useEffect(() => {
-    if (status) keepHadBattery(Boolean(status.battery))
+    if (!status) return
+    if (status.battery) seen.current = true
+    keepBatteryKnown(seen.current)
   }, [status])
-  if (!b && (status || !hadBattery)) return null
+  if (!drawn) return null
   return (
     <SettingsRow
       phone={phone}
