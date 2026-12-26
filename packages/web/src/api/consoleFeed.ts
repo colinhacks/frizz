@@ -13,7 +13,7 @@ import { BoardResume } from "./board-resume.ts"
 import { invalidateInteractionQueries } from "./interaction-cache.ts"
 import { rpcFor } from "./rpc.ts"
 import { writeTranscriptPush } from "./transcript-push.ts"
-import { cachedMessages, cachedTranscript, expandBoardDelta, serverTakes, TranscriptTails, WS_PATCH_QUERY, type ServerTakes } from "./wirePatch.ts"
+import { cachedMessages, expandBoardDelta, serverTakes, TranscriptTails, WS_PATCH_QUERY, type ServerTakes } from "./wirePatch.ts"
 import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, readParentsOf, setDoneSource } from "../lib/doneHistory.ts"
 import { setSessionSource } from "../lib/sessionHistory.ts"
 import { setMessageSource } from "../lib/messageSearch.ts"
@@ -686,7 +686,7 @@ class ProjectFeed {
 
   // The cache is keyed by the thread's key; the socket names the real slug.
   private transcriptSub(slug: string, takes = this.subTakes): SocketClientMsg {
-    return this.tails.sub(slug, cachedTranscript(qc, threadKey(this.project, slug)), takes)
+    return this.tails.sub(slug, qc, threadKey(this.project, slug), takes)
   }
 
   private resubscribe(): void {

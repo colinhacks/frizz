@@ -2851,15 +2851,17 @@ function VirtualizedThreadTranscript({
     // is the landing's to find again.
     if (tailReadyRef.current && readerMovedRef.current) {
       const place = readerAnchorRef.current
-      const rowAt = (key: string | undefined) => rowsRef.current.findIndex((row) => row.key === key)
+      const rows = rowsRef.current
+      const at = next.following ? rows.length : rows.findIndex((row) => row.key === place?.rowKey)
+      const message = rows.findLast((row, i) => i <= at && row.kind === "message") as Extract<VirtualThreadRow, { kind: "message" }> | undefined
       rememberTranscriptScroll(slug, {
         epoch: epochRef.current,
         followingTail: next.following,
         anchor: next.following || !place ? null : { rowKey: place.rowKey, viewportTop: place.viewportTop },
         openFolds: openFoldsRef.current,
         // The last message the reader has under them: what arrives below it while they are away is new.
-        tailKey: next.following ? rowsRef.current.findLast((row) => row.kind === "message")?.key : undefined,
-        aboveSteer: !next.following && place !== null && rowAt(place.rowKey) < rowAt(epochRef.current.steerKey),
+        tailKey: next.following ? message?.key : undefined,
+        message: message?.message.sourceId,
       })
     }
   }, [captureReaderAnchor, signOffElement, slug, transcriptRef, virtualizer])

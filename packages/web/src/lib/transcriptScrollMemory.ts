@@ -77,8 +77,9 @@ interface StoredTranscriptScroll {
   openFolds: readonly string[]
   /** For a reader on the tail, the last message row they had: what arrives under it is what is new. */
   tailKey?: string
-  /** The place is above the human's newest turn, so a page that opens on the recent window would not hold it. */
-  aboveSteer?: true
+  /** The `sourceId` of the message the place is at, or under when its row is not one (a fold, a question, a turn's
+   *  changed files): what a read has to reach back to for the place to be there (lib/recentTranscript). */
+  message?: string
 }
 
 const isPlace = (value: unknown): value is StoredTranscriptScroll => {
@@ -132,11 +133,17 @@ function current(slug: string, epoch: TranscriptLandingEpoch): StoredTranscriptS
 }
 
 function sameSteer(a: TranscriptLandingEpoch, b: TranscriptLandingEpoch): boolean {
-  return a.steerKey === b.steerKey && a.humanAt === b.humanAt
+  return a.humanAt === b.humanAt && sameUnlessUnloaded(a.steerKey, b.steerKey, a.humanAt)
 }
 
 function sameEpoch(a: TranscriptLandingEpoch, b: TranscriptLandingEpoch): boolean {
-  return sameSteer(a, b) && a.latestSignOffKey === b.latestSignOffKey && a.activityAt === b.activityAt
+  return sameSteer(a, b) && a.activityAt === b.activityAt && sameUnlessUnloaded(a.latestSignOffKey, b.latestSignOffKey, a.activityAt)
+}
+
+// A phone that has read back holds messages its next open does not load (lib/recentTranscript), so a key only one
+// of the two has says nothing. The board's stamp, equal by then, says none was written in between.
+function sameUnlessUnloaded(a: string | undefined, b: string | undefined, stamp: string | undefined): boolean {
+  return a === b || (stamp !== undefined && (a === undefined || b === undefined))
 }
 
 /** The human's latest message and the newest sign-off after it, which together identify the handoff the
@@ -169,29 +176,32 @@ export function rememberTranscriptScroll(
     anchor: TranscriptScrollAnchor | null
     openFolds: ReadonlySet<string>
     tailKey?: string
-    aboveSteer?: boolean
+    message?: string
   },
 ): void {
-  const { tailKey, aboveSteer, ...place } = state
+  const { tailKey, ...place } = state
   byThread.set(threadKey(slug), {
     ...place,
     anchor: state.followingTail ? null : state.anchor,
     openFolds: [...state.openFolds],
     ...(state.followingTail && tailKey !== undefined ? { tailKey } : {}),
-    ...(!state.followingTail && aboveSteer ? { aboveSteer } : {}),
   })
   scheduleSave()
-}
-
-/** Did the reader leave `slug` further back than the recent window reaches (lib/recentTranscript)? Asked before the
- *  thread's first read, so whether it has moved since, which would forget the place, is not known yet. */
-export function leftAboveSteer(slug: string): boolean {
-  return byThread.get(threadKey(slug))?.aboveSteer === true
 }
 
 /** The folds the reader had open in `slug`, if it has not moved since. */
 export function rememberedTranscriptOpenFolds(slug: string, epoch: TranscriptLandingEpoch): ReadonlySet<string> {
   return new Set(current(slug, epoch)?.openFolds)
+}
+
+/** The message the reader's place in `slug` hangs on, for a read that must reach back to it; none when the board's
+ *  `thread` says that place will not be restored. */
+export function rememberedTranscriptMessage(slug: string, thread: { lastActivityAt?: string; lastHumanAt?: string } | undefined): string | undefined {
+  const entry = byThread.get(threadKey(slug))
+  if (!entry) return undefined
+  const { epoch, followingTail } = entry
+  if (thread && (epoch.humanAt !== thread.lastHumanAt || (!followingTail && epoch.activityAt !== thread.lastActivityAt))) return undefined
+  return entry.message
 }
 
 /** Where `slug` should open on revisit, or `null` when it should use its cold-open landing. */

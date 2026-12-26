@@ -2,10 +2,10 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import {
   clearRememberedTranscriptScroll,
-  leftAboveSteer,
   MAX_REMEMBERED_THREADS,
   reloadRememberedTranscriptScroll,
   rememberedAnchor,
+  rememberedTranscriptMessage,
   rememberedTranscriptOpenFolds,
   rememberTranscriptScroll,
   resolveRememberedTranscriptScroll,
@@ -45,19 +45,6 @@ test("a reader parked mid-thread returns to the same row and viewport offset acr
   assert.deepEqual(resolveRememberedTranscriptScroll("t", epoch, ROWS), place)
   // Reading does not consume the memory: switching A -> B -> A -> C -> A preserves the place.
   assert.deepEqual(resolveRememberedTranscriptScroll("t", epoch, ROWS), place)
-})
-
-test("only a place above the human's newest turn asks for more than the recent window", () => {
-  clearRememberedTranscriptScroll()
-  const epoch = transcriptLandingEpoch([human("u0"), work("a0"), human("u1"), signOff("s1")], AT)
-  const anchor = { rowKey: "a0", viewportTop: 0 }
-  assert.equal(leftAboveSteer("t"), false)
-  rememberTranscriptScroll("t", { epoch, followingTail: false, anchor, openFolds: NONE, aboveSteer: true })
-  assert.equal(leftAboveSteer("t"), true)
-  rememberTranscriptScroll("t", { epoch, followingTail: false, anchor: { ...anchor, rowKey: "s1" }, openFolds: NONE, aboveSteer: false })
-  assert.equal(leftAboveSteer("t"), false)
-  rememberTranscriptScroll("t", { epoch, followingTail: true, anchor: null, openFolds: NONE, aboveSteer: true })
-  assert.equal(leftAboveSteer("t"), false)
 })
 
 test("a mid-thread place in a thread that moved while the reader was away opens on its landing, whatever its cached transcript says", () => {
@@ -203,4 +190,27 @@ test("a reader who left on the tail opens on the first row that arrived under it
   assert.deepEqual(resolveRememberedTranscriptScroll("t", woke, now.filter((r) => r.key !== "s1")), { kind: "tail" })
   // And a thread that has not moved is the tail it was.
   assert.deepEqual(resolveRememberedTranscriptScroll("t", transcriptLandingEpoch(before, AT, AT), now), { kind: "tail" })
+})
+
+test("a place comes back in a transcript that loads less of the thread than it was left with", () => {
+  clearRememberedTranscriptScroll()
+  const left = transcriptLandingEpoch([human("u1"), work("a1"), signOff("s1"), work("a2")], AT, AT)
+  rememberTranscriptScroll("t", { epoch: left, followingTail: false, anchor: { rowKey: "a1", viewportTop: -24 }, openFolds: NONE })
+  const short = [work("a1"), signOff("s1"), work("a2")]
+  assert.deepEqual(resolveRememberedTranscriptScroll("t", transcriptLandingEpoch(short, AT, AT), ROWS), { kind: "anchor", index: 2, anchor: { rowKey: "a1", viewportTop: -24 } })
+  assert.equal(resolveRememberedTranscriptScroll("t", transcriptLandingEpoch(short, LATER, AT), ROWS), null, "the board says the thread moved")
+  assert.equal(resolveRememberedTranscriptScroll("t", transcriptLandingEpoch(short, AT, LATER), ROWS), null, "or that the human wrote")
+})
+
+test("a read reaches back to the message a place is at, unless the board says the place is gone", () => {
+  clearRememberedTranscriptScroll()
+  const epoch = transcriptLandingEpoch([human("u1"), work("a1")], AT, AT)
+  assert.equal(rememberedTranscriptMessage("t", undefined), undefined)
+  rememberTranscriptScroll("t", { epoch, followingTail: false, anchor: { rowKey: "fold:a1", viewportTop: 0 }, openFolds: NONE, message: "u1" })
+  assert.equal(rememberedTranscriptMessage("t", undefined), "u1", "before the board has loaded")
+  assert.equal(rememberedTranscriptMessage("t", { lastActivityAt: AT, lastHumanAt: AT }), "u1")
+  assert.equal(rememberedTranscriptMessage("t", { lastActivityAt: LATER, lastHumanAt: AT }), undefined)
+  rememberTranscriptScroll("t", { epoch, followingTail: true, anchor: null, openFolds: NONE, tailKey: "a1", message: "a1" })
+  assert.equal(rememberedTranscriptMessage("t", { lastActivityAt: LATER, lastHumanAt: AT }), "a1", "a reader on the tail comes back to what arrived under it")
+  assert.equal(rememberedTranscriptMessage("t", { lastActivityAt: LATER, lastHumanAt: LATER }), undefined)
 })

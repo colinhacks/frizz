@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query"
 import type { TranscriptPage } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
+import { transcriptHistoryGrew } from "../api/transcript-live.ts"
 import type { TranscriptData } from "../hooks.ts"
 import { showToast } from "../store.ts"
 import { prependEarlierPage } from "./transcriptPagination.ts"
@@ -33,5 +34,6 @@ export async function fetchEarlierPage({ slug, cursor, expectedKey, queryClient,
   }
   beforePrepend?.(earlier)
   queryClient.setQueryData(["transcript", slug], prependEarlierPage(current as Parameters<typeof prependEarlierPage>[0], earlier))
+  transcriptHistoryGrew(slug)
   return earlier
 }

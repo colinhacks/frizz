@@ -76,11 +76,13 @@ export class TranscriptTails {
    * A thread's `sub`. It names the window the cache already holds when the server takes that — an HTTP read as
    * the thread opened, or what the last socket left before the page slept — so the server answers with only the
    * tail it lacks (app-socket.ts `claimedTranscripts`), and on a phone it asks for the recent window
-   * (lib/recentTranscript.ts). `held: false` asks for the window from nothing held.
+   * (lib/recentTranscript.ts). `held: false` asks for the window from nothing held. `key` is the thread's in the
+   * query cache, which on the Console names its project too.
    */
-  sub(slug: string, cached: Partial<TranscriptPage> | undefined, takes: ServerTakes): SocketClientMsg {
+  sub(slug: string, qc: QueryClient | null, key: string, takes: ServerTakes): SocketClientMsg {
+    const cached = qc?.getQueryData<Partial<TranscriptPage>>(["transcript", key])
     const held = takes.held ? this.claim(slug, cached?.messages) : undefined
-    const recent = takes.recent ? recentTranscript(cached) : undefined
+    const recent = takes.recent ? recentTranscript(key, cached) : undefined
     return { t: "sub", topic: "transcript", slug, ...(held ? { held } : {}), ...(recent === undefined ? {} : { recent }) }
   }
 
@@ -132,14 +134,9 @@ export class TranscriptTails {
   }
 }
 
-/** What the query cache holds for a transcript, as `TranscriptTails.sub` takes it. */
-export function cachedTranscript(qc: QueryClient | null, key: string): Partial<TranscriptPage> | undefined {
-  return qc?.getQueryData<Partial<TranscriptPage>>(["transcript", key])
-}
-
-/** Its messages, as `TranscriptTails.adopt` takes them. */
+/** The messages the query cache holds for a transcript, as `TranscriptTails.adopt` takes them. */
 export function cachedMessages(qc: QueryClient | null, key: string): readonly TranscriptMessage[] | undefined {
-  return cachedTranscript(qc, key)?.messages
+  return (qc?.getQueryData(["transcript", key]) as { messages?: TranscriptMessage[] } | undefined)?.messages
 }
 
 /**
