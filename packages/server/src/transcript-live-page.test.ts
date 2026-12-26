@@ -348,6 +348,29 @@ test("warming stops well short of the cache's entry ceiling, so a second pass fi
   }
 })
 
+test("a fold made ahead stands aside for a thread someone opens, until someone opens its own", async () => {
+  const h = harness()
+  try {
+    const [ahead, opened] = ["dddddddd-0001", "dddddddd-0002"] as const
+    // The one opened is three times as long, so in turn with it the other would be done well before.
+    for (const [id, count] of [[ahead, 3000], [opened, 9000]] as const) writeFileSync(join(h.path, "..", `${id}.jsonl`), exchanges(0, count))
+    const finished = async (openAhead: boolean): Promise<string[]> => {
+      __clearTranscriptCacheForTests()
+      const order: string[] = []
+      const folds = [warmTranscriptFold(h.project, h.store, ahead).then(() => order.push("ahead"))]
+      folds.push(transcriptFoldCaughtUp(h.project, h.store, opened).then(() => order.push("opened")))
+      if (openAhead) folds.push(transcriptFoldCaughtUp(h.project, h.store, ahead).then(() => undefined as never))
+      await Promise.all(folds)
+      return order
+    }
+    assert.deepEqual(await finished(false), ["opened", "ahead"])
+    assert.deepEqual(await finished(true), ["ahead", "opened"])
+  } finally {
+    __clearTranscriptCacheForTests()
+    h.cleanup()
+  }
+})
+
 test("a board of forty threads keeps a fold for each: reading them all again reads nothing from disk", () => {
   const h = harness()
   try {

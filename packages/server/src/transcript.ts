@@ -5239,6 +5239,12 @@ const COLD_FOLD_CONCURRENCY = 3
 const coldFolds = new Map<string, Promise<void>>()
 let coldFoldsRunning = 0
 const coldFoldQueue: Array<() => void> = []
+// The folds nobody is waiting for yet (warmTranscriptFold), by the same key. Every fold takes one turn of the loop
+// in line with the others, so one made ahead would double the wait of a person opening another thread meanwhile
+// (515ms to 1,031ms for a 109 MB transcript, measured 2026-12-26). It stands aside while a reader's fold runs, and
+// is a reader's fold itself from the moment one asks for it.
+const foldsAhead = new Set<string>()
+const FOLD_AHEAD_RECHECK_MS = 20
 
 /** One slice of a cold fold. True while there is more of the file to fold. */
 function foldSlice(snapshot: FixedTranscriptSnapshot): boolean {
@@ -5255,12 +5261,16 @@ function foldSlice(snapshot: FixedTranscriptSnapshot): boolean {
   return entry.bytesRead < snapshot.size
 }
 
-async function foldInSlices(snapshot: FixedTranscriptSnapshot): Promise<void> {
+async function foldInSlices(snapshot: FixedTranscriptSnapshot, key: string): Promise<void> {
   if (coldFoldsRunning >= COLD_FOLD_CONCURRENCY) await new Promise<void>((go) => coldFoldQueue.push(go))
   else coldFoldsRunning++
   try {
     let more = true
     while (more) {
+      if (foldsAhead.has(key) && coldFolds.size > foldsAhead.size) {
+        await new Promise((resolve) => setTimeout(resolve, FOLD_AHEAD_RECHECK_MS))
+        continue
+      }
       // One slice for each pass of the loop, whoever's it is, in line with the projects' ticks (loop-turns.ts).
       more = await new Promise<boolean>((resolve, reject) => {
         takeLoopTurn(() => {
@@ -5301,15 +5311,19 @@ export function catchUpTranscriptFold(
   }
 }
 
-/** `catchUpTranscriptFold` for a source already resolved: finding a Codex rollout walks the machine's whole tree of them. */
-function catchUpSourceFold(source: TranscriptSourceBinding): Promise<void> | undefined {
+/** `catchUpTranscriptFold` for a source already resolved: finding a Codex rollout walks the machine's whole tree of them.
+ *  `ahead`: nobody is waiting for the fold (foldsAhead). */
+function catchUpSourceFold(source: TranscriptSourceBinding, ahead = false): Promise<void> | undefined {
   let snapshot: FixedTranscriptSnapshot | undefined
   try {
     if (source.backend === "codex" && source.path.endsWith(".zst")) return undefined
     const prefix = `${source.backend}:${source.nativeId}`
     const key = foldKey(source.path, prefix)
     const running = coldFolds.get(key)
-    if (running) return running
+    if (running) {
+      if (!ahead) foldsAhead.delete(key)
+      return running
+    }
     // A stat answers "is the fold far behind?", and a subscribed thread asks it before every read of every
     // change, almost always to hear "no". The snapshot (an open, two fstats and a hash) is taken only for a
     // fold that is.
@@ -5323,7 +5337,11 @@ function catchUpSourceFold(source: TranscriptSourceBinding): Promise<void> | und
   }
   if (!snapshot) return undefined
   const key = foldKey(snapshot.path, `${snapshot.backend}:${snapshot.nativeId}`)
-  const folding = foldInSlices(snapshot).catch(() => undefined).finally(() => { coldFolds.delete(key) })
+  if (ahead) foldsAhead.add(key)
+  const folding = foldInSlices(snapshot, key).catch(() => undefined).finally(() => {
+    coldFolds.delete(key)
+    foldsAhead.delete(key)
+  })
   coldFolds.set(key, folding)
   return folding
 }
@@ -5345,6 +5363,7 @@ export async function transcriptFoldCaughtUp(
 /**
  * Fold a thread's transcript before anyone opens it, or keep the fold it has from idling out. Resolves true when it
  * folded something, and never rejects. Past TRANSCRIPT_WARM_SHARE of the cache's budget or ceiling it makes no new fold.
+ * Called for one thread at a time (transcript-warm.ts): a fold made ahead holds its slot while it stands aside for readers.
  */
 export async function warmTranscriptFold(
   project: Project,
@@ -5365,7 +5384,7 @@ export async function warmTranscriptFold(
     transcriptCache.size >= TRANSCRIPT_CACHE_MAX * TRANSCRIPT_WARM_SHARE ||
     retainedTotal() >= transcriptCacheBudget * TRANSCRIPT_WARM_SHARE
   ) return false
-  const folding = catchUpSourceFold(source)
+  const folding = catchUpSourceFold(source, true)
   if (!folding) return false
   await folding
   return true
