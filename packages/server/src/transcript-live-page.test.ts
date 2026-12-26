@@ -20,7 +20,10 @@ import {
   readClaudeTranscriptOpening,
   readLastAssistantText,
   readThreadTranscript,
+  sweepIdleTranscriptFolds,
+  TRANSCRIPT_FOLD_IDLE_MS,
   transcriptFoldCaughtUp,
+  warmTranscriptFold,
 } from "./transcript.ts"
 import { createStorage } from "./storage.ts"
 import { captureLogRecords } from "./logging.ts"
@@ -292,6 +295,32 @@ test("many cold threads at once all finish, whatever order they queue in", async
     await Promise.all(threads.map((id) => transcriptFoldCaughtUp(h.project, h.store, id)))
     for (const id of threads) assert.equal(catchUpTranscriptFold(h.project, h.store, id), undefined, id)
   } finally {
+    __clearTranscriptCacheForTests()
+    h.cleanup()
+  }
+})
+
+test("a warmed thread is folded before it is read, stays past the idle drop, and warming leaves half the budget alone", async (t) => {
+  const h = harness()
+  try {
+    const ids = ["bbbbbbbb-0001", "bbbbbbbb-0002"]
+    for (const id of ids) writeFileSync(join(h.path, "..", `${id}.jsonl`), exchanges(0, 1500))
+    __clearTranscriptCacheForTests()
+
+    assert.equal(await warmTranscriptFold(h.project, h.store, ids[0]!), true)
+    assert.equal(catchUpTranscriptFold(h.project, h.store, ids[0]!), undefined, "a click has nothing left to fold")
+
+    const start = Date.now()
+    t.mock.timers.enable({ apis: ["Date"], now: start + TRANSCRIPT_FOLD_IDLE_MS - 1_000 })
+    assert.equal(await warmTranscriptFold(h.project, h.store, ids[0]!), false, "already warm")
+    assert.equal(sweepIdleTranscriptFolds(start + TRANSCRIPT_FOLD_IDLE_MS + 1_000), 0, "kept, though nobody read it")
+
+    __setTranscriptCacheBudgetForTests(1)
+    assert.equal(await warmTranscriptFold(h.project, h.store, ids[1]!), false)
+    assert.ok(catchUpTranscriptFold(h.project, h.store, ids[1]!), "past the share, a thread is folded when it is opened")
+    await transcriptFoldCaughtUp(h.project, h.store, ids[1]!)
+  } finally {
+    __setTranscriptCacheBudgetForTests()
     __clearTranscriptCacheForTests()
     h.cleanup()
   }
