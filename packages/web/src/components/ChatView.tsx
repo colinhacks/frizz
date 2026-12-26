@@ -2851,6 +2851,7 @@ function VirtualizedThreadTranscript({
     // is the landing's to find again.
     if (tailReadyRef.current && readerMovedRef.current) {
       const place = readerAnchorRef.current
+      const rowAt = (key: string | undefined) => rowsRef.current.findIndex((row) => row.key === key)
       rememberTranscriptScroll(slug, {
         epoch: epochRef.current,
         followingTail: next.following,
@@ -2858,6 +2859,7 @@ function VirtualizedThreadTranscript({
         openFolds: openFoldsRef.current,
         // The last message the reader has under them: what arrives below it while they are away is new.
         tailKey: next.following ? rowsRef.current.findLast((row) => row.kind === "message")?.key : undefined,
+        aboveSteer: !next.following && place !== null && rowAt(place.rowKey) < rowAt(epochRef.current.steerKey),
       })
     }
   }, [captureReaderAnchor, signOffElement, slug, transcriptRef, virtualizer])

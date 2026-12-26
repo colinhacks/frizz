@@ -10740,8 +10740,8 @@ export type TranscriptPage = z.infer<typeof TranscriptPage>
 export const ThreadFiles = TranscriptPage.pick({ editedFiles: true, worktreeChanges: true, scratch: true })
 export type ThreadFiles = z.infer<typeof ThreadFiles>
 
-// A page on a slow connection (a phone) asks for a thread's RECENT window: its newest messages back to the
-// human's last one when that is near, and the rest page by page (`threadTranscriptEarlier`). `true` when the
+// A page on a slow connection (a phone) asks for a thread's RECENT window: its newest messages, back to the
+// human's newest turn, and the rest page by page (`threadTranscriptEarlier`). `true` when the
 // page holds nothing of the thread yet; otherwise the `beforeCursor` of what it holds, and the answer then
 // starts where that does, so messages arriving never push one off the top of what is being read. It never
 // reaches further back than the latest window. Left out, the answer is the latest window.
@@ -10853,9 +10853,9 @@ export type BoardResyncReason = "boot" | "expired" | "ahead" | "oversized"
 export type TranscriptPushPage = Omit<TranscriptPage, "messages" | "editedFiles" | "worktreeChanges" | "scratch">
 
 export type SocketServerMsg =
-  // `transcriptHeld`, `transcriptRecent` and `ping`: this server takes a `sub` that names the window held,
-  // or asks for the recent one, and answers a `ping`. A server from before either leaves them out, and the client sends neither (a strict server
-  // closes the socket on a field or a message it does not know).
+  // `transcriptHeld`, `transcriptRecent` and `ping`: this server takes a `sub` that names the window held or
+  // asks for the recent one, and answers a `ping`. A server from before one leaves it out, and the client does
+  // not send it (a strict server closes the socket on a field or a message it does not know).
   | { t: "hello"; bootId: string; seq: number; transcriptHeld?: true; transcriptRecent?: true; ping?: true }
   | { t: "board-resync"; reason: BoardResyncReason }
   | { t: "event"; event: ServerEvent }

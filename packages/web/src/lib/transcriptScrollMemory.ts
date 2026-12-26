@@ -77,6 +77,8 @@ interface StoredTranscriptScroll {
   openFolds: readonly string[]
   /** For a reader on the tail, the last message row they had: what arrives under it is what is new. */
   tailKey?: string
+  /** The place is above the human's newest turn, so a page that opens on the recent window would not hold it. */
+  aboveSteer?: true
 }
 
 const isPlace = (value: unknown): value is StoredTranscriptScroll => {
@@ -167,16 +169,24 @@ export function rememberTranscriptScroll(
     anchor: TranscriptScrollAnchor | null
     openFolds: ReadonlySet<string>
     tailKey?: string
+    aboveSteer?: boolean
   },
 ): void {
-  const { tailKey, ...place } = state
+  const { tailKey, aboveSteer, ...place } = state
   byThread.set(threadKey(slug), {
     ...place,
     anchor: state.followingTail ? null : state.anchor,
     openFolds: [...state.openFolds],
     ...(state.followingTail && tailKey !== undefined ? { tailKey } : {}),
+    ...(!state.followingTail && aboveSteer ? { aboveSteer } : {}),
   })
   scheduleSave()
+}
+
+/** Did the reader leave `slug` further back than the recent window reaches (lib/recentTranscript)? Asked before the
+ *  thread's first read, so whether it has moved since, which would forget the place, is not known yet. */
+export function leftAboveSteer(slug: string): boolean {
+  return byThread.get(threadKey(slug))?.aboveSteer === true
 }
 
 /** The folds the reader had open in `slug`, if it has not moved since. */

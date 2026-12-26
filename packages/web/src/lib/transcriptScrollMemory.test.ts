@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import {
   clearRememberedTranscriptScroll,
+  leftAboveSteer,
   MAX_REMEMBERED_THREADS,
   reloadRememberedTranscriptScroll,
   rememberedAnchor,
@@ -44,6 +45,19 @@ test("a reader parked mid-thread returns to the same row and viewport offset acr
   assert.deepEqual(resolveRememberedTranscriptScroll("t", epoch, ROWS), place)
   // Reading does not consume the memory: switching A -> B -> A -> C -> A preserves the place.
   assert.deepEqual(resolveRememberedTranscriptScroll("t", epoch, ROWS), place)
+})
+
+test("only a place above the human's newest turn asks for more than the recent window", () => {
+  clearRememberedTranscriptScroll()
+  const epoch = transcriptLandingEpoch([human("u0"), work("a0"), human("u1"), signOff("s1")], AT)
+  const anchor = { rowKey: "a0", viewportTop: 0 }
+  assert.equal(leftAboveSteer("t"), false)
+  rememberTranscriptScroll("t", { epoch, followingTail: false, anchor, openFolds: NONE, aboveSteer: true })
+  assert.equal(leftAboveSteer("t"), true)
+  rememberTranscriptScroll("t", { epoch, followingTail: false, anchor: { ...anchor, rowKey: "s1" }, openFolds: NONE, aboveSteer: false })
+  assert.equal(leftAboveSteer("t"), false)
+  rememberTranscriptScroll("t", { epoch, followingTail: true, anchor: null, openFolds: NONE, aboveSteer: true })
+  assert.equal(leftAboveSteer("t"), false)
 })
 
 test("a mid-thread place in a thread that moved while the reader was away opens on its landing, whatever its cached transcript says", () => {

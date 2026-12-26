@@ -429,7 +429,7 @@ export function latestConfirmation(dataUpdatedAt: number | undefined, newestRend
 // Preserve optimistic sends across a poll refetch too (not just the socket push) — see mergeOptimistic.
 async function fetchTranscript(qc: QueryClient, slug: string): Promise<TranscriptData> {
   const ticket = threadFilesTicket(slug)
-  const recent = recentTranscript(qc.getQueryData<PaginatedTranscriptData>(["transcript", slug]))
+  const recent = recentTranscript(qc.getQueryData<PaginatedTranscriptData>(["transcript", slug]), slug)
   const res = await rpc.threadTranscript(recent === undefined ? { slug } : { slug, recent })
   const prev = qc.getQueryData<TranscriptData>(["transcript", slug])
   const reconciled = reconcileLatestPage(prev as PaginatedTranscriptData | undefined, res)

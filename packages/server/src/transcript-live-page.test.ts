@@ -1,4 +1,4 @@
-import type { TranscriptMessage } from "@frizz/shared"
+import { questionAnswerMessage, type TranscriptMessage } from "@frizz/shared"
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import fs, { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
@@ -28,6 +28,7 @@ import {
 } from "./transcript.ts"
 import { createStorage } from "./storage.ts"
 import { captureLogRecords } from "./logging.ts"
+import { isHumanTurn, lastHumanTurnIndex } from "../../web/src/lib/messagePresentation.ts"
 import type { Project } from "./project.ts"
 
 // What the latest-page read costs on a LIVE transcript: the /ws producer runs it after every append of
@@ -43,6 +44,8 @@ const exchanges = (from: number, n: number) => {
   for (let i = from; i < from + n; i++) lines.push(USER(`user-${i}`), ASSISTANT(`a-${i}`, `assistant-${i} ${"x".repeat(200)}`))
   return lines.map((line) => line + "\n").join("")
 }
+
+const steps = (n: number) => Array.from({ length: n }, (_, i) => ASSISTANT(`s-${i}`, `step ${i}`)).join("\n")
 
 function harness() {
   const slug = `-tmp-frizz-live-page-${process.pid}-${Math.random().toString(36).slice(2, 8)}`
@@ -151,7 +154,10 @@ test("latestTranscriptWindow given the head it would compute returns the identic
 test("the recent window pages back into the rest, keeps its head as messages arrive, and is never wider than the latest one", () => {
   const h = harness()
   const texts = (page: { messages: readonly { text: string }[] }) => page.messages.map((m) => m.text)
-  const recent = (held: true | string) => readLatestThreadTranscriptPageRead(h.project, h.store, "t")!.recentPage!(held)
+  const recent = (held: true | string) => {
+    const read = readLatestThreadTranscriptPageRead(h.project, h.store, "t")!
+    return read.recentPage?.(held) ?? read.page
+  }
   try {
     writeFileSync(h.path, exchanges(0, 60))
     const all = texts(readLatestThreadTranscriptPage(h.project, h.store, "t"))
@@ -173,6 +179,7 @@ test("the recent window pages back into the rest, keeps its head as messages arr
     writeFileSync(`${h.path}.new`, exchanges(900, 60))
     fs.renameSync(`${h.path}.new`, h.path)
     assert.equal(recent(first.beforeCursor!).messages.length, RECENT_WINDOW.items, "a cursor from a transcript since replaced holds nothing")
+    assert.equal(recent("bm90LWEtY3Vyc29y").messages.length, RECENT_WINDOW.items, "nor does one this server cannot read")
 
     writeFileSync(h.path, exchanges(0, 3))
     assert.deepEqual(recent(true), readLatestThreadTranscriptPage(h.project, h.store, "t"), "a short thread is whole")
@@ -196,29 +203,53 @@ test("a recent window cut later shows what a cut of the whole thread shows, back
   }
 })
 
-test("a recent window still opens on a sign-off file saved before the latest window", () => {
+test("a recent window still opens on a sign-off file saved before it", () => {
   const h = harness()
   try {
     h.store.setSignOffFile("t")
     h.store.saveSignOff("t", { atMs: Date.parse("2026-07-10T18:00:00.500Z"), note: "saved", text: "What is true now" })
-    writeFileSync(h.path, `${USER("ask")}\n${Array.from({ length: 600 }, (_, i) => ASSISTANT(`s-${i}`, `step ${i}`)).join("\n")}`)
-    const copies = (messages: readonly TranscriptMessage[]) => messages.flatMap((m) => (m.pinnedFromSourceId ? [m.text] : []))
-    const latest = readLatestThreadTranscriptPage(h.project, h.store, "t")
-    assert.ok(copies(latest.messages).includes("What is true now") && copies(latest.messages).includes("ask"))
-    const cut = readLatestThreadTranscriptPageRead(h.project, h.store, "t")!.recentPage!(true)
-    assert.deepEqual(copies(cut.messages), copies(latest.messages))
-    assert.equal(cut.messages.length, RECENT_WINDOW.items + copies(latest.messages).length)
+    writeFileSync(h.path, `${USER("first ask")}\n${steps(600)}\n${USER("ask")}\n${ASSISTANT("reply", "reply")}\n`)
+    const read = readLatestThreadTranscriptPageRead(h.project, h.store, "t")!
+    const cut = read.recentPage!(true)
+    assert.ok(cut.messages.length < read.page.messages.length)
+    const files = (messages: readonly TranscriptMessage[]) => messages.flatMap((m) => (m.pinnedFromSourceId ? [m.text] : []))
+    assert.deepEqual(files(cut.messages), ["What is true now"])
+    assert.deepEqual(files(cut.messages), files(read.page.messages))
   } finally {
     h.cleanup()
   }
 })
 
-test("the recent window reaches the human's last message when it is near, and stays put when it is far", () => {
-  const thread = (since: number) => projectClaudeTranscript([USER("older"), ASSISTANT("a", "older"), USER("ask"), ...Array.from({ length: since }, (_, i) => ASSISTANT(`s-${i}`, `step ${i}`))].join("\n"))
-  const near = thread(RECENT_WINDOW.items + 50)
-  assert.equal(near[recentWindowStart(near)].text, "ask")
-  const far = thread(RECENT_WINDOW.items + RECENT_WINDOW.askReachItems + 50)
-  assert.equal(far.length - recentWindowStart(far), RECENT_WINDOW.items)
+// The browser opens a thread at rest on the human's newest turn, and keeps a reader's place against it. So whatever
+// the browser's rule picks out of the latest window has to be in the recent one, or a phone opens somewhere else.
+test("a recent window opens a thread where the latest one does", () => {
+  const said = (text: string): TranscriptMessage => ({ sourceId: text, role: "user", text, tools: [], parts: [] })
+  const work = (n: number, name = "step"): TranscriptMessage[] => Array.from({ length: n }, (_, i) => ({ sourceId: `${name}-${i}`, role: "assistant", text: `${name} ${i}`, tools: [], parts: [] }))
+  const pressed: TranscriptMessage = { sourceId: "snoozed", role: "assistant", kind: "event", boundary: "human", text: "", tools: [], parts: [] }
+  const answers: TranscriptMessage = { ...said("answers"), wake: true, text: questionAnswerMessage([{ questionId: "qst_1", question: "Push it?", chosen: ["Yes"] }]) }
+  const woken: TranscriptMessage = { ...said("woken"), wake: true }
+  const far = RECENT_WINDOW.items * 5
+  for (const [name, messages, opens, cuts] of [
+    ["a long turn", [...work(200, "old"), said("ask"), ...work(far)], "ask", true],
+    ["a turn Frizz woke since", [...work(200, "old"), said("ask"), ...work(far), woken, ...work(5, "late")], "ask", true],
+    ["an answered question", [said("ask"), ...work(far), answers, ...work(60, "late")], "answers", true],
+    ["a snooze at the end", [...work(100, "old"), said("ask"), ...work(far), pressed], "ask", true],
+    ["a snooze with work after it", [said("ask"), ...work(far), pressed, ...work(60, "late")], "snoozed", true],
+    ["a short turn", [...work(200, "old"), said("ask"), ...work(5)], "ask", true],
+    ["a turn past the latest window", [said("ask"), ...work(900)], undefined, false],
+  ] as [string, TranscriptMessage[], string | undefined, boolean][]) {
+    const latest = latestWindowStart(messages)
+    const start = recentWindowStart(messages)
+    const landing = (from: number) => {
+      const window = messages.slice(from)
+      const at = window[lastHumanTurnIndex(window)]
+      return isHumanTurn(at) ? at.sourceId : undefined
+    }
+    assert.equal(landing(latest), opens, name)
+    assert.equal(landing(start), opens, name)
+    assert.equal(start > latest, cuts, name)
+    assert.ok(messages.length - start >= RECENT_WINDOW.items, name)
+  }
 })
 
 test("a cold fold runs in slices with the event loop between them, and the read after it sees what one whole fold would", async () => {
