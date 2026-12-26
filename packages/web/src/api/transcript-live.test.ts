@@ -58,6 +58,18 @@ test("a thread whose first read is still coming down is subscribed once it lands
   stops.forEach((stop) => stop())
 })
 
+test("a thread whose first read failed is subscribed at once, while the read is still being retried", async () => {
+  const qc = makeClient()
+  initTranscriptLive(qc)
+  const observer = new QueryObserver(qc, { queryKey: ["transcript", "failing"], queryFn: () => Promise.reject(new Error("down")), retry: 1, retryDelay: DRIP_WAIT + 300 })
+  const stop = observer.subscribe(() => {})
+  await sleep(DRIP_WAIT)
+  assert.equal(qc.getQueryState(["transcript", "failing"])?.fetchStatus, "fetching")
+  assert.equal(_transcriptLiveState().tracked.get("failing")?.live, true)
+  stop()
+  qc.clear()
+})
+
 test("the live window caps at 24 by observation recency; older slugs stay tracked but not live", async () => {
   const qc = makeClient()
   initTranscriptLive(qc)
