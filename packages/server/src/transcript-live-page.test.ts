@@ -196,6 +196,22 @@ test("a recent window cut later shows what a cut of the whole thread shows, back
   }
 })
 
+test("a recent window reaches back to the message a page opens on, and no further than the latest window", () => {
+  const h = harness()
+  try {
+    writeFileSync(h.path, exchanges(0, 250))
+    const whole = readLatestThreadTranscriptPage(h.project, h.store, "t")
+    const through = (id: string) => readLatestThreadTranscriptPageRead(h.project, h.store, "t")!.recentPage!({ through: id })
+    const at = whole.messages[whole.messages.length - 150].sourceId!
+    assert.equal(through(at).messages[0].sourceId, at)
+    assert.deepEqual(through(whole.messages[0].sourceId!), whole)
+    assert.equal(through(whole.messages.at(-3)!.sourceId!).messages.length, RECENT_WINDOW.items, "a message the window holds anyway leaves it as it is")
+    assert.equal(through("claude:gone").messages.length, RECENT_WINDOW.items)
+  } finally {
+    h.cleanup()
+  }
+})
+
 test("a recent window still opens on a sign-off file saved before the latest window", () => {
   const h = harness()
   try {

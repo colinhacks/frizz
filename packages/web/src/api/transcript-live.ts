@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query"
 import { subscribe as subscribeStore } from "valtio/vanilla"
 import type { BoardSnapshot } from "@frizz/shared"
 import { store, threadBySlug } from "../store.ts"
+import { isMobileViewport } from "../lib/mobile.ts"
 import { subscribeTranscript, transcriptPushed, unsubscribeTranscript } from "./socket.ts"
 
 // ── Observer-driven transcript liveness ────────────────────────────────────────────────────────────────
@@ -148,6 +149,17 @@ function onBoardChange(): void {
  */
 export function transcriptFedBySocket(slug: string): boolean {
   return tracked.get(slug)?.live === true && transcriptPushed(slug)
+}
+
+/**
+ * The reader paged further back, so the page holds more than the window its subscription was cut to on a phone
+ * (lib/recentTranscript): subscribed again, the pushes begin where the page now does. Without it a background
+ * command launched in that history went on reading as running after it ended, since no push reached its row.
+ */
+export function transcriptHistoryGrew(slug: string): void {
+  if (!isMobileViewport() || !tracked.get(slug)?.live) return
+  unsubscribeTranscript(slug)
+  subscribeTranscript(slug)
 }
 
 // Entry point — called once from main alongside connectSync. Idempotent; inert until a transcript query

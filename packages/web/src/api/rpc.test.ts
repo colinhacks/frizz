@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { assertMutationAllowedDuringControlPlaneTransition, CONTROL_PLANE_RESTARTING_MESSAGE, isKeptDeliveryError, isRetryableRpcError, isUnreachableRpcError, LOST_ANSWER_MESSAGE, parseRpcResponse, queryPriority, routeCall, UNSENT_MESSAGE } from "./rpc.ts"
+import { assertMutationAllowedDuringControlPlaneTransition, CONTROL_PLANE_RESTARTING_MESSAGE, isKeptDeliveryError, isRefusedInput, isRetryableRpcError, isUnreachableRpcError, LOST_ANSWER_MESSAGE, parseRpcResponse, queryPriority, routeCall, UNSENT_MESSAGE } from "./rpc.ts"
 import { store } from "../store.ts"
 import { RELAY_BOARD_OFFLINE_TEXT, RELAY_OWNERSHIP_CHANGED_TEXT } from "@frizz/shared"
 
@@ -52,6 +52,13 @@ test("a kept follow-up failure is readable on the thrown error", async () => {
   assert.equal((kept as Error).message, "cold resume failed")
   const plain = await parseRpcResponse(new Response(JSON.stringify({ error: "stale tab" }), { status: 500 }), "followUp").then(() => null, (e: unknown) => e)
   assert.equal(isKeptDeliveryError(plain), false)
+})
+
+test("input the server refused before running the call is told from a failure of the call", async () => {
+  const thrown = (status: number) => parseRpcResponse(new Response(JSON.stringify({ error: "no" }), { status }), "threadTranscript").then(() => null, (e: unknown) => e)
+  assert.equal(isRefusedInput(await thrown(400)), true)
+  assert.equal(isRefusedInput(await thrown(500)), false)
+  assert.equal(isRefusedInput(new TypeError("Failed to fetch")), false)
 })
 
 // ── THE CONSOLE'S ROUTING (routeCall) ─────────────────────────────────────────────────────────────

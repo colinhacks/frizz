@@ -62,6 +62,11 @@ function plainReason(res: Response, body: string): string | null {
   return line && line.length <= 200 ? line : null
 }
 
+/** Did the server refuse a call's input before running it? */
+export function isRefusedInput(error: unknown): boolean {
+  return (error as { refusedInput?: unknown } | null)?.refusedInput === true
+}
+
 function markRetryable(error: Error): Error {
   Object.defineProperty(error, "retryableRpc", { value: true, enumerable: false })
   return error
@@ -111,6 +116,7 @@ export async function parseRpcResponse(res: Response, name: string): Promise<unk
   if (!res.ok) {
     const error = new Error(typeof json.error === "string" ? json.error : `RPC ${name} failed`)
     if (json.kept === true) Object.defineProperty(error, "deliveryKept", { value: true, enumerable: false })
+    if (res.status === 400) Object.defineProperty(error, "refusedInput", { value: true, enumerable: false })
     throw json.retryable === true ? markRetryable(error) : error
   }
   return json.result

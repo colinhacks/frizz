@@ -1890,7 +1890,7 @@ test("recent: a sub for the recent window is pushed that window, growing from it
     readTranscript: () => {
       const read = all
       const from = (start: number) => ({ messages: read.slice(start), page: page(start) })
-      return { ...from(0), recent: (recent) => from(recent === true ? read.length - 10 : Number(recent.slice(3))) }
+      return { ...from(0), recent: (recent) => from(typeof recent === "string" ? Number(recent.slice(3)) : read.length - 10) }
     },
   })
   const rebuild = (held: TranscriptMessage[], m: SocketServerMsg) => {

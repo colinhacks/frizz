@@ -12,7 +12,7 @@ import { noteServerBootId } from "./boot.ts"
 import { rpc, rpcFor } from "./rpc.ts"
 import { connectSSE, rebindSSEProject, suspendSSE } from "./sse.ts"
 import { writeTranscriptPush } from "./transcript-push.ts"
-import { cachedMessages, cachedTranscript, serverTakes, TranscriptTails, WS_PATCH_QUERY, type ServerTakes } from "./wirePatch.ts"
+import { cachedMessages, serverTakes, TranscriptTails, WS_PATCH_QUERY, type ServerTakes } from "./wirePatch.ts"
 import { invalidateInteractionQueries } from "./interaction-cache.ts"
 import { FRIZZ_ROUTE_PREFIX } from "@frizz/shared"
 import { apiBase, isConsolePath, projectSlug } from "../lib/base-path.ts"
@@ -167,7 +167,7 @@ let subTakes: ServerTakes = { held: false, recent: false }
 let serverTakesPing = false
 
 function transcriptSub(slug: string, takes = subTakes): SocketClientMsg {
-  return tails.sub(slug, cachedTranscript(qc, slug), takes)
+  return tails.sub(slug, qc, slug, takes)
 }
 
 // WHICH PROJECT THE LIVE FEED IS ON — one copy of that fact, kept by the module that actually holds the

@@ -1,10 +1,11 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { QueryClient } from "@tanstack/react-query"
-import { diffJson, heldWindowSplice, type BoardDelta, type ThreadView, type TranscriptMessage } from "@frizz/shared"
+import { diffJson, heldWindowSplice, type BoardDelta, type ThreadView, type TranscriptMessage, type TranscriptPage } from "@frizz/shared"
 import { cachedMessages, expandBoardDelta, TranscriptTails } from "./wirePatch.ts"
 import { keyThread, unkeyThread } from "./consoleFeed.ts"
 import { writeTranscriptPush } from "./transcript-push.ts"
+import { clearRememberedTranscriptScroll, rememberTranscriptScroll } from "../lib/transcriptScrollMemory.ts"
 
 const msg = (text: string): TranscriptMessage => ({ role: "assistant", text, tools: [], parts: [] })
 const thread = (id: string, over: Partial<ThreadView> = {}): ThreadView =>
@@ -102,18 +103,26 @@ test("a claim names a long window whole, pinned cards included, and the server's
 test("a phone's subscription asks for the recent window from where its own begins, and a desktop's never does", () => {
   const saved = Object.getOwnPropertyDescriptor(globalThis, "window")
   const layout = (phone: boolean) => Object.defineProperty(globalThis, "window", { configurable: true, value: { matchMedia: () => ({ matches: phone }) } })
-  const sub = (cached: Parameters<TranscriptTails["sub"]>[1], recent = true) => new TranscriptTails().sub("t", cached, { held: false, recent })
+  const sub = (cached?: Partial<TranscriptPage>, recent = true) => {
+    const qc = new QueryClient()
+    if (cached) qc.setQueryData(["transcript", "acme~t"], cached)
+    return new TranscriptTails().sub("t", qc, "acme~t", { held: false, recent })
+  }
   const plain = { t: "sub", topic: "transcript", slug: "t" }
   const page = { messages: [], transcriptKey: "k", hasEarlier: true, beforeCursor: "c-1" }
   try {
     layout(true)
-    assert.deepEqual(sub(undefined), { ...plain, recent: true })
+    assert.deepEqual(sub(), { ...plain, recent: true })
+    const at = "2026-11-27T10:00:00.000Z"
+    rememberTranscriptScroll("acme~t", { epoch: { steerKey: "u1", latestSignOffKey: undefined, activityAt: at, humanAt: at }, followingTail: false, anchor: { rowKey: "a1", viewportTop: 0 }, openFolds: new Set() })
+    assert.deepEqual(sub(), { ...plain, recent: { through: "a1" } }, "with nothing held, back to where the reader left it")
     assert.deepEqual(sub(page), { ...plain, recent: "c-1" })
     assert.deepEqual(sub({ ...page, hasEarlier: false, beforeCursor: null }), plain, "a page holding the thread from its start asks for all of it")
     assert.deepEqual(sub(page, false), plain, "a server from before the field is not sent it")
     layout(false)
     assert.deepEqual(sub(page), plain)
   } finally {
+    clearRememberedTranscriptScroll()
     if (saved) Object.defineProperty(globalThis, "window", saved)
     else delete (globalThis as { window?: unknown }).window
   }

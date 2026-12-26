@@ -5,6 +5,7 @@ import {
   MAX_REMEMBERED_THREADS,
   reloadRememberedTranscriptScroll,
   rememberedAnchor,
+  rememberedTranscriptMessage,
   rememberedTranscriptOpenFolds,
   rememberTranscriptScroll,
   resolveRememberedTranscriptScroll,
@@ -189,4 +190,30 @@ test("a reader who left on the tail opens on the first row that arrived under it
   assert.deepEqual(resolveRememberedTranscriptScroll("t", woke, now.filter((r) => r.key !== "s1")), { kind: "tail" })
   // And a thread that has not moved is the tail it was.
   assert.deepEqual(resolveRememberedTranscriptScroll("t", transcriptLandingEpoch(before, AT, AT), now), { kind: "tail" })
+})
+
+test("a place comes back in a transcript that loads less of the thread than it was left with", () => {
+  clearRememberedTranscriptScroll()
+  const left = transcriptLandingEpoch([human("u1"), work("a1"), signOff("s1"), work("a2")], AT, AT)
+  rememberTranscriptScroll("t", { epoch: left, followingTail: false, anchor: { rowKey: "a1", viewportTop: -24 }, openFolds: NONE })
+  const short = [work("a1"), signOff("s1"), work("a2")]
+  assert.deepEqual(resolveRememberedTranscriptScroll("t", transcriptLandingEpoch(short, AT, AT), ROWS), { kind: "anchor", index: 2, anchor: { rowKey: "a1", viewportTop: -24 } })
+  assert.equal(resolveRememberedTranscriptScroll("t", transcriptLandingEpoch(short, LATER, AT), ROWS), null, "the board says the thread moved")
+  assert.equal(resolveRememberedTranscriptScroll("t", transcriptLandingEpoch(short, AT, LATER), ROWS), null, "or that the human wrote")
+})
+
+test("a read reaches back to the message a place hangs on, unless the board says the place is gone", () => {
+  clearRememberedTranscriptScroll()
+  const epoch = transcriptLandingEpoch([human("u1"), work("a1")], AT, AT)
+  const place = (rowKey: string) => rememberTranscriptScroll("t", { epoch, followingTail: false, anchor: { rowKey, viewportTop: 0 }, openFolds: NONE })
+  assert.equal(rememberedTranscriptMessage("t", undefined), undefined)
+  place("a1")
+  assert.equal(rememberedTranscriptMessage("t", undefined), "a1", "before the board has loaded")
+  assert.equal(rememberedTranscriptMessage("t", { lastActivityAt: AT, lastHumanAt: AT }), "a1")
+  assert.equal(rememberedTranscriptMessage("t", { lastActivityAt: LATER, lastHumanAt: AT }), undefined)
+  place("settled-questions:a1")
+  assert.equal(rememberedTranscriptMessage("t", undefined), "a1")
+  rememberTranscriptScroll("t", { epoch, followingTail: true, anchor: null, openFolds: NONE, tailKey: "a1" })
+  assert.equal(rememberedTranscriptMessage("t", { lastActivityAt: LATER, lastHumanAt: AT }), "a1", "a reader on the tail comes back to what arrived under it")
+  assert.equal(rememberedTranscriptMessage("t", { lastActivityAt: LATER, lastHumanAt: LATER }), undefined)
 })

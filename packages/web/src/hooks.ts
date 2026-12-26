@@ -10,7 +10,7 @@ import { childThreadsOf } from "./lib/childThreads.ts"
 import { forksFromKey, forksKey, type ForkRef } from "./lib/forkDividers.ts"
 import { carriesOwedSteps } from "./lib/awaitingPresentation.ts"
 import { openQuestionCount } from "./lib/questionsFeed.ts"
-import { rpc } from "./api/rpc.ts"
+import { isRefusedInput, rpc } from "./api/rpc.ts"
 import { retryTranscriptSocket, subscribeFile, subscribeTranscript, unsubscribeFile, unsubscribeTranscript } from "./api/socket.ts"
 import { transcriptFedBySocket } from "./api/transcript-live.ts"
 import { commitTranscriptPage, threadFilesTicket, ticketTranscriptPage } from "./lib/threadFilesRefresh.ts"
@@ -429,8 +429,14 @@ export function latestConfirmation(dataUpdatedAt: number | undefined, newestRend
 // Preserve optimistic sends across a poll refetch too (not just the socket push) — see mergeOptimistic.
 async function fetchTranscript(qc: QueryClient, slug: string): Promise<TranscriptData> {
   const ticket = threadFilesTicket(slug)
-  const recent = recentTranscript(qc.getQueryData<PaginatedTranscriptData>(["transcript", slug]))
-  const res = await rpc.threadTranscript(recent === undefined ? { slug } : { slug, recent })
+  const recent = recentTranscript(slug, qc.getQueryData<PaginatedTranscriptData>(["transcript", slug]))
+  // A tab outlives the server it was loaded from, and one from before `recent` refuses the field.
+  const res = recent === undefined
+    ? await rpc.threadTranscript({ slug })
+    : await rpc.threadTranscript({ slug, recent }).catch((error: unknown) => {
+        if (!isRefusedInput(error)) throw error
+        return rpc.threadTranscript({ slug })
+      })
   const prev = qc.getQueryData<TranscriptData>(["transcript", slug])
   const reconciled = reconcileLatestPage(prev as PaginatedTranscriptData | undefined, res)
   // The page carries the rail's file groups too. Whether they are written is decided when React Query

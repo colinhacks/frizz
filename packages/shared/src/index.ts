@@ -10743,9 +10743,14 @@ export type ThreadFiles = z.infer<typeof ThreadFiles>
 // A page on a slow connection (a phone) asks for a thread's RECENT window: its newest messages back to the
 // human's last one when that is near, and the rest page by page (`threadTranscriptEarlier`). `true` when the
 // page holds nothing of the thread yet; otherwise the `beforeCursor` of what it holds, and the answer then
-// starts where that does, so messages arriving never push one off the top of what is being read. It never
-// reaches further back than the latest window. Left out, the answer is the latest window.
-export const RecentTranscript = z.union([z.literal(true), TranscriptPageCursor])
+// starts where that does, so messages arriving never push one off the top of what is being read. `through` is
+// `true` for a page that opens on a message it was left at: the answer reaches back to that `sourceId` as well.
+// It never reaches further back than the latest window. Left out, the answer is the latest window.
+export const RecentTranscript = z.union([
+  z.literal(true),
+  TranscriptPageCursor,
+  z.object({ through: z.string().min(1).max(512) }).strict(),
+])
 export type RecentTranscript = z.infer<typeof RecentTranscript>
 
 export const TranscriptInput = z.object({ slug: ThreadSlug, recent: RecentTranscript.optional() }).strict()

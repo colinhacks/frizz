@@ -130,11 +130,17 @@ function current(slug: string, epoch: TranscriptLandingEpoch): StoredTranscriptS
 }
 
 function sameSteer(a: TranscriptLandingEpoch, b: TranscriptLandingEpoch): boolean {
-  return a.steerKey === b.steerKey && a.humanAt === b.humanAt
+  return a.humanAt === b.humanAt && sameUnlessUnloaded(a.steerKey, b.steerKey, a.humanAt)
 }
 
 function sameEpoch(a: TranscriptLandingEpoch, b: TranscriptLandingEpoch): boolean {
-  return sameSteer(a, b) && a.latestSignOffKey === b.latestSignOffKey && a.activityAt === b.activityAt
+  return sameSteer(a, b) && a.activityAt === b.activityAt && sameUnlessUnloaded(a.latestSignOffKey, b.latestSignOffKey, a.activityAt)
+}
+
+// A phone that has read back holds messages its next open does not load (lib/recentTranscript), so a key only one
+// of the two has says nothing. The board's stamp, equal by then, says none was written in between.
+function sameUnlessUnloaded(a: string | undefined, b: string | undefined, stamp: string | undefined): boolean {
+  return a === b || (stamp !== undefined && (a === undefined || b === undefined))
 }
 
 /** The human's latest message and the newest sign-off after it, which together identify the handoff the
@@ -182,6 +188,16 @@ export function rememberTranscriptScroll(
 /** The folds the reader had open in `slug`, if it has not moved since. */
 export function rememberedTranscriptOpenFolds(slug: string, epoch: TranscriptLandingEpoch): ReadonlySet<string> {
   return new Set(current(slug, epoch)?.openFolds)
+}
+
+/** The message the reader's place in `slug` hangs on, for a read that must reach back to it; none when the board's
+ *  `thread` says that place will not be restored. */
+export function rememberedTranscriptMessage(slug: string, thread: { lastActivityAt?: string; lastHumanAt?: string } | undefined): string | undefined {
+  const entry = byThread.get(threadKey(slug))
+  if (!entry) return undefined
+  const { epoch, followingTail } = entry
+  if (thread && (epoch.humanAt !== thread.lastHumanAt || (!followingTail && epoch.activityAt !== thread.lastActivityAt))) return undefined
+  return (followingTail ? entry.tailKey : entry.anchor?.rowKey)?.replace(/^(settled-)?questions:/, "")
 }
 
 /** Where `slug` should open on revisit, or `null` when it should use its cold-open landing. */

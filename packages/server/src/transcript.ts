@@ -3682,9 +3682,13 @@ export function recentWindowStart(messages: readonly TranscriptMessage[], memo?:
 
 const isPendingBackground = (call: TranscriptToolCall): boolean => call.status === "pending" && call.backgroundState === "background"
 
-/** What `latestTranscriptWindow` draws from before its start. */
-const showsAheadOfWindow = (message: TranscriptMessage): boolean =>
-  !!message.agentInstruction || message.signOffFile !== undefined || (message.role === "user" && isHumanBoundary(message)) || message.tools.some(isPendingBackground)
+/** The messages before `start` that `latestTranscriptWindow` can draw ahead of a window beginning there or later. */
+function aheadOfWindow(messages: readonly TranscriptMessage[], start: number): TranscriptMessage[] {
+  const before = messages.slice(0, start)
+  const file = before.findLast((message) => message.signOffFile !== undefined)
+  const human = before.findLast((message) => message.role === "user" && isHumanBoundary(message))
+  return before.filter((message) => message === file || message === human || !!message.agentInstruction || message.tools.some(isPendingBackground))
+}
 
 // sha256 of a source id, kept: a pinned row is re-minted on every read for as long as its shell runs.
 const pinnedIds = new Map<string, string>()
@@ -5793,7 +5797,7 @@ function readLatestThreadPage(
   }
   const bytes = snapshot.size
   if (cold || !projected.length || (opts.recent === undefined && !opts.keepRecent)) return { projected, bytes, page }
-  const ahead = projected.slice(0, canonicalStart).filter(showsAheadOfWindow)
+  const ahead = aheadOfWindow(projected, canonicalStart)
   const recentPage = recentPageReader({
     messages: [...ahead, ...projected.slice(canonicalStart)],
     start: ahead.length,
@@ -5821,8 +5825,7 @@ interface KeptWindow {
 // would hold the thread's whole projection, and for some backends the file's text, past every budget they have.
 function recentPageReader(kept: KeptWindow): (recent: RecentTranscript) => TranscriptPage {
   return (recent) => {
-    const held = recent === true ? undefined : heldWindowStart(kept, recent)
-    const start = Math.max(kept.start, held ?? recentWindowStart(kept.messages, kept.memo))
+    const start = Math.max(kept.start, askedWindowStart(kept, recent))
     const window = latestTranscriptWindow(kept.messages, start)
     const hasEarlier = kept.hasEarlier || start > kept.start
     return {
@@ -5833,6 +5836,14 @@ function recentPageReader(kept: KeptWindow): (recent: RecentTranscript) => Trans
       transcriptKey: kept.transcriptKey,
     }
   }
+}
+
+function askedWindowStart(kept: KeptWindow, recent: RecentTranscript): number {
+  const newest = () => recentWindowStart(kept.messages, kept.memo)
+  if (recent === true) return newest()
+  if (typeof recent === "string") return heldWindowStart(kept, recent) ?? newest()
+  const through = kept.messages.findLastIndex((message, i) => i >= kept.start && message.sourceId === recent.through)
+  return through < 0 ? newest() : notAtSignOffFile(kept.messages, Math.min(through, newest()))
 }
 
 // Where the window a page already holds begins, off its own cursor, or undefined when this transcript is not the
