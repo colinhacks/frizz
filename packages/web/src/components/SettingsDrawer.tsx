@@ -15,7 +15,7 @@ import { useIsMobile } from "../lib/mobile.ts"
 import { resetProjectRailChoice } from "../lib/projectRail.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { UsageCard } from "./UsageCard.tsx"
-import { BatteryRow, MemoryRow, ProcessorRow, StorageRow, UptimeRow } from "./MachineRows.tsx"
+import { ResourceRows, UptimeRow } from "./MachineRows.tsx"
 import { useMachineStatus } from "../api/machineStatus.ts"
 import { formatBytes } from "../lib/machineReadings.ts"
 import { navigate } from "../lib/navigation.ts"
@@ -291,24 +291,34 @@ const SettingsPages = createContext<((page: SettingsPage) => void) | null>(null)
  * connection and the readings now sit together, and the Connected row keeps the free space on its line.
  * Every reading here is asked only while the page is open (api/machineStatus.ts).
  */
-function ComputerPage() {
+export function ComputerPage() {
   return (
     <div data-scroll-view="one" data-settings-computer className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[calc(28px+env(safe-area-inset-bottom))]">
       {/* Is the computer there, and has it been running all along (a reboot is the other thing that stops a
-          thread), then what it has left, each a ring: the battery first, since it is the one that runs out
-          soonest. (2026-12-04) The memory sits beside the processor: a machine deep in swap reads as idle
-          cores while everything on it crawls, and the two together say which it is. (2026-12-20) */}
+          thread), then what it has left. */}
       <SettingsGroup label="Connection" phone>
         <ConnectionRow />
         <UptimeRow phone />
       </SettingsGroup>
       <SettingsGroup label="Resources" phone>
-        <BatteryRow phone />
-        <StorageRow phone />
-        <ProcessorRow phone />
-        <MemoryRow phone />
+        <ResourceRows phone />
       </SettingsGroup>
     </div>
+  )
+}
+
+/**
+ * The same readings on the desktop, as the group that leads Settings: the drawer has no pages, and the status row
+ * under the prompt box carries the connection. It drew Storage alone until 2026-12-26, as the one reading worth a
+ * glance, which left a desktop with no way to see the rest.
+ */
+function ComputerGroup() {
+  const machine = useSupervisorStatus().data?.remoteHost
+  return (
+    <SettingsGroup label={computerTitle(machine)} phone={false}>
+      <UptimeRow phone={false} />
+      <ResourceRows phone={false} />
+    </SettingsGroup>
   )
 }
 
@@ -372,16 +382,13 @@ export function SettingsBody({
   return (
     <>
       {/* The readings lead. The desktop's status row under the prompt box carries the connection and the
-          version, and its usage gauge (at the rail's foot, or in that row) opens the same usage card, so its
-          Status group holds what nothing else on the page shows: the disk and the changelog. The phone has none
-          of those, and these are what it opens Settings to check. */}
+          version, and its usage gauge (at the rail's foot, or in that row) opens the same usage card, so it
+          draws what nothing else on the page shows: the computer's readings and the changelog. The phone has
+          none of those, and these are what it opens Settings to check; its computer is a page of its own,
+          behind the Connected row (ComputerPage). */}
+      {phone ? null : <ComputerGroup />}
       <SettingsGroup label="Status" phone={phone}>
-        {phone ? <StatusRows /> : (
-          <>
-            <StorageRow phone={false} />
-            <ChangelogRow phone={false} />
-          </>
-        )}
+        {phone ? <StatusRows /> : <ChangelogRow phone={false} />}
       </SettingsGroup>
       {phone ? (
         <SettingsGroup label="Usage" phone>

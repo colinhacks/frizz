@@ -1,14 +1,34 @@
 import { Battery, BatteryCharging, Clock, Cpu, HardDrive, MemoryStick, type LucideIcon } from "lucide-react"
+import { useEffect } from "react"
 import { useMachineStatus } from "../api/machineStatus.ts"
 import { formatRuntimeElapsed } from "../lib/durationLabels.ts"
 import { batteryLine, batteryTone, busyTone, coresLine, diskLine, diskTone, memoryLine, memoryTone, memoryUsed, usedFraction } from "../lib/machineReadings.ts"
 import { LEVEL_TEXT, type LevelTone } from "../lib/levelTone.ts"
 import { SettingsMark, SettingsRow } from "./SettingsParts.tsx"
 
-// THE ROWS ABOUT THE MACHINE RUNNING FRIZZ (2026-12-03). Storage sits in the desktop's Status group; on the
-// phone they are the computer page behind the Connected row (SettingsDrawer's ComputerPage), Uptime beside
-// the connection and the rings under it. Each reads useMachineStatus, which asks only while one of them is
-// mounted, so they cost nothing while nobody looks.
+// THE ROWS ABOUT THE MACHINE RUNNING FRIZZ (2026-12-03). On the desktop they are the group that leads Settings;
+// on the phone, the computer page behind the Connected row (SettingsDrawer's ComputerPage), Uptime beside the
+// connection and the rings under it. Each reads useMachineStatus, which asks only while one of them is mounted,
+// so they cost nothing while nobody looks.
+
+/**
+ * What the machine has left, each a ring, in the one order both surfaces draw: the battery first, since it is
+ * the one that runs out soonest. (2026-12-04) The memory sits beside the processor: a machine deep in swap
+ * reads as idle cores while everything on it crawls, and the two together say which it is. (2026-12-20)
+ *
+ * ONE LIST FOR BOTH SURFACES (2026-12-26). The desktop drew Storage alone until then, and the battery and the
+ * memory were each added to the phone's page and nowhere else. A new reading goes here.
+ */
+export function ResourceRows({ phone }: { phone: boolean }) {
+  return (
+    <>
+      <BatteryRow phone={phone} />
+      <StorageRow phone={phone} />
+      <ProcessorRow phone={phone} />
+      <MemoryRow phone={phone} />
+    </>
+  )
+}
 
 type Tone = LevelTone | undefined
 
@@ -18,7 +38,7 @@ type Tone = LevelTone | undefined
 const NO_READING = "—"
 
 /** How full the disk holding the home folder is, and whether it is filling right now (lib/machineReadings.ts). */
-export function StorageRow({ phone }: { phone: boolean }) {
+function StorageRow({ phone }: { phone: boolean }) {
   const { status, rate } = useMachineStatus()
   const d = status?.disk
   return (
@@ -34,7 +54,7 @@ export function StorageRow({ phone }: { phone: boolean }) {
 }
 
 /** How busy the processor is, from its cores' idle time (server: machine-status.ts), as the same ring. */
-export function ProcessorRow({ phone }: { phone: boolean }) {
+function ProcessorRow({ phone }: { phone: boolean }) {
   const { status } = useMachineStatus()
   const share = status?.cpuBusy
   return (
@@ -54,7 +74,7 @@ export function ProcessorRow({ phone }: { phone: boolean }) {
  * the swap file under the name. The color is the pressure and whether it is swapping now, not the swap file:
  * that stays full for days after the pressure that filled it has gone (lib/machineReadings.ts memoryTone).
  */
-export function MemoryRow({ phone }: { phone: boolean }) {
+function MemoryRow({ phone }: { phone: boolean }) {
   const { status } = useMachineStatus()
   const m = status?.memory
   return (
@@ -83,20 +103,42 @@ export function UptimeRow({ phone }: { phone: boolean }) {
   )
 }
 
-// Whether the last reading had a battery, kept across openings of the page: before this opening's first
-// reading lands, a machine known to have one draws the row with a dash, so the rows below it do not jump down.
-let hadBattery = false
+// Whether the last reading had a battery, kept in this browser: before an opening's first reading lands, a
+// machine known to have one draws the row with a dash, so the rows below it do not jump down. It was kept only
+// until a reload while the row stood on the phone's page alone; on the desktop every setting is below it.
+const BATTERY_KEY = "frizz-machine-battery"
+let hadBattery = readHadBattery()
+
+function readHadBattery(): boolean {
+  try {
+    return localStorage.getItem(BATTERY_KEY) === "1"
+  } catch {
+    return false
+  }
+}
+
+function keepHadBattery(had: boolean): void {
+  if (had === hadBattery) return
+  hadBattery = had
+  try {
+    localStorage.setItem(BATTERY_KEY, had ? "1" : "0")
+  } catch {
+    // No storage (a private window): remembered until the page reloads.
+  }
+}
 
 /**
  * The machine's battery, as the same ring, and whether it is draining or filling (server: machine-status.ts).
  * Nothing at all on a machine with no battery. Before the first reading it shows a dash if the last one had
- * a battery, and nothing otherwise, so only the first opening on a laptop moves the rows below it.
+ * a battery, and nothing otherwise, so only the first opening in a browser moves the rows below it.
  */
-export function BatteryRow({ phone }: { phone: boolean }) {
+function BatteryRow({ phone }: { phone: boolean }) {
   const { status } = useMachineStatus()
   const b = status?.battery
-  if (status) hadBattery = Boolean(b)
-  if (!b && !(hadBattery && !status)) return null
+  useEffect(() => {
+    if (status) keepHadBattery(Boolean(status.battery))
+  }, [status])
+  if (!b && (status || !hadBattery)) return null
   return (
     <SettingsRow
       phone={phone}
@@ -138,7 +180,8 @@ function Ring({ share, tone, phone, label, data }: { share: number; tone: Tone; 
           className={`transition-[stroke-dasharray] duration-300 motion-reduce:transition-none ${tone ? LEVEL_TEXT[tone] : "text-fg/75"}`}
         />
       </svg>
-      <span aria-hidden className={`relative font-medium tabular-nums tracking-[-0.02em] text-fg ${phone ? "text-[11px]" : "text-[10px]"}`}>{pct}%</span>
+      {/* 100% is one digit wider than the ring has room for at the usual size: it ran into the stroke. */}
+      <span aria-hidden className={`relative font-medium tabular-nums tracking-[-0.02em] text-fg ${pct === 100 ? (phone ? "text-[9.5px]" : "text-[8.5px]") : phone ? "text-[11px]" : "text-[10px]"}`}>{pct}%</span>
     </span>
   )
 }
