@@ -106,7 +106,7 @@ test("a Console feed whose /ws never opens polls its project's deltas, applies t
     const { store } = await import("../store.ts")
     const feed = await import("./consoleFeed.ts")
     const titles = () => store.board?.threads.map((t) => `${t.id}:${t.title}`).sort() ?? null
-    feed.initConsoleFeed({ setQueryData: () => {}, invalidateQueries: async () => {} } as never)
+    feed.initConsoleFeed({ getQueryData: () => undefined, setQueryData: () => {}, invalidateQueries: async () => {} } as never)
     feed.startConsoleFeed()
     feed.setConsoleProjects(["alpha", "beta"])
     await settle()

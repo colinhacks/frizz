@@ -160,6 +160,7 @@ import type {
   TranscriptPage,
   ThreadFiles,
   TranscriptEarlierInput,
+  TranscriptInput,
   GithubStatus,
   GithubAccount,
   GithubListResult,
@@ -311,7 +312,7 @@ export interface Api {
   // Put one of them on the board; `slug` is the thread it is drawn as.
   openSession(input: OpenSessionInput): Promise<OpenSessionResult>
   threadBody(input: { slug: string }): Promise<{ markdown: string }>
-  threadTranscript(input: { slug: string }): Promise<TranscriptPage>
+  threadTranscript(input: TranscriptInput): Promise<TranscriptPage>
   // The latest page's file groups alone: the Focus Rail's refresh when the socket keeps the messages current.
   threadFiles(input: { slug: string }): Promise<ThreadFiles>
   threadTranscriptEarlier(input: TranscriptEarlierInput): Promise<TranscriptPage>

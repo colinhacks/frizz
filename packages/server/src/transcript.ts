@@ -26,7 +26,6 @@ import {
   parseAskUserQuestionInput,
   parseGithubWakeSteer,
   parseMergedWake,
-  sentByOthers,
   splitWakeDeliveries,
   stripHumanGapNote,
   stripWakeDeliveryToken,
@@ -35,6 +34,7 @@ import {
   type GithubWakeSteer,
   type TranscriptMessage,
   type TranscriptPage,
+  type RecentTranscript,
   type ThreadFiles,
   type TranscriptTodo,
   type TranscriptToolCall,
@@ -63,7 +63,7 @@ import { discoverTranscriptDir, discoverTranscriptId, DISCOVERY_GRACE_MS } from 
 import { isMonitorTimeoutEvent, isSyntheticPlaceholder, parseSignalFence } from "./tailer.ts"
 import { faultSummary, log as frizzLog } from "./logging.ts"
 import { keepsSignOffFile } from "./sign-off-mode.ts"
-import { projectSignOffs } from "./sign-offs.ts"
+import { humanCameIn, lastHumanTurn, projectSignOffs } from "./sign-offs.ts"
 import { noteSignedOff, projectSignOffFile, type CurrentSignOff } from "./sign-off-projection.ts"
 import { ENCRYPTED_PAYLOAD, redactCredentialStructure, redactToolPayload } from "./credential-redaction.ts"
 import { capTodoText, TODO_ROWS_MAX, todoRows, todoStatus } from "./todo-rows.ts"
@@ -100,6 +100,11 @@ export const LATEST_WINDOW_ASK_REACH_BYTES = 512 * 1024
 // prefix (latestTranscriptWindow). The window is cut at a message boundary from the tail, always keeps
 // the newest message, and "Load earlier messages" pages the rest exactly as it does past the count cap.
 export const LATEST_WINDOW_MAX_BYTES = 3 * 1024 * 1024
+
+// The RECENT window: what a page on a slow connection opens a thread with (shared RecentTranscript). Its newest
+// messages by these two bounds, and always back to the human's newest turn, with `lead` messages over it
+// (recentWindowStart).
+export const RECENT_WINDOW = { items: 40, maxBytes: 512 * 1024, lead: 10 }
 
 // The runtime's own interrupt receipt — see isInterruptMarker (moved to @frizz/shared when the tailer
 // needed it too). Dropped from the chat here; read as "the turn is over" by the fold there.
@@ -3611,19 +3616,19 @@ const notAtSignOffFile = (messages: readonly TranscriptMessage[], start: number)
 
 // The ceiling on the count-and-reach start: walk back from the newest message and stop where the
 // window would pass LATEST_WINDOW_MAX_BYTES. Never past `start`, never before the newest message.
-function byteBoundedStart(messages: readonly TranscriptMessage[], start: number, sizeOf: (message: TranscriptMessage) => number): number {
+function byteBoundedStart(messages: readonly TranscriptMessage[], start: number, sizeOf: (message: TranscriptMessage) => number, maxBytes = LATEST_WINDOW_MAX_BYTES): number {
   let bytes = 0
   for (let i = messages.length - 1; i >= start; i--) {
     bytes += sizeOf(messages[i])
-    if (bytes > LATEST_WINDOW_MAX_BYTES) return Math.min(i + 1, messages.length - 1)
+    if (bytes > maxBytes) return Math.min(i + 1, messages.length - 1)
   }
   return start
 }
 
-/** Where the human last came in, for a window that opens at it: something they sent (shared sentByOthers has
- *  who else writes as the user), the prompt the thread opened on, or a Snooze or Mark as done. */
+/** Where the human came in, for a window or a page that opens at it: something they sent or answered, the prompt
+ *  the thread opened on, or a Snooze or Mark as done. */
 function isHumanBoundary(m: TranscriptMessage): boolean {
-  return (m.role === "user" && !m.queued && !sentByOthers(m)) || (m.kind === "event" && m.boundary === "human")
+  return humanCameIn(m) || (m.kind === "event" && m.boundary === "human")
 }
 
 function countBoundedStart(messages: readonly TranscriptMessage[], sizeOf: (message: TranscriptMessage) => number): number {
@@ -3649,7 +3654,36 @@ function countBoundedStart(messages: readonly TranscriptMessage[], sizeOf: (mess
   return start === boundary ? start : tail
 }
 
+/** Where the RECENT window begins, for a page that holds nothing of the thread yet. `latest` is where the latest
+ *  window begins, and the recent one never reaches past it.
+ *
+ *  THE HUMAN'S NEWEST TURN IS ALWAYS IN IT, however much work came after. A thread at rest opens on that turn, with
+ *  the first sign-off under it and the work folded between them, on a phone as everywhere (web lib/openLanding), and
+ *  the place a reader left a thread at is kept against it (web lib/transcriptScrollMemory). Bounded by a count alone,
+ *  127 of 393 real threads that open on it would have opened on a later sign-off instead (2026-12-25). A turn even
+ *  the latest window does not reach leaves that window whole. A thread the human has not written in opens on its
+ *  first sign-off, so there it is that one that is held.
+ *
+ *  AND A FEW MESSAGES OVER IT. A window beginning on that turn opened the thread with "Load earlier messages" at the
+ *  top of the screen, where the end of the last write-up had been out of sight above, and so near the list's top
+ *  that the first touch, to read down, asked for a page. */
+export function recentWindowStart(messages: readonly TranscriptMessage[], latest = latestWindowStart(messages), memo?: MessageJsonMemo): number {
+  const sizeOf = memo ? (message: TranscriptMessage) => memo.bytes(message) : messageBytes
+  const tail = byteBoundedStart(messages, Math.max(latest, messages.length - RECENT_WINDOW.items), sizeOf, RECENT_WINDOW.maxBytes)
+  const human = lastHumanTurn(messages)
+  const opens = human >= 0 ? human : messages.findIndex((message, i) => i >= latest && message.signOff === true)
+  return notAtSignOffFile(messages, opens < 0 ? tail : Math.max(latest, Math.min(tail, opens - RECENT_WINDOW.lead)))
+}
+
 const isPendingBackground = (call: TranscriptToolCall): boolean => call.status === "pending" && call.backgroundState === "background"
+
+/** The messages before `start` that `latestTranscriptWindow` can draw ahead of a window beginning there or later. */
+function aheadOfWindow(messages: readonly TranscriptMessage[], start: number): TranscriptMessage[] {
+  const before = messages.slice(0, start)
+  const file = before.findLast((message) => message.signOffFile !== undefined)
+  const human = before.findLast(humanCameIn)
+  return before.filter((message) => message === file || message === human || !!message.agentInstruction || message.tools.some(isPendingBackground))
+}
 
 // sha256 of a source id, kept: a pinned row is re-minted on every read for as long as its shell runs.
 const pinnedIds = new Map<string, string>()
@@ -3693,7 +3727,7 @@ export function latestTranscriptWindow(messages: readonly TranscriptMessage[], s
     const message = messages[i]
     if (message.agentInstruction) earlierInstructions.push(message)
     if (message.signOffFile !== undefined) file = i
-    if (message.role === "user" && isHumanBoundary(message)) human = i
+    if (humanCameIn(message)) human = i
     if (!message.sourceId || !message.tools.some(isPendingBackground)) continue
     const tools = message.tools.filter(isPendingBackground)
     pinned.push({
@@ -3709,7 +3743,7 @@ export function latestTranscriptWindow(messages: readonly TranscriptMessage[], s
   const window = messages.slice(start)
   const ahead: number[] = []
   if (file >= 0) ahead.push(file)
-  if (human >= 0 && (file >= 0 || window.some((m) => m.signOffFile !== undefined)) && !window.some((m) => m.role === "user" && isHumanBoundary(m))) ahead.push(human)
+  if (human >= 0 && (file >= 0 || window.some((m) => m.signOffFile !== undefined)) && !window.some(humanCameIn)) ahead.push(human)
   const copies = ahead.sort((a, b) => a - b).map((i) => ({ ...messages[i], pinnedFromSourceId: messages[i].sourceId }))
   return [...earlierInstructions, ...copies, ...window, ...pinned.slice(-MAX_PINNED_BACKGROUND_OPERATIONS)]
 }
@@ -4757,9 +4791,9 @@ function defaultCodexBackend(): AgentBackend {
 
 // ── bounded, turn-aligned backward pagination ──────────────────────────────────────────────────────
 // The normal live transcript remains the latest MAX_MESSAGES projection. Older history is fetched only
-// on demand. A page walks backward to the previous PROJECTED user message; provider records that do not
-// render have already disappeared by this point, so Claude/Codex plumbing can never manufacture a turn
-// boundary. Pathological single turns continue in bounded chunks instead of creating an unbounded RPC.
+// on demand. A page walks backward by whole turns, each opened by a PROJECTED user message; provider records
+// that do not render have already disappeared by this point, so Claude/Codex plumbing can never manufacture a
+// turn boundary. Pathological single turns continue in bounded chunks instead of creating an unbounded RPC.
 export const TRANSCRIPT_EARLIER_MAX_ITEMS = 100
 export const TRANSCRIPT_EARLIER_MAX_BYTES = 512 * 1024
 
@@ -5395,8 +5429,10 @@ function fullDigest(snapshot: FixedTranscriptSnapshot): string {
   return entry.digest
 }
 
-function encodeTranscriptCursor(snapshot: FixedTranscriptSnapshot, anchorSourceId: string, cold = false): string {
-  const payload: TranscriptCursorPayload = {
+type TranscriptCursorBase = Omit<TranscriptCursorPayload, "anchorSourceId">
+
+function transcriptCursorBase(snapshot: FixedTranscriptSnapshot, cold: boolean): TranscriptCursorBase {
+  return {
     v: 1,
     slug: snapshot.slug,
     sessionId: snapshot.sessionId,
@@ -5406,9 +5442,16 @@ function encodeTranscriptCursor(snapshot: FixedTranscriptSnapshot, anchorSourceI
     fileKey: snapshot.fileKey,
     snapshotBytes: snapshot.size,
     prefixDigest: cold ? digestPrefix(snapshot, snapshot.size) : fullDigest(snapshot),
-    anchorSourceId,
   }
+}
+
+function encodeCursorAt(base: TranscriptCursorBase, anchorSourceId: string): string {
+  const payload: TranscriptCursorPayload = { ...base, anchorSourceId }
   return Buffer.from(JSON.stringify(payload)).toString("base64url")
+}
+
+function encodeTranscriptCursor(snapshot: FixedTranscriptSnapshot, anchorSourceId: string, cold = false): string {
+  return encodeCursorAt(transcriptCursorBase(snapshot, cold), anchorSourceId)
 }
 
 function decodeTranscriptCursor(cursor: string): TranscriptCursorPayload {
@@ -5462,19 +5505,16 @@ export function pageProjectedTranscript(
   // the exchange being summarised. An `agentInstruction` is also user-side but belongs to a CHILD's
   // coordinator/peer conversation, never the operator's turn — and so does a `sessionPeer`, another
   // thread messaging this one.
-  let boundary = 0
-  for (let i = anchor - 1; i >= 0; i--) {
-    const m = messages[i]
-    if (isHumanBoundary(m)) {
-      boundary = i
-      break
-    }
-  }
+  //
+  // AND AS MANY WHOLE TURNS AS FIT, not one. A phone opens a thread on its newest messages alone
+  // (recentWindowStart), so a reader scrolling back is on these pages after a screen or two, and at one short
+  // exchange a page, a thousand messages took 254 round trips, each a wait on a slow connection.
   const maxItems = Math.max(1, Math.floor(limits.maxItems ?? TRANSCRIPT_EARLIER_MAX_ITEMS))
   const maxBytes = Math.max(1, Math.floor(limits.maxBytes ?? TRANSCRIPT_EARLIER_MAX_BYTES))
   let start = anchor
+  let turn = -1
   let bytes = 0
-  while (start > boundary && anchor - start < maxItems) {
+  while (start > 0 && anchor - start < maxItems) {
     const nextBytes = messageBytes(messages[start - 1])
     // One canonical message is atomic, so it is never cut. A page always carries at least one, the same
     // floor the latest window keeps (byteBoundedStart): a message past the ceiling goes out as a page of
@@ -5484,12 +5524,15 @@ export function pageProjectedTranscript(
     if (start < anchor && bytes + nextBytes > maxBytes) break
     start--
     bytes += nextBytes
+    if (start === 0 || isHumanBoundary(messages[start])) turn = start
   }
+  // A turn too long for one page goes out in pieces.
+  if (turn >= 0) start = turn
   start = notAtSignOffFile(messages, start)
   return {
     start,
     messages: messages.slice(start, anchor),
-    reachedTurnBoundary: start === boundary,
+    reachedTurnBoundary: start === turn,
   }
 }
 
@@ -5566,6 +5609,8 @@ export function readLatestThreadTranscriptPage(
  * fold, no memo, no cached digest. It is the reference a warm read must equal, which is what the socket's
  * FRIZZ_TRANSCRIPT_PUSH_VERIFY net compares every push against (app-socket.ts). Claude transcripts only;
  * for another backend, or a file that is no longer at least that long, it returns undefined.
+ *
+ * `recentPage` cuts the RECENT window from this same read, for a subscriber that asked for one.
  */
 export function readLatestThreadTranscriptPageRead(
   project: Project,
@@ -5573,10 +5618,10 @@ export function readLatestThreadTranscriptPageRead(
   slug: string,
   backendFor?: (kind?: string) => AgentBackend,
   opts: { memo?: MessageJsonMemo; coldAt?: number } = {},
-): { page: TranscriptPage; bytes?: number } | undefined {
-  const read = latestThreadPage(project, storage, slug, backendFor, opts)
+): { page: TranscriptPage; recentPage?: (recent: RecentTranscript) => TranscriptPage; bytes?: number } | undefined {
+  const read = latestThreadPage(project, storage, slug, backendFor, { ...opts, keepRecent: true })
   if (opts.coldAt !== undefined && read.bytes !== opts.coldAt) return undefined
-  return { page: read.page, bytes: read.bytes }
+  return { page: read.page, recentPage: read.recentPage, bytes: read.bytes }
 }
 
 /**
@@ -5590,8 +5635,9 @@ export async function readLatestThreadTranscriptPageWithFiles(
   storage: Storage,
   slug: string,
   backendFor?: (kind?: string) => AgentBackend,
+  recent?: RecentTranscript,
 ): Promise<TranscriptPage> {
-  const { page, projected } = latestThreadPage(project, storage, slug, backendFor)
+  const { page, projected } = latestThreadPage(project, storage, slug, backendFor, { recent })
   if (!projected) return page
   return { ...page, ...(await threadFilesOf(project, storage, slug, projected)) }
 }
@@ -5662,13 +5708,28 @@ async function threadFilesOf(project: Project, storage: Storage, slug: string, p
   return { editedFiles, ...(changes.length > 0 ? { worktreeChanges: changes } : {}), ...(scratch ? { scratch } : {}) }
 }
 
+interface LatestPageOptions {
+  memo?: MessageJsonMemo
+  coldAt?: number
+  recent?: RecentTranscript
+  /** Answer with a `recentPage` as well, for a caller that may cut one later. */
+  keepRecent?: boolean
+}
+
+interface LatestPageRead {
+  page: TranscriptPage
+  recentPage?: (recent: RecentTranscript) => TranscriptPage
+  projected?: readonly TranscriptMessage[]
+  bytes?: number
+}
+
 function latestThreadPage(
   project: Project,
   storage: Storage,
   slug: string,
   backendFor?: (kind?: string) => AgentBackend,
-  opts: { memo?: MessageJsonMemo; coldAt?: number } = {},
-): { page: TranscriptPage; projected?: readonly TranscriptMessage[]; bytes?: number } {
+  opts: LatestPageOptions = {},
+): LatestPageRead {
   return withHeldTranscriptFiles(() => readLatestThreadPage(project, storage, slug, backendFor, opts))
 }
 
@@ -5677,8 +5738,8 @@ function readLatestThreadPage(
   storage: Storage,
   slug: string,
   backendFor: ((kind?: string) => AgentBackend) | undefined,
-  opts: { memo?: MessageJsonMemo; coldAt?: number },
-): { page: TranscriptPage; projected?: readonly TranscriptMessage[]; bytes?: number } {
+  opts: LatestPageOptions,
+): LatestPageRead {
   const { memo, coldAt } = opts
   let source = sourceForThread(project, storage, slug, backendFor)
   if (!source) return { page: emptyLatestTranscriptPage(project, storage, slug) }
@@ -5713,7 +5774,6 @@ function readLatestThreadPage(
   // back for the human's ask, a cursor anchored at the cut sits INSIDE what was already sent, and the
   // first "Load earlier messages" click would page over messages the card is already showing.
   const canonicalStart = latestWindowStart(projected, memo)
-  const latest = latestTranscriptWindow(projected, canonicalStart)
   // The latest window carries the delivery-ledger projection (same as readThreadTranscript): a tracked
   // follow-up renders as its gray queued bubble at the tail even before any JSONL evidence exists. The
   // LATEST page only — earlier pages are settled history a pending send can never belong to.
@@ -5721,20 +5781,86 @@ function readLatestThreadPage(
   // materialises it, and this paginated reader is what the drawer loads with — excluding codex here
   // meant the bubble was present over the socket push but ABSENT on load and on every refetch.
   const row = storage.getSession(slug)
-  const pageMessages = row
-    ? projectDeliveryLedger(latest, parseDeliveryLedger(row.delivery_ledger))
-    : latest
-  return {
-    projected,
-    bytes: snapshot.size,
-    page: {
-      messages: pageMessages,
-      beforeCursor: canonicalStart > 0 ? encodeTranscriptCursor(snapshot, projected[canonicalStart].sourceId!, cold) : null,
-      hasEarlier: canonicalStart > 0,
-      reachedTurnBoundary: true,
-      transcriptKey: snapshot.transcriptKey,
-    },
+  const ledger = row ? parseDeliveryLedger(row.delivery_ledger) : undefined
+  const window = latestTranscriptWindow(projected, canonicalStart)
+  const page: TranscriptPage = {
+    messages: ledger ? projectDeliveryLedger(window, ledger) : window,
+    beforeCursor: canonicalStart > 0 ? encodeTranscriptCursor(snapshot, projected[canonicalStart].sourceId!, cold) : null,
+    hasEarlier: canonicalStart > 0,
+    reachedTurnBoundary: true,
+    transcriptKey: snapshot.transcriptKey,
   }
+  const bytes = snapshot.size
+  if (cold || (opts.recent === undefined && !opts.keepRecent)) return { projected, bytes, page }
+  const recentStart = recentWindowStart(projected, canonicalStart, memo)
+  // Nothing to cut, so no cursor to mint: a thread shorter than one page is not hashed for it.
+  if (recentStart <= canonicalStart) return { projected, bytes, page }
+  const ahead = aheadOfWindow(projected, canonicalStart)
+  const recentPage = recentPageReader({
+    messages: [...ahead, ...projected.slice(canonicalStart)],
+    start: ahead.length,
+    recentStart: ahead.length + recentStart - canonicalStart,
+    hasEarlier: page.hasEarlier,
+    cursor: transcriptCursorBase(snapshot, cold),
+    transcriptKey: snapshot.transcriptKey,
+    ledger,
+  })
+  return { projected, bytes, page: opts.recent === undefined ? page : recentPage(opts.recent), recentPage }
+}
+
+/** The latest window, with the few messages before it that a window shows ahead of itself. */
+interface KeptWindow {
+  messages: readonly TranscriptMessage[]
+  /** Where the latest window begins in them, and where the recent one does for a page that holds nothing. */
+  start: number
+  recentStart: number
+  hasEarlier: boolean
+  cursor: TranscriptCursorBase
+  transcriptKey: string
+  ledger: ReturnType<typeof parseDeliveryLedger> | undefined
+}
+
+// Out here, on a KeptWindow, because the socket caches the reader with its snapshot: a closure in the read above
+// would hold the thread's whole projection, and for some backends the file's text, past every budget they have.
+function recentPageReader(kept: KeptWindow): (recent: RecentTranscript) => TranscriptPage {
+  return (recent) => {
+    const start = Math.max(kept.start, askedWindowStart(kept, recent))
+    const window = latestTranscriptWindow(kept.messages, start)
+    const hasEarlier = kept.hasEarlier || start > kept.start
+    return {
+      messages: kept.ledger ? projectDeliveryLedger(window, kept.ledger) : window,
+      beforeCursor: hasEarlier ? encodeCursorAt(kept.cursor, kept.messages[start].sourceId!) : null,
+      hasEarlier,
+      reachedTurnBoundary: true,
+      transcriptKey: kept.transcriptKey,
+    }
+  }
+}
+
+function askedWindowStart(kept: KeptWindow, recent: RecentTranscript): number {
+  if (recent === true) return kept.recentStart
+  if (typeof recent === "string") return heldWindowStart(kept, recent) ?? kept.recentStart
+  const through = kept.messages.findLastIndex((message, i) => i >= kept.start && message.sourceId === recent.through)
+  if (through < 0) return kept.recentStart
+  // The turn that message is in, whole: the work of a turn is folded as one, so half of it draws other rows than the
+  // reader left. And over it as recentWindowStart is over the newest.
+  const turn = kept.messages.findLastIndex((message, i) => i <= through && isHumanBoundary(message))
+  return notAtSignOffFile(kept.messages, Math.max(kept.start, Math.min(kept.recentStart, turn - RECENT_WINDOW.lead)))
+}
+
+// Where the window a page already holds begins, off its own cursor, or undefined when this transcript is not the
+// one it was cut from, or the cursor is one this server cannot read (a page left open across an update). One that
+// begins before the latest window (-1) is answered with the latest window. Only the place is read, never the
+// prefix: the answer replaces what the page holds.
+function heldWindowStart({ messages, cursor }: KeptWindow, recent: string): number | undefined {
+  let held: TranscriptCursorPayload
+  try {
+    held = decodeTranscriptCursor(recent)
+  } catch {
+    return undefined
+  }
+  if (held.sessionId !== cursor.sessionId || held.nativeId !== cursor.nativeId || held.fileKey !== cursor.fileKey) return undefined
+  return messages.findLastIndex((message) => message.sourceId === held.anchorSourceId)
 }
 
 export function readEarlierThreadTranscriptPage(
@@ -5792,8 +5918,8 @@ export function readEarlierThreadTranscriptPage(
 export const TRANSCRIPT_THROUGH_MAX_BYTES = 16 * 1024 * 1024
 
 /**
- * The earlier page before `anchor`, or with `through`, the page reaching back to the start of the turn that
- * holds that message (the page an anchor just after it would give), however many ordinary pages away it is.
+ * The earlier page before `anchor`, or with `through`, the page reaching back to the turn that holds that message
+ * (as far as the page an anchor just after it would give), however many ordinary pages away it is.
  */
 function throughPage(projected: readonly TranscriptMessage[], anchor: number, through: string | undefined): ProjectedEarlierPage {
   const page = pageProjectedTranscript(projected, anchor)

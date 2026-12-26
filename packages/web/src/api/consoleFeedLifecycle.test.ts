@@ -112,7 +112,7 @@ test("the Console's feed shows a board only once every project in it has answere
   install("clearInterval", (() => {}) as unknown as typeof clearInterval)
   install("fetch", readBoard as unknown as typeof fetch)
 
-  const queryClient = { setQueryData: () => {}, invalidateQueries: async () => {} }
+  const queryClient = { getQueryData: () => undefined, setQueryData: () => {}, invalidateQueries: async () => {} }
 
   try {
     const { store, resolveRoutedThread } = await import("../store.ts")
@@ -297,7 +297,7 @@ test("a session on the SSE fallback hands its stream over to the Console, and ge
     FakeEventSource.instances = []
     const socket = await import(`./socket.ts?sse-${Date.now()}`)
     here.pathname = "/"
-    socket.connectSync({ setQueryData: () => {}, invalidateQueries: async () => {} } as never)
+    socket.connectSync({ getQueryData: () => undefined, setQueryData: () => {}, invalidateQueries: async () => {} } as never)
     FakeWebSocket.instances[0]!.serverClose() // never opened → the server has no /ws → commit to SSE
     const unprefixed = FakeEventSource.instances[0]!
     assert.equal(unprefixed.url, "/_frizz/events")

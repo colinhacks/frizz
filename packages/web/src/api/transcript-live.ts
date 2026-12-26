@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query"
 import { subscribe as subscribeStore } from "valtio/vanilla"
 import type { BoardSnapshot } from "@frizz/shared"
 import { store, threadBySlug } from "../store.ts"
+import { isMobileViewport } from "../lib/mobile.ts"
 import { subscribeTranscript, transcriptPushed, unsubscribeTranscript } from "./socket.ts"
 
 // ── Observer-driven transcript liveness ────────────────────────────────────────────────────────────────
@@ -37,11 +38,17 @@ import { subscribeTranscript, transcriptPushed, unsubscribeTranscript } from "./
 const MAX_LIVE = 24
 const DRIP_BATCH = 6
 const DRIP_MS = 700
+// A subscription made while the thread's first read is still coming down has nothing to name as held
+// (wirePatch.ts `sub`), so the server sends the same window again beside it: on a slow connection, everything
+// twice. It waits for that read, and no longer than this, since a push is also what fills a read that hangs, and
+// not at all once the read has failed: its retries back off for longer than a push takes.
+const FIRST_READ_WAIT_MS = 5000
 
 interface Tracked {
   observers: number
   live: boolean // we currently hold one subscribeTranscript ref for this slug
   queued: boolean // waiting in the drip queue for a subscription slot
+  observedAt: number
   lastActivityAt: string | undefined // last board activity marker we acted on (edge detection)
 }
 
@@ -58,6 +65,11 @@ function transcriptSlug(queryKey: unknown): string | null {
 
 function threadActivity(slug: string): string | undefined {
   return threadBySlug(store.board as BoardSnapshot | null, slug)?.lastActivityAt
+}
+
+function firstReadInFlight(slug: string, t: Tracked): boolean {
+  const query = client?.getQueryState(["transcript", slug])
+  return query?.data === undefined && query?.fetchStatus === "fetching" && query.fetchFailureCount === 0 && Date.now() - t.observedAt < FIRST_READ_WAIT_MS
 }
 
 // The live set is the MAX_LIVE most recently observed slugs. Newly observed slugs enter through the drip
@@ -98,6 +110,7 @@ function scheduleDrip(): void {
     for (const [slug, t] of tracked) {
       if (granted >= DRIP_BATCH || liveCount >= MAX_LIVE) break
       if (!t.queued) continue
+      if (t.observers > 0 && !t.live && firstReadInFlight(slug, t)) continue
       t.queued = false
       if (t.observers <= 0 || t.live) continue
       t.live = true
@@ -139,6 +152,17 @@ export function transcriptFedBySocket(slug: string): boolean {
   return tracked.get(slug)?.live === true && transcriptPushed(slug)
 }
 
+/**
+ * The reader paged further back, so the page holds more than the window its subscription was cut to on a phone
+ * (lib/recentTranscript): subscribed again, the pushes begin where the page now does. Without it a background
+ * command launched in that history went on reading as running after it ended, since no push reached its row.
+ */
+export function transcriptHistoryGrew(slug: string): void {
+  if (!isMobileViewport() || !tracked.get(slug)?.live) return
+  unsubscribeTranscript(slug)
+  subscribeTranscript(slug)
+}
+
 // Entry point — called once from main alongside connectSync. Idempotent; inert until a transcript query
 // gains an observer.
 export function initTranscriptLive(queryClient: QueryClient): void {
@@ -157,6 +181,7 @@ export function initTranscriptLive(queryClient: QueryClient): void {
         observers,
         live: existing?.live ?? false,
         queued: existing?.queued ?? false,
+        observedAt: existing?.observedAt ?? Date.now(),
         lastActivityAt: existing ? existing.lastActivityAt : threadActivity(slug),
       })
     } else if (existing) {

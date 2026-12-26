@@ -13,7 +13,7 @@ import { BoardResume } from "./board-resume.ts"
 import { invalidateInteractionQueries } from "./interaction-cache.ts"
 import { rpcFor } from "./rpc.ts"
 import { writeTranscriptPush } from "./transcript-push.ts"
-import { cachedMessages, expandBoardDelta, TranscriptTails, WS_PATCH_QUERY } from "./wirePatch.ts"
+import { cachedMessages, expandBoardDelta, serverTakes, TranscriptTails, WS_PATCH_QUERY, type ServerTakes } from "./wirePatch.ts"
 import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, readParentsOf, setDoneSource } from "../lib/doneHistory.ts"
 import { setSessionSource } from "../lib/sessionHistory.ts"
 import { setMessageSource } from "../lib/messageSearch.ts"
@@ -231,9 +231,9 @@ class ProjectFeed {
   private readonly fileSubs = new Map<string, number>()
   // The last whole window of each subscribed transcript on THIS socket, which its tails splice onto.
   private readonly tails = new TranscriptTails()
-  // The server's hello said it takes a `sub` naming the window held (api/socket.ts `transcriptSub`), and a
+  // What the server's hello said it takes: the fields of a transcript `sub` (wirePatch.ts), and a
   // `ping` (`checkHealth`).
-  private takesHeld = false
+  private subTakes: ServerTakes = { held: false, recent: false }
   private takesPing = false
   private pingTimer: ReturnType<typeof setTimeout> | null = null
   private readonly budgetRetries = new Map<string, number>()
@@ -528,7 +528,7 @@ class ProjectFeed {
     switch (msg.t) {
       case "hello":
         noteServerBootId(msg.bootId)
-        this.takesHeld = msg.transcriptHeld === true
+        this.subTakes = serverTakes(msg)
         this.takesPing = msg.ping === true
         this.becomeReady()
         this.resume.hello(msg.bootId)
@@ -554,7 +554,7 @@ class ProjectFeed {
           // Not made against the window held (never expected): ask for the window whole again.
           if (this.subs.has(msg.slug)) {
             this.send({ t: "unsub", topic: "transcript", slug: msg.slug })
-            this.send({ t: "sub", topic: "transcript", slug: msg.slug })
+            this.send(this.transcriptSub(msg.slug, { ...this.subTakes, held: false }))
           }
           return true
         }
@@ -684,11 +684,9 @@ class ProjectFeed {
     if (this.protocolReady && this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg))
   }
 
-  // A transcript subscription naming the window the cache holds, when the server takes that (api/socket.ts
-  // `transcriptSub` has the why). The cache is keyed by the thread's key; the socket names the real slug.
-  private transcriptSub(slug: string): SocketClientMsg {
-    const held = this.takesHeld ? this.tails.claim(slug, cachedMessages(qc, threadKey(this.project, slug))) : undefined
-    return held ? { t: "sub", topic: "transcript", slug, held } : { t: "sub", topic: "transcript", slug }
+  // The cache is keyed by the thread's key; the socket names the real slug.
+  private transcriptSub(slug: string, takes = this.subTakes): SocketClientMsg {
+    return this.tails.sub(slug, qc, threadKey(this.project, slug), takes)
   }
 
   private resubscribe(): void {

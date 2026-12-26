@@ -233,7 +233,7 @@ test("board: connect says hello with the boot and seq, and sends no board", asyn
   const h = await startHarness()
   try {
     const c = await connectClient(h.port)
-    assert.deepEqual(await c.next(), { t: "hello", bootId: "boot-1", seq: 7, transcriptHeld: true, ping: true })
+    assert.deepEqual(await c.next(), { t: "hello", bootId: "boot-1", seq: 7, transcriptHeld: true, transcriptRecent: true, ping: true })
     await c.expectNone(50)
     c.ws.close()
   } finally {
@@ -290,7 +290,7 @@ test("board: a delta published between the HTTP read and the socket connecting i
     const read = h.seq()
     const missed = h.publishDelta([view("landed-in-the-gap", { title: "new" })])
     const c = await connectClient(h.port)
-    assert.deepEqual(await c.next(), { t: "hello", bootId: "boot-1", seq: missed.seq, transcriptHeld: true, ping: true })
+    assert.deepEqual(await c.next(), { t: "hello", bootId: "boot-1", seq: missed.seq, transcriptHeld: true, transcriptRecent: true, ping: true })
     resume(c.ws, read)
     const got = await c.next()
     assert.equal(deltaSeq(got), missed.seq)
@@ -376,7 +376,7 @@ test("board: a reconnect after any gap is caught up with the threads that change
     for (let i = 0; i < 600; i++) h.publishDelta([view("a", { title: `step ${i}` })])
     h.publishDelta([view("new")], ["gone"])
     const again = await connectClient(h.port)
-    assert.deepEqual(await again.next(), { t: "hello", bootId: "boot-1", seq: 609, transcriptHeld: true, ping: true })
+    assert.deepEqual(await again.next(), { t: "hello", bootId: "boot-1", seq: 609, transcriptHeld: true, transcriptRecent: true, ping: true })
     resume(again.ws, 8)
     const caught = catchUpOf(await again.next())
     assert.equal(caught.from, 8)
@@ -1878,6 +1878,61 @@ test("held: a message the client holds in another shape ends the kept run; a pla
     assert.equal(whole.t, "transcript")
     patched.ws.close()
     plain.ws.close()
+  } finally {
+    await h.close()
+  }
+})
+
+test("recent: a sub for the recent window is pushed that window, growing from its head, while another gets the whole one", async () => {
+  const page = (from: number) => ({ beforeCursor: from > 0 ? `at-${from}` : null, hasEarlier: from > 0, reachedTurnBoundary: true, transcriptKey: "k-1" })
+  let all = Array.from({ length: 40 }, (_, i) => msg(`message ${i}`))
+  const h = await startHarness({
+    readTranscript: () => {
+      const read = all
+      const from = (start: number) => ({ messages: read.slice(start), page: page(start) })
+      return { ...from(0), recent: (recent) => from(typeof recent === "string" ? Number(recent.slice(3)) : read.length - 10) }
+    },
+  })
+  const rebuild = (held: TranscriptMessage[], m: SocketServerMsg) => {
+    if (m.t !== "transcript-tail") return assert.fail(`not a tail: ${JSON.stringify(m).slice(0, 120)}`)
+    return held.slice(m.drop, m.drop + m.keep).concat(m.messages)
+  }
+  try {
+    const phone = await connectClient(h.port, "/_frizz/ws?patch=1")
+    const desktop = await connectClient(h.port, "/_frizz/ws?patch=1")
+    const hello = await phone.next()
+    assert.equal(hello.t === "hello" && hello.transcriptRecent, true)
+    await desktop.next()
+    phone.ws.send(JSON.stringify({ t: "sub", topic: "transcript", slug: "t", recent: true }))
+    desktop.ws.send(JSON.stringify({ t: "sub", topic: "transcript", slug: "t" }))
+    const first = await phone.next()
+    const whole = await desktop.next()
+    if (first.t !== "transcript" || whole.t !== "transcript") return assert.fail("a subscription starts whole")
+    assert.deepEqual(first.messages, all.slice(-10))
+    assert.equal(first.page?.beforeCursor, "at-30")
+    assert.deepEqual(whole.messages, all)
+
+    let held = first.messages
+    for (let n = 0; n < 2; n++) {
+      all = [...all, msg(`message ${all.length}`)]
+      h.transcriptChange.emit(["t"])
+      const tail = await phone.next()
+      held = rebuild(held, tail)
+      assert.deepEqual(held, all.slice(30), "nothing falls off the head it was opened at")
+      if (tail.t === "transcript-tail") assert.equal(tail.messages.length, 1)
+      await desktop.next()
+    }
+
+    // Back after a drop, naming what it holds: an older head it paged back to is kept, and only the tail is sent.
+    phone.ws.send(JSON.stringify({ t: "unsub", topic: "transcript", slug: "t" }))
+    held = all.slice(20)
+    all = [...all, msg(`message ${all.length}`)]
+    phone.ws.send(JSON.stringify({ t: "sub", topic: "transcript", slug: "t", recent: "at-20", held: held.map((m) => transcriptMessageDigest(JSON.stringify(m))) }))
+    const resumed = await phone.next()
+    if (resumed.t === "transcript-tail") assert.equal(resumed.messages.length, 1)
+    assert.deepEqual(rebuild(held, resumed), all.slice(20))
+    phone.ws.close()
+    desktop.ws.close()
   } finally {
     await h.close()
   }
