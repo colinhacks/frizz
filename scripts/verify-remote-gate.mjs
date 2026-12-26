@@ -297,7 +297,7 @@ try {
   section("An approval card a worker is waiting on")
   // A risky action asking to go ahead. Journaled the way the bridge does it, so the page below draws a real
   // card and the store below answers for it.
-  const cards = createInteractionStore(new Database(db))
+  const cards = createInteractionStore(new Database(db), { projectId })
   const cardScope = { projectId, threadSlug: SLUG, sessionId }
   const seedCard = (requestId, thread = { slug: SLUG, sessionId }) => cards.create(buildClaudePermissionInteraction(
     { requestId, toolUseId: `toolu_${requestId}`, toolName: "Bash", input: { command: "git push --force origin main" }, suggestions: [] },

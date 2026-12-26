@@ -21,7 +21,7 @@ const dir = mkdtempSync(join(tmpdir(), "frizz-codex-stall-recovery-"))
 const dbPath = join(dir, "ui.db")
 const db = new Database(dbPath)
 db.pragma("journal_mode = WAL")
-const interactions = createInteractionStore(db, { now: () => new Date(), id: () => `i-${Math.random().toString(16).slice(2)}` })
+const interactions = createInteractionStore(db, { projectId: "stall-recovery", now: () => new Date(), id: () => `i-${Math.random().toString(16).slice(2)}` })
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 let failures = 0
 const check = (ok, label, detail = "") => {

@@ -673,6 +673,7 @@ function dropMachineWideRpcUniqueness(db: Database): void {
 }
 
 export function createInteractionStore(db: Database, options: InteractionStoreOptions): InteractionStore {
+  if (typeof options?.projectId !== "string" || options.projectId.length === 0) throw new Error("an interaction store needs a project id")
   const now = options.now ?? (() => new Date())
   const makeId = options.id ?? randomUUID
   const listeners = new Set<(change: InteractionChange) => void>()
