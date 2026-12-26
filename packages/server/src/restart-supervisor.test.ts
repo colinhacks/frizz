@@ -1104,7 +1104,7 @@ test("a signed-out tab on a frizz.sh address is told the two ways in; a fetch or
     assert.doesNotMatch(hostile.body, /<img\/src|q=<script/)
 
     assert.doesNotMatch((await proxied(port, path, { host: "maple.frizz.sh" })).body, /frizz|127\.0\.0\.1/i)
-    for (const origin of ["https://board.example.com", "https://notfrizz.sh"]) {
+    for (const origin of ["https://board.example.com", "https://notfrizz.sh", "https://a.b.frizz.sh"]) {
       proxy.setPublicOrigin(origin)
       const other = await proxied(port, "/", { host: new URL(origin).host, ...tab })
       assert.equal(other.status, 401)
@@ -1264,6 +1264,12 @@ test("an access code is spent once over HTTP: it mints a session, then stops wor
     assert.equal(replay.status, 401)
     assert.match(replay.body, /already been used/, "says WHICH failure, so the operator knows to reissue")
     assert.equal(consumed, 1, "a refused replay does not fire consumption again")
+
+    // On the device that spent it, a reopened link goes to its page: the session is what lets it in.
+    const reopened = await proxied(port, `/thread/x?frizz_code=${code.code}`, { ...publicHeaders, cookie: `__Host-frizz_session=${session}` })
+    assert.equal(reopened.status, 302)
+    assert.equal(reopened.headers?.location, "/thread/x")
+    assert.equal(reopened.headers?.["set-cookie"], undefined, "a dead code mints nothing")
 
     // A code that was never issued is refused without disclosing anything.
     const bogus = await proxied(port, "/?frizz_code=neverissued", publicHeaders)

@@ -584,24 +584,27 @@ export function unauthorizedPage(reason?: AccessRefusal): string {
 // wakes. These rules follow that frame's stylesheet and use its tokens.
 //
 // The local address is hidden on a touch screen: a phone is never the computer Frizz runs on.
+//
+// The 1px under each line of code puts its capitals on the icon's center: they sat 0.83px high without it. The
+// check's own ink rides higher than the copy icon's, so it drops 0.45px (canvas and SVG ink, 2026-12-25).
 const SIGNED_OUT_STYLE = `
 :root{--ok:#6ad58b}
 @media(prefers-color-scheme:light){:root{--ok:#1a7f37}}
 .dot{background:var(--ok)}
 section{align-self:stretch;margin-top:28px}
 h2{margin:0 0 2px;font-size:15px;font-weight:600;line-height:1.5}
-.copy{margin-top:10px;display:flex;align-items:center;gap:8px;border-radius:8px;background:var(--code);padding:6px 6px 6px 12px}
-.copy code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;user-select:all;-webkit-user-select:all}
+.copy{margin-top:10px;display:flex;align-items:center;gap:8px;border-radius:8px;background:var(--code);padding:6px 5px 6px 12px}
+.copy code{position:relative;top:1px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;user-select:all;-webkit-user-select:all}
 .copy button{flex:none;display:flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:none;color:var(--muted)}
 .copy button:hover{background:color-mix(in srgb,var(--fg) 9%,transparent);color:var(--fg)}
 .copy svg{display:block;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.copy .done{display:none;color:var(--ok)}
+.copy .done{display:none;color:var(--ok);translate:0 .45px}
 .copy [data-copied] .done{display:block}
 .copy [data-copied] .idle{display:none}
 @media(pointer:coarse){
   .local{display:none}
-  .copy{padding:0 2px 0 12px}
-  .copy button{width:44px;height:44px}
+  .copy{padding:0 0 0 12px}
+  .copy button{width:44px;height:44px;margin-right:-2px}
   .copy svg{width:17px;height:17px}
 }
 `.trim()
@@ -610,8 +613,10 @@ h2{margin:0 0 2px;font-size:15px;font-weight:600;line-height:1.5}
 const COPY_ICONS = `<svg class="idle" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`
   + `<svg class="done" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>`
 
+// The `#…` of the address never reaches the server, so the page adds it to the local one itself.
 // A browser that refuses the clipboard gets the text selected instead, ready for the keyboard's own copy.
-const COPY_SCRIPT = `
+const SIGNED_OUT_SCRIPT = `
+document.querySelector(".local code").append(location.hash)
 document.addEventListener("click",function(e){
   var button=e.target.closest(".copy button")
   if(!button)return
@@ -647,7 +652,7 @@ export function signedOutPage(options: { host: string; localUrl: string; command
       + (options.reason ? `<p>${REFUSED_LINK[options.reason]}</p>` : "")
       + `<section class="local"><h2>On the computer running Frizz</h2><p>Open this address instead. It needs no sign-in.</p>${copyRow(options.localUrl, "Copy address")}</section>`
       + `<section><h2>To sign in on this device</h2><p>Run this on the computer running Frizz, then scan the code or open the link it prints.</p>${copyRow(`${options.command} link`, "Copy command")}</section>`,
-    script: COPY_SCRIPT,
+    script: SIGNED_OUT_SCRIPT,
   })
 }
 

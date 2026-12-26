@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import type { RemoteLink } from "@frizz/server/restart-supervisor";
 import { findOnPath } from "@frizz/server/find-on-path";
 import { frizzPaths } from "@frizz/server/frizz-paths";
-import { CLAIM_ZONE, claimNameIsValid, exportClaimPublicKey, isAnonymousClaimName, normalizeClaimName, pickAnonymousClaimName } from "@frizz/shared/claim";
+import { CLAIM_ZONE, claimNameIsValid, exportClaimPublicKey, isAnonymousClaimName, normalizeClaimName, pickAnonymousClaimName, zoneClaimLabel } from "@frizz/shared/claim";
 import { type RelayAccess } from "@frizz/shared/relay-protocol";
 import { loadOrCreateClaimIdentity } from "./identity.ts";
 import { frizzGithubSignIn, type GithubAuthorizer } from "./github-claim-identity.ts";
@@ -149,20 +149,6 @@ export function isClaimedConfig(config: CloudConfig): boolean {
  */
 export function isRelayConfig(config: CloudConfig): boolean {
   return isClaimedConfig(config) && config.serve === "relay";
-}
-
-/** The zone the registrar hands names out in (@frizz/shared/claim). Every hostname inside it is served by the relay. */
-export { CLAIM_ZONE };
-
-/**
- * The claim label a hostname inside the zone stands for: `maple.frizz.sh` → `maple`. Null for a
- * hostname outside the zone, the zone apex, or a deeper name the registrar never hands out.
- */
-export function zoneClaimLabel(hostname: string): string | null {
-  const suffix = `.${CLAIM_ZONE}`;
-  if (!hostname.endsWith(suffix)) return null;
-  const label = hostname.slice(0, -suffix.length);
-  return label.length > 0 && !label.includes(".") ? label : null;
 }
 
 /**
