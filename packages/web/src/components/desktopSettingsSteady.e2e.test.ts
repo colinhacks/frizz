@@ -40,7 +40,7 @@ test("no reading of the computer moves the desktop's settings", { skip: !url, ti
     const look = () => page.evaluate(() => ({
       theme: document.querySelector("[data-setting='theme']")!.getBoundingClientRect().top,
       changelog: document.querySelector("[data-setting='changelog']")!.getBoundingClientRect().top,
-      battery: document.querySelector("[data-battery-line]")?.textContent ?? null,
+      battery: document.querySelector("[data-battery-meter]") !== null,
     }))
     const openSettings = async () => {
       await page.goto(url!, { waitUntil: "domcontentloaded" })
@@ -51,16 +51,16 @@ test("no reading of the computer moves the desktop's settings", { skip: !url, ti
       await waiting
       return look()
     }
-    const steady = async (at: Awaited<ReturnType<typeof look>>, reading: unknown, battery: string | null, when: string) => {
+    const steady = async (at: Awaited<ReturnType<typeof look>>, reading: unknown, battery: boolean, when: string) => {
       await send(reading)
       assert.deepEqual(await look(), { ...at, battery }, when)
     }
 
     const laptop = await openSettings()
-    assert.equal(laptop.battery, null)
-    await steady(laptop, { ...READING, battery: BATTERY }, "Charging", "the first reading")
-    await steady(laptop, READING, null, "a reading that missed the battery")
-    await steady(laptop, { ...READING, battery: BATTERY }, "Charging", "the battery read again")
+    assert.equal(laptop.battery, false)
+    await steady(laptop, { ...READING, battery: BATTERY }, true, "the first reading")
+    await steady(laptop, READING, false, "a reading that missed the battery")
+    await steady(laptop, { ...READING, battery: BATTERY }, true, "the battery read again")
   } finally {
     await browser.close()
   }
