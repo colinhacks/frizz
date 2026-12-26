@@ -131,6 +131,8 @@ export interface DevSupervisorOptions {
   allowedHosts?: readonly string[]
   /** Serialized origin of a proxy/tunnel fronting the public port (`--public-origin`). */
   publicOrigin?: string
+  /** How the person runs the launcher (RestartSupervisorProxyOptions.command). */
+  command?: string
   /** Fired when an access code is redeemed, so the launcher can repaint a spent QR. */
   onCodeConsumed?: () => void
   /** A new device just signed in. See RestartSupervisorProxyOptions. */
@@ -781,6 +783,7 @@ class Supervisor implements DevSupervisor {
       host: opts.host,
       allowedHosts: opts.allowedHosts,
       publicOrigin: opts.publicOrigin,
+      command: opts.command,
       onCodeConsumed: opts.onCodeConsumed,
       onDeviceSignedIn: opts.onDeviceSignedIn,
       onDeviceSignedOut: opts.onDeviceSignedOut,

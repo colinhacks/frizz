@@ -21,6 +21,7 @@ import {
   bindHostIsExposed,
   FORWARDED_HEADERS,
   DOCUMENT_ISOLATION_HEADERS,
+  isDocumentNavigation,
   isTrustedLocalHttpRequest,
   LOOPBACK_BIND_HOST,
   missingOriginAllowed,
@@ -44,13 +45,14 @@ import { localImageEtag, localImageHeaders, localImageNotModified, localImageStr
 import { resolveLocalImageRequest } from "./local-image-renditions.ts"
 import { etagMatches, RPC_CACHE_CONTROL, rpcEtag } from "./compression.ts"
 import { findProjectBySegment } from "./project-registry.ts"
-import { recoveryPage, refuseOrigin, unauthorizedPage, unlistedHostPage } from "./supervisor-pages.ts"
+import { recoveryPage, refuseOrigin, signedOutPage, unauthorizedPage, unlistedHostPage } from "./supervisor-pages.ts"
 import { shareTokenOf } from "./share-route.ts"
 import type { BootView } from "./boot-view.ts"
 import { CALLER_HEADER, encodeCallerStamp, recordAudit, requestOriginFrom, withRequestOrigin, type AuditAction, type AuditLog, type CallerVia } from "./audit.ts"
 import { REMOTE_REFUSED_CODE, remoteHostLabel, remoteRefusedMessage } from "./remote-refusal.ts"
 import { refuseTransforms } from "./no-transform.ts"
 import { answerThrows, dropOnThrow } from "./raw-listener.ts"
+import { CLAIM_ZONE } from "@frizz/shared/claim"
 import { type RelayAccess } from "@frizz/shared/relay-protocol"
 import { FRIZZ_ROUTE_PREFIX, frizzRoute, RPC_CALL_HEADER } from "@frizz/shared/routes"
 
@@ -108,6 +110,8 @@ export interface RestartSupervisorProxyOptions {
   allowedHosts?: readonly string[]
   /** Serialized origin of a reverse proxy fronting this port (`--public-origin`), if the operator named one. */
   publicOrigin?: string
+  /** How the person runs the launcher, for the signed-out page: `npx frizz`, `frizz` or `frizz-dev`. */
+  command?: string
   /**
    * Shared secret every request arriving AS `publicOrigin` must carry. Loopback is never gated.
    *
@@ -1298,8 +1302,7 @@ export class RestartSupervisorProxy {
       this.auditSupervisorEvent(req, "sessionSignInFailed", "refused", { reason: redeemed?.reason ?? "unknown" })
       // Say WHICH failure. "This link was already used" and "no such link" send a person to very
       // different next actions, and the store keeps consumed codes precisely so we can tell them apart.
-      res.writeHead(401, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...DOCUMENT_ISOLATION_HEADERS })
-      res.end(unauthorizedPage(redeemed?.reason))
+      this.refuseSignedOut(req, res, redeemed?.reason)
       return true
     }
     const label = this.access.sessions.get(redeemed.id)?.label ?? "unknown device"
@@ -1325,6 +1328,28 @@ export class RestartSupervisorProxy {
     })
     res.end()
     return true
+  }
+
+  /**
+   * The 401 for a public request with no session. A tab on a frizz.sh address gets the page that says how to
+   * get in; a fetch, and any other public origin, gets the one that names nothing.
+   *
+   * The local address is this proxy's own port on LOOPBACK_BIND_HOST, which is where every launcher binds it.
+   */
+  private refuseSignedOut(req: IncomingMessage, res: ServerResponse, reason?: "unknown" | "expired" | "already-used"): void {
+    let page = unauthorizedPage(reason)
+    if (hostOf(this.publicOrigin)?.endsWith(`.${CLAIM_ZONE}`) && isDocumentNavigation(req.headers)) {
+      const url = new URL(req.url ?? "/", "http://frizz.invalid")
+      url.searchParams.delete(ACCESS_CODE_PARAM)
+      const target = safeSameOriginTarget(`${url.pathname}${url.search}`)
+      page = signedOutPage({
+        localUrl: `http://${LOOPBACK_BIND_HOST}:${this.options.port}${target}`,
+        command: this.options.command ?? "npx frizz",
+        reason,
+      })
+    }
+    res.writeHead(401, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...DOCUMENT_ISOLATION_HEADERS })
+    res.end(page)
   }
 
   private handle(req: IncomingMessage, res: ServerResponse): void {
@@ -1363,8 +1388,7 @@ export class RestartSupervisorProxy {
     // reject the very request that is meant to establish the session.
     if (this.arrivedPublicly(req) && this.exchangeCode(req, res)) return
     if (this.arrivedPublicly(req) && !this.sessionAccepted(req)) {
-      res.writeHead(401, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...DOCUMENT_ISOLATION_HEADERS })
-      res.end(unauthorizedPage())
+      this.refuseSignedOut(req, res)
       return
     }
     if (!this.authorityAccepted(req)) {

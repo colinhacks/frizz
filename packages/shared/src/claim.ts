@@ -29,6 +29,9 @@
 
 export const CLAIM_PROTOCOL_VERSION = 2
 
+/** The zone Frizz's own registrar hands names out in. */
+export const CLAIM_ZONE = "frizz.sh"
+
 /**
  * When Ed25519 alone stops proving anything: the registrar refuses a claim without the ML-DSA half, and the
  * relay a handshake, whether or not the name was ever bound. Until then an unbound name keeps working for a

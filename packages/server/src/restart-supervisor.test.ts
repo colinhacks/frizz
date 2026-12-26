@@ -1075,6 +1075,47 @@ async function upgradeStatus(port: number, headers: Record<string, string>): Pro
   }
 }
 
+test("a signed-out tab on a frizz.sh address is told the two ways in; a fetch or another public origin is told nothing", async () => {
+  const current = await child("only")
+  const port = await freePort()
+  const proxy = new RestartSupervisorProxy({
+    port,
+    publicOrigin: "https://maple.frizz.sh",
+    command: "frizz-dev",
+    childPort: () => current.port,
+    restart: async () => ({ state: "ready" }),
+  })
+  const tab = { "sec-fetch-site": "none", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" }
+  try {
+    await proxy.listen()
+    const path = "/_frizz/demo/local-file?path=%2FUsers%2Fme%2Fa%26b.html"
+    const page = await proxied(port, path, { host: "maple.frizz.sh", ...tab })
+    assert.equal(page.status, 401)
+    assert.ok(page.body.includes(`<code>http://127.0.0.1:${port}${path}</code>`), "the same page at this board's own address and port")
+    assert.ok(page.body.includes("<code>frizz-dev link</code>"), "the command this launcher was run as")
+
+    // The address is copied and pasted, so a spent code must not ride along in it.
+    const spent = await proxied(port, "/thread/x?tab=a&frizz_code=neverissued", { host: "maple.frizz.sh", ...tab })
+    assert.equal(spent.status, 401)
+    assert.ok(spent.body.includes(`<code>http://127.0.0.1:${port}/thread/x?tab=a</code>`))
+    assert.doesNotMatch(spent.body, /neverissued/)
+
+    const hostile = await proxied(port, "/x'<img/src=x>?q=<script>", { host: "maple.frizz.sh", ...tab })
+    assert.doesNotMatch(hostile.body, /<img|q=<script/)
+
+    assert.doesNotMatch((await proxied(port, path, { host: "maple.frizz.sh" })).body, /frizz|127\.0\.0\.1/i)
+    for (const origin of ["https://board.example.com", "https://notfrizz.sh"]) {
+      proxy.setPublicOrigin(origin)
+      const other = await proxied(port, "/", { host: new URL(origin).host, ...tab })
+      assert.equal(other.status, 401)
+      assert.doesNotMatch(other.body, /frizz|board|agent|127\.0\.0\.1/i, `${origin} must not name what lives there`)
+    }
+  } finally {
+    await proxy.close().catch(() => undefined)
+    await current.close().catch(() => undefined)
+  }
+})
+
 test("--public-origin without a session is not a reachable state: the gate covers page and socket", async () => {
   // Frizz has no accounts, so on a tunnelled board a session minted from a single-use code IS the
   // authorization. What must hold: loopback is never challenged, the public origin always is, and the
