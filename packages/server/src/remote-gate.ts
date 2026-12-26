@@ -70,6 +70,8 @@ export const REMOTE_ACCESS = {
   threadFiles: "allow",
   threadTranscriptEarlier: "allow",
   threadSettledQuestions: "allow",
+  // One saved version of a thread's sign-off, which the same transcript shows.
+  signOffVersion: "allow",
   threadRegisteredDone: "allow",
   threadLocate: "allow",
   pendingInteractions: "allow",
@@ -240,6 +242,7 @@ export const REMOTE_ACCESS = {
   ask: "deny",
   unask: "deny",
   markOwnDone: "deny",
+  saveSignOff: "deny",
   setOwnThreadTitle: "deny",
   setOwnThreadRecurringPrompt: "deny",
   getOwnThreadRecurringPrompt: "deny",

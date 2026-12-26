@@ -113,7 +113,7 @@ test("a tilde fence and a capitalised one each register ONE row at the message's
     const again = sync(h.storage, later)
     assert.deepEqual([again.registered, again.faults], [[], []])
     assert.deepEqual(again.refs.filter((r) => r.at === at(9)).length, 2)
-    assert.deepEqual(standingQuestions(h.storage.listThreadQuestions("t"), { lastUserAt: at(5), questionSightings: later }).map((q) => q.handle).sort(), ["npm-scope", "settings-store"])
+    assert.deepEqual(standingQuestions(h.storage.listThreadQuestions("t"), { lastUserAt: at(5), questionSightings: later }, undefined, false).map((q) => q.handle).sort(), ["npm-scope", "settings-store"])
     // …and the same question restated in the OTHER form is the same question, not a second use of its id.
     const restated = sync(h.storage, [...later, ...foldedSightings(backtick(choiceBody("settings-store")), at(12))])
     assert.deepEqual([restated.registered, restated.faults], [[], []])
@@ -183,8 +183,8 @@ test("refolded, a message that held one real fence and one near-miss registers t
     assert.deepEqual(refold.registered.map((q) => [q.handle, q.asked_at, q.state]), [["npm-scope", Date.parse(at(0)), "open"]])
     assert.equal(JSON.stringify(h.storage.listThreadQuestions("t").find((q) => q.handle === "settings-store")), answered, "asked_at, state and answer of the first are as they were")
     // The new row stands or not by the same rule as any other: asked at at(0), the human typed at at(3).
-    assert.deepEqual(standingQuestions(h.storage.listThreadQuestions("t"), { lastUserAt: at(3), questionSightings: after }), [])
-    assert.deepEqual(standingQuestions(h.storage.listThreadQuestions("t"), { questionSightings: after }).map((q) => q.handle), ["npm-scope"])
+    assert.deepEqual(standingQuestions(h.storage.listThreadQuestions("t"), { lastUserAt: at(3), questionSightings: after }, undefined, false), [])
+    assert.deepEqual(standingQuestions(h.storage.listThreadQuestions("t"), { questionSightings: after }, undefined, false).map((q) => q.handle), ["npm-scope"])
     // REPLAYED again — the next tick, the next restart: nothing.
     const again = sync(h.storage, after)
     assert.deepEqual([again.registered, again.faults], [[], []])

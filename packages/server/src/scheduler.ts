@@ -1,15 +1,15 @@
 import { createHash, randomUUID } from "node:crypto"
-import { ANSWERED_FENCE_LINES, AWAITING_FENCE_KEY_OF, awaitingNeedsInput, fenceHandsBack, needsInputRequired, DONE_FENCE_CORRECTION_LEAD, doneOverOpenQuestionsBody, signOffCorrection, type DoneBlockingQuestion, questionFencesLive, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_NEEDS_INPUT_LEAD, PARK_CORRECTION_RETIRED_LEAD, interruptEndedSubAgentsMessage, type InterruptEndedSubAgent, parkExpiredWakeMessage, parkFinishedWakeMessage, prWatchExpiredWakeMessage, ownWatchExpiredWakeMessage, commandWatchPassedWakeMessage, commandWatchExpiredWakeMessage, commandWatchCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, monitorCancelledWakeMessage, monitorLabel, MONITOR_FLOOD_MAX_EVENTS, MONITOR_FLOOD_REASON, MONITOR_FLOOD_WINDOW_MS, MONITOR_STOPPED_BY_HUMAN_REASON, MONITOR_REGISTRATION_WINDOW_MS, type CommandWatchRun, questionAnswerMessage, questionsCancelledWakeMessage, type QuestionAnswer, type QuestionDismissal, RETIRED_AWAITING_REPLACEMENT, retiredAwaitingKindsIn, compactionPromptMessage, limitResumeSteer, networkResumeSteer, restartResumeSteer, limitModelSwitchSteer, limitAccountSwitchSteer, formatGithubWakeSteer, GithubWakeItem, GithubWatchStatus, shortCommit, type GithubIssueStatus, prWatchWakeMessage, prWatchGoneWakeMessage, issueWatchWakeMessage, runWatchWakeMessage, runConclusionGreen, RUN_WATCH_NO_RUN_MS, type GithubRunStatus, type RunWakeHold, type RunWakeJob, shellDoneMessage, restPromptMessage, schedulePromptMessage, timerPromptMessage, signoffNudgeMessage, type SignoffLiveOps, liveOpsLines, mergedWakeMessage, type OffMergePath, wakeDeliveryToken, wakeTimeHeader, stripWakeTimeHeader, threadAskReminderMessage, threadAskReminderIds, type QuotaSnapshot } from "@frizz/shared"
+import { ANSWERED_FENCE_LINES, AWAITING_FENCE_KEY_OF, awaitingNeedsInput, fenceHandsBack, needsInputRequired, DONE_FENCE_CORRECTION_LEAD, doneOverOpenQuestionsBody, signOffCorrection, type DoneBlockingQuestion, questionFencesLive, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_NEEDS_INPUT_LEAD, PARK_CORRECTION_RETIRED_LEAD, interruptEndedSubAgentsMessage, type InterruptEndedSubAgent, parkExpiredWakeMessage, parkFinishedWakeMessage, prWatchExpiredWakeMessage, ownWatchExpiredWakeMessage, commandWatchPassedWakeMessage, commandWatchExpiredWakeMessage, commandWatchCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, monitorCancelledWakeMessage, monitorLabel, MONITOR_FLOOD_MAX_EVENTS, MONITOR_FLOOD_REASON, MONITOR_FLOOD_WINDOW_MS, MONITOR_STOPPED_BY_HUMAN_REASON, MONITOR_REGISTRATION_WINDOW_MS, type CommandWatchRun, questionAnswerMessage, questionsCancelledWakeMessage, type QuestionAnswer, type QuestionDismissal, RETIRED_AWAITING_REPLACEMENT, retiredAwaitingKindsIn, compactionPromptMessage, limitResumeSteer, networkResumeSteer, restartResumeSteer, limitModelSwitchSteer, limitAccountSwitchSteer, formatGithubWakeSteer, GithubWakeItem, GithubWatchStatus, shortCommit, type GithubIssueStatus, prWatchWakeMessage, prWatchGoneWakeMessage, issueWatchWakeMessage, runWatchWakeMessage, runConclusionGreen, RUN_WATCH_NO_RUN_MS, type GithubRunStatus, type RunWakeHold, type RunWakeJob, shellDoneMessage, restPromptMessage, schedulePromptMessage, timerPromptMessage, signoffNudgeMessage, type SignoffLiveOps, liveOpsLines, mergedWakeMessage, type OffMergePath, wakeDeliveryToken, wakeTimeHeader, stripWakeTimeHeader, threadAskReminderMessage, threadAskReminderIds, type QuotaSnapshot, runsSignOff, type SignOffWaitNames } from "@frizz/shared"
 import { takeLoopTurn } from "./loop-turns.ts"
 import { boardWatchExpiredWakeMessage, boardWatchWakeMessage, boardWatchedViews, diffThreads, parseBoardWatchCursor, type WatchEntry } from "./board-watch.ts"
 import { readSignOffFaults } from "./signoff-completeness.ts"
 import { autonomousGoalOf, childOfRow, parentTimeline, questionFenceCorrection, QUESTION_FAULTS_OUTLIVE_HUMAN_FROM, QUESTION_FENCES_REGISTER_FROM, standingQuestions, syncQuestionFences, type QuestionFaultBook } from "./question-fences.ts"
 import { humanStepsNow, humanTodoView } from "./human-todos.ts"
-import { publishGithubRunStatus, runBookKey, runWatchLiveKeys, GITHUB_ISSUE_STATUS_SETTING, GITHUB_STATUS_SETTING, githubStatusKey, idlePrsOf, liveActivityOf, PARK_BUMP_MAX, parkCapSpent, parkExpiresAt, parkIsHonoured, parkOnHuman, parkWaitsOnThisSide, readAwaitingPark, readGithubStatusBook, threadFenceKey, unaccountedItems, type AwaitingPark, type GithubStatusBook, type LiveActivity } from "./awaiting.ts"
+import { publishGithubRunStatus, runBookKey, runWatchKeys, runWatchLiveKeys, GITHUB_ISSUE_STATUS_SETTING, GITHUB_STATUS_SETTING, githubStatusKey, idlePrsOf, liveActivityOf, PARK_BUMP_MAX, parkCapSpent, parkExpiresAt, parkIsHonoured, parkOnHuman, parkWaitsOnThisSide, readAwaitingPark, readGithubStatusBook, threadFenceKey, unaccountedItems, type AwaitingPark, type GithubStatusBook, type LiveActivity } from "./awaiting.ts"
 import type { CommandWatchRow, PrWatchRow, SessionRow, Storage, ThreadAskRow, ThreadQuestionRow } from "./storage.ts"
 import { hasInboxMessages } from "./thread-inbox.ts"
 import type { CommandRunResult, CommandWatchService, MonitorEvent, MonitorProcess } from "./command-watch.ts"
-import type { Tailer, SessionTelemetry } from "./tailer.ts"
+import type { FenceView, Tailer, SessionTelemetry } from "./tailer.ts"
 import { firstTextLine } from "./tailer.ts"
 import type { LimitFault } from "./backend/types.ts"
 import { AntigravitySwitchBlocked, LEGACY_SWITCH_REFUSAL } from "./backend/antigravity-switch.ts"
@@ -19,6 +19,8 @@ import { NETWORK_PROBE_INTERVAL_MS, networkBlockAutoResumes, networkContinueNotB
 import { faultResetInstant, limitFaultIsStale, limitFaultResetKey, mayHaveLiveBackgroundWork, quotaWindowKeyFor, quotaWindowRecovered, resolveLimitAutoResume, scopedQuotaWindow, scopedQuotaWindowRecovered } from "./backend/usage-limit.ts"
 import { claudeFallbackModel, claudeModelFromLimitName, claudeProfile, normalizeObservedThreadModel } from "./backend/thread-profiles.ts"
 import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS, type WakeDelivery } from "./wake-store.ts"
+import { afterWait, parseSignOffRest, signOffDoneBody, signOffFence } from "./sign-off-files.ts"
+import { keepsSignOffFile } from "./sign-off-mode.ts"
 import { answersNoteFor, awaitedThreads, childAwaitsAnswer, childQuestionsMessage, childStopAt, childrenByParent, handUpQuestions, liveChildThreads, movedQuestionViews, openQuestionsFrom, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 // The board owns the registered-done lifetime rule, and the waker must read it by exactly the same rule
 // or the two disagree about whether a thread is finished.
@@ -1895,6 +1897,10 @@ export interface Scheduler {
   /** Hand this child thread's rest to its parent now, if it has one the parent has not heard. Never throws. The router
    *  calls it before it delivers another thread's message to the child, which would move it on (SOURCE 17). */
   handOffChildRest?(slug: string): Promise<void>
+  /** Why a rest waiting on this fence would not hold, or undefined (`frizzctl signoff`, router saveSignOff). */
+  waitRefusal(slug: string, fence: FenceView): string | undefined
+  /** Everything the thread has running or armed, named as a wait names it: what a `waiting` naming nothing waits on. */
+  runningNow(slug: string): SignOffWaitNames
 }
 
 /** One message from another thread, as the receiving project's router formatted it for its worker. */
@@ -2197,7 +2203,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (tele.authFault || tele.apiFault || tele.limitFault) return "superseded"
       const armed = armedRest(row)
       if (!armed || item.fenceId !== stopHookFenceId(armed.armedAt, tele.lastAssistantAt ?? "")) return "superseded"
-      if (restMessageIsSignedOff(deps.storage, item.slug, tele, registeredPrWatchesOf(deps.storage, item.slug), armedTimerIdsOf(deps.storage, item.slug), armed.armedAt)) return "superseded"
+      if (!goesOnUnderGoal(deps.storage.getSession(item.slug), tele) && restMessageIsSignedOff(deps.storage, item.slug, tele, registeredPrWatchesOf(deps.storage, item.slug), armedTimerIdsOf(deps.storage, item.slug), armed.armedAt)) return "superseded"
       return tele.turn === "idle" ? "current-idle" : "current-busy"
     }
     // A post-compaction delivery is bound to the generation AND to the exact compaction it was queued
@@ -3047,6 +3053,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const spokeAt = tele.lastAssistantAt
       if (!spokeAt) continue
       if (tele.lastUserAt && Date.parse(tele.lastUserAt) >= Date.parse(spokeAt)) continue
+      // A THREAD THAT KEEPS ITS SIGN-OFF IN A FILE ends a turn with words when it only has something to say, and
+      // where it stands is in the file already (plans/sign-off-file.md). Those words queue it, with no reminder.
+      if (keepsSignOffFile(row)) continue
       // A rest from before the reminder came back was allowed to end with no sign-off.
       if (Date.parse(spokeAt) < nudgeFromMs) continue
       if (tele.lastAssistantMarked && Date.parse(spokeAt) < markedFromMs) continue
@@ -3127,7 +3136,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // sign-off test on purpose: a rest that ALSO carries a fence Frizz honours is signed off as before.)
       const needsInput = needsInputRequired(row.spawned_at)
       const questionRows = deps.storage.listThreadQuestions(row.slug)
-      const standing = standingQuestions(questionRows, tele, deps.questionFaults?.of(row.slug))
+      const standing = standingQuestions(questionRows, tele, deps.questionFaults?.of(row.slug), keepsSignOffFile(row))
       const hasSteps = hasOwedSteps(row, tele)
       if (outbox.get(wakeDeliveryId(row.slug, row.session_id, parkFenceId(QUESTION_FENCE_CAUSE, spokeAt)))) continue
       // SOURCE 18 took a bare rest that left out an open question: its correction already says what to write.
@@ -3353,6 +3362,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         sightings: tele.questionSightings,
         autonomousGoal: autonomousGoalOf(row),
         childOf: parentTimeline(deps.storage, row),
+        signOffFile: keepsSignOffFile(row),
         faultBook: deps.questionFaults,
       })
       if (sync.registered.length > 0) log(`waker: ${row.slug} registered question(s) ${sync.registered.map((q) => q.handle).join(", ")}`)
@@ -3403,8 +3413,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // rest that closed on a done fence; every other rest gets the text unchanged.
       const closedOnDone = underDone.questions.length === 0 && tele.lastFence?.kind === "done"
       const correction = underDone.questions.length > 0
-        ? `${questionFenceCorrection(faults, { typedPast })}\n\nSeparately, your \`\`\`done fence ${doneOverOpenQuestionsBody(underDone.questions, { faded: underDone.faded })}`
-        : questionFenceCorrection(faults, { closedOnDone, typedPast })
+        ? `${questionFenceCorrection(faults, { typedPast, signOffFile: keepsSignOffFile(row) })}\n\nSeparately, your \`\`\`done fence ${doneOverOpenQuestionsBody(underDone.questions, { faded: underDone.faded })}`
+        : questionFenceCorrection(faults, { closedOnDone, typedPast, signOffFile: keepsSignOffFile(row) })
       const item = outbox.enqueue({
         id: deliveryId,
         slug: row.slug,
@@ -3504,6 +3514,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     correctionsSinceHuman.set(slug, sent)
   }
 
+  /** A SAVED SIGN-OFF UNDER A GOAL IS PROGRESS, not an ending (plans/sign-off-file.md). On a thread that keeps one in a
+   *  file, `status: needs_input` naming nothing is what every save says that neither waits nor is done, so read as a
+   *  message's own hand-back it would stop the thread the human told to keep going. A step only they can do still
+   *  holds the Goal, as `steps:` do in a message. */
+  function goesOnUnderGoal(row: SessionRow | undefined, tele: SessionTelemetry): boolean {
+    return keepsSignOffFile(row) && tele.lastFence?.kind === "awaiting" && fenceHandsBack(tele.lastFence) && !hasOwedSteps(row!, tele)
+  }
+
   /** Does this thread currently owe the human unticked `steps:` (the same reading `board.ts` uses)?
    *  Matches `standingQuestions`: while steps are still unticked, a worker woken by a parallel CI/watch
    *  finishing can rest on `status: needs_input` without re-pasting the `steps:` fence. */
@@ -3529,7 +3547,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const spokeAt = tele.lastAssistantAt
     if (!spokeAt || !(Date.parse(spokeAt) >= DONE_GATE_FROM_MS)) return { questions: [], faded: false }
     if (answersInFlight(rows, answersReceivedAt(tele), autonomousGoalOf(row) !== undefined) !== undefined) return { questions: [], faded: false }
-    const standingIds = new Set(standingQuestions(rows, tele, deps.questionFaults?.of(row.slug)).map((q) => q.id))
+    const standingIds = new Set(standingQuestions(rows, tele, deps.questionFaults?.of(row.slug), keepsSignOffFile(row)).map((q) => q.id))
     let faded = false
     // Named as `frizzctl done` names them (router markOwnDone), unreadable rows left out as there.
     const questions = rows.flatMap((q) => {
@@ -3607,6 +3625,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (tele.lastUserAt && Date.parse(tele.lastUserAt) >= Date.parse(spokeAt)) continue
       if (tele.authFault || tele.apiFault || tele.limitFault) continue
       if (questionFencesLive(row.spawned_at) || autonomousGoalOf(row) !== undefined || childOfRow(deps.storage, row)) continue
+      // Its open questions stand in its file, whatever its messages say, so none can be left out.
+      if (keepsSignOffFile(row)) continue
       const rows = questions.get(row.slug) ?? []
       if (answersInFlight(rows, answersReceivedAt(tele), false) !== undefined) continue
       const faults = readSignOffFaults({
@@ -3633,7 +3653,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // A rest that signed off with NOTHING takes this correction in place of the sign-off reminder, so it
       // goes as promptly as the reminder would (the `signoff:` hint is quiet-window exempt). One that did
       // sign off, and only left a question out, can wait with the thread's other wakes.
-      const bare = !tele.lastFence && standingQuestions(rows, tele, deps.questionFaults?.of(row.slug)).length === 0
+      const bare = !tele.lastFence && standingQuestions(rows, tele, deps.questionFaults?.of(row.slug), keepsSignOffFile(row)).length === 0
       const item = outbox.enqueue({
         id: deliveryId,
         slug: row.slug,
@@ -3818,11 +3838,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     return awaitedThreads(children, deps.storage.listThreadSteers(row.slug), nowMs, answerable, deps.storage.listThreadStatusWatches(row.slug, { armedOnly: true }), deps.storage.listAsksOut(row.slug))
   }
 
-  function evalParkIntegrity(nowMs: number): void {
-    // Read once per pass: what each watched PR last said. Which of them wait on nothing but their own
-    // thread (parkWaitsOnThisSide) is asked per rest, because only a reading newer than the rest can say.
+  /** What every row's park is checked against in one pass, read once: `liveOf` for a rest at an instant. */
+  function parkReader(rows: readonly SessionRow[], nowMs: number) {
+    // What each watched PR last said. Which of them wait on nothing but their own thread
+    // (parkWaitsOnThisSide) is asked per rest, because only a reading newer than the rest can say.
     const github = readGithubStatusBook(deps.storage.getSetting(GITHUB_STATUS_SETTING))
-    const rows = deps.storage.allSessions()
     // CHILD THREADS: every parent's children, for a park that names them under `threads:`.
     const children = childrenByParent(rows)
     const rowBySlug = new Map(rows.map((r) => [r.slug, r]))
@@ -3838,6 +3858,204 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       })
     // …and which of its steers can still be answered: not one to a thread here since archived or deleted.
     const answerable = steerAnswerable(rows, new Set([deps.storage.projectId, findById(deps.storage.projectId)?.slug ?? deps.storage.projectId]))
+    const liveChildrenOf = (row: SessionRow) => liveChildThreads(children.get(row.slug) ?? [], childTeleOf, nowMs, childStopStateOf, childAwaitsAnswer(deps.storage))
+    return {
+      github,
+      children,
+      liveChildrenOf,
+      // CHILD THREADS, and the threads it steered and has not heard back from.
+      liveOf: (row: SessionRow, tele: SessionTelemetry, spokeAt: string): LiveActivity =>
+        parkLiveOf(row, tele, spokeAt, github, waitedThreadsOf(row, liveChildrenOf(row), nowMs, answerable)),
+    }
+  }
+
+  /** When a timer's wake was handed to its worker. The row is settled a pass later, once the transcript shows the
+   *  wake, and a quick worker has come to rest by then. */
+  function timerRangAt(row: SessionRow, timerId: string): number | undefined {
+    return outbox.get(wakeDeliveryId(row.slug, row.session_id, timerFenceId(timerId)))?.sentAt ?? undefined
+  }
+
+  /** The timers a worker resting now can still wait on: armed, and not the one that woke it. */
+  const timersToCome = (row: SessionRow): Set<string> =>
+    new Set([...armedTimerIdsOf(deps.storage, row.slug)].filter((id) => timerRangAt(row, id) === undefined))
+
+  /** A worker that has just armed a timer or a watch rests on it in the same command, before it could read the id.
+   *  A thread it only sent a message to is left out: nothing makes that one answer. So is the shell running that very
+   *  command, which Codex lists as live until it returns. */
+  function runningNow(slug: string): SignOffWaitNames {
+    const row = deps.storage.getSession(slug)
+    if (!row) return {}
+    const tele = deps.tailer.get(slug)
+    const running = (rows: readonly { state: string; id?: string; taskId?: string; label?: string }[] = []) =>
+      rows.flatMap((r) => (r.state === "running" && !runsSignOff(r.label ?? "") ? [r.taskId ?? r.id ?? r.label ?? ""] : [])).filter(Boolean)
+    const watches = deps.storage.listPrWatches(slug, { armedOnly: true })
+    const numbered = (kind: string) => watches.filter((w) => w.kind === kind).map((w) => `${w.owner}/${w.repo}#${w.number}`)
+    return {
+      shells: running(tele?.bgShells),
+      agents: running(tele?.subAgents),
+      timers: [...timersToCome(row)],
+      prs: numbered("pull"),
+      issues: numbered("issue"),
+      runs: watches.flatMap((w) => runWatchKeys(w).slice(0, 1)),
+      monitors: [...armedCommandWatchIdsOf(deps.storage, slug)],
+      boards: [...armedBoardWatchIdsOf(deps.storage, slug)],
+      threads: [...parkReader(deps.storage.allSessions(), now()).liveChildrenOf(row), ...deps.storage.listAsksOut(slug).map((ask) => ask.id)],
+    }
+  }
+
+  /** What to tell a worker about each item its wait names: still running, or which way it is not. `dead` is what
+   *  Frizz cannot account for (unaccountedItems). */
+  function waitItemNotes(
+    row: SessionRow,
+    tele: SessionTelemetry,
+    dead: readonly AwaitingPark["items"][number][],
+    children: ReadonlyMap<string, readonly SessionRow[]>,
+    nowMs: number,
+  ): { note: (i: AwaitingPark["items"][number]) => string; finishedItem: (i: { kind: string; value: string }) => boolean } {
+    const settledCommands = new Map(
+      deps.storage.listCommandWatches(row.slug).filter((w) => w.state !== "armed").map((w) => [w.id, w] as const),
+    )
+    const endedAsks = deps.storage.listSettledAsksOut(row.slug)
+    // FINISHED IS NOT THE SAME AS MISSING, and conflating them is what drove the worst churn observed.
+    // `read-the-file-read-up` wrote 284 awaiting fences: it parked on a build, the build FINISHED, and
+    // frizz answered "NOT RUNNING" — which reads as "your fence is broken", so the worker relaunched
+    // instead of reading the output it was waiting for, and went round again. Frizz knows the
+    // difference (the fold retires a shell with its finish instant), so it should say which.
+    const finishedHandles = new Set<string>()
+    for (const sh of tele.retiredShells ?? []) {
+      for (const h of [sh.taskId, sh.id, sh.label]) if (h) finishedHandles.add(h)
+    }
+    // FINISHED-not-MISSING holds for every kind, not only shells (it shipped shell-only). A sub-agent
+    // that RETURNED reads `rested` in telemetry, and a timer that FIRED keeps its settled row — frizz
+    // can tell all three apart from a typo'd id, and the note below spends that knowledge. `stale`
+    // stays out: it means "completion signal lost", which is genuinely ambiguous, not finished.
+    for (const a of tele.subAgents ?? []) {
+      if (a.state !== "rested") continue
+      for (const h of [a.taskId, a.id, a.label]) if (h) finishedHandles.add(h)
+    }
+    // …and `rested` is only the child that returned with work of its own still running under it. An
+    // ordinary finished child leaves `subAgents` for the retired ring (tailer.ts retireToRing), which
+    // this did not read until 2026-11-10: the sub-agent that had just returned, the usual case, was
+    // told "nothing by that name".
+    for (const a of tele.retiredSubAgents ?? []) {
+      for (const h of [a.taskId, a.id, a.label]) if (h) finishedHandles.add(h)
+    }
+    // A DEMOTED shell is a third case, neither finished nor missing: frizz has its launch, saw no
+    // completion notice, and can no longer find its process (tailer.ts probeShellsAlive). Calling that
+    // "nothing by that name" sent a worker hunting for a typo in an id it had copied exactly — and,
+    // before 2026-10-05, said so of a shell that was still running.
+    const staleShellHandles = new Set<string>()
+    for (const sh of tele.bgShells ?? []) {
+      if (sh.state !== "stale") continue
+      for (const h of [sh.taskId, sh.id, sh.label]) if (h) staleShellHandles.add(h)
+    }
+    // A sub-agent Frizz demoted to `stale` is the same third case: its launch is known, no completion
+    // notice came, and its transcript has not moved for the whole window (tailer.ts SUBAGENT_STALE_MS).
+    // That is a child to go and look at, not a mistyped id.
+    const staleAgentHandles = new Set<string>()
+    for (const a of tele.subAgents ?? []) {
+      if (a.state !== "stale") continue
+      for (const h of [a.taskId, a.id, a.label]) if (h) staleAgentHandles.add(h)
+    }
+    const firedTimers = new Set(
+      deps.storage.listThreadTimers(row.slug).filter((t) => t.state === "fired" || timerRangAt(row, t.id) !== undefined).map((t) => t.id),
+    )
+    const finishedItem = (i: { kind: string; value: string }) =>
+      finishedHandles.has(i.value) || (i.kind === "timer" && firedTimers.has(i.value)) ||
+      (i.kind === "command" && settledCommands.get(i.value)?.state === "passed")
+    const noteOf = (i: AwaitingPark["items"][number]): string => {
+      const gone = dead.some((d) => d.kind === i.kind && d.value === i.value)
+      // AN UNREGISTERED PR GETS ITS OWN NOTE, because "nothing by that name" is true but useless for
+      // this one kind. A shell or a sub-agent is unaccounted because it FINISHED or the id is wrong;
+      // a PR is unaccounted because the worker never registered it — a different mistake with a
+      // different fix, and naming the fix here is the whole basis of the maintainer's 2026-08-24
+      // decision to keep declaring and registering separate. Without this line the correction sends it to `frizzctl activity`, which will
+      // faithfully report that it has no PRs — true, and no help at all.
+      const note = !gone
+        ? "still running"
+        // A fired timer's "result" is the wake itself, already delivered as a user turn — so the
+        // note points back at the transcript rather than at a result that is not a thing.
+        : i.kind === "timer" && firedTimers.has(i.value)
+        ? "already FIRED — its wake was delivered; there is nothing left to wait on"
+        : i.kind === "command" && settledCommands.get(i.value)?.state === "passed"
+        ? settledCommands.get(i.value)?.kind === "monitor"
+          ? "already ENDED — its script exited and that wake was delivered; there is nothing left to wait on"
+          : "already PASSED — its wake was delivered; there is nothing left to wait on"
+        : i.kind === "command" && settledCommands.has(i.value)
+        ? `no longer armed (${settledCommands.get(i.value)?.state}) — register it again with \`frizzctl monitor add${settledCommands.get(i.value)?.kind === "monitor" ? " --persistent" : ""}\` if you still need the wait`
+        : finishedItem(i)
+        ? "FINISHED — its result is waiting for you"
+        : i.kind === "shell" && staleShellHandles.has(i.value)
+        ? "GONE WITHOUT A COMPLETION NOTICE — frizz knows this shell, but nothing holds its output file and no process it could be is still running; read its output to see how it ended"
+        : i.kind === "agent" && staleAgentHandles.has(i.value)
+        ? "QUIET WITHOUT A COMPLETION NOTICE — Frizz knows this sub-agent, but its transcript has not moved in 15m and nothing said it finished; it may be stuck or gone, so look at it before you wait on it again or start it over"
+        : i.kind === "pr"
+        ? "NOT REGISTERED — register it with `frizzctl watch-pr add` first, then name it here"
+        : i.kind === "issue"
+        ? "NOT REGISTERED — register it with `frizzctl watch-issue add` first, then name it here"
+        : i.kind === "run"
+        ? "NOT REGISTERED — register it with `frizzctl watch-run add` first, then name it here"
+        : i.kind === "command"
+        ? "NOT REGISTERED — register it with `frizzctl monitor add` first, then name the id it gives you here"
+        : i.kind === "board"
+        ? "NOT ARMED — register it with `frizzctl watch-board add` first (or again, if it expired or you dropped it), then name the `bdw_…` id it gives you here"
+        : i.kind === "thread"
+        ? (children.get(row.slug)?.some((c) => c.slug === threadFenceKey(i.value))
+          ? "ALREADY REPORTED — that child's latest handoff was delivered to you; read it, and steer the child if it needs more"
+          : endedAskNote(endedAsks, threadFenceKey(i.value))
+          ? endedAskNote(endedAsks, threadFenceKey(i.value))
+          : deps.storage.listThreadSteers(row.slug).some((st) => st.to_slug === threadFenceKey(i.value) && st.replied_at !== null && !steerAwaitingReply(st, nowMs))
+          ? "ALREADY ANSWERED — its reply to your steer was delivered to you; read it, and steer it again if you need more"
+          : "NOT AWAITED — name a child you started with `frizzctl spawn-child`, a thread you sent a `frizzctl steer` and have not heard back from, or one you asked a question with `frizzctl ask-thread`, by its slug")
+        : "NOT RUNNING (nothing by that name)"
+      // The PLURAL key, because that is what the worker has to write. `i.kind` is the internal wire
+      // kind and stayed singular through the 2026-08-24 YAML cutover; printing it raw taught a
+      // spelling the parser now refuses.
+      return `- \`${AWAITING_KEY_OF[i.kind]}: [${i.value}]\` — ${note}`
+    }
+    return { note: noteOf, finishedItem }
+  }
+
+  /** Why a rest waiting on `fence` would not hold, in the worker's words, or undefined when it would: what
+   *  `frizzctl signoff` asks before it lets a thread wait. The same reading evalParkIntegrity makes of a rest that
+   *  already happened, so a wait the command accepts is never corrected a moment later. */
+  function waitRefusal(slug: string, fence: FenceView): string | undefined {
+    const row = deps.storage.getSession(slug)
+    const tele = deps.tailer.get(slug)
+    if (!row || !tele) return undefined
+    const nowMs = now()
+    const park = readAwaitingPark(fence.hints)
+    if (park.items.length === 0) return "Nothing of yours is running or armed, so there is nothing to wait on. Start it or register it first (`frizzctl timer`, `frizzctl watch-pr`), or leave `waiting` out"
+    if (park.forMs === null) return "`waiting.for` is a duration: `30s`, `15m`, `2h` or `3d`"
+    const reader = parkReader(deps.storage.allSessions(), nowMs)
+    const live = reader.liveOf(row, { ...tele, lastFence: fence }, new Date(nowMs).toISOString())
+    const dead = unaccountedItems(park.items, { ...live, timers: timersToCome(row) })
+    if (dead.length === 0) return undefined
+    const { note } = waitItemNotes(row, tele, dead, reader.children, nowMs)
+    return ["`waiting` names something that is not running:", "", ...dead.map(note), "", "`frizzctl activity` lists what is, with its ids."].join("\n")
+  }
+
+  /** A QUIET WAKE THAT ENDED THE WAIT puts the thread back where it stood before it (sign-off-files afterWait), when
+   *  its worker closed on "Nothing to add." and ran no command: the same reading `frizzctl signoff` gives a save that
+   *  says nothing (sign-off-save.ts). Without it the thread rested on a timer that had already fired, and was woken
+   *  again to say so. False when only the worker can say where it stands. */
+  function backFromWait(row: SessionRow, tele: SessionTelemetry): boolean {
+    // Empty on a thread that waited before it had anything to sign off: it goes back to the human all the same.
+    const text = deps.storage.signOffVersion(row.slug)?.text ?? ""
+    const back = afterWait(parseSignOffRest(row.sign_off_rest))
+    if (!back || !deps.tailer.restOn) return false
+    deps.storage.setSignOffRest(row.slug, JSON.stringify(back))
+    if (back.kind === "done" && !registeredDoneFence(deps.storage.getThreadDone(row.slug), doneEndsAt(tele))) {
+      deps.storage.markThreadDone(row.slug, signOffDoneBody(text), now())
+    }
+    deps.tailer.restOn(row.slug, signOffFence(back, { text, reply: "" }))
+    log(`waker: ${row.slug} had nothing to add once its wait was over, so it stands where it did before it (${back.kind})`)
+    return true
+  }
+
+  function evalParkIntegrity(nowMs: number): void {
+    const rows = deps.storage.allSessions()
+    const { github, children, liveOf } = parkReader(rows, nowMs)
     for (const row of rows) {
       if (row.state === "archived" || row.archived === 1) continue
       const tele = deps.tailer.get(row.slug)
@@ -3866,8 +4084,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // worker whose contract predates the fence, as a claim on the named cards.
       const park = readAwaitingPark(tele.lastFence.hints)
 
-      // CHILD THREADS, and the threads it steered and has not heard back from.
-      const live = parkLiveOf(row, tele, spokeAt, github, waitedThreadsOf(row, liveChildThreads(children.get(row.slug) ?? [], childTeleOf, nowMs, childStopStateOf, childAwaitsAnswer(deps.storage)), nowMs, answerable))
+      const live = liveOf(row, tele, spokeAt)
       // A command watch's settled rows, by id: one that PASSED has already woken the thread, the way a
       // fired timer has, and one that expired or was cancelled is a wait that is over for another reason.
       const settledCommands = new Map(
@@ -3961,6 +4178,17 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           || deps.storage.listThreadSteers(row.slug).some((st) => st.to_slug === key && underRest(st.replied_at))
       }
       const dead = deadAll.filter((i) => !ownWakeInFlight(i) && !ownNoticeInFlight(i) && !ownReportInFlight(i) && !threadWatchWakeInFlight(i) && !threadReplyInFlight(i))
+      // OVER BEFORE THE WORKER RESTED, all of it, so whatever ended it is what the worker had nothing to add about.
+      // One that ends under the rest has a wake of its own to come.
+      const overBefore = (i: AwaitingPark["items"][number]): boolean => {
+        if (i.kind === "timer") {
+          const timer = deps.storage.getThreadTimer(i.value)
+          return timer?.state === "fired" && (timerRangAt(row, i.value) ?? timer.settled_at ?? Infinity) <= restBeganMs
+        }
+        if (i.kind === "command") return (settledCommands.get(i.value)?.settled_at ?? Infinity) <= restBeganMs
+        return (i.kind === "shell" || i.kind === "agent") && !finishedUnderRest.has(i.value) && waitItemNotes(row, tele, dead, children, nowMs).finishedItem(i)
+      }
+      if (tele.restedQuietly && keepsSignOffFile(row) && dead.length > 0 && dead.length === park.items.length && dead.every(overBefore) && backFromWait(row, tele)) continue
       const expiresAt = parkExpiresAt(park, Date.parse(spokeAt))
       const expired = expiresAt !== null && nowMs >= expiresAt
       // A timer and the park naming it often come due on the same tick. SOURCE 6 will deliver
@@ -3990,7 +4218,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // the one thing it waits on is the answer to the question that sign-off asked — which queues the
       // thread by itself. Refused here, that rest had no valid shape at all but a new sign-off restating the
       // last one, which is the repetition the rule exists to end.
-      const onQuestion = park.items.length === 0 && standingQuestions(deps.storage.listThreadQuestions(row.slug), tele, deps.questionFaults?.of(row.slug)).length > 0
+      const onQuestion = park.items.length === 0 && standingQuestions(deps.storage.listThreadQuestions(row.slug), tele, deps.questionFaults?.of(row.slug), keepsSignOffFile(row)).length > 0
       // UNTICKED `steps:` NAME THE HUMAN THE SAME WAY (2026-12-10): when a parallel CI run or shell finishes
       // while the thread still owes human steps, resting on `status: needs_input` without re-pasting the
       // `steps:` fence is valid — refusing it forced the worker to paste the entire to-do card a second time.
@@ -4004,7 +4232,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // would stop a thread the human told to keep going.
       // Its `for:` is not read: nothing is running to re-check, and the human's reply is the wake.
       const retired = retiredAwaitingKindsIn(tele.lastFence.body ?? "")
-      const onReply = fenceHandsBack(tele.lastFence) && retired.length === 0 && !onRestGoal(row)
+      // A thread with a sign-off file hands back every rest that waits on nothing, and its Goal reads that rest for
+      // what it is (goesOnUnderGoal), so nothing is left to correct.
+      const onReply = fenceHandsBack(tele.lastFence) && retired.length === 0 && (!onRestGoal(row) || keepsSignOffFile(row))
       const nameless = park.items.length === 0 && !parkOnHuman(park) && !onParent && !onQuestion && !onSteps && !onReply
       // HONOURED ⇒ the corrective allowance comes back. A park frizz can actually honour is the one
       // event that proves a correction landed, and — unlike any activity signal — not one frizz can
@@ -4138,103 +4368,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // corrected. Any other answer queues the thread for the human, and is left as it always was.
       if (park.forMs === null && !nameless && !quiet) continue
 
-      // FINISHED IS NOT THE SAME AS MISSING, and conflating them is what drove the worst churn observed.
-      // `read-the-file-read-up` wrote 284 awaiting fences: it parked on a build, the build FINISHED, and
-      // frizz answered "NOT RUNNING" — which reads as "your fence is broken", so the worker relaunched
-      // instead of reading the output it was waiting for, and went round again. Frizz knows the
-      // difference (the fold retires a shell with its finish instant), so it should say which.
-      const finishedHandles = new Set<string>()
-      for (const sh of tele.retiredShells ?? []) {
-        for (const h of [sh.taskId, sh.id, sh.label]) if (h) finishedHandles.add(h)
-      }
-      // FINISHED-not-MISSING holds for every kind, not only shells (it shipped shell-only). A sub-agent
-      // that RETURNED reads `rested` in telemetry, and a timer that FIRED keeps its settled row — frizz
-      // can tell all three apart from a typo'd id, and the note below spends that knowledge. `stale`
-      // stays out: it means "completion signal lost", which is genuinely ambiguous, not finished.
-      for (const a of tele.subAgents ?? []) {
-        if (a.state !== "rested") continue
-        for (const h of [a.taskId, a.id, a.label]) if (h) finishedHandles.add(h)
-      }
-      // …and `rested` is only the child that returned with work of its own still running under it. An
-      // ordinary finished child leaves `subAgents` for the retired ring (tailer.ts retireToRing), which
-      // this did not read until 2026-11-10: the sub-agent that had just returned, the usual case, was
-      // told "nothing by that name".
-      for (const a of tele.retiredSubAgents ?? []) {
-        for (const h of [a.taskId, a.id, a.label]) if (h) finishedHandles.add(h)
-      }
-      // A DEMOTED shell is a third case, neither finished nor missing: frizz has its launch, saw no
-      // completion notice, and can no longer find its process (tailer.ts probeShellsAlive). Calling that
-      // "nothing by that name" sent a worker hunting for a typo in an id it had copied exactly — and,
-      // before 2026-10-05, said so of a shell that was still running.
-      const staleShellHandles = new Set<string>()
-      for (const sh of tele.bgShells ?? []) {
-        if (sh.state !== "stale") continue
-        for (const h of [sh.taskId, sh.id, sh.label]) if (h) staleShellHandles.add(h)
-      }
-      // A sub-agent Frizz demoted to `stale` is the same third case: its launch is known, no completion
-      // notice came, and its transcript has not moved for the whole window (tailer.ts SUBAGENT_STALE_MS).
-      // That is a child to go and look at, not a mistyped id.
-      const staleAgentHandles = new Set<string>()
-      for (const a of tele.subAgents ?? []) {
-        if (a.state !== "stale") continue
-        for (const h of [a.taskId, a.id, a.label]) if (h) staleAgentHandles.add(h)
-      }
-      const firedTimers = new Set(
-        deps.storage.listThreadTimers(row.slug).filter((t) => t.state === "fired").map((t) => t.id),
-      )
-      const finishedItem = (i: { kind: string; value: string }) =>
-        finishedHandles.has(i.value) || (i.kind === "timer" && firedTimers.has(i.value)) ||
-        (i.kind === "command" && settledCommands.get(i.value)?.state === "passed")
-      const status = park.items.map((i) => {
-        const gone = deadAll.some((d) => d.kind === i.kind && d.value === i.value)
-        // AN UNREGISTERED PR GETS ITS OWN NOTE, because "nothing by that name" is true but useless for
-        // this one kind. A shell or a sub-agent is unaccounted because it FINISHED or the id is wrong;
-        // a PR is unaccounted because the worker never registered it — a different mistake with a
-        // different fix, and naming the fix here is the whole basis of the maintainer's 2026-08-24
-        // decision to keep declaring and registering separate. Without this line the correction sends it to `frizzctl activity`, which will
-        // faithfully report that it has no PRs — true, and no help at all.
-        const note = !gone
-          ? "still running"
-          // A fired timer's "result" is the wake itself, already delivered as a user turn — so the
-          // note points back at the transcript rather than at a result that is not a thing.
-          : i.kind === "timer" && firedTimers.has(i.value)
-          ? "already FIRED — its wake was delivered; there is nothing left to wait on"
-          : i.kind === "command" && settledCommands.get(i.value)?.state === "passed"
-          ? settledCommands.get(i.value)?.kind === "monitor"
-            ? "already ENDED — its script exited and that wake was delivered; there is nothing left to wait on"
-            : "already PASSED — its wake was delivered; there is nothing left to wait on"
-          : i.kind === "command" && settledCommands.has(i.value)
-          ? `no longer armed (${settledCommands.get(i.value)?.state}) — register it again with \`frizzctl monitor add${settledCommands.get(i.value)?.kind === "monitor" ? " --persistent" : ""}\` if you still need the wait`
-          : finishedItem(i)
-          ? "FINISHED — its result is waiting for you"
-          : i.kind === "shell" && staleShellHandles.has(i.value)
-          ? "GONE WITHOUT A COMPLETION NOTICE — frizz knows this shell, but nothing holds its output file and no process it could be is still running; read its output to see how it ended"
-          : i.kind === "agent" && staleAgentHandles.has(i.value)
-          ? "QUIET WITHOUT A COMPLETION NOTICE — Frizz knows this sub-agent, but its transcript has not moved in 15m and nothing said it finished; it may be stuck or gone, so look at it before you wait on it again or start it over"
-          : i.kind === "pr"
-          ? "NOT REGISTERED — register it with `frizzctl watch-pr add` first, then name it here"
-          : i.kind === "issue"
-          ? "NOT REGISTERED — register it with `frizzctl watch-issue add` first, then name it here"
-          : i.kind === "run"
-          ? "NOT REGISTERED — register it with `frizzctl watch-run add` first, then name it here"
-          : i.kind === "command"
-          ? "NOT REGISTERED — register it with `frizzctl monitor add` first, then name the id it gives you here"
-          : i.kind === "board"
-          ? "NOT ARMED — register it with `frizzctl watch-board add` first (or again, if it expired or you dropped it), then name the `bdw_…` id it gives you here"
-          : i.kind === "thread"
-          ? (children.get(row.slug)?.some((c) => c.slug === threadFenceKey(i.value))
-            ? "ALREADY REPORTED — that child's latest handoff was delivered to you; read it, and steer the child if it needs more"
-            : endedAskNote(endedAsks, threadFenceKey(i.value))
-            ? endedAskNote(endedAsks, threadFenceKey(i.value))
-            : deps.storage.listThreadSteers(row.slug).some((st) => st.to_slug === threadFenceKey(i.value) && st.replied_at !== null && !steerAwaitingReply(st, nowMs))
-            ? "ALREADY ANSWERED — its reply to your steer was delivered to you; read it, and steer it again if you need more"
-            : "NOT AWAITED — name a child you started with `frizzctl spawn-child`, a thread you sent a `frizzctl steer` and have not heard back from, or one you asked a question with `frizzctl ask-thread`, by its slug")
-          : "NOT RUNNING (nothing by that name)"
-        // The PLURAL key, because that is what the worker has to write. `i.kind` is the internal wire
-        // kind and stayed singular through the 2026-08-24 YAML cutover; printing it raw taught a
-        // spelling the parser now refuses.
-        return `- \`${AWAITING_KEY_OF[i.kind]}: [${i.value}]\` — ${note}`
-      })
+      const { note, finishedItem } = waitItemNotes(row, tele, deadAll, children, nowMs)
+      const status = park.items.map(note)
       if (noFor) status.push("- `for:` — missing, or not a duration: write one like `30s`, `15m`, `2h` or `3d`, never an instant")
       // A park on `steps:` that ran out is the only status line here frizz cannot read off a registry:
       // the human may have done the steps without pressing anything, so the line sends the worker to
@@ -6369,7 +6504,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // `restMessageIsSignedOff` and the header block).
       // Per-rest, and that is what makes it free: every fact it reads rides the FINAL assistant message,
       // so the next word on the thread re-opens the trigger with nothing stored to clear.
-      if (restMessageIsSignedOff(deps.storage, row.slug, tele, registeredPrWatchesOf(deps.storage, row.slug), armedTimerIdsOf(deps.storage, row.slug), armed.armedAt)) continue
+      if (!goesOnUnderGoal(row, tele) && restMessageIsSignedOff(deps.storage, row.slug, tele, registeredPrWatchesOf(deps.storage, row.slug), armedTimerIdsOf(deps.storage, row.slug), armed.armedAt)) continue
       // A SETTLEMENT WAKE OWNS THIS REST (2026-09-02). An answer the human just gave, or the questions
       // this very Goal's arming cancelled, is already on its way through evalQuestionAnswers — a wake
       // that ends the rest by itself, and whose message is the news. The Goal firing beside it is the
@@ -7077,6 +7212,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const after = effectiveTelemetry(row)
       if (!after || childStopAt(row, after, stopState) !== view.handoffRestAt) return
       handoff = said ?? tele.lastAssistant ?? ""
+      // A thread adopted as a child may keep its sign-off in a file: that is what it hands over, under whatever it
+      // said to its parent at this rest.
+      const signOff = keepsSignOffFile(row) ? deps.storage.signOffVersion(row.slug)?.text.trim() : undefined
+      if (signOff && handoff.trim() !== signOff) handoff = `${handoff.trim()}\n\n${signOff}`.trim()
     }
     const title = view.title || row.slug
     const quietFence = !done && tele.lastFence?.kind === "awaiting" && awaitingNeedsInput(tele.lastFence.hints) === false ? tele.lastFence : undefined
@@ -7431,5 +7570,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     stopMonitorByHuman,
     holdThreadMessage,
     handOffChildRest,
+    waitRefusal,
+    runningNow,
   }
 }

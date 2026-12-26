@@ -19,6 +19,7 @@ import { log as frizzLog } from "./logging.ts"
 import { PERM_DIR_ENV, permRequestDir, type Project } from "./project.ts"
 import { homeProjectFrizzDir, isHomeDirectory, projectFrizzDir } from "./project-root.ts"
 import { rowOwnedIds, type SessionRow, type Storage } from "./storage.ts"
+import { keepsSignOffFile, startingWithSignOffFile } from "./sign-off-mode.ts"
 import type { BoardManager } from "./board.ts"
 import type { AgentBackend, BackendKind, BuiltCommand, FrizzCli, FrizzMcp } from "./backend/types.ts"
 import { workerMcpServers, type WorkerMcpServers } from "./backend/project-mcp-servers.ts"
@@ -285,12 +286,17 @@ export interface ScratchFileHandle {
   discard(): void
 }
 
-export function openScratchFile(projectDir: string, sessionId: string, name: string): ScratchFileHandle {
-  if (!/^[A-Za-z0-9][A-Za-z0-9_-]*\.[A-Za-z0-9]+$/.test(name)) throw new Error("invalid scratch file name")
+/** The thread's scratch directory, made and checked as writeScratchDir does, by its whole path. */
+export function scratchDirPath(projectDir: string, sessionId: string): string {
   writeScratchDir(projectDir, sessionId)
   const projectRoot = realpathSync(projectDir)
   const frizzParent = isHomeDirectory(projectRoot) ? homeProjectParent() : projectRoot
-  const dir = join(frizzParent, ".frizz", "threads", sessionId)
+  return join(frizzParent, ".frizz", "threads", sessionId)
+}
+
+export function openScratchFile(projectDir: string, sessionId: string, name: string): ScratchFileHandle {
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]*\.[A-Za-z0-9]+$/.test(name)) throw new Error("invalid scratch file name")
+  const dir = scratchDirPath(projectDir, sessionId)
   const dot = name.lastIndexOf(".")
   const stem = name.slice(0, dot)
   const ext = name.slice(dot)
@@ -363,6 +369,7 @@ export interface WorkerContractOptions {
   transcriptSearch?: boolean
   interactivePages?: boolean
   commandWatches?: boolean
+  signOffFile?: boolean
 }
 
 /** The settings a contract reads: each opt-in a worker is taught only while the operator has it on
@@ -370,20 +377,22 @@ export interface WorkerContractOptions {
  *  one reaches all of them at once. */
 export type ContractSettings = Partial<Pick<Settings, "childThreads" | "transcriptSearch" | "interactivePages">>
 
-export function settingsContract(settings: ContractSettings): WorkerContractOptions {
-  return { childThreads: settings.childThreads, transcriptSearch: settings.transcriptSearch, interactivePages: settings.interactivePages }
+/** `signOffFile` is the THREAD's, stamped when it started (sign-off-mode.ts), and never the setting: it is asked for
+ *  here, of every caller, so none can hand a running thread the other way of signing off. */
+export function settingsContract(settings: ContractSettings, signOffFile: boolean): WorkerContractOptions {
+  return { childThreads: settings.childThreads, transcriptSearch: settings.transcriptSearch, interactivePages: settings.interactivePages, signOffFile }
 }
 
 /** The contract options of a Claude thread launching in `mode`. A worker told about a wait Frizz will
  *  refuse spends a call finding that out, on every wait, in what is now the default mode. */
-export function claudeContractOptions(mode: PermissionMode, settings: ContractSettings): WorkerContractOptions {
-  return { ...settingsContract(settings), commandWatches: mode === "bypassPermissions" }
+export function claudeContractOptions(mode: PermissionMode, settings: ContractSettings, signOffFile: boolean): WorkerContractOptions {
+  return { ...settingsContract(settings, signOffFile), commandWatches: mode === "bypassPermissions" }
 }
 
 /** The contract options of an Antigravity session opening in `mode`. Monitors are taught only in Bypass,
  *  the one mode command-watch.ts lets an Antigravity thread register one in. */
-export function antigravityContractOptions(mode: PermissionMode | null | undefined, settings: ContractSettings): WorkerContractOptions {
-  return { ...settingsContract(settings), commandWatches: mode === "bypassPermissions" }
+export function antigravityContractOptions(mode: PermissionMode | null | undefined, settings: ContractSettings, signOffFile: boolean): WorkerContractOptions {
+  return { ...settingsContract(settings, signOffFile), commandWatches: mode === "bypassPermissions" }
 }
 
 export function loadWorkerPrompt(kind: BackendKind = "claude", contract: WorkerContractOptions = {}): string {
@@ -393,6 +402,7 @@ export function loadWorkerPrompt(kind: BackendKind = "claude", contract: WorkerC
     transcriptSearch: contract.transcriptSearch === true,
     interactivePages: contract.interactivePages === true,
     commandWatches: contract.commandWatches === true,
+    signOffFile: contract.signOffFile === true,
   })
 }
 
@@ -429,8 +439,11 @@ export function codexScratchpadHookConfig(
   hookScript: string | undefined,
   sessionId: string,
   target?: FrizzMcpTarget & { slug: string },
+  /** The thread keeps its sign-off in a file, which the hook hands back after a compaction. */
+  signOffFile = false,
 ): Record<string, unknown> {
   if (!hookScript || !sessionId) return {}
+  const keeps = signOffFile ? " --sign-off-file" : ""
   // `--session` is mandatory: codex reports its OWN rollout session id to the hook, so without frizz's
   // thread id the hook would resolve a scratchpad path that does not exist.
   const cmd = (mode: string) => ({
@@ -472,12 +485,12 @@ export function codexScratchpadHookConfig(
       // Native Codex children inherit the root scratch-directory instruction even with
       // `fork_turns:"none"`. Constrain it structurally at child start: its OWN file, never another
       // agent's.
-      SubagentStart: [cmd("--mode=subagent-start")],
+      SubagentStart: [cmd(`--mode=subagent-start${keeps}`)],
       // `--resume-keeps-context`: a Codex thread that is resumed comes back from its rollout with its
       // whole conversation, so SessionStart(resume) is no loss and the hook must not announce one. It
       // could not fire at all until the hooks rode every resume (codexWorkerThreadConfig); now it fires
       // on each one — the first message after a Frizz restart included.
-      SessionStart: [cmd("--mode=session-start --resume-keeps-context")],
+      SessionStart: [cmd(`--mode=session-start --resume-keeps-context${keeps}`)],
       // NO NUDGE. The scratch directory's mid-turn note reads Claude's transcript for how far the context
       // has grown, and a rollout does not say it that way, so on Codex it could never speak: until
       // 2026-12-23 it started Node after every tool call and at every prompt to say nothing.
@@ -494,8 +507,8 @@ export function codexScratchpadHookConfig(
  * were gone after the thread's first resume. Built by the server that is running now, so a thread that
  * comes back under a newer Frizz gets that Frizz's registrations.
  */
-export function codexWorkerThreadConfig(sessionId: string, target?: FrizzMcpTarget & { slug: string }): Record<string, unknown> {
-  return { model_reasoning_summary: "detailed", ...codexScratchpadHookConfig(scratchpadHookScript(), sessionId, target) }
+export function codexWorkerThreadConfig(sessionId: string, target?: FrizzMcpTarget & { slug: string }, signOffFile = false): Record<string, unknown> {
+  return { model_reasoning_summary: "detailed", ...codexScratchpadHookConfig(scratchpadHookScript(), sessionId, target, signOffFile) }
 }
 
 /** Absolute path to the scratchpad hook inside the discovered worker plugin, when there is one. */
@@ -510,7 +523,7 @@ export function scratchpadHookScript(): string | undefined {
 // travels at SYSTEM level, so it survives compaction and re-applies on resume; this composes the
 // visible-message half. It is the first of the places a worker is told its scratch directory's path,
 // and for Claude the only one at dispatch besides the SessionStart hooks (claudeWorkerSystemPrompt).
-export function composePrompt(sessionId: string, prompt: string, kind: BackendKind = "claude", projectDir?: string, preface?: string): string {
+export function composePrompt(sessionId: string, prompt: string, kind: BackendKind = "claude", projectDir?: string, preface?: string, signOffFile = false): string {
   // The sub-agent clause differs between backends: Claude's children are
   // dispatched with a prompt this worker writes, so it must be told to name the directory in it; codex's
   // native children inherit the conversation and already have it.
@@ -523,7 +536,9 @@ export function composePrompt(sessionId: string, prompt: string, kind: BackendKi
   // Codex can put a valid signal under a progress report, which the scheduler cannot tell from a real one.
   // Put the stopping rule next to the task, where it can distinguish implementation from research.
   const progress = kind === "codex"
-    ? "\n\nA final answer ends your turn. If asked to implement a change, report investigation or worktree setup in commentary and keep working in this turn. If the human must decide, put the choice in a ```question fence, even in a discussion."
+    ? (signOffFile ? "\n\nA final answer ends your turn, and what stays true of it belongs in your sign-off (`frizzctl signoff`)." : "\n\nA final answer ends your turn.") +
+      " If asked to implement a change, report investigation or worktree setup in commentary and keep working in this turn. If the human must decide, put the choice in a ```question " +
+      (signOffFile ? "block in your sign-off, even in a discussion." : "fence, even in a discussion.")
     : ""
   // The banner makes the system→human handoff unmistakable to the worker, and NOTHING of frizz's is
   // allowed below it: the framing note goes here, ABOVE, so everything past the banner is the
@@ -786,7 +801,7 @@ export function coldResumePermission(row: { permission_mode?: string | null }, s
  *  message, a scheduled wake, a compaction, a notice, and someone starting to type. One reading, because a
  *  process started for a reader still typing is the one their message is then delivered to. */
 export function claudeResumeOptions(
-  row: { model?: string | null; effort?: string | null; permission_mode?: string | null },
+  row: { model?: string | null; effort?: string | null; permission_mode?: string | null; sign_off_file?: number | null },
   cwd: string,
   settings: Pick<Settings, "permissionMode"> & ContractSettings,
 ): { cwd: string; permissionMode: PermissionMode; appendSystemPrompt: string; model?: string; effort?: string } {
@@ -794,7 +809,7 @@ export function claudeResumeOptions(
   return {
     cwd,
     permissionMode,
-    appendSystemPrompt: claudeWorkerSystemPrompt(cwd, claudeContractOptions(permissionMode, settings)),
+    appendSystemPrompt: claudeWorkerSystemPrompt(cwd, claudeContractOptions(permissionMode, settings, keepsSignOffFile(row))),
     model: row.model ?? undefined,
     effort: row.effort ?? undefined,
   }
@@ -1384,6 +1399,11 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
       const sessionId = opts?.sessionId ?? randomUUID()
       const slug = resolveSlug(frizzDir, input.slug ?? sessionId, taken)
       inFlightSlugs.add(slug)
+      // HOW IT SIGNS OFF, for as long as it lives (sign-off-mode.ts). A fork goes on the way its source did, whose
+      // rules and sign-offs are the history it opens on. A child thread hands off to its parent, not to a human, so
+      // it keeps no sign-off of its own.
+      const signOffFile = opts?.fork ? keepsSignOffFile(deps.storage.getSession(opts.fork.fromSlug)) : settings.signOffFile === true && !opts?.parentSlug
+      const started = startingWithSignOffFile(sessionId, signOffFile)
       try {
         // Codex TUI does not reliably emit either a native title or Frizz's requested hidden marker.
         // Keep the already bounded, deterministic dispatch title as the durable automatic fallback.
@@ -1404,7 +1424,7 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
         const scratchRel = writeScratchDir(deps.project.dir, sessionId)
 
         if (opts?.fork && kind !== "claude") throw new Error("Only a Claude thread can be forked.")
-        const prompt = composePrompt(sessionId, input.prompt, kind, deps.project.dir, opts?.fork?.orientation)
+        const prompt = composePrompt(sessionId, input.prompt, kind, deps.project.dir, opts?.fork?.orientation, signOffFile)
 
         // Codex app-server transport: a PERSISTED JSON-RPC session + the prompt as its first turn. No
         // terminal and no rollout discovery — the bridge returns the codex session id, which the tailer
@@ -1427,7 +1447,7 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
               model,
               effort,
               sandbox: codexSandbox(permissionMode) as "read-only" | "workspace-write" | "danger-full-access",
-              baseInstructions: codexWorkerBaseInstructions(sessionId, deps.project.dir, settingsContract(settings)),
+              baseInstructions: codexWorkerBaseInstructions(sessionId, deps.project.dir, settingsContract(settings, signOffFile)),
               developerInstructions: CODEX_FIRST_OUTPUT_TITLE_DEVELOPER_INSTRUCTIONS,
               // No `config` here: the hooks and the reasoning summary are the bridge's to send
               // (codexWorkerThreadConfig), with this start and with every resume after it.
@@ -1466,6 +1486,7 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
             // The contract this thread was just started with teaches `frizzctl`, and every resume hands it
             // the current one, which does too — so it is never handed the MCP tools (workerTaughtMcp).
             deps.storage.setWorkerSurface(slug, "cli")
+            if (signOffFile) deps.storage.setSignOffFile(slug)
             if (opts?.parentSlug) deps.storage.setParentSlug(slug, opts.parentSlug)
             void deps.board.rebuild().catch(() => {})
             return { slug, sessionId }
@@ -1498,7 +1519,7 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
             cleanupDispatchFiles(scratchRel, { argv: [], env: {}, prewrite: [] }, sessionId)
             throw new Error(!bridge ? "The ACP bridge is unavailable; cannot start this thread." : `An ACP dispatch needs an agent: pick one in the composer (model \`acp:<agent>\`), got ${JSON.stringify(input.model ?? null)}.`)
           }
-          const firstPrompt = [acpWorkerContract(sessionId, deps.project.dir, settingsContract(settings)), prompt].filter(Boolean).join("\n\n")
+          const firstPrompt = [acpWorkerContract(sessionId, deps.project.dir, settingsContract(settings, signOffFile)), prompt].filter(Boolean).join("\n\n")
           try {
             const spawned = await bridge.spawnDispatch({ threadSlug: slug, sessionId, cwd: deps.project.dir, agentId, modelId: acpModelIdFromModel(acpModel), prompt: firstPrompt, userText: input.prompt })
             deps.storage.upsertSession({
@@ -1526,6 +1547,7 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
             deps.storage.setAgentSession(slug, spawned.acpSessionId)
             deps.storage.setAcpAgent(slug, agentId)
             deps.storage.setWorkerSurface(slug, "cli")
+            if (signOffFile) deps.storage.setSignOffFile(slug)
             if (opts?.parentSlug) deps.storage.setParentSlug(slug, opts.parentSlug)
             void deps.board.rebuild().catch(() => {})
             return { slug, sessionId }
@@ -1583,6 +1605,7 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
             deps.storage.setBackend(slug, "opencode")
             deps.storage.setAgentSession(slug, spawned.opencodeSessionId)
             deps.storage.setWorkerSurface(slug, "cli")
+            if (signOffFile) deps.storage.setSignOffFile(slug)
             if (opts?.parentSlug) deps.storage.setParentSlug(slug, opts.parentSlug)
             void deps.board.rebuild().catch(() => {})
             return { slug, sessionId }
@@ -1639,6 +1662,7 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
             deps.storage.setBackend(slug, "antigravity")
             deps.storage.setAgentSession(slug, spawned.agySessionId)
             deps.storage.setWorkerSurface(slug, "cli")
+            if (signOffFile) deps.storage.setSignOffFile(slug)
             if (opts?.parentSlug) deps.storage.setParentSlug(slug, opts.parentSlug)
             void deps.board.rebuild().catch(() => {})
             return { slug, sessionId }
@@ -1665,7 +1689,7 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
             cleanupDispatchFiles(scratchRel, { argv: [], env: {}, prewrite: [] }, sessionId)
             throw new Error("Claude session broker is unavailable; cannot start this thread.")
           }
-          const appendSystemPrompt = claudeWorkerSystemPrompt(deps.project.dir, claudeContractOptions(permissionMode, settings))
+          const appendSystemPrompt = claudeWorkerSystemPrompt(deps.project.dir, claudeContractOptions(permissionMode, settings, signOffFile))
           try {
             await bridge.spawnDispatch({
               threadSlug: slug,
@@ -1708,6 +1732,7 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
             deps.storage.setBackend(slug, "claude")
             deps.storage.setClaudeRuntime(slug, "broker")
             deps.storage.setWorkerSurface(slug, "cli")
+            if (signOffFile) deps.storage.setSignOffFile(slug)
             if (opts?.parentSlug) deps.storage.setParentSlug(slug, opts.parentSlug)
             if (opts?.fork) deps.storage.setForkedFrom(slug, opts.fork.fromSlug, opts.fork.atRest, opts.fork.cutAt)
             void deps.board.rebuild().catch(() => {})
@@ -1727,6 +1752,7 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
         cleanupDispatchFiles(scratchRel, { argv: [], env: {}, prewrite: [] }, sessionId)
         throw new Error(`unsupported backend for dispatch: ${String(kind)}`)
       } finally {
+        started()
         inFlightSlugs.delete(slug)
       }
     },
@@ -1801,6 +1827,8 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
       // A session promoted onto the board was taught no contract at all. What it will be told from
       // here on — every wake and bump — names `frizzctl`, so that is the surface it is given.
       deps.storage.setWorkerSurface(slug, "cli")
+      // …and it starts being a thread here, so this is where the experiment is read for it (sign-off-mode.ts).
+      if (deps.getSettings().signOffFile) deps.storage.setSignOffFile(slug)
       if (backend === "codex") deps.storage.setAgentSession(slug, externalId)
       // The TRANSPORT, without which the follow-up that triggered this promotion has nowhere to go.
       // Every claude thread is broker-backed — the legacy path throws "frizz has no other claude
@@ -1942,7 +1970,7 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
           cwd: deps.project.dir,
           prompt,
           permissionMode,
-          appendSystemPrompt: [claudeWorkerSystemPrompt(deps.project.dir, claudeContractOptions(permissionMode, settings)), adoption].filter(Boolean).join("\n\n"),
+          appendSystemPrompt: [claudeWorkerSystemPrompt(deps.project.dir, claudeContractOptions(permissionMode, settings, settings.signOffFile === true)), adoption].filter(Boolean).join("\n\n"),
           model: settings.model,
           effort: settings.effort,
         })
@@ -1993,6 +2021,7 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
       }
 
       deps.storage.setClaudeRuntime(slug, "broker")
+      if (settings.signOffFile) deps.storage.setSignOffFile(slug)
       void deps.board.rebuild().catch(() => {})
       return { slug, sessionId }
     },

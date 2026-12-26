@@ -88,6 +88,9 @@ export interface ClaudeBrokerBridgeDeps {
      *  command itself needs no PATH entry here: Claude Code puts the plugin's `bin/` on its Bash PATH. */
     cli?: FrizzCli
   }
+  /** Whether this thread keeps its sign-off in a file (sign-off-mode.ts), for the plugin's session hooks, which
+   *  say what its contract says. */
+  keepsSignOffFile?: (slug: string, sessionId: string) => boolean
   /** The live Settings, read at every fork so the auto-compact window (Settings.autoCompactWindow →
    *  CLAUDE_CODE_AUTO_COMPACT_WINDOW) follows the drawer without a restart. Only the fork reads it: a
    *  daemon already running keeps the value it was forked with. Absent ⇒ the CLI's own default. */
@@ -699,6 +702,7 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
       ...claudeCompactionEnv(deps.getSettings?.()),
       ...claudePromptCacheEnv(deps.getSettings?.()),
       ...(we?.permDir ? { FRIZZ_PERM_DIR: we.permDir } : {}),
+      ...(deps.keepsSignOffFile?.(slug, sessionId) ? { FRIZZ_SIGN_OFF_FILE: "1" } : {}),
       // The cc-worker plugin's PreToolUse hook DENIES AskUserQuestion, because without frizz in the
       // loop a blocking question freezes a headless worker where nobody can answer it. On the broker path
       // frizz CAN answer it — the call becomes a dashboard question card — so the hook is told to stand

@@ -14,6 +14,8 @@
 //   - DO NOT re-add a paragraph explaining WHY a rule exists. Put the why in a comment here.
 //   - DO NOT restate a rule a hook, a command's `--help`, or agent profile already enforces.
 //   - A new rule earns its tokens only if a worker measurably gets it wrong without it.
+import { inSignOffWords, SIGN_OFF_MONITORS, SIGN_OFF_QUESTIONS, signOffSection } from "./workerPromptSignOff.ts"
+
 export type BackendKind = "claude" | "codex" | "acp" | "opencode" | "antigravity"
 
 // COMMAND WATCHES ARE FOR CLAUDE AND ANTIGRAVITY, so only their contracts teach them (Claude 2026-10-11,
@@ -38,7 +40,7 @@ const COMMANDS_FOR_CLAUDE = `, and one naming
 const COMMANDS_CI_CLAUDE = `;
     for anything else a shell command can check — a version published, a URL up —
     \`frizzctl monitor\` where Frizz allows it`
-const NO_COMMAND_WATCHES = { "COMMANDS_KEY": "", "COMMANDS_FOR": "", "COMMANDS_CI": "" }
+const NO_COMMAND_WATCHES = { "COMMANDS_KEY": "", "COMMANDS_FOR": "", "COMMANDS_CI": "", "SIGN_OFF_MONITORS": "" }
 // Antigravity's key: the gate is the mode alone, since Claude Code's sandbox is not its own. Its contract is
 // sent once, when its session is created, and the session keeps it across a resume and a restart for a
 // move to or from Bypass, so it holds the same switch-proof wording as Claude's.
@@ -124,11 +126,11 @@ const INLINE: Record<BackendKind, Record<"SESSION_KIND" | "RESUME_CMD", string>>
 function commandWatchTokens(kind: BackendKind, commandWatches: boolean): Record<string, string> {
   if (kind === "antigravity") {
     if (!commandWatches) return { ...NO_COMMAND_WATCHES, "AGY_MONITOR_WAITS": "" }
-    return { "COMMANDS_KEY": COMMANDS_KEY_ANTIGRAVITY, "COMMANDS_FOR": COMMANDS_FOR_CLAUDE, "COMMANDS_CI": COMMANDS_CI_CLAUDE, "AGY_MONITOR_WAITS": AGY_MONITOR_WAITS }
+    return { "COMMANDS_KEY": COMMANDS_KEY_ANTIGRAVITY, "COMMANDS_FOR": COMMANDS_FOR_CLAUDE, "COMMANDS_CI": COMMANDS_CI_CLAUDE, "SIGN_OFF_MONITORS": SIGN_OFF_MONITORS, "AGY_MONITOR_WAITS": AGY_MONITOR_WAITS }
   }
   if (kind !== "claude") return NO_COMMAND_WATCHES
   if (!commandWatches) return { ...NO_COMMAND_WATCHES, ...NO_COMMAND_WATCH_WAITS }
-  return { "COMMANDS_KEY": COMMANDS_KEY_CLAUDE, "COMMANDS_FOR": COMMANDS_FOR_CLAUDE, "COMMANDS_CI": COMMANDS_CI_CLAUDE, ...COMMAND_WATCH_WAITS }
+  return { "COMMANDS_KEY": COMMANDS_KEY_CLAUDE, "COMMANDS_FOR": COMMANDS_FOR_CLAUDE, "COMMANDS_CI": COMMANDS_CI_CLAUDE, "SIGN_OFF_MONITORS": SIGN_OFF_MONITORS, ...COMMAND_WATCH_WAITS }
 }
 
 const INTRO = `You are a dispatched worker agent — a top-level \`{{FRIZZ_SESSION_KIND}}\` session frizz spawned to drive ONE
@@ -2531,7 +2533,7 @@ checks. Depth scales with blast radius and yields to the project's conventions.`
  */
 const MONITORS_DIR_FALLBACK = "<frizz>/cc-worker/skills/gh/scripts"
 
-export function buildWorkerPrompt(kind: BackendKind = "claude", opts: { monitorsDir?: string; childThreads?: boolean; transcriptSearch?: boolean; interactivePages?: boolean; commandWatches?: boolean } = {}): string {
+export function buildWorkerPrompt(kind: BackendKind = "claude", opts: { monitorsDir?: string; childThreads?: boolean; transcriptSearch?: boolean; interactivePages?: boolean; commandWatches?: boolean; signOffFile?: boolean } = {}): string {
   // Claude gets the LEAN list: frizz mechanics + the autonomy anchor, and nothing that merely narrates
   // good engineering. Codex keeps its own THREAD_EXECUTION (its bounded-delegation policy lives there)
   // and TRIVIAL_PROMPTS. See the SIZING note at the top of this file.
@@ -2545,7 +2547,8 @@ export function buildWorkerPrompt(kind: BackendKind = "claude", opts: { monitors
     lean ? null : OPENING,
     ACTIVITY_CAPTIONS,
     FRIZZCTL,
-    SIGNALS,
+    // The two sections a thread that keeps a `SIGNOFF.md` reads instead (workerPromptSignOff.ts).
+    opts.signOffFile ? signOffSection(kind) : SIGNALS,
     SCRATCHPAD[prose],
     kind === "claude" ? `${WORKTREES}\n${WORKTREES_HARNESS}` : WORKTREES,
     BACKEND[kind],
@@ -2564,12 +2567,12 @@ export function buildWorkerPrompt(kind: BackendKind = "claude", opts: { monitors
     MCP_RELOAD[kind] ?? null,
     QUALITY_BAR,
     TOKEN_ECONOMY,
-    QUESTIONS,
+    opts.signOffFile ? SIGN_OFF_QUESTIONS : QUESTIONS,
     STOP_CRITERION,
     lean ? null : TRIVIAL_PROMPTS,
   ]
   let out = sections.filter((s): s is string => s != null).join("\n\n")
   for (const [token, value] of Object.entries({ ...INLINE[kind], ...commandWatchTokens(kind, opts.commandWatches === true) })) out = out.replaceAll(`{{FRIZZ_${token}}}`, value)
   out = out.replaceAll("{{FRIZZ_MONITORS_DIR}}", opts.monitorsDir?.trim() || MONITORS_DIR_FALLBACK)
-  return out
+  return opts.signOffFile ? inSignOffWords(out, kind) : out
 }

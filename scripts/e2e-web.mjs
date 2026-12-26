@@ -89,6 +89,7 @@ const NEEDS_REAL_STACK = [
   "packages/web/src/components/updatePopoverStacking.e2e.test.ts",
   "packages/web/src/components/pinnedReports.e2e.test.ts",
   "packages/web/src/components/signOffCard.e2e.test.ts",
+  "packages/web/src/components/signOffFile.e2e.test.ts",
   "packages/web/src/components/homeNavigation.e2e.test.ts",
   "packages/web/src/components/pageLockUnderSheets.e2e.test.ts",
   "packages/web/src/components/projectGridReorder.e2e.test.ts",

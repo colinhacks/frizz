@@ -15,7 +15,7 @@
 // break, so it wants a centred rule and not the bordered panel it used to be. That one is CLICKABLE —
 // see `onClick` below.
 import type { ReactNode } from "react"
-import type { LucideIcon } from "lucide-react"
+import { ChevronRight, type LucideIcon } from "lucide-react"
 import { compactAge } from "../lib/activityTime.ts"
 import { messageStamp } from "../lib/messageTime.ts"
 import { useNowMs } from "../lib/liveClock.ts"
@@ -198,6 +198,20 @@ export function DividerHint({ open, wideOnly }: { open?: boolean; wideOnly?: boo
       </span>
     </>
   )
+}
+
+/** The disclosure chevron at a line's tail, after its age, on a line whose words need the room "Click to expand" takes:
+ *  one with a link for a title (SessionMessageLine), one that is a sentence of the worker's own (SignOffRows).
+ *
+ *  TRIMMED TO ITS INK, both sides. Lucide's chevron paints 4px of its 12px box shut and 7px open (rotated), so on the
+ *  label's 4px gap it stood 8.86px of ink from the age (7.36px open) where every other pair in the label reads
+ *  5.1–6.1px, and its right-hand dead space put 16px of ink between it and the right rule against 12.64px on the
+ *  left, pulling the label's ink off center. Measured with scripts/ink-gaps.mjs at 12px, sans, dsf 4, these margins
+ *  leave 5.11px to the age shut and 6.11px open, and 14.41px to the right rule against 12.44px on the left — 1px of
+ *  that is the label's `pr-px` (WakeDividerLabel, with a trailing control), which keeps the focus ring inside its
+ *  clip. The margins are on the svg, so a button around it, and its ring, hug the trimmed footprint. */
+export function DividerChevron({ open }: { open: boolean }) {
+  return <ChevronRight aria-hidden="true" size={12} className={`${WAKE_DIVIDER_GLYPH} ${open ? "-mx-[0.15em] rotate-90" : "-mx-[0.275em]"}`} />
 }
 
 /** `Lead «a long title» tail` with the TITLE as the one elastic part: `Background task «Running the

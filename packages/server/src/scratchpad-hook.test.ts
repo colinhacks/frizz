@@ -424,7 +424,7 @@ test("hooks.json wires every channel, and no stale carryover registration surviv
   const inDaemon = claudeWorkerHooks({ env: {}, projectDir: here, onFailure: () => {} })
   assert.equal(inDaemon.PostToolUse[0]!.matcher, undefined, "the mid-turn nudge must fire after every tool call")
   assert.equal(inDaemon.UserPromptSubmit.length, 1)
-  assert.deepEqual(Object.values(inDaemon).flat().map((entry) => entry.timeout), [30, 30, 30], "bounded like the rest")
+  for (const entry of Object.values(inDaemon).flat()) assert.equal(entry.timeout, 30, "bounded like the rest")
 })
 
 // ---- backend parity: the CODEX delivery path ----

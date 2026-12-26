@@ -225,6 +225,10 @@ import type {
   AskResult,
   MarkOwnDoneInput,
   MarkOwnDoneResult,
+  SaveSignOffInput,
+  SaveSignOffResult,
+  SignOffVersionInput,
+  SignOffVersionResult,
   UnaskInput,
   UnaskResult,
   AnswerQuestionsInput,
@@ -463,6 +467,9 @@ export interface Api {
   // The worker's gated completion verb. Declared here for the drift gate's sake — the browser never
   // calls it, exactly as it never calls `ask`.
   markOwnDone(input: MarkOwnDoneInput): Promise<MarkOwnDoneResult>
+  // `frizzctl signoff` (shared sign-off-file.ts); the browser only reads what a saved version changed.
+  saveSignOff(input: SaveSignOffInput): Promise<SaveSignOffResult>
+  signOffVersion(input: SignOffVersionInput): Promise<SignOffVersionResult>
   // The card's Send: every question it holds an answer for, in ONE call, because a per-question send
   // would half-wake a turn.
   answerQuestions(input: AnswerQuestionsInput): Promise<AnswerQuestionsResult>
@@ -758,6 +765,8 @@ export const PROCEDURES = {
   ask: "mutation",
   unask: "mutation",
   markOwnDone: "mutation",
+  saveSignOff: "mutation",
+  signOffVersion: "query",
   answerQuestions: "mutation",
   dismissQuestions: "mutation",
   getOwnThreadRecurringPrompt: "mutation",

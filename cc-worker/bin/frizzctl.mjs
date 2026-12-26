@@ -25,7 +25,9 @@
  *
  * STDIN IS NEVER READ UNLESS `-` ASKS FOR IT. An agent's shell hands a command an open pipe more often
  * than a terminal, and a command that waits on it never returns (`codex exec` does exactly this, and
- * it reads as the command being broken).
+ * it reads as the command being broken). `signoff` is the one exception: it always takes a payload that way, and
+ * one it ignored for want of `--input -` would end the worker's turn having saved nothing. It gives an idle pipe
+ * a second and goes on without it.
  *
  * EXIT CODES: 0 the command did what it says; 1 it failed, or was called wrongly; 2 it REFUSED — a gate
  * that held (`done` with a question still open), so `frizzctl done … || …` can tell the two apart.
@@ -40,6 +42,7 @@ import { CLI, HANDLERS, Refused, ServerRefusal, TOOLS } from "../lib/frizz-tools
 
 const NAME = "frizzctl"
 const WIDTH = 100
+const STDIN_IDLE_MS = 1_000
 const GROUPS = ["Sign off", "Waiting", "This thread", "Other threads"]
 
 /** A call that could not be understood, as opposed to one that ran and failed. Same exit code; the
@@ -77,6 +80,21 @@ function readSource(source, flag) {
   } catch (err) {
     throw new UsageError(`${flag} could not read ${source}: ${err instanceof Error ? err.message : err}`)
   }
+}
+
+/** Whatever is waiting on stdin, or "" when nothing is: a terminal, a closed pipe, an open one nobody writes to.
+ * @returns {Promise<string>} */
+function stdinWaiting() {
+  if (process.stdin.isTTY) return Promise.resolve("")
+  return new Promise((resolve) => {
+    /** @type {Buffer[]} */
+    const chunks = []
+    const done = () => { clearTimeout(idle); process.stdin.pause(); resolve(Buffer.concat(chunks).toString("utf8")) }
+    const idle = setTimeout(done, STDIN_IDLE_MS)
+    process.stdin.on("data", (chunk) => { clearTimeout(idle); chunks.push(/** @type {Buffer} */ (chunk)) })
+    process.stdin.on("end", done)
+    process.stdin.on("error", done)
+  })
 }
 
 /** One flag's raw text as the type its schema names. @param {any} tool @param {string} key @param {string} raw */
@@ -127,6 +145,18 @@ function flagList(tool) {
 }
 
 /**
+ * JSON whose strings were typed as text: a line break pressed rather than spelled `\n`, a backtick or `$` escaped
+ * as a shell would have it. No valid JSON holds either, so each has one reading, and a worker that writes a page of
+ * Markdown into a string need not run the command twice for it.
+ * @param {string} text
+ */
+function asWritten(text) {
+  return text.replace(/"(?:[^"\\]|\\[\s\S])*"/g, (string) => string
+    .replace(/\\([\s\S])/g, (pair, c) => (/["\\/bfnrtu]/.test(c) ? pair : /[A-Za-z0-9]/.test(c) ? `\\\\${c}` : c))
+    .replace(/[\n\r\t]/g, (c) => ({ "\n": "\\n", "\r": "\\r", "\t": "\\t" })[c] ?? c))
+}
+
+/**
  * A JSON payload as the argument object. A bare array, or a single item, is taken to be the command's
  * one array argument where the registry names one (`ask`: a list of questions, or one question) —
  * the wrapper object is pure ceremony there, and a worker that leaves it off meant the obvious thing.
@@ -139,7 +169,11 @@ function jsonInput(tool, text, what) {
   try {
     value = JSON.parse(text)
   } catch (err) {
-    throw new UsageError(`${what} is not valid JSON: ${err instanceof Error ? err.message : err}`)
+    try {
+      value = JSON.parse(asWritten(text))
+    } catch {
+      throw new UsageError(`${what} is not valid JSON: ${err instanceof Error ? err.message : err}`)
+    }
   }
   const keys = Object.keys(propsOf(tool))
   const wrap = CLI[tool.name]?.wrap
@@ -368,7 +402,7 @@ function commandHelp(tool) {
   const bare = (spec.positional ?? []).map((k) => required.has(k) ? `<${hyphen(k)}>` : `[<${hyphen(k)}>]`)
   const usage = [`  ${command}${bare.length ? ` ${bare.join(" ")}` : ""}${Object.keys(props).length > bare.length ? " [--flags]" : ""}`]
   for (const [lead, more] of Object.entries(spec.then ?? {})) usage.push(`  ${command} ${hyphen(lead)} ${more.map((k) => `<${hyphen(k)}>`).join(" ")}`)
-  if (Object.keys(props).length) usage.push(`  ${command} --input <file|->        the arguments below as one JSON object`)
+  if (Object.keys(props).length) usage.push(spec.stdin ? `  ${command} <<'EOF' … EOF       the arguments below as one JSON object` : `  ${command} --input <file|->        the arguments below as one JSON object`)
   // A positional argument is listed under its flag, so say it is the bare word too: a reader of
   // `--action <start | stop | get> (required)` under `Usage: … <action>` otherwise writes both.
   const args = Object.entries(props).map(([key, sub]) => {
@@ -441,7 +475,8 @@ async function main(argv) {
   if (asked === "schema") return { code: 0, out: JSON.stringify(tool.inputSchema, null, 2) }
   let args
   try {
-    args = parseArgs(tool, rest)
+    const piped = CLI[tool.name]?.stdin && !rest.some((tok) => /^--input(=|$)/.test(tok) || tok === "-") ? (await stdinWaiting()).trim() : ""
+    args = { ...(piped ? jsonInput(tool, piped, "stdin") : {}), ...parseArgs(tool, rest) }
   } catch (err) {
     if (err instanceof UsageError) err.message += `\nRun \`${NAME} ${hyphen(tool.name)} --help\` for what it takes.`
     throw err

@@ -24,6 +24,7 @@ const NOT_IN_THE_TREE = new Map([
   ["dist/frizz.js", "built: the published shell's one file"],
   ["dist/dev-child.js", "built: the published server's entry"],
   ["config.json", "a file in Frizz's own state folder"],
+  ["SIGNOFF.md", "a thread's own sign-off, in its folder under `.frizz/threads/`"],
   ["auth.json", "the Codex CLI's credential file"],
   ["opencode.json", "OpenCode's own configuration file"],
   ["tool/plugin/subagent.ts", "a file in OpenCode's repository"],

@@ -9,11 +9,12 @@ import { dirname, join } from "node:path"
 import watcher from "@parcel/watcher"
 import type { AwaitingItemKind, BoardDelta, BoardSnapshot, ClaudeModel, ThreadView, RuntimeState, ThreadRecurringPrompt, ProviderError } from "@frizz/shared"
 import { standingQuestions, type QuestionFenceFault } from "./question-fences.ts"
-import { AskedQuestionSchema, BoardDiffer, boardLabelCatalog, childHeldOnHuman, normalizeThreadLabel, sortThreadLabels, catchUpDeltas, activeBandThreadAt, doneBandThread, githubReadingStale, PermissionMode, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, restsOnOwedSteps, isDirectSubAgent, hasLiveSubAgents, splitDoneFrontmatter, standingSnooze, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
+import { keepsSignOffFile } from "./sign-off-mode.ts"
+import { AskedQuestionSchema, BoardDiffer, boardLabelCatalog, childHeldOnHuman, normalizeThreadLabel, sortThreadLabels, catchUpDeltas, activeBandThreadAt, doneBandThread, githubReadingStale, PermissionMode, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, restsOnOwedSteps, isDirectSubAgent, hasLiveSubAgents, splitDoneFrontmatter, standingSnooze, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, signOffFirstLine, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
 import type { Project } from "./project.ts"
 import { isHeadlessRow, isBrokerClaudeRow, sessionTitleLocked, type ThreadQuestionRow } from "./storage.ts"
-import type { Storage, SessionRow, PrWatchRow, ThreadTimerRow, ThreadWatchRow, ThreadLinkRow, CommandWatchRow, BoardWatchRow, ThreadHumanTodoRow } from "./storage.ts"
+import type { Storage, SessionRow, PrWatchRow, ThreadTimerRow, ThreadWatchRow, ThreadLinkRow, CommandWatchRow, BoardWatchRow, ThreadHumanTodoRow, SignOffVersionRow } from "./storage.ts"
 import { commandHandoffAt, humanStepsNow, humanTodoView, type RegisteredHumanSteps } from "./human-todos.ts"
 import { monitorStatusOf } from "./command-watch.ts"
 import { threadLinkView } from "./thread-links.ts"
@@ -2221,6 +2222,7 @@ interface ThreadRegistries {
   done: ReadonlyMap<string, { readonly body: string; readonly doneAt: number }>
   humanTodos: ReadonlyMap<string, readonly ThreadHumanTodoRow[]>
   humanSteps: ReadonlyMap<string, RegisteredHumanSteps>
+  signOffs: ReadonlyMap<string, SignOffVersionRow>
 }
 
 function readThreadRegistries(storage: Storage, previous?: ThreadRegistries): ThreadRegistries {
@@ -2235,6 +2237,7 @@ function readThreadRegistries(storage: Storage, previous?: ThreadRegistries): Th
     done: storage.threadDoneBySlug(),
     humanTodos: storage.humanTodoTicksBySlug(),
     humanSteps: storage.humanStepsBySlug(),
+    signOffs: storage.signOffsBySlug(),
   }
   // The storage hands back the same map while its table is unchanged, so "nothing in any registry
   // moved" is seven identity checks — and then the previous object, which the archived-view memo
@@ -2250,10 +2253,23 @@ function readThreadRegistries(storage: Storage, previous?: ThreadRegistries): Th
     previous.watches === next.watches &&
     previous.done === next.done &&
     previous.humanTodos === next.humanTodos &&
-    previous.humanSteps === next.humanSteps
+    previous.humanSteps === next.humanSteps &&
+    previous.signOffs === next.signOffs
   ) return previous
   return next
 }
+
+// WHAT A ROW SAYS A THREAD LAST SAID: the newest message's own first line, unless the thread rests on its sign-off
+// file (plans/sign-off-file.md). Then it is the sign-off's, whatever the message that ended the turn said: a quiet wake
+// ends on a fence alone, and a reply is one answer in a chat whose standing words are in the file.
+function lastSaid(tele: SessionTelemetry | undefined, signOff: SignOffVersionRow | undefined): Pick<ThreadView, "lastAssistant" | "lastAssistantLine"> {
+  const rests = tele?.lastFence !== undefined || /^`{3,}(?:awaiting|done)\b/.test(tele?.lastAssistant?.trimStart() ?? "")
+  const line = signOff && rests ? signOffFirstLine(signOff.text).slice(0, 300) : ""
+  return line ? { lastAssistant: line, lastAssistantLine: line } : { lastAssistant: tele?.lastAssistant, lastAssistantLine: tele?.lastAssistantLine }
+}
+
+/** The version the thread's sign-off stands at; 0 before it has one, and again once the worker has emptied it. */
+const standingSignOff = (signOff: SignOffVersionRow | undefined): number => (signOff?.text.trim() ? signOff.rev : 0)
 
 // A THREAD'S QUESTIONS AS THE VIEW CARRIES THEM, and which of them stand at this rest. Derived from three
 // things only — the thread's question rows, its telemetry (the sightings and the rest boundary) and the
@@ -2297,6 +2313,7 @@ function questionViewsOf(
   questionRows: readonly ThreadQuestionRow[],
   rawTele: SessionTelemetry | undefined,
   questionFaults: readonly QuestionFenceFault[] | undefined,
+  signOffFile: boolean,
   /** The thread a row that moved is asked from now (ThreadQuestionRow.moved_to). It never changes, so the memo holds. */
   threadOf: (questionId: string) => string | undefined,
 ): QuestionViews {
@@ -2308,7 +2325,7 @@ function questionViewsOf(
   // sessionIndicatorKind, shared needsAction): told only "open", they marked a parked or finished thread
   // [?] for a question the queue no longer held it on. An older open question stays answerable where it
   // was asked, and on the card, but says nothing about where this rest sits (2026-10-13).
-  const standingIds = new Set(standingQuestions(questionRows, rawTele, questionFaults).map((q) => q.id))
+  const standingIds = new Set(standingQuestions(questionRows, rawTele, questionFaults, signOffFile).map((q) => q.id))
   const questions: ThreadView["questions"] = []
   for (const q of questionRows) {
     if (q.state !== "open") continue
@@ -2547,7 +2564,7 @@ function sessionThreadView(
   // the just-answered ones still on their way to the worker (answersInFlight). Unfiltered by state for
   // exactly that reason, which is why the batched read behind it is unfiltered too.
   const questionRows = registries.questions.get(row.slug) ?? []
-  const { standingIds, questions, closedQuestions } = questionViewsOf(questionRows, rawTele, questionFaults, (id) => storage.getThreadQuestion(id)?.thread_slug)
+  const { standingIds, questions, closedQuestions } = questionViewsOf(questionRows, rawTele, questionFaults, keepsSignOffFile(row), (id) => storage.getThreadQuestion(id)?.thread_slug)
   // The dismissal-only case counts as in flight EXACTLY when a cancellation wake is coming — an armed
   // rest Goal with text, the same gate the scheduler's evalQuestionAnswers wakes on. Anything looser
   // would also cover the human's own ×, which deliberately wakes nobody and has no arrival to bridge to.
@@ -2791,8 +2808,7 @@ function sessionThreadView(
     threadName: row.thread_name,
     unread: row.unread === 1,
     archived,
-    lastAssistant: tele?.lastAssistant,
-    lastAssistantLine: tele?.lastAssistantLine,
+    ...lastSaid(tele, registries.signOffs.get(row.slug)),
     restFenceAlone: tele?.lastAssistantFenceAlone || undefined,
     liveTool: tele?.liveTool,
     spawnedAt: row.spawned_at,
@@ -2802,6 +2818,7 @@ function sessionThreadView(
     bgShells: stampStoppableShells(tele?.bgShells ?? [], row),
     links: (registries.links.get(row.slug) ?? []).map(threadLinkView),
     ...(humanTodos.length > 0 ? { humanTodos } : {}),
+    ...(keepsSignOffFile(row) ? { signOffFile: standingSignOff(registries.signOffs.get(row.slug)) } : {}),
     // ONE SOURCE: the FENCE. Both kinds are derived from what the worker wrote — `prs:` entries
     // become the github rows, `watch:` lines the shell rows — so this strip lists exactly what will
     // actually wake the thread, and the two cannot drift into claiming different things. There is no
@@ -3041,7 +3058,8 @@ interface ArchivedViewInputs {
   questions: readonly ThreadQuestionRow[] | undefined
   watches: readonly ThreadWatchRow[] | undefined
   done: { readonly body: string; readonly doneAt: number } | undefined
-  // The registries (all seven maps, by identity) the buckets above were last confirmed against. While
+  signOff: SignOffVersionRow | undefined
+  // The registries (all their maps, by identity) the buckets above were last confirmed against. While
   // the build's registries are that same object, no bucket can have moved, and none is looked up.
   confirmedIn: ThreadRegistries
   github: GithubStatusBook
@@ -3087,6 +3105,7 @@ function archivedViewInputs(
     questions: registries.questions.get(slug),
     watches: registries.watches.get(slug),
     done: registries.done.get(slug),
+    signOff: registries.signOffs.get(slug),
     confirmedIn: registries,
     github,
     issueBook,
@@ -3133,7 +3152,8 @@ function memoStillHolds(
       m.commandWatches !== registries.commandWatches.get(slug) ||
       m.questions !== registries.questions.get(slug) ||
       m.watches !== registries.watches.get(slug) ||
-      m.done !== registries.done.get(slug)
+      m.done !== registries.done.get(slug) ||
+      m.signOff !== registries.signOffs.get(slug)
     ) return false
     m.confirmedIn = registries
   }

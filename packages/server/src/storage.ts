@@ -282,6 +282,23 @@ export interface SessionRow {
   // again (a handoff the server could not finish writing) gets the same handoff and reply without moving
   // anything twice (continuedMoves).
   continued_moves?: string | null
+  // ONE LIVING SIGN-OFF (Settings.signOffFile, plans/sign-off-file.md). 1 = this thread keeps one `SIGNOFF.md`
+  // true and was taught `frizzctl signoff` in place of the closing fences. Written at dispatch from the setting
+  // and never after: a thread keeps the way it started (sign-off-files.ts keepsSignOffFile).
+  sign_off_file?: number | null
+  // Where that thread last said it rests, as JSON (sign-off-files.ts SignOffRest): a wake that finds nothing new
+  // keeps it without the worker writing it again.
+  sign_off_rest?: string | null
+}
+
+/** One saved version of a thread's `SIGNOFF.md` (thread_sign_off). `rev` counts from 1 in each thread. */
+export interface SignOffVersionRow {
+  thread_slug: string
+  rev: number
+  at: number
+  /** The worker's one line for what this version changed. */
+  note: string
+  text: string
 }
 
 /** Whether `row`'s worker was taught the MCP tools rather than the command line, and so still needs
@@ -1280,6 +1297,19 @@ export interface Storage {
   putHumanSteps(slug: string, atMs: number, steps: readonly HumanStep[]): void
   /** Every thread's list as `frizzctl todo` last left it. */
   humanStepsBySlug(): ReadonlyMap<string, RegisteredHumanSteps>
+  /** Save the next version of a thread's `SIGNOFF.md` and return its number. */
+  saveSignOff(slug: string, version: { atMs: number; note: string; text: string }): number
+  /** The version numbered `rev`, or with none the newest one saved. */
+  signOffVersion(slug: string, rev?: number): SignOffVersionRow | undefined
+  /** Every thread's newest version, for the board. */
+  signOffsBySlug(): ReadonlyMap<string, SignOffVersionRow>
+  /** Give `to` every version `from` had by `untilMs`: a fork starts from its original's sign-off, a takeover from
+   *  the whole of it. */
+  copySignOffs(from: string, to: string, untilMs?: number): void
+  /** Stamp this thread as one that keeps a `SIGNOFF.md` — see SessionRow.sign_off_file. */
+  setSignOffFile(slug: string): void
+  /** Where the thread rests, as its last `frizzctl signoff` left it — see SessionRow.sign_off_rest. */
+  setSignOffRest(slug: string, rest: string): void
   /** Register a watch, or return the armed one already covering this (thread, kind, target). Idempotent
    *  by that triple, so a worker re-registering the same wait after a wake gets one row, not two. */
   armThreadWatch(watch: { id: string; slug: string; kind: "shell" | "agent"; target: string; createdAtMs: number; expiresAtMs: number }): ThreadWatchRow
@@ -1318,8 +1348,11 @@ export interface Storage {
   getThreadQuestion(id: string): ThreadQuestionRow | undefined
   /** Every OPEN question on the machine — what the `done` gate and the board both read. */
   openThreadQuestions(): ThreadQuestionRow[]
-  /** The human's answer. Stored, not delivered: `undeliveredSettlements` finds it on the next pass. */
-  answerThreadQuestion(id: string, answer: string, atMs: number): boolean
+  /** The human's answer. Stored, not delivered: `undeliveredSettlements` finds it on the next pass.
+   *  `evenWithdrawn`: the human was already answering when the worker took the question out of its sign-off file
+   *  (plans/sign-off-file.md), so the card stood on their screen and their answer still counts. `spec`: the words they
+   *  answered, when the file has reworded it since. */
+  answerThreadQuestion(id: string, answer: string, atMs: number, options?: { evenWithdrawn?: boolean; spec?: string }): boolean
   /** Settled but not yet told to the worker — the scheduler's delivery queue. Answers AND dismissals,
    *  because a dismissal is news the worker needs ("decide it yourself") even though it wakes nobody on
    *  its own: it rides the next answer's wake. A withdrawal is absent because the worker DID that. */
@@ -1684,6 +1717,9 @@ export const STORAGE_SCHEMA = `
       continued_from_slug TEXT,
       continued_at TEXT,
       continued_moves TEXT,
+      -- SessionRow.sign_off_file. Also in the ALTER list below.
+      sign_off_file INTEGER,
+      sign_off_rest TEXT,
       -- THE RECURRING PROMPT (scheduler.ts SOURCES 4, 5 and 7): one text, three independent triggers —
       -- every time the thread rests, every N ms on a clock, and/or every time its context is compacted.
       -- All flags 0 = off; there is no separate enable column, because another flag could only ever
@@ -1969,6 +2005,17 @@ export const STORAGE_SCHEMA = `
       steps       TEXT NOT NULL,
       PRIMARY KEY (project_id, thread_slug)
     );
+    -- Every saved version of a thread's SIGNOFF.md (2026-12-25, sign-off-files.ts): the newest is what the
+    -- chat draws, and the one before a row is what its diff in the opened chat is taken from.
+    CREATE TABLE IF NOT EXISTS thread_sign_off (
+      project_id  TEXT NOT NULL,
+      thread_slug TEXT NOT NULL,
+      rev         INTEGER NOT NULL,
+      at          INTEGER NOT NULL,
+      note        TEXT NOT NULL,
+      text        TEXT NOT NULL,
+      PRIMARY KEY (project_id, thread_slug, rev)
+    );
     -- A worker's registered WATCHES on its own running work (2026-08-26). See
     -- plans/rest-by-registration.md: a wait stops being a line the worker re-writes at every rest and
     -- becomes a row it creates once, which the human sees in the queue and which wakes the thread itself.
@@ -2144,7 +2191,7 @@ export const STORAGE_SCHEMA = `
 export const STORAGE_TABLES = [
   "session", "settings", "tombstone", "adoption_claim", "adoption_retired_attempt", "retired_op",
   "thread_timer", "pr_watch", "thread_watch", "thread_question", "thread_done", "subagent_steer", "thread_link",
-  "command_watch", "thread_human_todo", "thread_human_steps", "thread_worktree", "thread_steer", "thread_human_interaction",
+  "command_watch", "thread_human_todo", "thread_human_steps", "thread_sign_off", "thread_worktree", "thread_steer", "thread_human_interaction",
   "thread_aside", "board_watch", "thread_status_watch", "thread_ask", "thread_inbox",
 ] as const
 
@@ -2174,7 +2221,7 @@ export function ensureStorageSchema(db: Database): void {
   // a file that already exists, and every live install predates any column below — so each rides one
   // additive ALTER here, exactly the stack the schema comment above says the unified file was born
   // without. Keep the list append-only; the try/catch is the "already there" case.
-  for (const column of ["pinned_at TEXT", "acp_agent TEXT", "worker_surface TEXT", "console_pinned_at TEXT", "archived_at TEXT", "running_since TEXT", "parent_slug TEXT", "child_reported_at TEXT", "held_releases TEXT", "leave_pinned_at TEXT", "forked_from_slug TEXT", "forked_at TEXT", "fork_cut_at TEXT", "continued_from_slug TEXT", "continued_at TEXT", "continued_moves TEXT", "labels TEXT", "parent_changes TEXT", "child_handoff_at TEXT", "indefinite_snooze_at TEXT", "indefinite_snooze_crashed INTEGER NOT NULL DEFAULT 0"]) {
+  for (const column of ["pinned_at TEXT", "acp_agent TEXT", "worker_surface TEXT", "console_pinned_at TEXT", "archived_at TEXT", "running_since TEXT", "parent_slug TEXT", "child_reported_at TEXT", "held_releases TEXT", "leave_pinned_at TEXT", "forked_from_slug TEXT", "forked_at TEXT", "fork_cut_at TEXT", "continued_from_slug TEXT", "continued_at TEXT", "continued_moves TEXT", "labels TEXT", "parent_changes TEXT", "child_handoff_at TEXT", "indefinite_snooze_at TEXT", "indefinite_snooze_crashed INTEGER NOT NULL DEFAULT 0", "sign_off_file INTEGER", "sign_off_rest TEXT"]) {
     try {
       db.exec(`ALTER TABLE session ADD COLUMN ${column}`)
     } catch {
@@ -3035,6 +3082,28 @@ export function createStorage(source: string | Database, projectId: string): Sto
     "SELECT thread_slug, at, steps FROM thread_human_steps WHERE project_id = @project_id",
   )
   const delHumanSteps = scope.prepare("DELETE FROM thread_human_steps WHERE project_id = @project_id AND thread_slug = ?")
+  const saveSignOffStmt = scope.prepare<[string, string, number, string, string], { rev: number }>(`
+    INSERT INTO thread_sign_off (project_id, thread_slug, rev, at, note, text)
+    VALUES (@project_id, ?, 1 + COALESCE((SELECT MAX(rev) FROM thread_sign_off WHERE project_id = @project_id AND thread_slug = ?), 0), ?, ?, ?)
+    RETURNING rev
+  `)
+  const signOffVersionStmt = scope.prepare<[string, number], SignOffVersionRow>(
+    "SELECT thread_slug, rev, at, note, text FROM thread_sign_off WHERE project_id = @project_id AND thread_slug = ? AND rev = ?",
+  )
+  const newestSignOffStmt = scope.prepare<[string], SignOffVersionRow>(
+    "SELECT thread_slug, rev, at, note, text FROM thread_sign_off WHERE project_id = @project_id AND thread_slug = ? ORDER BY rev DESC LIMIT 1",
+  )
+  const newestSignOffsStmt = scope.prepare<[], SignOffVersionRow>(`
+    SELECT s.thread_slug, s.rev, s.at, s.note, s.text FROM thread_sign_off s
+    JOIN (SELECT thread_slug, MAX(rev) AS rev FROM thread_sign_off WHERE project_id = @project_id GROUP BY thread_slug) n
+      ON n.thread_slug = s.thread_slug AND n.rev = s.rev
+    WHERE s.project_id = @project_id
+  `)
+  const copySignOffsStmt = scope.prepare<[string, string, number]>(`
+    INSERT OR IGNORE INTO thread_sign_off (project_id, thread_slug, rev, at, note, text)
+    SELECT project_id, ?, rev, at, note, text FROM thread_sign_off WHERE project_id = @project_id AND thread_slug = ? AND at <= ?
+  `)
+  const delSignOffs = scope.prepare("DELETE FROM thread_sign_off WHERE project_id = @project_id AND thread_slug = ?")
   const insertHumanInteractionStmt = scope.prepare<{ id: string; slug: string; kind: ThreadHumanInteractionKind; at: string }, ThreadHumanInteractionRow>(`
     INSERT INTO thread_human_interaction (project_id, id, thread_slug, kind, at)
     VALUES (@project_id, @id, @slug, @kind, @at)
@@ -3102,8 +3171,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
     "SELECT * FROM thread_question WHERE project_id = @project_id ORDER BY asked_at, rowid",
   )
   const answerThreadQuestionStmt = scope.prepare(`
-    UPDATE thread_question SET state = 'answered', answer = ?, settled_at = ?
-    WHERE project_id = @project_id AND id = ? AND state = 'open'
+    UPDATE thread_question SET state = 'answered', answer = ?, settled_at = ?, spec = COALESCE(?, spec)
+    WHERE project_id = @project_id AND id = ? AND state IN ('open', ?)
   `)
   // Settled but not yet told to the worker. ANSWERED and DISMISSED, never WITHDRAWN: a withdrawal is the
   // worker's own act, so telling it about one would be reading its own move back to it.
@@ -3312,6 +3381,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     delThreadWorktrees.run(existing.slug)
     delHumanTodos.run(existing.slug)
     delHumanSteps.run(existing.slug)
+    delSignOffs.run(existing.slug)
     delHumanInteractions.run(existing.slug)
     delThreadQuestions.run(existing.slug)
     delThreadDone.run(existing.slug)
@@ -3357,6 +3427,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
   const claudeRuntimeStmt = scope.prepare("UPDATE session SET claude_runtime = ? WHERE project_id = @project_id AND slug = ?")
   const acpAgentStmt = scope.prepare("UPDATE session SET acp_agent = ? WHERE project_id = @project_id AND slug = ?")
   const workerSurfaceStmt = scope.prepare("UPDATE session SET worker_surface = ? WHERE project_id = @project_id AND slug = ?")
+  const signOffFileStmt = scope.prepare("UPDATE session SET sign_off_file = 1 WHERE project_id = @project_id AND slug = ?")
+  const signOffRestStmt = scope.prepare("UPDATE session SET sign_off_rest = ? WHERE project_id = @project_id AND slug = ?")
   const parentSlugStmt = scope.prepare("UPDATE session SET parent_slug = ? WHERE project_id = @project_id AND slug = ?")
   const changeParentStmt = scope.prepare(`
     UPDATE session SET
@@ -3899,6 +3971,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
     continued_from_slug: row.continued_from_slug ?? null,
     continued_at: row.continued_at ?? null,
     continued_moves: row.continued_moves ?? null,
+    sign_off_file: row.sign_off_file ?? null,
+    sign_off_rest: row.sign_off_rest ?? null,
   })
 
   const getAdoptionRuntimeSnapshot = db.transaction((slug: string) => ({
@@ -4405,6 +4479,12 @@ export function createStorage(source: string | Database, projectId: string): Sto
       }
       return bySlug
     }, (a, b) => a.at === b.at && a.raw === b.raw),
+    saveSignOff: (slug, version) => saveSignOffStmt.get(slug, slug, version.atMs, version.note, version.text)!.rev,
+    signOffVersion: (slug, rev) => (rev === undefined ? newestSignOffStmt.get(slug) : signOffVersionStmt.get(slug, rev)) ?? undefined,
+    signOffsBySlug: () => registryBySlug("thread_sign_off", () => new Map(newestSignOffsStmt.all().map((row) => [row.thread_slug, row])), (a, b) => a.rev === b.rev && a.text === b.text),
+    copySignOffs: (from, to, untilMs) => void copySignOffsStmt.run(to, from, untilMs ?? Number.MAX_SAFE_INTEGER),
+    setSignOffFile: (slug) => void signOffFileStmt.run(slug),
+    setSignOffRest: (slug, rest) => void signOffRestStmt.run(rest, slug),
     // IDEMPOTENT BY (thread, kind, target), which is what the partial unique index enforces. A worker
     // woken by an expiry re-registers the same wait, and a worker that simply calls twice must not end
     // up with two rows to drop — so an existing armed row is RETURNED rather than replaced. Replacing
@@ -4433,7 +4513,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     threadQuestionsBySlug: () => registryBySlug("thread_question", () => groupBySlug(allThreadQuestionsStmt.all()), sameRows),
     getThreadQuestion: (id) => threadQuestionByIdStmt.get(id),
     openThreadQuestions: () => openThreadQuestionsStmt.all(),
-    answerThreadQuestion: (id, answer, atMs) => answerThreadQuestionStmt.run(answer, atMs, id).changes === 1,
+    answerThreadQuestion: (id, answer, atMs, options) => answerThreadQuestionStmt.run(answer, atMs, options?.spec ?? null, id, options?.evenWithdrawn ? "withdrawn" : "open").changes === 1,
     undeliveredSettlements: () => undeliveredSettlementsStmt.all(),
     assignSettlementDelivery: (id, deliveryId) => assignSettlementDeliveryStmt.run(deliveryId, id).changes === 1,
     markSettlementsDeliveredBy: (deliveryId) => Number(markSettlementsDeliveredByStmt.run(deliveryId).changes),

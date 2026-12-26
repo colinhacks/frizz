@@ -7,6 +7,7 @@ import { useLiveAnswering, type LiveAnswering } from "../lib/answering.ts"
 import type { MessageAnswering } from "../lib/questionBlocks.ts"
 import { pairAllAnswers, unrenderedAnswers, type PairedAnswer } from "../lib/answersMessage.ts"
 import type { TranscriptShellRecord } from "../lib/childOps.ts"
+import { useKeptQuestions } from "../lib/heldQuestions.ts"
 import { heldHandoffIndex, liveRestIndex, type HidesAwaiting } from "../lib/fenceBlocks.ts"
 import { useFileDropZone, useFileIntakeHandle, type FileDropZone, type SurfaceFileDrop } from "../lib/fileDrop.ts"
 import { lastAssistantIndex } from "../lib/lastAssistant.ts"
@@ -133,10 +134,12 @@ export function useThreadMessages(thread: ThreadView | undefined, loaded: ChatMe
   // (lib/toolActivity withDispatchesListedLive). Keyed by the ids, so a board delta that changes nothing
   // about them keeps the list's identity.
   const listedKey = useCardListedDispatches(thread, held).join(" ")
-  const shown = useMemo(() => withDispatchesListedLive(withoutLiveTranscriptBackgroundTools(held), new Set(listedKey ? listedKey.split(" ") : [])), [held, listedKey])
+  const listed = useMemo(() => withDispatchesListedLive(withoutLiveTranscriptBackgroundTools(held), new Set(listedKey ? listedKey.split(" ") : [])), [held, listedKey])
+  // A question being answered here stays where the sign-off asked it, whatever the file says since (lib/heldQuestions).
+  const shown = useKeptQuestions(listed, boardQuestions)
   // Held while they say the same: the thread's questions come as a new list on every board delta to it, and
   // what reads them (the phone's question context, the answer sheet) would be new on each.
-  const openQuestions = useShared(useArrivedQuestions(boardQuestions, held), replaceEqualDeep)
+  const openQuestions = useShared(useArrivedQuestions(boardQuestions, shown), replaceEqualDeep)
   const refused = useRefusedFences(shown, thread, openQuestions, settledQuestions)
   const owned = useQuestionOwners(refused, thread, openQuestions, settledQuestions)
   const messages = useKeptSignOffs(owned, thread)

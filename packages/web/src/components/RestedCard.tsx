@@ -18,7 +18,7 @@ import { CARD_BODY, TranscriptCard } from "./TranscriptCard.tsx"
 
 export type RestedCardThread = Pick<
   ThreadView,
-  "kind" | "foreign" | "runtime" | "needsYou" | "crashed" | "lastFence" | "questions" | "answersInFlight" | "pendingQuestion" | "pendingAsk" | "pendingInteraction" | "awaitingBackground" | "limitPause" | "networkBlock" | "providerFault" | "providerError" | "lastAssistantAt" | "closedQuestions"
+  "kind" | "foreign" | "runtime" | "needsYou" | "crashed" | "lastFence" | "questions" | "answersInFlight" | "pendingQuestion" | "pendingAsk" | "pendingInteraction" | "awaitingBackground" | "limitPause" | "networkBlock" | "providerFault" | "providerError" | "lastAssistantAt" | "closedQuestions" | "signOffFile"
 > & {
   /** Which ```question grammar the thread speaks (shared questionFencesLive) — see the last check below. */
   spawnedAt?: ThreadView["spawnedAt"]
@@ -40,6 +40,9 @@ export function showsRestedCard(thread: RestedCardThread | undefined, lastAssist
   // A stall is the exception to every text check below: the final record is often a tool call with no
   // prose at all, and the card is about the process, not the message.
   if (thread.crashed === true) return true
+  // A thread that keeps one sign-off (plans/sign-off-file.md) signs nothing off in the chat: an answer in plain
+  // words is a whole ending there, and what is still true stands in the sign-off beside it.
+  if (thread.signOffFile !== undefined) return false
   // AN OPEN QUESTION IS THIS REST'S ENDING WHILE IT STANDS, and the server says whether it does (shared
   // hasStandingQuestion; server standingQuestions): from when it was asked or last referenced until the
   // human next types to the thread. Until 2026-10-13 this was worked out HERE from the transcript — the

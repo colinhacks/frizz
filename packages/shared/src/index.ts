@@ -5103,6 +5103,10 @@ export const ThreadView = z.object({
   // What the worker has handed the human to do across this whole thread. Absent when it has handed over
   // nothing, on an archived thread and from a server older than the list.
   humanTodos: z.array(HumanTodo).optional(),
+  // THE THREAD KEEPS ONE SIGN-OFF, in its SIGNOFF.md (plans/sign-off-file.md): the version the file stands at, or 0
+  // before the worker has written one. Absent on a thread under the older contract, which signs off by message.
+  // The chat draws the file, so what the file already says draws no card of its own at the chat's end.
+  signOffFile: z.number().int().nonnegative().optional(),
   // The thread's ARMED WATCHERS — registry-derived, not folded from the transcript, which is what makes
   // them survive the worker saying one more sentence. Same default-[] discipline as the two above.
   //
@@ -6625,6 +6629,18 @@ export const Settings = z.object({
    * Machine-level, like `threadLabels`: one switch for every browser and phone.
    */
   interactivePages: z.boolean().optional(),
+  /**
+   * ONE LIVING SIGN-OFF, opt-in (maintainer, 2026-12-25). On, a new thread keeps one `SIGNOFF.md` true instead of
+   * signing off in message after message, and Frizz draws the current version at the end of its chat
+   * (sign-off-file.ts, plans/sign-off-file.md). Off (the default), nothing changes.
+   *
+   * READ WHEN A THREAD IS DISPATCHED AND NEVER AGAIN: the thread is stamped with it (server SessionRow.sign_off_file)
+   * and keeps the way it started. A worker told one way and then the other would leave half its story in the file and
+   * half in the chat, and Frizz rebuilds a worker's instructions every time its process starts.
+   *
+   * Machine-level, like `threadLabels`: one switch for every browser and phone.
+   */
+  signOffFile: z.boolean().optional(),
   /** Also list waiting pins in Queue, on every project and device. */
   queuePinnedThreads: z.boolean().optional(),
   // There is no `font` key any more. The interface rendered in one of two type families as a machine
@@ -10202,6 +10218,8 @@ export * from "./code-fences.ts"
 export * from "./question-fence.ts"
 export * from "./signal-fence.ts"
 export * from "./sign-off-marker.ts"
+export * from "./sign-off-file.ts"
+export * from "./signed-off.ts"
 export * from "./delta.ts"
 export * from "./wire-patch.ts"
 export * from "./fence-head.ts"
@@ -10606,6 +10624,14 @@ export const TranscriptMessage = z.object({
   // Additive + optional: an old client ignores it, and an old server never sets it, so the card falls back
   // to showing the first and last rounds only.
   signOff: z.literal(true).optional(),
+  // THE THREAD'S LIVING SIGN-OFF (sign-off-file.ts): this message is its `SIGNOFF.md` as it stands, and the number is
+  // its version. One per thread at most, always under the same `sourceId`, drawn where its newest save rested
+  // (server sign-off-projection.ts). `text` is the file: its ```question fences are its cards, and its `- [ ]`
+  // items the human's steps.
+  signOffFile: z.number().int().positive().optional(),
+  // One save of that file, on a `kind:"event"` row: `text` is the worker's own line for what changed, and the
+  // number is the version it made, which opens to what changed in it (`signOffVersion`).
+  signOffSave: z.number().int().positive().optional(),
 })
 export type TranscriptMessage = z.infer<typeof TranscriptMessage>
 

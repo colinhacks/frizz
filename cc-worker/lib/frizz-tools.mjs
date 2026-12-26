@@ -1022,6 +1022,77 @@ const DONE = {
   },
 }
 
+// THE THREAD'S LIVING SIGN-OFF (plans/sign-off-file.md), on a thread started while the operator's "One living
+// sign-off" experiment was on. Such a thread's contract teaches this command; any other thread is refused it.
+const SIGNOFF = {
+  name: "signoff",
+  description:
+    "SAVE THIS THREAD'S SIGN-OFF AND END THE TURN. For a thread whose contract tells it to keep a `SIGNOFF.md`: " +
+    "Frizz shows the human that file as the end of the chat. Run it last: on Claude Code the turn ends here, and " +
+    "anywhere else on the one short message you write after it. Any other thread signs off in its message and is " +
+    "refused here.\n\n" +
+    "It takes one JSON object on stdin, through a quoted heredoc. `frizzctl signoff '{}'` is a turn with nothing new for " +
+    "the human: the thread rests where it was.\n\n" +
+    "ALL OR NOTHING. A refusal says why and changes nothing, so fix that and send the whole thing again. It refuses " +
+    "an edit whose text is not in the file, a question nobody could answer, a turn the human wrote in that says " +
+    "nothing back, a wait on something that has ended, and `done` over anything still open.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      edits: {
+        type: "array",
+        description: "What changes in the file, in order. The first one ever writes it.",
+        items: {
+          type: "object",
+          properties: {
+            at: { type: "string", description: "The text to replace, by how it starts. Leave it out to add `text` at the end." },
+            to: { type: "string", description: "How the text to replace ends. Without it, the rest of that line." },
+            text: { type: "string", description: "What goes there. Empty takes it out." },
+          },
+          required: ["text"],
+          additionalProperties: false,
+        },
+      },
+      note: {
+        type: "string",
+        description: "What this change was, in one line, like a commit message. Required with `edits`. The human reads these when they open the whole chat.",
+      },
+      reply: {
+        type: "string",
+        description:
+          "For Claude Code, whose turn ends here: what you say to the human in the chat, right above the sign-off. Required when they wrote to you this turn: put " +
+          "in it what they asked and the sign-off does not say, or send \"\" when the sign-off already answers all of it. Anywhere else your closing message says it.",
+      },
+      waiting: {
+        type: "object",
+        description:
+          "You are waiting on something still running, and the human has nothing to do yet: `status` and `for`. It waits on everything you have running " +
+          "or armed, unless you name what it waits on. It keeps the thread out of their queue until it wakes you. Leave it out when it is their move.",
+        properties: {
+          status: { type: "string", enum: ["working", "watching"], description: "`working` when it finishes by itself (a build, a test run, a sub-agent), `watching` when it depends on someone else (a review, a release, another thread)." },
+          for: { type: "string", description: "The longest to wait before you look again: `30s`, `15m`, `2h`, `3d`." },
+          shells: { type: "array", items: { type: "string" }, description: "Background shells, by the id you were given." },
+          agents: { type: "array", items: { type: "string" }, description: "Sub-agents, by the id you were given." },
+          timers: { type: "array", items: { type: "string" }, description: "`tmr_…` ids from `frizzctl timer`." },
+          prs: { type: "array", items: { type: "string" }, description: "Pull requests you watch (`frizzctl watch-pr`), as `owner/repo#N`." },
+          issues: { type: "array", items: { type: "string" }, description: "Issues you watch (`frizzctl watch-issue`), as `owner/repo#N`." },
+          runs: { type: "array", items: { type: "string" }, description: "Workflow runs you watch (`frizzctl watch-run`), written as you registered them." },
+          monitors: { type: "array", items: { type: "string" }, description: "`cmw_…` ids from `frizzctl monitor`." },
+          threads: { type: "array", items: { type: "string" }, description: "Threads you wait on: a slug, or the `ask_…` id of a question you asked one." },
+          boards: { type: "array", items: { type: "string" }, description: "`bdw_…` ids from `frizzctl watch-board`." },
+        },
+        required: ["status", "for"],
+      },
+      done: {
+        type: "boolean",
+        description:
+          "The whole effort is finished and landed, and nothing is lost if nobody opens this thread again. Refused while a question or a step in the " +
+          "sign-off is open, or a wait is armed.",
+      },
+    },
+  },
+}
+
 const TITLE = {
   name: "title",
   description:
@@ -2152,7 +2223,7 @@ const MANAGE = {
   },
 }
 
-const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD, PROJECTS, ARCHIVE, PIN, RENAME, SNOOZE, ANSWER, MANAGE, LABEL, WATCH_THREAD, SHARE, ASK_THREAD, REPLY, DECISIONS, SEARCH, INBOX, TODO, ADOPT, PROMOTE]
+const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, SIGNOFF, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD, PROJECTS, ARCHIVE, PIN, RENAME, SNOOZE, ANSWER, MANAGE, LABEL, WATCH_THREAD, SHARE, ASK_THREAD, REPLY, DECISIONS, SEARCH, INBOX, TODO, ADOPT, PROMOTE]
 
 /** @type {Record<string, (args: Record<string, unknown>) => Promise<string | Refused>>} */
 const HANDLERS = {
@@ -2170,6 +2241,7 @@ const HANDLERS = {
   [UNASK.name]: unask,
   [SECRET.name]: secret,
   [DONE.name]: done,
+  [SIGNOFF.name]: signoff,
   [TITLE.name]: title,
   [LABEL.name]: label,
   [UNWATCH.name]: unwatch,
@@ -3978,6 +4050,7 @@ class ServerRefusal extends Error {}
  * @type {Record<string, string>}
  */
 const UNANSWERED_NOT_REPEATABLE = {
+  saveSignOff: "Whether the sign-off was saved is not known: read `SIGNOFF.md` in your scratch directory before you run it again.",
   steerThread: "Whether the message was delivered is not known, and sending it again can deliver it twice.",
   spawnThread: "Whether the thread was started is not known: run `frizzctl threads`, and start it again only if it is not listed.",
   spawnChild: "Whether the child thread was started is not known: run `frizzctl activity`, and start it again only if it is not listed.",
@@ -4962,6 +5035,15 @@ async function done(args) {
   return new Refused(parts.join("\n\n"))
 }
 
+/** The `signoff` handler. What it prints is the message the turn rests on (packages/shared/src/sign-off-file.ts), so
+ *  it is passed through untouched.
+ * @param {Record<string, unknown>} args @returns {Promise<string>} */
+async function signoff(args) {
+  const result = (await callRpc("saveSignOff", /** @type {Input<"saveSignOff">} */ ({ ...args, slug: threadSlug() })))?.result
+  if (!result?.output) throw new Error("Frizz answered without saying whether the sign-off was saved. Read `SIGNOFF.md` in your scratch directory before you run this again.")
+  return result.output
+}
+
 /** The `watch_pr` handler: register, withdraw, or read back this thread's PR watchers.
  * @param {Record<string, unknown>} args @returns {Promise<string>} */
 async function watchPr(args) {
@@ -5310,11 +5392,12 @@ async function addPersistentWatch(slug, command, forValue, description) {
  *   text       — a last positional that is free text: the bare words past it run on into it, space-joined
  *                (`frizzctl search keychain dialog sandbox`).
  *   alias      — other words an `action` is taken for (`remove` for `drop`).
+ *   stdin      — the command takes its JSON on stdin without being asked (`--input -` is implied).
  *   retired   — the text a retired command prints instead of running: its refusal, and its `--help`.
  *   examples   — real invocations, shown under the command's own help.
  *
  * `group` only orders the top-level listing.
- * @type {Record<string, { group?: string, summary: string, positional?: string[], then?: Record<string, string[]>, wrap?: string, words?: string, rest?: string, text?: string, alias?: Record<string, string>, retired?: string, examples: string[] }>}
+ * @type {Record<string, { group?: string, summary: string, positional?: string[], then?: Record<string, string[]>, wrap?: string, words?: string, rest?: string, text?: string, alias?: Record<string, string>, stdin?: boolean, retired?: string, examples: string[] }>}
  */
 const CLI = {
   // RETIRED (2026-10-13): a question is a ```question fence. `retired` is the text the command prints in
@@ -5348,6 +5431,20 @@ const CLI = {
       "frizzctl done --body-file handoff.md",
       "frizzctl done --title \"Resolver cache keyed on the normalized id\" --body-file handoff.md",
       "frizzctl done --archive --body-file handoff.md   # only when the human asked this thread to mark itself done",
+    ],
+  },
+  signoff: {
+    group: "Sign off",
+    summary: "Save the thread's SIGNOFF.md and end the turn (a thread that keeps one)",
+    stdin: true,
+    examples: [
+      "frizzctl signoff <<'EOF'\n" +
+      "{\"note\": \"The third file parses too\", \"edits\": [{\"at\": \"The importer reads two\", \"text\": \"The importer reads all three files.\"}]}\n" +
+      "EOF",
+      "frizzctl signoff <<'EOF'\n" +
+      "{\"waiting\": {\"status\": \"working\", \"for\": \"1h\", \"shells\": [\"bzvtnt3ig\"]}}\n" +
+      "EOF",
+      "frizzctl signoff '{}'   # woken, and nothing changed for the human",
     ],
   },
   activity: {
