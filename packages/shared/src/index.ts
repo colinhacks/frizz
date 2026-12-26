@@ -10741,11 +10741,11 @@ export const ThreadFiles = TranscriptPage.pick({ editedFiles: true, worktreeChan
 export type ThreadFiles = z.infer<typeof ThreadFiles>
 
 // A page on a slow connection (a phone) asks for a thread's RECENT window: its newest messages, back to the
-// human's newest turn, and the rest page by page (`threadTranscriptEarlier`). `true` when the
-// page holds nothing of the thread yet; otherwise the `beforeCursor` of what it holds, and the answer then
-// starts where that does, so messages arriving never push one off the top of what is being read. `through` is
-// `true` for a page that opens on a message it was left at: the answer reaches back to that `sourceId`'s turn too.
-// It never reaches further back than the latest window. Left out, the answer is the latest window.
+// human's newest turn, and the rest page by page (`threadTranscriptEarlier`). `true` when the page holds nothing
+// of the thread yet, or `through` when it is also to open on a message it was left at: the answer then reaches
+// back to that `sourceId`'s turn. Otherwise the `beforeCursor` of what the page holds, and the answer starts
+// where that does, so messages arriving never push one off the top of what is being read. It never reaches
+// further back than the latest window. Left out, the answer is the latest window.
 export const RecentTranscript = z.union([
   z.literal(true),
   TranscriptPageCursor,
