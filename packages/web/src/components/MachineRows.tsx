@@ -104,20 +104,21 @@ export function UptimeRow({ phone }: { phone: boolean }) {
   )
 }
 
-// Whether the last reading had a battery, kept across openings of the page: before this opening's first
-// reading lands, a machine known to have one draws the row with a dash, so the rows below it do not jump down.
+// Whether any reading so far had a battery, kept across openings of the page: a machine known to have one always
+// draws the row, with a dash while there is no reading, so the rows around it hold still.
 let hadBattery = false
 
 /**
  * The machine's battery, as the same ring, and whether it is draining or filling (server: machine-status.ts).
- * Nothing at all on a machine with no battery. Before the first reading it shows a dash if the last one had
- * a battery, and nothing otherwise, so only the first opening on a laptop moves the rows below it.
+ * Nothing at all on a machine with no battery, so only the first reading on a laptop moves the rows below it. A
+ * reading that misses the battery leaves the row standing: without it, the desktop's Settings scrolled to its foot
+ * was a row shorter, and every control on screen moved by one.
  */
 function BatteryRow({ phone }: { phone: boolean }) {
   const { status } = useMachineStatus()
   const b = status?.battery
-  if (status) hadBattery = Boolean(b)
-  if (!b && !(hadBattery && !status)) return null
+  if (b) hadBattery = true
+  if (!hadBattery) return null
   return (
     <SettingsRow
       phone={phone}

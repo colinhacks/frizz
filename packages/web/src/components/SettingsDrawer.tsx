@@ -610,7 +610,7 @@ export function SettingsBody({
           the first screen. The status row under the prompt box carries the connection and the version, and its usage
           gauge (at the rail's foot, or in that row) opens the same usage card, so this group holds what nothing else
           on the page shows: the changelog, and the computer, which the phone gives a page of its own (ComputerPage).
-          No control stands under the readings, because the battery's row comes and goes with its reading. */}
+          No control stands under the readings, because the battery's row comes with its first one. */}
       {phone ? null : (
         <SettingsGroup label="Status" phone={false}>
           <ChangelogRow phone={false} />

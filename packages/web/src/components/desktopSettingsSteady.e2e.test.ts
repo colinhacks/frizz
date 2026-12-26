@@ -2,9 +2,9 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import type { Page } from "puppeteer"
 
-// The computer's readings are the last rows of the desktop's Settings, because the battery's comes and goes with its
-// reading (MachineRows BatteryRow). So no setting, and not the changelog beside them, may move while a reading
-// arrives, goes missing or comes back.
+// The computer's readings are the last rows of the desktop's Settings, because the battery's comes with its first
+// reading, and it stands from then on (MachineRows BatteryRow). So no setting, and not the changelog beside them, may
+// move while a reading arrives, goes missing or comes back, wherever the drawer is scrolled.
 //
 // Point it at the BOARD URL of an isolated adhoc-stack (`nub scripts/adhoc-stack.mjs --port=… --project=…`).
 // The readings are simulated.
@@ -59,8 +59,12 @@ test("no reading of the computer moves the desktop's settings", { skip: !url, ti
     const laptop = await openSettings()
     assert.equal(laptop.battery, false)
     await steady(laptop, { ...READING, battery: BATTERY }, true, "the first reading")
-    await steady(laptop, READING, false, "a reading that missed the battery")
-    await steady(laptop, { ...READING, battery: BATTERY }, true, "the battery read again")
+    // At the drawer's foot, where a shorter list would move everything on screen.
+    await page.evaluate(() => document.querySelector("[data-settings-panel] [data-scroll-view]")!.scrollTo({ top: 1e6 }))
+    const foot = await look()
+    assert.ok(foot.changelog < laptop.changelog, "the drawer scrolled")
+    await steady(foot, READING, false, "a reading that missed the battery")
+    await steady(foot, { ...READING, battery: BATTERY }, true, "the battery read again")
   } finally {
     await browser.close()
   }
