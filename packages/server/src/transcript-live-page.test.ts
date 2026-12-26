@@ -326,6 +326,28 @@ test("a warmed thread is folded before it is read, stays past the idle drop, and
   }
 })
 
+test("warming stops well short of the cache's entry ceiling, so a second pass finds every fold the first one made", async () => {
+  const h = harness()
+  try {
+    const ids = Array.from({ length: 1030 }, (_, i) => `cccccccc-${String(i).padStart(4, "0")}`)
+    // Long enough to be folded ahead, nearly all of it a record no message comes from, so the folds hold little and
+    // the byte budget is nowhere near. One file on disk, under a name for each thread.
+    writeFileSync(h.path, exchanges(0, 1) + JSON.stringify({ type: "attachment", filler: "x".repeat(300_000) }) + "\n")
+    for (const id of ids) fs.linkSync(h.path, join(h.path, "..", `${id}.jsonl`))
+    __clearTranscriptCacheForTests()
+    const pass = async () => {
+      let folded = 0
+      for (const id of ids) if (await warmTranscriptFold(h.project, h.store, id)) folded++
+      return folded
+    }
+    assert.equal(await pass(), 512)
+    assert.equal(await pass(), 0)
+  } finally {
+    __clearTranscriptCacheForTests()
+    h.cleanup()
+  }
+})
+
 test("a board of forty threads keeps a fold for each: reading them all again reads nothing from disk", () => {
   const h = harness()
   try {

@@ -11,7 +11,8 @@ import { log as frizzLog } from "./logging.ts"
 //
 // It is a pass repeated rather than one run at boot, because a restart is only one way to go cold. A fold
 // unread for TRANSCRIPT_FOLD_IDLE_MS is dropped, a snoozed thread comes back to the queue, and a running
-// one grows. A pass over threads already warm costs a stat each.
+// one grows. A pass over threads already warm costs each one's lookup, a stat for most and a few
+// milliseconds of directory reads for Codex, so the event loop comes round after every thread.
 
 const WARM_PASS_EVERY_MS = 60_000
 /** The pause after a fold is as long as the fold took, so a machine slow to fold is also asked less of. */
@@ -79,10 +80,10 @@ export function startTranscriptWarm(deps: TranscriptWarmDeps): TranscriptWarm {
       for (const warm of await threadsToWarm()) {
         if (stopped) return
         const startedAt = now()
-        if (!(await warm().catch(() => false))) continue
-        folded++
+        const didFold = await warm().catch(() => false)
+        if (didFold) folded++
         if (stopped) return
-        await delay(Math.min(WARM_MAX_GAP_MS, now() - startedAt))
+        await delay(didFold ? Math.min(WARM_MAX_GAP_MS, now() - startedAt) : 0)
       }
       if (first && folded > 0) log(`read ${folded} open thread(s) ahead of their first open in ${Math.round(now() - began)}ms`)
       if (stopped) return

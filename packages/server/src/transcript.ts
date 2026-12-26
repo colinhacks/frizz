@@ -2800,7 +2800,7 @@ const TRANSCRIPT_CACHE_MIN = 16
 const TRANSCRIPT_CACHE_MAX = 1024
 const TRANSCRIPT_CACHE_BUDGET = 256 * 1024 * 1024
 let transcriptCacheBudget = TRANSCRIPT_CACHE_BUDGET
-/** The share of the budget folds made ahead of a reader may fill (warmTranscriptFold). The rest is for the
+/** The share of the budget, and of the ceiling, folds made ahead of a reader may fill (warmTranscriptFold). The rest is for the
  *  threads people open, so warming never pushes out a fold it would then make again on its next pass. */
 const TRANSCRIPT_WARM_SHARE = 0.5
 /** A dropped fold this much of a transcript had been read into is worth a log line: reading it again is a long fold. */
@@ -5232,10 +5232,19 @@ export function catchUpTranscriptFold(
   slug: string,
   backendFor?: (kind?: string) => AgentBackend,
 ): Promise<void> | undefined {
-  let snapshot: FixedTranscriptSnapshot | undefined
   try {
     const source = sourceForThread(project, storage, slug, backendFor)
-    if (!source || (source.backend === "codex" && source.path.endsWith(".zst"))) return undefined
+    return source && catchUpSourceFold(source)
+  } catch {
+    return undefined
+  }
+}
+
+/** `catchUpTranscriptFold` for a source already resolved: finding a Codex rollout walks the machine's whole tree of them. */
+function catchUpSourceFold(source: TranscriptSourceBinding): Promise<void> | undefined {
+  let snapshot: FixedTranscriptSnapshot | undefined
+  try {
+    if (source.backend === "codex" && source.path.endsWith(".zst")) return undefined
     const prefix = `${source.backend}:${source.nativeId}`
     const key = foldKey(source.path, prefix)
     const running = coldFolds.get(key)
@@ -5274,7 +5283,7 @@ export async function transcriptFoldCaughtUp(
 
 /**
  * Fold a thread's transcript before anyone opens it, or keep the fold it has from idling out. Resolves true when it
- * folded something, and never rejects. Past TRANSCRIPT_WARM_SHARE of the budget it makes no new fold.
+ * folded something, and never rejects. Past TRANSCRIPT_WARM_SHARE of the cache's budget or ceiling it makes no new fold.
  */
 export async function warmTranscriptFold(
   project: Project,
@@ -5282,17 +5291,20 @@ export async function warmTranscriptFold(
   slug: string,
   backendFor?: (kind?: string) => AgentBackend,
 ): Promise<boolean> {
-  let retained: TranscriptCacheEntry | undefined
+  let source: TranscriptSourceBinding | undefined
   try {
-    const source = sourceForThread(project, storage, slug, backendFor)
-    if (!source) return false
-    retained = transcriptCache.get(foldKey(source.path, `${source.backend}:${source.nativeId}`))
+    source = sourceForThread(project, storage, slug, backendFor)
   } catch {
     return false
   }
+  if (!source) return false
+  const retained = transcriptCache.get(foldKey(source.path, `${source.backend}:${source.nativeId}`))
   if (retained) retained.touchedAt = Date.now()
-  else if (retainedTotal() >= transcriptCacheBudget * TRANSCRIPT_WARM_SHARE) return false
-  const folding = catchUpTranscriptFold(project, storage, slug, backendFor)
+  else if (
+    transcriptCache.size >= TRANSCRIPT_CACHE_MAX * TRANSCRIPT_WARM_SHARE ||
+    retainedTotal() >= transcriptCacheBudget * TRANSCRIPT_WARM_SHARE
+  ) return false
+  const folding = catchUpSourceFold(source)
   if (!folding) return false
   await folding
   return true

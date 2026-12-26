@@ -40,14 +40,14 @@ test("the queue is read first across every project, then the running threads, an
   assert.equal(logged.length, 1, "only the first pass is worth a line in the log")
 })
 
-test("a pass waits as long as each fold took, up to a bound, and not at all for a thread already warm", async () => {
+test("a pass waits as long as each fold took, up to a bound, and one turn of the event loop after a thread already warm", async () => {
   let clock = 0
   const cost: Record<string, number> = { quick: 40, warm: 0, slow: 90_000 }
   const waits = await warmed(() => [{
     board: { snapshot: async () => ({ threads: Object.keys(cost).map(queued) }) },
     warm: async (slug) => ((clock += cost[slug]!), cost[slug]! > 0),
   }], { monotonicNow: () => clock })
-  assert.deepEqual(waits, [40, 5_000, 60_000])
+  assert.deepEqual(waits, [40, 0, 5_000, 60_000])
 })
 
 test("a closing board and a thread that cannot be read do not stop the others, and each pass reads the projects afresh", async () => {
