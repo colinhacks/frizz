@@ -324,11 +324,11 @@ test("loadWorkerPrompt(claude) is BYTE-IDENTICAL to the pre-split contract (the 
 // a `bypassPermissions` thread. Told it everywhere, a worker in `auto` tried it first, was refused, and
 // only then started the background shell the refusal named.
 test("loadWorkerPrompt(claude) in bypassPermissions is BYTE-IDENTICAL to its own golden", () => {
-  assert.equal(loadWorkerPrompt("claude", claudeContractOptions("bypassPermissions", { childThreads: false })), CLAUDE_BYPASS_GOLDEN)
+  assert.equal(loadWorkerPrompt("claude", claudeContractOptions("bypassPermissions", { childThreads: false }, false)), CLAUDE_BYPASS_GOLDEN)
 })
 
 test("a Claude worker's contract offers monitors only in bypassPermissions", () => {
-  const prompt = (mode: "auto" | "bypassPermissions") => loadWorkerPrompt("claude", claudeContractOptions(mode, { childThreads: false }))
+  const prompt = (mode: "auto" | "bypassPermissions") => loadWorkerPrompt("claude", claudeContractOptions(mode, { childThreads: false }, false))
   assert.equal(prompt("auto"), CLAUDE_GOLDEN)
   for (const offer of ["frizzctl monitor add", "--persistent", "cmw_"]) {
     assert.ok(prompt("bypassPermissions").includes(offer), `bypass offers ${offer}`)
@@ -341,21 +341,21 @@ test("a Claude worker's contract offers monitors only in bypassPermissions", () 
 // TRANSCRIPT SEARCH (Settings.transcriptSearch) is taught only while it is on, on every harness: off, the
 // command refuses, and a worker told about it would spend a call finding that out.
 test("every harness's contract teaches `frizzctl search` only while transcript search is on", () => {
-  assert.equal(loadWorkerPrompt("claude", claudeContractOptions("auto", { transcriptSearch: false })), CLAUDE_GOLDEN)
-  assert.ok(loadWorkerPrompt("claude", claudeContractOptions("auto", { transcriptSearch: true })).includes("`frizzctl search <words>`"))
+  assert.equal(loadWorkerPrompt("claude", claudeContractOptions("auto", { transcriptSearch: false }, false)), CLAUDE_GOLDEN)
+  assert.ok(loadWorkerPrompt("claude", claudeContractOptions("auto", { transcriptSearch: true }, false)).includes("`frizzctl search <words>`"))
   for (const kind of ["codex", "acp", "opencode", "antigravity"] as const) {
-    assert.ok(loadWorkerPrompt(kind, settingsContract({ transcriptSearch: true })).includes("`frizzctl search <words>`"), `${kind} is taught it when on`)
-    assert.ok(!loadWorkerPrompt(kind, settingsContract({})).includes("frizzctl search"), `${kind} is not taught it when off`)
+    assert.ok(loadWorkerPrompt(kind, settingsContract({ transcriptSearch: true }, false)).includes("`frizzctl search <words>`"), `${kind} is taught it when on`)
+    assert.ok(!loadWorkerPrompt(kind, settingsContract({}, false)).includes("frizzctl search"), `${kind} is not taught it when off`)
   }
 })
 
 // INTERACTIVE PAGES (Settings.interactivePages) the same: off, a page has nowhere to answer.
 test("every harness's contract teaches the boxes on a page only while interactive pages are on", () => {
-  assert.equal(loadWorkerPrompt("claude", claudeContractOptions("auto", { interactivePages: false })), CLAUDE_GOLDEN)
-  assert.ok(loadWorkerPrompt("claude", claudeContractOptions("auto", { interactivePages: true })).includes("data-feedback"))
+  assert.equal(loadWorkerPrompt("claude", claudeContractOptions("auto", { interactivePages: false }, false)), CLAUDE_GOLDEN)
+  assert.ok(loadWorkerPrompt("claude", claudeContractOptions("auto", { interactivePages: true }, false)).includes("data-feedback"))
   for (const kind of ["codex", "acp", "opencode", "antigravity"] as const) {
-    assert.ok(loadWorkerPrompt(kind, settingsContract({ interactivePages: true })).includes("data-feedback"), `${kind} is taught them when on`)
-    assert.ok(!loadWorkerPrompt(kind, settingsContract({})).includes("data-feedback"), `${kind} is not taught them when off`)
+    assert.ok(loadWorkerPrompt(kind, settingsContract({ interactivePages: true }, false)).includes("data-feedback"), `${kind} is taught them when on`)
+    assert.ok(!loadWorkerPrompt(kind, settingsContract({}, false)).includes("data-feedback"), `${kind} is not taught them when off`)
   }
 })
 

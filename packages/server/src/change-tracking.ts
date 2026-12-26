@@ -50,6 +50,7 @@ export const TRACKED_REGISTRY_TABLES = [
   "thread_done",
   "thread_human_todo",
   "thread_human_steps",
+  "thread_sign_off",
   "board_watch",
   "thread_status_watch",
   "thread_steer",

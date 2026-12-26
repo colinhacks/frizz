@@ -16,7 +16,7 @@ import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
 import { InlineLabel, QUESTION_PROSE, RecommendedButton, useSendAnswers } from "./PhoneQuestionCards.tsx"
 import { OptionHitRow } from "./OptionHitRow.tsx"
 import { RecommendedStar, confirmPrefillOnClick, untouchPrefillOnMultiClick } from "./QuestionBlockCard.tsx"
-import { FollowUpRow, RegisteredAnsweringContext, type RegisteredAnswering } from "./RegisteredQuestionCards.tsx"
+import { FollowUpRow, RegisteredAnsweringContext, SupersededNote, type RegisteredAnswering } from "./RegisteredQuestionCards.tsx"
 
 // ANSWERING REGISTERED QUESTIONS ON A PHONE: one full page with every open question on it, each with its
 // options, a box for an answer of your own, and one Send under them all (approved 2026-12-22). Opened from the
@@ -86,6 +86,7 @@ export function RegisteredAnswerSheet({ questions, startAt, onClose }: {
           <div key={q.id} data-answer-registration={q.id}>
             <Question a={a} step={root} n={i + 1} />
             <FollowUps a={a} steps={followUps} />
+            <SupersededNote q={q} className="px-[18px] pt-3" />
           </div>
         )
       })}

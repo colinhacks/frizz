@@ -44,6 +44,7 @@ import { doneTurnStart, stretchSignOffs, type SignOffMsgLike } from "./signOffs.
 export type FoldMsg = HumanTurnLike & SignOffMsgLike & DoneRegistrationLike & {
   wake?: boolean
   boundary?: string
+  signOffSave?: number
 }
 
 /** The first and last message index a fold covers, inclusive, and the LEAD it follows: the message whose

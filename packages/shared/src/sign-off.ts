@@ -35,6 +35,13 @@ export function withoutHeredocBodies(command: string): string {
   return kept.join("\n")
 }
 
+// Quotes and backticks count as an opening too: Codex writes a shell call as a line of JavaScript.
+const RUNS_FRIZZCTL_SIGNOFF = /(?:^|[\s;&|(`'"])frizzctl\s+signoff\b/
+
+/** Does this shell command run `frizzctl signoff` (plans/sign-off-file.md)? One that only writes about it, in a
+ *  heredoc's body, does not. */
+export const runsSignOff = (command: string): boolean => command.includes("signoff") && RUNS_FRIZZCTL_SIGNOFF.test(withoutHeredocBodies(command))
+
 /** The structural minimum of a message's tool calls the check reads. Whole transcript messages satisfy
  *  it: `command` is a shell call's raw text when it ran long or over several lines, `detail` its one-line
  *  summary. */

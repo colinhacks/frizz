@@ -660,6 +660,31 @@ test("latest transcript window pins unresolved background shells that launched b
   )
 })
 
+test("the sign-off file is always in the latest window, and no page starts at it", () => {
+  const at = (index: number): TranscriptMessage[] => {
+    const messages: TranscriptMessage[] = Array.from({ length: 400 }, (_, i) => ({ sourceId: `m-${i}`, role: "assistant", text: `message ${i}`, tools: [], parts: [] }))
+    messages.splice(index, 0, { sourceId: "sign-off-file", role: "assistant", text: "What is true now", tools: [], parts: [], signOff: true, signOffFile: 3 })
+    return messages
+  }
+  const files = (messages: readonly TranscriptMessage[]) => messages.flatMap((m, i) => (m.signOffFile === undefined ? [] : [[i, m.pinnedFromSourceId]]))
+  assert.deepEqual(files(latestTranscriptWindow(at(250))), [[149, undefined]], "in its place")
+  assert.deepEqual(files(latestTranscriptWindow(at(20))), [[0, "sign-off-file"]], "ahead of the window, as a copy")
+  // What the human last said comes with it, and nothing older.
+  const asked = at(20)
+  asked.push(...at(0).slice(1, 201).map((m) => ({ ...m, sourceId: `later-${m.sourceId}` })))
+  asked.splice(10, 0, humanAsk("import the orders", { sourceId: "u-1" }))
+  asked.splice(40, 0, humanAsk("make it faster", { sourceId: "u-2" }))
+  assert.deepEqual(latestTranscriptWindow(asked).slice(0, 3).map((m) => [m.sourceId, m.pinnedFromSourceId]), [["sign-off-file", "sign-off-file"], ["u-2", "u-2"], ["m-300", undefined]])
+  assert.equal(latestTranscriptWindow(asked.filter((m) => m.signOffFile === undefined)).some((m) => m.pinnedFromSourceId), false, "on a thread with no file, neither")
+  // Its place moves with every save, so a cursor on it would send the reader elsewhere.
+  const cut = at(101)
+  assert.equal(latestWindowStart(cut), 100)
+  assert.deepEqual(files(latestTranscriptWindow(cut)), [[1, undefined]])
+  const page = pageProjectedTranscript(cut, 200, { maxItems: 99 })
+  assert.equal(page.start, 100)
+  assert.deepEqual(files(page.messages), [[1, undefined]])
+})
+
 test("latest transcript window keeps every earlier sub-agent instruction without returning the whole child transcript", () => {
   const instruction = humanAsk("check the deletion path too", {
     sourceId: "old-agent-instruction",

@@ -97,9 +97,11 @@ export interface TailStateCache {
 // files, which `index.ts` only re-exports — a parser fix there changed no byte this digest read. The ACP
 // fold is listed for the same reason the other two backends are. The signal-fence reader is its own
 // file for the same reason since 2026-11-11 (`lastFence`, `strayFence`, and `unclosedFence` since 2026-12-14).
+// The three sign-off files are what reads a turn that ended on `frizzctl signoff` (2026-12-25).
 const FOLD_SOURCES = [
   "transcript.ts", "tailer.ts", "human-todos.ts", "backend/claude.ts", "backend/codex.ts", "backend/acp-transcript.ts", "backend/network-block.ts",
   "../../shared/src/index.ts", "../../shared/src/question-fence.ts", "../../shared/src/code-fences.ts", "../../shared/src/signal-fence.ts",
+  "../../shared/src/sign-off-file.ts", "../../shared/src/signed-off.ts", "../../shared/src/sign-off.ts",
 ]
 
 let foldSchemaMemo: string | null = null

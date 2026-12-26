@@ -8,7 +8,7 @@ import { delimiter, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 // @ts-expect-error — the worker plugin is plain .mjs shipped loose beside the server; it has no types.
 import { CLI, TOOLS } from "../../../cc-worker/lib/frizz-tools.mjs"
-import { questionFenceBlocks } from "@frizz/shared"
+import { questionFenceBlocks, readSignedOff, signedOffOutput } from "@frizz/shared"
 import type { Api } from "../../web/src/api/contract.ts"
 import { buildWorkerPrompt } from "./workerPrompt.ts"
 
@@ -89,6 +89,7 @@ const PLAUSIBLE: { [P in keyof Api]?: (body: any) => Awaited<ReturnType<Api[P]>>
   ask: (body) => ({ registered: body.questions.map((q: any, i: number) => ({ id: `qst_${i}`, spec: q, ...(q.secret ? { secretPath: "/tmp/a dir/secret" } : {}) })), open: [] }),
   unask: () => ({ withdrawn: true, open: [] }),
   markOwnDone: () => ({ done: true, blockingQuestions: [], blockingWatches: [] }),
+  saveSignOff: (body) => ({ output: signedOffOutput({ rev: 1, saved: (body.edits?.length ?? 0) > 0, reply: body.reply ?? "", fence: "```awaiting\nstatus: needs_input\ntitle: Fixed\n```" }) }),
   addOwnWatch: (body) => ({ id: "wch_1", kind: body.kind, target: body.target, alreadyArmed: false, watches: [] }),
   dropOwnWatch: () => ({ dropped: true, watches: [] }),
   addOwnPrWatch: (body) => ({ id: "prw_1", target: body.target, alreadyArmed: false, expiresAt: "2026-10-11T20:00:00.000Z", watches: [] }),
@@ -210,8 +211,8 @@ test("`frizzctl --help` is the short index; a command's own `--help` is the full
   }
   // One line per command plus the framing: 60 lines after the orchestrator commands and `label` (2026-12-08),
   // 65 after `decisions` (2026-12-17), 66 after `search` (2026-12-17), 67 after `todo` (2026-12-19), 69 after
-  // `adopt` and `promote` (2026-12-22).
-  assert.ok(top.stdout.split("\n").length <= 69, "the top-level help is meant to be read whole")
+  // `adopt` and `promote` (2026-12-22), 70 after `signoff` (2026-12-25).
+  assert.ok(top.stdout.split("\n").length <= 70, "the top-level help is meant to be read whole")
   assert.equal((await run([])).stdout, top.stdout, "no arguments at all prints the same index")
 
   const one = await run(["watch-pr", "--help"])
@@ -382,6 +383,36 @@ test("a body through a quoted heredoc reaches Frizz byte for byte — backticks,
     assert.deepEqual(fake.seen, [{ url: "/_frizz/proj-1/rpc/markOwnDone", body: { slug: "the-caller", body } }])
     assert.match(ran.stdout, /^Marked done\./)
     assert.equal(existsSync(marker), false, "the shell ran a command out of the body")
+  } finally {
+    fake.close()
+  }
+})
+
+// `frizzctl signoff` ends the turn, so a payload it did not read would be a turn that saved nothing and said so to no
+// one: it reads its stdin without being asked, and reads JSON the way a worker types a page of Markdown into it.
+test("`signoff` takes its JSON from a bare heredoc, and what it prints is the message the turn rests on", async () => {
+  const fake = await fakeFrizz()
+  const env = worker(fake)
+  try {
+    const ran = await run(["signoff"], { env, stdin: '{"note":"Fixed","edits":[{"text":"One.\\n\\nTwo."}]}\n' })
+    assert.equal(ran.code, 0, ran.stderr)
+    assert.deepEqual(fake.seen.at(-1), { url: "/_frizz/proj-1/rpc/saveSignOff", body: { slug: "the-caller", note: "Fixed", edits: [{ text: "One.\n\nTwo." }] } })
+    assert.equal(readSignedOff(ran.stdout)?.saved, true)
+
+    const typed = await run(["signoff"], { env, stdin: '{"note":"Fixed","edits":[{"text":"One.\n\n- `a\\\\b`, \\`c\\`, \\d and \\$5"}]}' })
+    assert.equal(typed.code, 0, typed.stderr)
+    assert.equal(fake.seen.at(-1)?.body.edits[0].text, "One.\n\n- `a\\b`, `c`, \\d and $5")
+
+    await run(["signoff", "{}"], { env })
+    assert.deepEqual(fake.seen.at(-1)?.body, { slug: "the-caller" })
+    await run(["signoff", "--done"], { env, holdStdinOpen: true })
+    assert.deepEqual(fake.seen.at(-1)?.body, { slug: "the-caller", done: true }, "a pipe nobody writes to is not waited on for long")
+
+    const calls = fake.seen.length
+    const broken = await run(["signoff"], { env, stdin: '{"note": Fixed}' })
+    assert.equal(broken.code, 1)
+    assert.match(broken.stderr, /stdin is not valid JSON/)
+    assert.equal(fake.seen.length, calls)
   } finally {
     fake.close()
   }
@@ -1366,8 +1397,8 @@ test("every frizzctl example the worker contract writes out runs as written, and
   const fake = await fakeFrizz()
   try {
     const commands = new Set((TOOLS as Array<{ name: string }>).map((t) => t.name.replace(/_/g, "-")))
-    for (const kind of ["claude", "codex", "acp"] as const) {
-      const prompt = buildWorkerPrompt(kind)
+    for (const [kind, signOffFile] of (["claude", "codex", "acp"] as const).flatMap((k) => [[k, false], [k, true]] as const)) {
+      const prompt = buildWorkerPrompt(kind, { signOffFile })
       assert.doesNotMatch(prompt, /mcp__frizz__/, `${kind}: the contract still names an MCP tool`)
       const named = [...prompt.matchAll(/`frizzctl ([a-z][a-z_-]*)/g)].map((m) => m[1])
       assert.ok(named.length >= 30, `${kind}: the contract names the command line throughout (${named.length})`)
@@ -1377,8 +1408,9 @@ test("every frizzctl example the worker contract writes out runs as written, and
       // Every capability a worker is told about by name is one it was introduced to as `frizzctl`.
       assert.match(prompt, /`frizzctl --help` lists every command; `frizzctl <command> --help` is that command's full\s+reference/)
 
-      const examples = [...prompt.matchAll(/```sh\n(frizzctl [^]*?)\n```/g)].map((m) => m[1])
-      assert.equal(examples.length, 1, `${kind}: the done heredoc`)
+      // One may start with the worker's own command (`git commit … && frizzctl signoff`), which this shell has no repo for.
+      const examples = [...prompt.matchAll(/```sh\n(?:[^\n]*? && )?(frizzctl [^]*?)\n```/g)].map((m) => m[1])
+      const calls: { rpc: string; body: Record<string, unknown> }[] = []
       for (const example of examples) {
         fake.seen.length = 0
         const ran = await new Promise<Ran>((resolve) => {
@@ -1397,8 +1429,13 @@ test("every frizzctl example the worker contract writes out runs as written, and
         assert.equal(ran.code, 0, `${kind}: \`${first}\` exited ${ran.code}: ${ran.stderr}`)
         assert.equal(fake.seen.length, 1, `${kind}: \`${first}\` made ${fake.seen.length} calls`)
         const { url, body } = fake.seen[0]
-        assert.ok(url.endsWith("/rpc/markOwnDone"), url)
-        assert.equal(body.body, "- **Fixed the lookup** in `src/resolver.ts`; `npm test` green.")
+        calls.push({ rpc: url.split("/rpc/")[1], body })
+      }
+      if (signOffFile) {
+        assert.equal(calls.filter((c) => c.rpc === "saveSignOff").length, 2, `${kind}: a first version, and a wait`)
+      } else {
+        assert.deepEqual(calls.map((c) => c.rpc), ["markOwnDone"], kind)
+        assert.equal(calls[0].body.body, "- **Fixed the lookup** in `src/resolver.ts`; `npm test` green.")
       }
     }
   } finally {

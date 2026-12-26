@@ -43,6 +43,7 @@ test("a worker's own frizzctl command fed by a quoted heredoc is approved in a r
     `  frizzctl done --body-file - <<'FRIZZ_BODY'\nLanded on \`main\`.\n\n- **Fixed** it; \`rm -r build && make\` is green.\nEOF\n$(not run)\nFRIZZ_BODY`,
     `frizzctl spawn-thread --model opus --effort high --prompt-file - <<'EOF'\nAudit the resolver.\nEOF`,
     `frizzctl steer fix-queue-focus --message-file=- <<'EOF'\nThe cache key is the normalized id.\nEOF`,
+    `frizzctl signoff <<'EOF'\n{"note":"Fixed it","edits":[{"text":"Fixed on \`main\`."}],"done":true}\nEOF`,
     `frizzctl <<'EOF'\n{}\nEOF`,
   ]) {
     for (const mode of ["default", "acceptEdits", "plan"]) {

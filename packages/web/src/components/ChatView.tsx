@@ -1,12 +1,12 @@
-import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type CSSProperties, type Dispatch, type SetStateAction, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type SyntheticEvent, forwardRef } from "react"
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type CSSProperties, type Dispatch, type SetStateAction, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type SyntheticEvent } from "react"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { createPortal } from "react-dom"
 import { subscribe, useSnapshot } from "valtio"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
-import { AlarmClock, AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, ChevronsUpDown, FileText, Globe, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, WifiOff, type LucideIcon, type LucideProps } from "lucide-react"
-import { awaitingFenceTitle, displayTitle, githubReadingStale, RETRY_FOLLOW_UP, runAt, sentByAnotherAgent, stepsReportOf } from "@frizz/shared"
-import type { AskQuestion, AwaitingHint, BgShellView, PendingAsk, ProviderError, RegisteredQuestionView, SubAgentView, ThreadView as ThreadViewData, TranscriptEdit, TranscriptMessage, TranscriptTodo, TranscriptToolCall } from "@frizz/shared"
+import { AlarmClock, AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, FileText, Globe, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, WifiOff, type LucideIcon } from "lucide-react"
+import { awaitingFenceTitle, displayTitle, githubReadingStale, readSignOffSteps, RETRY_FOLLOW_UP, runAt, sentByAnotherAgent, stepsReportOf } from "@frizz/shared"
+import type { AskQuestion, AwaitingHint, BgShellView, PendingAsk, ProviderError, RegisteredQuestionView, SignOffStep, SubAgentView, ThreadView as ThreadViewData, TranscriptEdit, TranscriptMessage, TranscriptTodo, TranscriptToolCall } from "@frizz/shared"
 import { store, threadBySlug, pushDrawer, pushSubAgentDrawer, pushBackgroundShellDrawer, showToast } from "../store.ts"
 import { useBackgroundShellLines, usePendingInteractions, useProjectDir, useThreadSnapshot, useTranscript, type ChatMessage, type TranscriptData } from "../hooks.ts"
 import { rpc } from "../api/rpc.ts"
@@ -73,6 +73,10 @@ import { ContinuationLine } from "./ContinuationLine.tsx"
 import { SessionMessageLine } from "./SessionMessageLine.tsx"
 import { lastHumanTurnIndex, messagePresentationText } from "../lib/messagePresentation.ts"
 import { foldCounts, stretchFoldRanges, type FoldRange } from "../lib/stretchFolds.ts"
+import { SIGN_OFF_CHAT_FOLD, signOffChat } from "../lib/signOffFile.ts"
+import { readSignOffPlace, signOffDrift, type SignOffPlace } from "../lib/signOffPlace.ts"
+import { ChatFoldLine, SignOffRule, SignOffSaveLine, SignOffSteps } from "./SignOffRows.tsx"
+import { FoldGlyph } from "./FoldGlyph.tsx"
 import { leadOffset, turnChanges, turnFileCards, type TurnChanges } from "../lib/turnChanges.ts"
 import { DIFF_COPY_ATTR } from "../lib/transcriptComments.ts"
 import { showsPicture } from "../lib/messagePictures.ts"
@@ -120,6 +124,7 @@ import { useNowMs } from "../lib/liveClock.ts"
 import { CHILD_OPEN_TITLE, CHILD_RESTED_DOT_CLASS, CHILD_RESTED_TITLE, CHILD_STALE_DOT_CLASS, CHILD_STALE_SHELL_TITLE, CHILD_STALE_TITLE, checksCounterLabel, childOpSubtree, issueCounterLabel, monitorEventsLabel, shellLinesLabel, visibleChildOps, type TranscriptShellRecord } from "../lib/childOps.ts"
 import { childOpDismisser } from "../lib/dismissChildOp.ts"
 import { heldCallback, heldKey, useHeldCallback } from "../lib/heldCallback.ts"
+import { useAnswering, useHeldQuestions } from "../lib/heldQuestions.ts"
 import { agentCompletionCall, subAgentCompletionOutcome } from "../lib/subAgentCompletion.ts"
 import { agentReading } from "../lib/agentReading.ts"
 import { awaitingProseBlock, carriesOwedSteps } from "../lib/awaitingPresentation.ts"
@@ -262,6 +267,7 @@ export function ThreadView({ slug, onStatusApplied, onClose, showReturnToQueue =
 }
 
 const TODO_ONLY = ["todo"] as const
+const NO_OPEN_QUESTIONS: readonly RegisteredQuestionView[] = []
 
 /** The line of live-op counts over the prompt box, reading its thread by slug so its surface can hold the
  *  element still across board deltas (ChatView `opsLine`); the counts follow the transcript's own copy of
@@ -289,7 +295,7 @@ function useCaughtUpTranscript(slug: string, behind: boolean): boolean {
 }
 
 function ChatView({ slug, phone = false, railBeside = false, header, pane }: { slug: string; phone?: boolean; railBeside?: boolean; header: ReactNode; pane?: ThreadPaneHooks }) {
-  const boardThread = useThreadSnapshot(slug)
+  const boardThread = useHeldQuestions(useThreadSnapshot(slug))
   // Freshness is centrally managed (transcript-live.ts keeps every observed transcript live); `poll`
   // only gates the SSE-fallback interval for a running thread.
   const q = useTranscript(slug, { poll: boardThread?.runtime === "running" || boardThread?.runtime === "spawning" })
@@ -317,6 +323,8 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
   const [answerSheetOpen, setAnswerSheetOpen] = useState(false)
   // SheetPresence keeps the sheet on screen after a close, until its exit ends.
   const [answerSheetDrawn, setAnswerSheetDrawn] = useState(false)
+  // The open sheet is every one of its questions being answered (lib/heldQuestions).
+  useAnswering(answerSheetOpen && boardThread?.signOffFile !== undefined ? openQuestions : NO_OPEN_QUESTIONS)
   // The question a tap on its card opened the sheet at; the bar's Answer opens it where the human left off.
   const [answerSheetAt, setAnswerSheetAt] = useState<string | undefined>(undefined)
   // A QUEUED THREAD OPENS AS ITS CARD DOES (the one-thread pane, maintainer 2026-11-09): from the human's
@@ -329,7 +337,10 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
     setWindowStartId(at > 0 ? messages[at]?.sourceId ?? null : null)
   }
   // Trimmed off the head of a long thread's live window, the anchor is gone: show everything still held.
-  const windowStart = windowStartId ? Math.max(0, messages.findIndex((m) => m.sourceId === windowStartId)) : 0
+  // And a thread that keeps one sign-off has its own line over the chat (lib/signOffFile), so it is never cut here.
+  const windowStart = windowStartId && !messages.some((m) => m.signOffFile !== undefined)
+    ? Math.max(0, messages.findIndex((m) => m.sourceId === windowStartId))
+    : 0
   // A read-and-answer session's page asks what it may answer. The rest stay in the list, saying where.
   const readAndAnswerHost = useReadAndAnswerHost()
   const sheetQuestions = useMemo(
@@ -907,6 +918,10 @@ type VirtualThreadRow =
   // THE WORK BETWEEN THE WORKER'S FIRST WORDS AND ITS SIGN-OFF, as one elision hairline — see
   // lib/stretchFolds. It expands one way, into the rows it stood for.
   | { key: string; kind: "fold"; rounds: number; messages: number; calls: number; gap: number }
+  // THE WHOLE CHAT, behind one line over the thread's one sign-off, and where that sign-off starts — see
+  // lib/signOffFile. `more`: the counts are of the loaded part of a longer chat.
+  | { key: string; kind: "chat-fold"; rounds: number; calls: number; more: boolean; gap: number }
+  | { key: "sign-off-rule"; kind: "sign-off-rule"; gap: number }
   // WHAT ONE SETTLED TURN CHANGED, as one `Edited N files` disclosure under its sign-off — see lib/turnChanges.
   // `drawn`: the messages whose own cards the transcript draws (not behind a shut fold, nor a lead drawn as
   // its words alone), which a pending comment opens there rather than here.
@@ -965,6 +980,8 @@ const ENDS_IN_BLOCK: { [K in VirtualThreadRow["kind"]]: (row: Extract<VirtualThr
   // fold row and charge their own gaps (the runtime slot, the queued tail).
   message: () => false,
   fold: () => false,
+  "chat-fold": () => false,
+  "sign-off-rule": () => false,
   // A meta row, measured against by messageGap's probe (TURN_PROBE) like a digest.
   "turn-changes": () => false,
   "head-anchor": () => false,
@@ -1396,13 +1413,23 @@ function VirtualizedThreadTranscript({
   // so the jump below has a row to land on, and it stays drawn once the jump is done.
   const jump = useMessageJump(slug)
   const revealId = jump?.sourceId
+  // A THREAD THAT KEEPS ONE SIGN-OFF draws its chat behind one line over it (lib/signOffFile). A search hit in
+  // what the line hides opens the chat, as a click on it does.
+  const chat = useMemo(() => signOffChat(messages, { running }), [messages, running])
+  const chatClosed = chat !== undefined && !openFolds.has(SIGN_OFF_CHAT_FOLD)
+  useLayoutEffect(() => {
+    if (!chatClosed || revealId === undefined) return
+    const at = messages.findIndex((m) => m.sourceId === revealId)
+    if (at >= 0 && !chat.kept.has(at)) setOpenFolds((open) => new Set(open).add(SIGN_OFF_CHAT_FOLD))
+  }, [chat, chatClosed, messages, revealId])
   const built = useMemo(() => {
     const next: VirtualThreadRow[] = [{ key: "head-anchor", kind: "head-anchor" }]
     if (transportFallback) next.push({ key: "transport-fallback", kind: "transport-fallback" })
-    if (hasEarlier || loadingEarlier || earlierError || windowStart > 0) {
+    // Behind the closed chat's one line with everything else it holds.
+    if (!chatClosed && (hasEarlier || loadingEarlier || earlierError || windowStart > 0)) {
       next.push({ key: "earlier-history", kind: "earlier-history" })
     }
-    const before = questionGroups.byRow.get(-1)
+    const before = chatClosed ? undefined : questionGroups.byRow.get(-1)
     if (before) next.push({ key: "questions:head", kind: "questions", questions: before, send: questionGroups.sendRows.has(-1) })
     // The gap a message or fold row opens with, against the ROW above it (rowGapUnder).
     const under = (gap: number) => rowGapUnder(next[next.length - 1], gap)
@@ -1410,10 +1437,89 @@ function VirtualizedThreadTranscript({
       const row = messageRows[i]
       next.push({ ...row, message, gap: under(gap), kind: "message" as const })
       // Answered before anything still open at the same slot was, so drawn above it.
-      const settledGroup = settledByRow.get(i)
+      const settledGroup = chatClosed ? undefined : settledByRow.get(i)
       if (settledGroup) next.push({ key: `settled-questions:${row.key}`, kind: "settled-questions", questions: settledGroup })
       const group = questionGroups.byRow.get(i)
       if (group) next.push({ key: `questions:${row.key}`, kind: "questions", questions: group, send: questionGroups.sendRows.has(i) })
+    }
+    // The message rows drawn in full, for the next list to tell a row going from drawn to hidden.
+    const drawnRows = new Set<string>()
+    // THE ASK GOES AT THE TAIL. It was row 0 until 2026-08-02, which put an answerable card ABOVE the
+    // operator's own first message — a transcript scrolled to its end (this list anchors there) left it
+    // 5,000px up and unmounted by the virtualizer, so a thread blocked on a question rendered as nothing
+    // but a tool call that never finished. It belongs where the block actually happened: after the last
+    // message, above the runtime status and the queued sends that are stuck behind it.
+    const pushTail = () => {
+      next.push({ key: "interactions", kind: "interactions" })
+      if (hasRuntimeRow) next.push({ key: "runtime-status", kind: "runtime-status" })
+      let previousQueued: ChatMessage | null = null
+      messages.forEach((message, messageIndex) => {
+        if (!inQueuedTail(message)) return
+        const key = `queued:${message.deliveryId ?? message.sourceId ?? messageIndex}`
+        // The first one clears whatever stands above the tail; each after it takes the pitch of the
+        // run it continues (messageGap — the human's own sends stack at HUMAN_RUN_STEP).
+        const gap = previousQueued ? messageGap(previousQueued, message) : hasRuntimeRow || messageRows.length > 0 ? STEP : 0
+        next.push({ key, kind: "queued", message, messageIndex, gap })
+        previousQueued = message
+      })
+      if (previousQueued) next.push({ key: "queued-send-now", kind: "queued-send-now" })
+    }
+    if (chat) {
+      // Closed, a row stays drawn when the sign-off cannot say it (lib/signOffFile `kept`), or when the reader had
+      // it on screen when the change that folds it arrived (NOTHING FOLDS UNDER THE READER'S EYE, above). Except the
+      // work of a turn Frizz started, while the sign-off is on screen with it: held, that work would push the
+      // sign-off down the page under the reader every time the thread woke up and went back to rest.
+      const held = new Set(heldRowsRef.current)
+      const hidden = (r: number) => chatClosed && !chat.kept.has(messageRows[r].messageIndex) && !held.has(messageRows[r].key)
+      const folding = messageRows.flatMap((row, r) => (hidden(r) && drawnRowsRef.current.has(row.key) && !row.message.signOffSave ? [r] : []))
+      if (folding.length > 0 && document.visibilityState === "visible") {
+        const inView = rowKeysInView(transcriptRef.current)
+        const signOffRow = messageRows.find((row) => row.messageIndex === chat.file)
+        const readingSignOff = signOffRow !== undefined && inView.has(signOffRow.key)
+        for (const r of folding) {
+          if (inView.has(messageRows[r].key) && !(readingSignOff && chat.wakes.has(messageRows[r].messageIndex))) held.add(messageRows[r].key)
+        }
+      }
+      if (chatClosed) next.push({ key: SIGN_OFF_CHAT_FOLD, kind: "chat-fold", rounds: chat.rounds, calls: chat.calls, more: hasEarlier, gap: 0 })
+      const opens = next.length
+      const drawn = new Set<string>()
+      const turns: TurnChanges<TranscriptToolCall>[] = []
+      const pushTurn = (turn: TurnChanges<TranscriptToolCall>, after: ChatMessage) => {
+        next.push({ key: `turn-changes:${messages[turn.start]?.sourceId ?? turn.start}`, kind: "turn-changes", turn, drawn, gap: rowGapUnder(next[next.length - 1], messageGap(after, TURN_PROBE)) })
+      }
+      let above: ChatMessage | null = chatClosed ? FOLD_PROBE : null
+      messageRows.forEach((row, r) => {
+        if (hidden(r)) {
+          turns.push(...(turnRows.get(r) ?? []))
+          return
+        }
+        // Where the chat ends and the sign-off starts, or the reply above it reads as its first lines.
+        if (row.messageIndex === chat.file && next.length > opens) {
+          next.push({ key: "sign-off-rule", kind: "sign-off-rule", gap: under(above ? messageGap(above, FOLD_PROBE) : 0) })
+          above = FOLD_PROBE
+        }
+        pushMessage(r, above ? messageGap(above, row.message) : 0)
+        if (row.message.sourceId) drawn.add(row.message.sourceId)
+        drawnRows.add(row.key)
+        above = row.message
+        if (chatClosed) turns.push(...(turnRows.get(r) ?? []))
+        else for (const turn of turnRows.get(r) ?? []) {
+          pushTurn(turn, above)
+          above = TURN_PROBE
+        }
+      })
+      if (chatClosed) {
+        // What the newest turn changed, under everything it left in view.
+        for (const turn of turns) if (turn.start >= chat.human && above) pushTurn(turn, above)
+        // An open question the sign-off does not ask (one a child thread handed up, one from before the thread was
+        // taken over), and the Send of a rest the line hides, stand under it: both are still the human's to answer.
+        const owed = [...questionGroups.byRow].filter(([r]) => r < 0 || hidden(r))
+        const send = owed.some(([r]) => questionGroups.sendRows.has(r))
+        const questions = owed.flatMap(([, group]) => group)
+        if (send || questions.length > 0) next.push({ key: "questions:chat", kind: "questions", questions, send })
+      }
+      pushTail()
+      return { rows: next, held, drawnRows }
     }
     // A row a fold never hides: one an open question's stack (or its rest's Send) hangs off, or a message
     // holding a question's HOME card (lib/questionShadow placeQuestions). Every other naming draws the card
@@ -1476,8 +1582,6 @@ function VirtualizedThreadTranscript({
     let above: ChatMessage | null = null
     // The messages whose cards this list draws, as it goes: each turn's own come before its row.
     const drawn = new Set<string>()
-    // The message rows drawn in full, for the next list to tell a row going from drawn to hidden.
-    const drawnRows = new Set<string>()
     // A turn's row goes under the row its sign-off draws in (turnRows), or, where that row is inside a shut
     // fold, under the fold.
     const pushTurns = (from: number, to: number, after: ChatMessage) => {
@@ -1510,26 +1614,9 @@ function VirtualizedThreadTranscript({
       pushTurns(i, fold.end, FOLD_PROBE)
       i = fold.end
     }
-    // THE ASK GOES AT THE TAIL. It was row 0 until 2026-08-02, which put an answerable card ABOVE the
-    // operator's own first message — a transcript scrolled to its end (this list anchors there) left it
-    // 5,000px up and unmounted by the virtualizer, so a thread blocked on a question rendered as nothing
-    // but a tool call that never finished. It belongs where the block actually happened: after the last
-    // message, above the runtime status and the queued sends that are stuck behind it.
-    next.push({ key: "interactions", kind: "interactions" })
-    if (hasRuntimeRow) next.push({ key: "runtime-status", kind: "runtime-status" })
-    let previousQueued: ChatMessage | null = null
-    messages.forEach((message, messageIndex) => {
-      if (!inQueuedTail(message)) return
-      const key = `queued:${message.deliveryId ?? message.sourceId ?? messageIndex}`
-      // The first one clears whatever stands above the tail; each after it takes the pitch of the
-      // run it continues (messageGap — the human's own sends stack at HUMAN_RUN_STEP).
-      const gap = previousQueued ? messageGap(previousQueued, message) : hasRuntimeRow || messageRows.length > 0 ? STEP : 0
-      next.push({ key, kind: "queued", message, messageIndex, gap })
-      previousQueued = message
-    })
-    if (previousQueued) next.push({ key: "queued-send-now", kind: "queued-send-now" })
+    pushTail()
     return { rows: next, held, drawnRows }
-  }, [doneIdx, earlierError, folds, hasEarlier, hasRuntimeRow, loadingEarlier, messageRows, messages, openFolds, pictures, placement, questionGroups, revealId, settledByRow, transcriptRef, transportFallback, turnRows, windowStart])
+  }, [chat, chatClosed, doneIdx, earlierError, folds, hasEarlier, hasRuntimeRow, loadingEarlier, messageRows, messages, openFolds, pictures, placement, questionGroups, revealId, settledByRow, transcriptRef, transportFallback, turnRows, windowStart])
   // Each message row carries the object the last list drew while its message says the same thing
   // (sharedRows), so the memoized row only renders for a message a change touched.
   const sharedRowsRef = useRef<VirtualThreadRow[]>([])
@@ -1617,7 +1704,7 @@ function VirtualizedThreadTranscript({
     if (row.kind === "runtime-status") return 54
     if (row.kind === "questions") return 220
     if (row.kind === "settled-questions") return 140
-    if (row.kind === "fold") return 28 + row.gap
+    if (row.kind === "fold" || row.kind === "chat-fold" || row.kind === "sign-off-rule") return 28 + row.gap
     if (row.kind === "turn-changes") return 20 + row.gap
     return row.kind === "message" ? 108 + row.gap : 82 + row.gap
   }
@@ -1857,6 +1944,11 @@ function VirtualizedThreadTranscript({
   // position — which is exactly the place a head trim has to put the reader back.
   const readerAnchorRef = useRef<(RowPlace & { fallback?: RowPlace }) | null>(null)
   const firstMessageKeyRef = useRef<string | undefined>(undefined)
+  // Where the reader stands in the thread's one sign-off, read as `readerAnchorRef` is (THE SIGN-OFF, HELD, below).
+  const signOffPlaceRef = useRef<SignOffPlace | null>(null)
+  const signOffAtRef = useRef<string | undefined>(undefined)
+  const signOffClaimRef = useRef<ScrollClaim | null>(null)
+  const syncTailFollowRef = useRef(() => {})
   // Where a content row stands in the pane, and the next few mounted under it (see PrependAnchor).
   // Anchors on any stable content row (`message`, `questions`, `settled-questions`) — not messages alone:
   // `questions:head` renders ABOVE all prepended messages and can be taller than the pane, so skipping it
@@ -2483,6 +2575,63 @@ function VirtualizedThreadTranscript({
     scroller.scrollTop += nextTop - target.viewportTop
   }, [transcriptRef])
 
+  // THE SIGN-OFF, HELD WHERE THE READER HAS IT (lib/signOffPlace). A save writes the thread's one sign-off again and
+  // moves it below what its turn said, and behind the closed chat's line the rows above it trade places with others,
+  // all in one commit. The reader keeps the block they had: the card they are answering first, else the topmost one
+  // still there. Not one following the tail, which is tail-follow's; a card being answered takes them off it (see
+  // syncTailFollow). The rows measure on later frames, so the hold runs until the block has stood still for two.
+  const signOffIndex = rows.findIndex((row) => row.kind === "message" && row.message.signOffFile !== undefined)
+  const signOffRow = signOffIndex < 0 ? undefined : rows[signOffIndex] as Extract<VirtualThreadRow, { kind: "message" }>
+  // What moves it: its own text, and the rows over it. In the open chat the nearest one says that, so a trim at the
+  // far head does not read as a move.
+  const signOffAt = signOffRow && `${rows.slice(chatClosed ? 0 : Math.max(0, signOffIndex - 2), signOffIndex + 1).map((row) => row.key).join(" ")} ${signOffRow.message.signOffFile} ${signOffRow.message.text.length}`
+  const signOffKeyRef = useRef<string | undefined>(undefined)
+  signOffKeyRef.current = signOffRow?.key
+  const signOffElement = useCallback(
+    () => (signOffKeyRef.current === undefined ? null : transcriptRef.current?.querySelector<HTMLElement>(`[data-transcript-row-key="${CSS.escape(signOffKeyRef.current)}"]`) ?? null),
+    [transcriptRef],
+  )
+  useLayoutEffect(() => {
+    const before = signOffAtRef.current
+    signOffAtRef.current = signOffAt
+    const place = signOffPlaceRef.current
+    const scroller = transcriptRef.current
+    if (before === undefined || signOffAt === undefined || before === signOffAt || !place || !scroller) return
+    if (!tailReadyRef.current || followingTailRef.current || claimRef.current) return
+    const startedAt = performance.now()
+    // Whether it already stood where the reader had it.
+    const align = (): boolean => {
+      const row = signOffElement()
+      if (!row) {
+        // Moved further than the rows this commit drew: go to where it is, which mounts it for the next frame.
+        const index = rowsRef.current.findIndex((entry) => entry.key === signOffKeyRef.current)
+        const offset = index < 0 ? undefined : virtualizer.getOffsetForIndex(index, "start")?.[0]
+        if (offset !== undefined) scroller.scrollTop = offset - place.rowTop
+        return false
+      }
+      const drift = signOffDrift(scroller, row, place)
+      if (Math.abs(drift) < 0.5) return true
+      const was = scroller.scrollTop
+      scroller.scrollTop += drift
+      return scroller.scrollTop === was
+    }
+    const claim = claimScroller({ tail: "aside", onCommit: () => void align() })
+    signOffClaimRef.current = claim
+    align()
+    let steady = 0
+    let frames = 0
+    const step = () => {
+      if (readerInputAtRef.current <= startedAt) steady = align() ? steady + 1 : 0
+      if (readerInputAtRef.current > startedAt || steady >= 2 || ++frames >= 10) {
+        releaseClaim(claim)
+        syncTailFollowRef.current()
+        return
+      }
+      claim.frame(step)
+    }
+    claim.frame(step)
+  }, [claimScroller, releaseClaim, signOffAt, signOffElement, transcriptRef, virtualizer])
+
   // THE HEAD TRIM — the other event that moves content ABOVE a reader parked mid-thread, and the one the
   // virtualizer is structurally unable to see.
   //
@@ -2511,6 +2660,8 @@ function VirtualizedThreadTranscript({
   useLayoutEffect(() => {
     const previousKey = firstMessageKeyRef.current
     firstMessageKeyRef.current = firstMessageKey
+    // The sign-off's hold, above, has this commit.
+    if (signOffClaimRef.current && claimRef.current === signOffClaimRef.current) return
     // First commit establishes the baseline. A reader AT the tail is tail-follow's to move; a prepend owns
     // the scroller through its own anchor; and the initial scroll-to-end must not be fought.
     if (previousKey === undefined || previousKey === firstMessageKey) return
@@ -2627,7 +2778,9 @@ function VirtualizedThreadTranscript({
       const max = scroller.scrollHeight - scroller.clientHeight
       if (max - scroller.scrollTop > 1) scroller.scrollTop = max
     }
-    if (claim?.tail !== "pin" && staticGrowthActive()) {
+    // Nor do the rows a worker adds under a card being answered push it up the pane (lib/heldQuestions).
+    const signOff = signOffElement()
+    if (claim?.tail !== "pin" && (staticGrowthActive() || (signOff && readSignOffPlace(scroller, signOff)?.answering))) {
       followingTailRef.current = false
       virtualizer.options.scrollEndThreshold = -1
       tailHeightRef.current = scroller.scrollHeight
@@ -2638,6 +2791,7 @@ function VirtualizedThreadTranscript({
       const atTail = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= TAIL_FOLLOW_PX
       setAtEnd((current) => current === atTail ? current : atTail)
       readerAnchorRef.current = captureReaderAnchor() ?? readerAnchorRef.current
+      signOffPlaceRef.current = signOff ? readSignOffPlace(scroller, signOff) : null
       return
     }
     const fitPaneBefore = tailHeightRef.current >= 0 && tailHeightRef.current <= scroller.clientHeight && scroller.scrollTop <= TAIL_FOLLOW_PX
@@ -2691,6 +2845,7 @@ function VirtualizedThreadTranscript({
     // scroll, so the head-trim effect above — which is declared EARLIER and therefore runs before this
     // pass — always reads the position from before the trim.
     readerAnchorRef.current = captureReaderAnchor() ?? readerAnchorRef.current
+    signOffPlaceRef.current = signOff ? readSignOffPlace(scroller, signOff) : null
     // And keep it for when they come back to this thread, once they have moved in it themselves: a scroll,
     // "Jump to latest", a fold opened (lib/transcriptScrollMemory). A place the landing alone put them in
     // is the landing's to find again.
@@ -2705,7 +2860,8 @@ function VirtualizedThreadTranscript({
         tailKey: next.following ? rowsRef.current.findLast((row) => row.kind === "message")?.key : undefined,
       })
     }
-  }, [captureReaderAnchor, slug, transcriptRef, virtualizer])
+  }, [captureReaderAnchor, signOffElement, slug, transcriptRef, virtualizer])
+  syncTailFollowRef.current = syncTailFollow
 
   // OPENING A FOLD KEEPS THE PAGE WHERE IT WAS. The rows it stood for mount under the row above it, and a
   // reader at the tail is otherwise tail-follow's: the growth read as content arriving under them, the
@@ -2717,6 +2873,18 @@ function VirtualizedThreadTranscript({
     readerMovedRef.current = true
     const scroller = transcriptRef.current
     const at = rows.findIndex((row) => row.key === key)
+    // The whole chat goes in ABOVE what the reader has: the line is the top of the page, and what they are reading is
+    // the message and the sign-off under it. So the hold is an earlier page's, on the first row under the line.
+    if (key === SIGN_OFF_CHAT_FOLD) {
+      const under = Array.from(scroller?.querySelectorAll<HTMLElement>("[data-transcript-prepend-anchor]") ?? []).find((element) => Number(element.dataset.index) > at)
+      const place = under?.dataset.transcriptRowKey ? readPrependAnchor(under.dataset.transcriptRowKey) : null
+      if (place && !claimRef.current?.prepend) {
+        followingTailRef.current = false
+        claimScroller({ tail: "aside", prepend: { ...place, index: rows.findIndex((row) => row.key === place.rowKey), beforeCursor: beforeCursorRef.current, windowStart: windowStartRef.current } })
+      }
+      setOpenFolds((open) => new Set(open).add(key))
+      return
+    }
     const above = at > 0 ? rows[at - 1].key : null
     const row = above ? scroller?.querySelector<HTMLElement>(`[data-transcript-row-key="${CSS.escape(above)}"]`) : null
     // An earlier page on its way or still settling holds the reader's row already, and keeps tail-follow aside.
@@ -2739,7 +2907,7 @@ function VirtualizedThreadTranscript({
       claim.frame(hold)
     }
     setOpenFolds((open) => new Set(open).add(key))
-  }, [alignToAnchor, claimScroller, releaseClaim, rows, syncTailFollow, transcriptRef])
+  }, [alignToAnchor, claimScroller, readPrependAnchor, releaseClaim, rows, syncTailFollow, transcriptRef])
   // What a fold's hairline is handed: one function for the transcript's life, calling the newest openFold,
   // so a change to the rows does not re-render every memoized hairline (it reads `rows`).
   const openFoldRef = useRef(openFold)
@@ -3289,6 +3457,14 @@ function VirtualizedThreadTranscript({
             ) : row.kind === "fold" ? (
               <div className="flex flex-col px-6" style={{ paddingTop: row.gap }}>
                 <StretchFold foldKey={row.key} rounds={row.rounds} messages={row.messages} calls={row.calls} onExpand={expandFold} />
+              </div>
+            ) : row.kind === "chat-fold" ? (
+              <div className="flex flex-col px-6" style={{ paddingTop: row.gap }}>
+                <ChatFoldLine foldKey={row.key} rounds={row.rounds} calls={row.calls} more={row.more} onExpand={expandFold} />
+              </div>
+            ) : row.kind === "sign-off-rule" ? (
+              <div className="flex flex-col px-6" style={{ paddingTop: row.gap }}>
+                <SignOffRule />
               </div>
             ) : row.kind === "turn-changes" ? (
               <div className="flex flex-col px-6" style={{ paddingTop: row.gap }}>
@@ -3891,13 +4067,6 @@ const StretchFold = memo(function StretchFold({ foldKey, rounds, messages, calls
     </WakeDivider>
   )
 })
-// The chevron paints only x 7-17 of its 24-unit box (3px of dead space each side at 12px), where the
-// family's other glyphs fill theirs to within 1px, so on the divider's shared 4px gap its ink sat 7.6px
-// from the label against the shell wake's 5.9px. The trim brings it to the family's distance; px, since
-// the glyph's size is fixed at 12 (measured by geometry in sans, 2026-11-12).
-const FoldGlyph = forwardRef<SVGSVGElement, LucideProps>(({ className, ...props }, ref) => (
-  <ChevronsUpDown ref={ref} {...props} className={`${className ?? ""} -mr-[1.5px]`} />
-))
 // What the hairline is to messageGap: a Frizz wake, the other thing drawn as a hairline here, so it takes
 // the rhythm a wake's line takes on either side.
 const FOLD_PROBE: ChatMessage = { role: "user", wake: true, text: "", tools: [], parts: [] }
@@ -5449,6 +5618,17 @@ export const ThreadMessage = memo(function ThreadMessage({ meaning, showSendButt
 // `doneLive` — the thread rests on THIS message's ```done card, so it draws Mark as done (ThreadTranscript
 // doneIdx). A thread surface passes it on every row; absent, the card keeps the verb exactly while its
 // awaiting fence would be live (`staleAwaiting`), which is the rule for every other transcript.
+/** The sign-off file's prose with its `- [ ]` items lifted out: the steps standing together are one card. */
+function signOffProseParts(text: string): (ReturnType<typeof splitProseAttachments>[number] | { kind: "steps"; steps: SignOffStep[] })[] {
+  const parts: ReturnType<typeof signOffProseParts> = []
+  for (const part of readSignOffSteps(text)) {
+    const last = parts.at(-1)
+    if (part.kind === "prose") parts.push(...splitProseAttachments(part.md))
+    else if (last?.kind === "steps") last.steps.push(part)
+    else parts.push({ kind: "steps", steps: [part] })
+  }
+  return parts
+}
 type MessageProps = { m: ChatMessage; answering?: MessageAnswering; paired?: PairedAnswer[] | null; showSendButton?: boolean; staleAwaiting?: boolean; doneLive?: boolean; shadowedBy?: readonly RegisteredQuestionView[]; placed?: readonly RegisteredQuestionView[]; settledPlaced?: readonly SettledQuestion[]; suppressedQuestionIds?: ReadonlySet<string>; fenceQuestions?: readonly FenceQuestionRow[]; restingCardShown?: boolean; stepsDone?: StepsReply }
 // EVERY MESSAGE SAYS WHEN IT WAS SAID ON HOVER — `Today at 8:33 AM` as the browser's own tooltip
 // (lib/messageTime). Here, around every branch of the body, so a bubble, a prose turn, a tool run and a
@@ -5495,6 +5675,7 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
   if (fork) return <ForkDivider target={fork} sourceId={m.sourceId} />
   // A takeover's link to the other thread (`frizzctl takeover`): a divider whose title opens that thread.
   if (m.kind === "event" && m.continuation) return <ContinuationLine continuation={m.continuation} sourceId={m.sourceId} at={m.at} />
+  if (m.signOffSave !== undefined) return <SignOffSaveLine rev={m.signOffSave} note={m.text} sourceId={m.sourceId} at={m.at} />
   if (m.kind === "event") return <EventLine text={m.text} boundary={m.boundary} humanInteraction={m.humanInteraction} sourceId={m.sourceId} at={m.at} />
   // A model-reasoning summary (Codex, and every ACP agent's coalesced turn block) — quiet punctuation
   // like an event line, but CLICKABLE to expand the full reasoning. Rendered before the role branches
@@ -5628,9 +5809,10 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
       // live card and never a claim on the card of the row its id happens to name.
       for (const [si, seg] of splitMessageQuestions(fseg.text, fenceQuestions !== undefined, m.refusedFences).entries()) {
         if (seg.kind === "prose") {
-          for (const [j, p] of splitProseAttachments(seg.text).entries()) {
+          for (const [j, p] of (m.signOffFile === undefined ? splitProseAttachments(seg.text) : signOffProseParts(seg.text)).entries()) {
             const partKey = `${keyBase}-${fi}-p${si}-${j}`
             push(
+              p.kind === "steps" ? <SignOffSteps key={partKey} steps={p.steps} /> :
               p.kind === "image" ? <BlockImage key={partKey} path={p.path} />
               : p.kind === "file" ? <BlockFile key={partKey} path={p.path} />
               : p.kind === "visualization" ? <InlineVisualization key={partKey} file={p.file} />
@@ -5699,11 +5881,13 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
           }
           if (row) {
             placedDrawn.add(row.id)
+            // Keyed by its question, so the card a human is answering stays the same one, with its focus and its
+            // caret, when the text around it is written again (a thread's one sign-off, lib/signOffFile).
             // Placed in THIS message (its home, the newest sign-off naming it): the live card. Answered
             // here: its settled card.
             const placedHere = placed?.find((q) => q.id === row.id)
             if (placedHere) {
-              push(<RegisteredQuestionCard key={`${keyBase}-${fi}-q${si}`} q={placedHere} />)
+              push(<RegisteredQuestionCard key={`q:${row.id}`} q={placedHere} />)
               continue
             }
             const settledHere = settledPlaced?.find((q) => q.id === row.id)
@@ -5720,7 +5904,7 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
             const answered = answeredRow(row)
             push(answered
               ? <SettledQuestionCard key={`${keyBase}-${fi}-q${si}`} s={answered} copy />
-              : <RegisteredQuestionCard key={`${keyBase}-${fi}-q${si}`} q={row} />)
+              : <RegisteredQuestionCard key={`q:${row.id}`} q={row} />)
             continue
           }
           // AN ASK WITH NO ROW YET — the server registers a second or two behind the transcript, and never

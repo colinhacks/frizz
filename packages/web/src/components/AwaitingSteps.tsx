@@ -24,6 +24,9 @@ import { LinkedHtml } from "./LinkedHtml.tsx"
 import { CARD_PRIMARY_ACTION, CardActions, WRAP_ANYWHERE } from "./TranscriptCard.tsx"
 import { ExpandIcon } from "./ui/ExpandIcon.tsx"
 
+/** A step as a card lists it. `done`: the worker's own word that it is, on a step the list no longer holds (a
+ *  ticked item in the thread's sign-off file). */
+type ListedStep = AwaitingStep & { done?: boolean }
 type TodoThread = { readonly id: string; readonly humanTodos?: readonly HumanTodo[] }
 
 // THE FRAME EVERY SHAPE SHARES, `md-body` so a step's code span and link read as they do in the prose
@@ -72,7 +75,7 @@ export interface StepsListState {
  *  control on this card is still interactive. Shared by AwaitingBackgroundCard (to dim and relabel dead
  *  cards so they never look interactive) and StepsList (to render the rows). Pass `active: false` when
  *  the card is not drawing a settled list, to skip looking up the thread. */
-export function useStepsList(steps: readonly AwaitingStep[], done?: StepsReply | null, active = true): StepsListState {
+export function useStepsList(steps: readonly ListedStep[], done?: StepsReply | null, active = true): StepsListState {
   // From the surface, not a prop: a settled card is drawn inside a memoized message, and the list moves
   // without the message changing. Null in a tree that is no thread's own (a sub-agent's transcript).
   const slug = useContext(ThreadSlugContext)
@@ -87,7 +90,7 @@ export function useStepsList(steps: readonly AwaitingStep[], done?: StepsReply |
   const rows = raw.map(({ step, todo }) => ({
     step,
     todo,
-    done: todo?.done === true || done === "all" || done?.has(step.text) === true,
+    done: todo?.done === true || (step as ListedStep).done === true || done === "all" || done?.has(step.text) === true,
   }))
   const live = Boolean(thread && !carriedBelow && rows.some(({ todo }) => todo && owed(todo)))
   const status: StepsListStatus = live
@@ -100,7 +103,7 @@ export function useStepsList(steps: readonly AwaitingStep[], done?: StepsReply |
   return { thread, rows, carriedBelow, status }
 }
 
-export function StepsList({ steps, done, state }: { steps: readonly AwaitingStep[]; done?: StepsReply | null; state?: StepsListState }) {
+export function StepsList({ steps, done, state }: { steps: readonly ListedStep[]; done?: StepsReply | null; state?: StepsListState }) {
   const own = useStepsList(steps, done, state === undefined)
   const { thread, rows, carriedBelow, status } = state ?? own
   const list = (onTicked?: (event: MouseEvent<HTMLElement>) => void) => (

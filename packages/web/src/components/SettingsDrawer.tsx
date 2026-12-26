@@ -601,6 +601,16 @@ export function SettingsBody({
           description={SETTINGS_DESCRIPTION.interactivePages}
           control={<SettingsSwitch phone={phone} label="Interactive pages" checked={draft?.interactivePages ?? false} disabled={!draft} onChange={(interactivePages) => draft && update({ ...draft, interactivePages })} />}
         />
+        {/* On the phone too: a thread reads the same on both. Machine-level (Settings.signOffFile), and read when a
+            thread is dispatched: one already running keeps the way it started. */}
+        <SettingsRow
+          phone={phone}
+          setting="sign-off-file"
+          onPress={draft ? () => update({ ...draft, signOffFile: !draft.signOffFile }) : undefined}
+          label="One living sign-off"
+          description={SETTINGS_DESCRIPTION.signOffFile}
+          control={<SettingsSwitch phone={phone} label="One living sign-off" checked={draft?.signOffFile ?? false} disabled={!draft} onChange={(signOffFile) => draft && update({ ...draft, signOffFile })} />}
+        />
         {/* This browser's own (lib/prefs.ts): the way into the questions view, a row at the head of the sidebar
             on a desktop (QuestionsRow.tsx) and a Threads | Questions switch atop the Queue on a phone (MobileBoard.tsx). */}
         <SettingsRow

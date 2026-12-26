@@ -107,7 +107,7 @@ function fenceOf(m: TranscriptMessage): string | undefined {
 
 // The human came in: typed a message, or answered a question, which Frizz delivers as a wake (the same
 // test as web lib/messagePresentation isHumanTurn). A fence repeated after this is a reply to them.
-function humanCameIn(m: TranscriptMessage): boolean {
+export function humanCameIn(m: TranscriptMessage): boolean {
   if (m.role !== "user" || m.kind || m.queued || sentByAnotherAgent(m)) return false
   return !m.wake || m.text.trimStart().startsWith(BURIED_ANSWERS_HEADER)
 }

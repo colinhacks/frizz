@@ -34,9 +34,10 @@ export function queueOpsCounts(
   const { todos, agents, children, shells, prs, issues, runs, commands, timers, files, links } = threadOps(thread, transcriptShells, childThreads)
   const open = todos.filter((todo) => !todo.done).length
   // A thread resting on `steps:` has the list on its card already, so it is not counted a second time, and
-  // nor is one whose tail carries an earlier rest's list forward (carriesOwedSteps).
+  // nor is one whose tail carries an earlier rest's list forward (carriesOwedSteps), or whose sign-off lists them,
+  // which the chat always draws (ThreadView.signOffFile).
   const onCard = (thread.runtime === "turn-idle" && thread.lastFence?.kind === "awaiting" && awaitingSteps(thread.lastFence.hints).length > 0) ||
-    carriesOwedSteps(thread)
+    carriesOwedSteps(thread) || Boolean(thread.signOffFile)
   const counts: QueueOpsCount[] = [
     // FIRST, as the one kind that waits on the reader. Once all of it is done it still counts, so the
     // finished list stays reachable.
