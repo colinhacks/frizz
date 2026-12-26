@@ -29,8 +29,19 @@
 
 export const CLAIM_PROTOCOL_VERSION = 2
 
-/** The zone Frizz's own registrar hands names out in. */
+/** The zone Frizz's own registrar hands names out in. Every hostname inside it is served by the relay. */
 export const CLAIM_ZONE = "frizz.sh"
+
+/**
+ * The claim label a hostname inside the zone stands for: `maple.frizz.sh` → `maple`. Null for a
+ * hostname outside the zone, the zone apex, or a deeper name the registrar never hands out.
+ */
+export function zoneClaimLabel(hostname: string): string | null {
+  const suffix = `.${CLAIM_ZONE}`
+  if (!hostname.endsWith(suffix)) return null
+  const label = hostname.slice(0, -suffix.length)
+  return label.length > 0 && !label.includes(".") ? label : null
+}
 
 /**
  * When Ed25519 alone stops proving anything: the registrar refuses a claim without the ML-DSA half, and the

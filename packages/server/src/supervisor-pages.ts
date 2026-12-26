@@ -619,8 +619,10 @@ const SIGNED_OUT_TILE = `<svg class="tile" viewBox="16 16 480 480" aria-hidden="
 const COPY_ICONS = `<svg class="idle" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`
   + `<svg class="done" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>`
 
+// The `#…` of the address never reaches the server, so the page adds it to the local one itself.
 // A browser that refuses the clipboard gets the text selected instead, ready for the keyboard's own copy.
-const COPY_SCRIPT = `
+const SIGNED_OUT_SCRIPT = `
+document.querySelector(".local code").append(location.hash)
 document.addEventListener("click",function(e){
   var button=e.target.closest(".copy button")
   if(!button)return
@@ -663,7 +665,7 @@ export function signedOutPage(options: { localUrl: string; command: string; reas
       + (reason ? `<p class="reason">${reason}</p>` : "")
       + `<section class="local"><h2>On the computer running Frizz</h2><p>Open this address instead. It needs no sign-in.</p>${copyRow(options.localUrl, "Copy address")}</section>`
       + `<section><h2>To sign in on this device</h2><p>Run this on the computer running Frizz, then scan the code or open the link it prints.</p>${copyRow(`${options.command} link`, "Copy command")}</section>`,
-    script: COPY_SCRIPT,
+    script: SIGNED_OUT_SCRIPT,
   })
 }
 

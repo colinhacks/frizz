@@ -52,7 +52,7 @@ import { CALLER_HEADER, encodeCallerStamp, recordAudit, requestOriginFrom, withR
 import { REMOTE_REFUSED_CODE, remoteHostLabel, remoteRefusedMessage } from "./remote-refusal.ts"
 import { refuseTransforms } from "./no-transform.ts"
 import { answerThrows, dropOnThrow } from "./raw-listener.ts"
-import { CLAIM_ZONE } from "@frizz/shared/claim"
+import { zoneClaimLabel } from "@frizz/shared/claim"
 import { type RelayAccess } from "@frizz/shared/relay-protocol"
 import { FRIZZ_ROUTE_PREFIX, frizzRoute, RPC_CALL_HEADER } from "@frizz/shared/routes"
 
@@ -410,6 +410,13 @@ async function readCappedBody(req: IncomingMessage, limit: number): Promise<Buff
 /** The host a public origin names (its port included, as a request's Host header carries it), or none. */
 function hostOf(origin: string | undefined): string | undefined {
   return origin ? new URL(origin).host : undefined
+}
+
+/** Where a request was headed, as a path on this origin, without the sign-in code it may carry. */
+function targetWithoutCode(requested: URL): string {
+  const url = new URL(requested)
+  url.searchParams.delete(ACCESS_CODE_PARAM)
+  return safeSameOriginTarget(`${url.pathname.replace(/^[/\\]+/, "/")}${url.search}${url.hash}`)
 }
 
 async function readJsonBody(req: IncomingMessage, limit = 64 * 1024): Promise<Record<string, unknown> | null> {
@@ -1300,6 +1307,12 @@ export class RestartSupervisorProxy {
     const redeemed = this.access.redeem(code, describeDevice(req.headers["user-agent"]))
     if (!redeemed?.ok) {
       this.auditSupervisorEvent(req, "sessionSignInFailed", "refused", { reason: redeemed?.reason ?? "unknown" })
+      // A device already signed in needs nothing from a dead link, its own spent one reopened above all.
+      if (this.sessionAccepted(req)) {
+        res.writeHead(302, { location: targetWithoutCode(url), "cache-control": "no-store", "referrer-policy": "no-referrer" })
+        res.end()
+        return true
+      }
       // Say WHICH failure. "This link was already used" and "no such link" send a person to very
       // different next actions, and the store keeps consumed codes precisely so we can tell them apart.
       this.refuseSignedOut(req, res, redeemed?.reason)
@@ -1315,13 +1328,10 @@ export class RestartSupervisorProxy {
     // The browser forgets the cookie when the session it carries stops verifying, not a year later.
     const maxAge = Math.max(0, Math.floor((redeemed.expiresAt - Date.now()) / 1000))
 
-    url.searchParams.delete(ACCESS_CODE_PARAM)
-    const cleanPath = url.pathname.replace(/^[/\\]+/, "/")
-    const target = safeSameOriginTarget(`${cleanPath}${url.search}${url.hash}`)
     // Secure + SameSite=Lax: the origin is https through the tunnel, and Lax still permits the
     // top-level navigation that lands here while refusing cross-site writes.
     res.writeHead(302, {
-      location: target,
+      location: targetWithoutCode(url),
       "set-cookie": `${cookie}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`,
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
@@ -1338,10 +1348,8 @@ export class RestartSupervisorProxy {
    */
   private refuseSignedOut(req: IncomingMessage, res: ServerResponse, reason?: "unknown" | "expired" | "already-used"): void {
     let page = unauthorizedPage(reason)
-    if (hostOf(this.publicOrigin)?.endsWith(`.${CLAIM_ZONE}`) && isDocumentNavigation(req.headers)) {
-      const url = new URL(req.url ?? "/", "http://frizz.invalid")
-      url.searchParams.delete(ACCESS_CODE_PARAM)
-      const target = safeSameOriginTarget(`${url.pathname}${url.search}`)
+    if (zoneClaimLabel(hostOf(this.publicOrigin) ?? "") !== null && isDocumentNavigation(req.headers)) {
+      const target = targetWithoutCode(new URL(req.url ?? "/", "http://frizz.invalid"))
       page = signedOutPage({
         localUrl: `http://${LOOPBACK_BIND_HOST}:${this.options.port}${target}`,
         command: this.options.command ?? "npx frizz",
