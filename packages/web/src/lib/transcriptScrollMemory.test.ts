@@ -202,6 +202,28 @@ test("a place comes back in a transcript that loads less of the thread than it w
   assert.equal(resolveRememberedTranscriptScroll("t", transcriptLandingEpoch(short, AT, LATER), ROWS), null, "or that the human wrote")
 })
 
+test("a place on a row that has folded since comes back to the fold that holds it", () => {
+  clearRememberedTranscriptScroll()
+  const messages = [human("u1"), work("a1"), work("a2"), work("a3"), signOff("s1"), human("u2"), signOff("s2")]
+  const epoch = transcriptLandingEpoch(messages, AT, AT)
+  const rows = [
+    { key: "head-anchor", kind: "head-anchor" },
+    { key: "u1", kind: "message", messageIndex: 0 },
+    { key: "a1", kind: "message", messageIndex: 1 },
+    { key: "fold:a2", kind: "fold" },
+    { key: "s1", kind: "message", messageIndex: 4 },
+    { key: "u2", kind: "message", messageIndex: 5 },
+    { key: "s2", kind: "message", messageIndex: 6 },
+  ]
+  const back = (rowKey: string, viewportTop: number, message: string) => {
+    rememberTranscriptScroll("t", { epoch, followingTail: false, anchor: { rowKey, viewportTop }, openFolds: NONE, message })
+    return resolveRememberedTranscriptScroll("t", epoch, rows, messages)
+  }
+  assert.deepEqual(back("a3", -155, "a3"), { kind: "anchor", index: 3, anchor: { rowKey: "fold:a2", viewportTop: 0 } })
+  assert.deepEqual(back("questions:s1", 40, "s1"), { kind: "anchor", index: 4, anchor: { rowKey: "s1", viewportTop: 40 } }, "a question gone from under a message comes back to that message")
+  assert.equal(back("gone", 0, "gone"), null)
+})
+
 test("a read reaches back to the message a place is at, unless the board says the place is gone", () => {
   clearRememberedTranscriptScroll()
   const epoch = transcriptLandingEpoch([human("u1"), work("a1")], AT, AT)

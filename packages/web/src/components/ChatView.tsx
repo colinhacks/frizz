@@ -1669,7 +1669,7 @@ function VirtualizedThreadTranscript({
   // WHERE THE READER LEFT THIS THREAD, if they moved in it and it has not moved since (lib/transcriptScrollMemory).
   // Only a thread at rest opens there: one whose turn is in flight opens on its tail, where the live line or
   // the prompt waiting on the human is, wherever the reader was.
-  const rememberedPlace = () => (openAtRest && transcriptKey ? resolveRememberedTranscriptScroll(slug, epochRef.current, rows) : null)
+  const rememberedPlace = () => (openAtRest && transcriptKey ? resolveRememberedTranscriptScroll(slug, epochRef.current, rows, messages) : null)
   // A thread at rest is still being put where it opens (lib/openLanding, or the reader's remembered row):
   // from the first render until the initial-scroll effect below lets go. State, because the virtualizer
   // reads it as an option. A thread that goes back to its tail is not held.

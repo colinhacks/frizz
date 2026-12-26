@@ -208,7 +208,8 @@ export function rememberedTranscriptMessage(slug: string, thread: { lastActivity
 export function resolveRememberedTranscriptScroll(
   slug: string,
   epoch: TranscriptLandingEpoch,
-  rows: readonly { key: string; kind?: string }[],
+  rows: readonly { key: string; kind?: string; messageIndex?: number }[],
+  messages: readonly { sourceId?: string }[] = [],
 ): RememberedTranscriptPlace | null {
   const entry = current(slug, epoch)
   if (!entry) return null
@@ -223,8 +224,22 @@ export function resolveRememberedTranscriptScroll(
   const anchor = entry.anchor
   if (!anchor) return null
   const index = rows.findIndex((row) => row.key === anchor.rowKey)
-  if (index < 0) return null
-  return { kind: "anchor", index, anchor }
+  if (index >= 0) return { kind: "anchor", index, anchor }
+  const holding = rowHolding(rows, entry.message === undefined ? -1 : messages.findIndex((message) => message.sourceId === entry.message))
+  return holding < 0 ? null : { kind: "anchor", index: holding, anchor: { rowKey: rows[holding]!.key, viewportTop: Math.max(0, anchor.viewportTop) } }
+}
+
+// A row the reader had on screen when its turn folded stayed drawn while they were there (ChatView, NOTHING FOLDS
+// UNDER THE READER'S EYE), and is behind the fold when they come back: the place is that fold.
+function rowHolding(rows: readonly { kind?: string; messageIndex?: number }[], message: number): number {
+  let at = -1
+  for (let i = 0; i < rows.length && message >= 0; i++) {
+    const { kind, messageIndex = -1 } = rows[i]!
+    if (kind === "message" && messageIndex > message) break
+    if (kind === "message" || (kind === "fold" && at >= 0)) at = i
+    if (kind === "message" && messageIndex === message) break
+  }
+  return at
 }
 
 /** How far below the pane's top a `since` place puts the first new row: the lead a landing gives a sign-off

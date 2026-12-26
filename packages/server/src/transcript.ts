@@ -5841,8 +5841,8 @@ function askedWindowStart(kept: KeptWindow, recent: RecentTranscript): number {
   if (typeof recent === "string") return heldWindowStart(kept, recent) ?? kept.recentStart
   const through = kept.messages.findLastIndex((message, i) => i >= kept.start && message.sourceId === recent.through)
   if (through < 0) return kept.recentStart
-  // Back to the turn that message is in, and over it as recentWindowStart is over the newest: the work of a turn is
-  // folded whole, so half of one draws other rows than the reader left.
+  // The turn that message is in, whole: the work of a turn is folded as one, so half of it draws other rows than the
+  // reader left. And over it as recentWindowStart is over the newest.
   const turn = kept.messages.findLastIndex((message, i) => i <= through && isHumanBoundary(message))
   return notAtSignOffFile(kept.messages, Math.max(kept.start, Math.min(kept.recentStart, turn - RECENT_WINDOW.lead)))
 }
