@@ -1,15 +1,14 @@
 import { Battery, BatteryCharging, Clock, Cpu, HardDrive, MemoryStick, type LucideIcon } from "lucide-react"
-import { useEffect } from "react"
 import { useMachineStatus } from "../api/machineStatus.ts"
 import { formatRuntimeElapsed } from "../lib/durationLabels.ts"
 import { batteryLine, batteryTone, busyTone, coresLine, diskLine, diskTone, memoryLine, memoryTone, memoryUsed, usedFraction } from "../lib/machineReadings.ts"
 import { LEVEL_TEXT, type LevelTone } from "../lib/levelTone.ts"
 import { SettingsMark, SettingsRow } from "./SettingsParts.tsx"
 
-// THE ROWS ABOUT THE MACHINE RUNNING FRIZZ (2026-12-03). On the desktop they are the group that leads Settings;
-// on the phone, the computer page behind the Connected row (SettingsDrawer's ComputerPage), Uptime beside the
-// connection and the rings under it. Each reads useMachineStatus, which asks only while one of them is mounted,
-// so they cost nothing while nobody looks.
+// THE ROWS ABOUT THE MACHINE RUNNING FRIZZ (2026-12-03). On the desktop they are in the Status group at the
+// foot of Settings; on the phone, the computer page behind the Connected row (SettingsDrawer's ComputerPage),
+// Uptime beside the connection and the rings under it. Each reads useMachineStatus, which asks only while one of
+// them is mounted, so they cost nothing while nobody looks.
 
 /**
  * What the machine has left, each a ring, in the one order both surfaces draw: the battery first, since it is
@@ -96,49 +95,29 @@ export function UptimeRow({ phone }: { phone: boolean }) {
     <SettingsRow
       phone={phone}
       setting="uptime"
-      leading={<RowMark phone={phone} icon={Clock} />}
+      // One line of text, not two, so the clock is set on its cap band: at 18px it sat 0.5px above it, and at the
+      // phone's 22px 0.4px below (2026-12-25, sans).
+      leading={<SettingsMark phone={phone}><Clock className={phone ? "-translate-y-[0.4px]" : "translate-y-[0.5px]"} /></SettingsMark>}
       label="Uptime"
       control={status ? <span data-uptime className={`shrink-0 tabular-nums text-fg ${phone ? "text-[15.5px]" : "text-[13px]"}`}>{formatRuntimeElapsed(status.uptimeSec * 1000)}</span> : undefined}
     />
   )
 }
 
-// Whether the last reading had a battery, kept in this browser: before an opening's first reading lands, a
-// machine known to have one draws the row with a dash, so the rows below it do not jump down. It was kept only
-// until a reload while the row stood on the phone's page alone; on the desktop every setting is below it.
-const BATTERY_KEY = "frizz-machine-battery"
-let hadBattery = readHadBattery()
-
-function readHadBattery(): boolean {
-  try {
-    return localStorage.getItem(BATTERY_KEY) === "1"
-  } catch {
-    return false
-  }
-}
-
-function keepHadBattery(had: boolean): void {
-  if (had === hadBattery) return
-  hadBattery = had
-  try {
-    localStorage.setItem(BATTERY_KEY, had ? "1" : "0")
-  } catch {
-    // No storage (a private window): remembered until the page reloads.
-  }
-}
+// Whether the last reading had a battery, kept across openings of the page: before this opening's first
+// reading lands, a machine known to have one draws the row with a dash, so the rows below it do not jump down.
+let hadBattery = false
 
 /**
  * The machine's battery, as the same ring, and whether it is draining or filling (server: machine-status.ts).
  * Nothing at all on a machine with no battery. Before the first reading it shows a dash if the last one had
- * a battery, and nothing otherwise, so only the first opening in a browser moves the rows below it.
+ * a battery, and nothing otherwise, so only the first opening on a laptop moves the rows below it.
  */
 function BatteryRow({ phone }: { phone: boolean }) {
   const { status } = useMachineStatus()
   const b = status?.battery
-  useEffect(() => {
-    if (status) keepHadBattery(Boolean(status.battery))
-  }, [status])
-  if (!b && (status || !hadBattery)) return null
+  if (status) hadBattery = Boolean(b)
+  if (!b && !(hadBattery && !status)) return null
   return (
     <SettingsRow
       phone={phone}

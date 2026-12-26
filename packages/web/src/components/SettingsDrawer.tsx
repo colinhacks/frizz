@@ -308,21 +308,6 @@ export function ComputerPage() {
 }
 
 /**
- * The same readings on the desktop, as the group that leads Settings: the drawer has no pages, and the status row
- * under the prompt box carries the connection. It drew Storage alone until 2026-12-26, as the one reading worth a
- * glance, which left a desktop with no way to see the rest.
- */
-function ComputerGroup() {
-  const machine = useSupervisorStatus().data?.remoteHost
-  return (
-    <SettingsGroup label={computerTitle(machine)} phone={false}>
-      <UptimeRow phone={false} />
-      <ResourceRows phone={false} />
-    </SettingsGroup>
-  )
-}
-
-/**
  * A page pushed inside the Settings sheet: mounted off the right edge first, then slid in on the next frames,
  * and unmounted once it has slid back out.
  */
@@ -381,19 +366,17 @@ export function SettingsBody({
   const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot)
   return (
     <>
-      {/* The readings lead. The desktop's status row under the prompt box carries the connection and the
-          version, and its usage gauge (at the rail's foot, or in that row) opens the same usage card, so it
-          draws what nothing else on the page shows: the computer's readings and the changelog. The phone has
-          none of those, and these are what it opens Settings to check; its computer is a page of its own,
-          behind the Connected row (ComputerPage). */}
-      {phone ? null : <ComputerGroup />}
-      <SettingsGroup label="Status" phone={phone}>
-        {phone ? <StatusRows /> : <ChangelogRow phone={false} />}
-      </SettingsGroup>
+      {/* The readings lead on the phone: they are what it opens Settings to check. The desktop opens it to change
+          something, so there they come last (below). */}
       {phone ? (
-        <SettingsGroup label="Usage" phone>
-          <UsageCard phone />
-        </SettingsGroup>
+        <>
+          <SettingsGroup label="Status" phone>
+            <StatusRows />
+          </SettingsGroup>
+          <SettingsGroup label="Usage" phone>
+            <UsageCard phone />
+          </SettingsGroup>
+        </>
       ) : null}
 
       {/* FIRST of the settings, on purpose: the one row that is an account rather than a preference, and
@@ -559,7 +542,7 @@ export function SettingsBody({
         </SettingsGroup>
       )}
 
-      {/* LAST, on purpose: an experiment sits below every preference an operator ordinarily adjusts. On the
+      {/* LAST of the settings, on purpose: an experiment sits below every preference an operator ordinarily adjusts. On the
           phone too since 2026-12-01: a thread dispatched from the phone can start child threads. Off by
           default (Settings.childThreads). */}
       <SettingsGroup label="Experiments" phone={phone}>
@@ -622,6 +605,19 @@ export function SettingsBody({
           control={<SettingsSwitch phone={phone} label="Questions view" checked={questionsRow} onChange={(on) => (prefs.questionsRow = on)} />}
         />
       </SettingsGroup>
+
+      {/* The desktop's readings, under every setting: at the top, a laptop's six rows push most of the settings off
+          the first screen. The status row under the prompt box carries the connection and the version, and its usage
+          gauge (at the rail's foot, or in that row) opens the same usage card, so this group holds what nothing else
+          on the page shows: the changelog, and the computer, which the phone gives a page of its own (ComputerPage).
+          No control stands under the readings, because the battery's row comes and goes with its reading. */}
+      {phone ? null : (
+        <SettingsGroup label="Status" phone={false}>
+          <ChangelogRow phone={false} />
+          <UptimeRow phone={false} />
+          <ResourceRows phone={false} />
+        </SettingsGroup>
+      )}
     </>
   )
 }
