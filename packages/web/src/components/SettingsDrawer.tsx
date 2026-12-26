@@ -15,7 +15,7 @@ import { useIsMobile } from "../lib/mobile.ts"
 import { resetProjectRailChoice } from "../lib/projectRail.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { UsageCard } from "./UsageCard.tsx"
-import { BatteryRow, MemoryRow, ProcessorRow, StorageRow, UptimeRow } from "./MachineRows.tsx"
+import { ResourceRows, UptimeRow } from "./MachineRows.tsx"
 import { useMachineStatus } from "../api/machineStatus.ts"
 import { formatBytes } from "../lib/machineReadings.ts"
 import { navigate } from "../lib/navigation.ts"
@@ -291,22 +291,17 @@ const SettingsPages = createContext<((page: SettingsPage) => void) | null>(null)
  * connection and the readings now sit together, and the Connected row keeps the free space on its line.
  * Every reading here is asked only while the page is open (api/machineStatus.ts).
  */
-function ComputerPage() {
+export function ComputerPage() {
   return (
     <div data-scroll-view="one" data-settings-computer className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[calc(28px+env(safe-area-inset-bottom))]">
       {/* Is the computer there, and has it been running all along (a reboot is the other thing that stops a
-          thread), then what it has left, each a ring: the battery first, since it is the one that runs out
-          soonest. (2026-12-04) The memory sits beside the processor: a machine deep in swap reads as idle
-          cores while everything on it crawls, and the two together say which it is. (2026-12-20) */}
+          thread), then what it has left. */}
       <SettingsGroup label="Connection" phone>
         <ConnectionRow />
         <UptimeRow phone />
       </SettingsGroup>
       <SettingsGroup label="Resources" phone>
-        <BatteryRow phone />
-        <StorageRow phone />
-        <ProcessorRow phone />
-        <MemoryRow phone />
+        <ResourceRows phone />
       </SettingsGroup>
     </div>
   )
@@ -371,22 +366,17 @@ export function SettingsBody({
   const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot)
   return (
     <>
-      {/* The readings lead. The desktop's status row under the prompt box carries the connection and the
-          version, and its usage gauge (at the rail's foot, or in that row) opens the same usage card, so its
-          Status group holds what nothing else on the page shows: the disk and the changelog. The phone has none
-          of those, and these are what it opens Settings to check. */}
-      <SettingsGroup label="Status" phone={phone}>
-        {phone ? <StatusRows /> : (
-          <>
-            <StorageRow phone={false} />
-            <ChangelogRow phone={false} />
-          </>
-        )}
-      </SettingsGroup>
+      {/* The readings lead on the phone: they are what it opens Settings to check. The desktop opens it to change
+          something, so there they come last (below). */}
       {phone ? (
-        <SettingsGroup label="Usage" phone>
-          <UsageCard phone />
-        </SettingsGroup>
+        <>
+          <SettingsGroup label="Status" phone>
+            <StatusRows />
+          </SettingsGroup>
+          <SettingsGroup label="Usage" phone>
+            <UsageCard phone />
+          </SettingsGroup>
+        </>
       ) : null}
 
       {/* FIRST of the settings, on purpose: the one row that is an account rather than a preference, and
@@ -552,7 +542,7 @@ export function SettingsBody({
         </SettingsGroup>
       )}
 
-      {/* LAST, on purpose: an experiment sits below every preference an operator ordinarily adjusts. On the
+      {/* LAST of the settings, on purpose: an experiment sits below every preference an operator ordinarily adjusts. On the
           phone too since 2026-12-01: a thread dispatched from the phone can start child threads. Off by
           default (Settings.childThreads). */}
       <SettingsGroup label="Experiments" phone={phone}>
@@ -615,6 +605,19 @@ export function SettingsBody({
           control={<SettingsSwitch phone={phone} label="Questions view" checked={questionsRow} onChange={(on) => (prefs.questionsRow = on)} />}
         />
       </SettingsGroup>
+
+      {/* The desktop's readings, under every setting: at the top, a laptop's six rows push most of the settings off
+          the first screen. The status row under the prompt box carries the connection and the version, and its usage
+          gauge (at the rail's foot, or in that row) opens the same usage card, so this group holds what nothing else
+          on the page shows: the changelog, and the computer, which the phone gives a page of its own (ComputerPage).
+          No control stands under the readings, because the battery's row comes with its first one. */}
+      {phone ? null : (
+        <SettingsGroup label="Status" phone={false}>
+          <ChangelogRow phone={false} />
+          <UptimeRow phone={false} />
+          <ResourceRows phone={false} />
+        </SettingsGroup>
+      )}
     </>
   )
 }
