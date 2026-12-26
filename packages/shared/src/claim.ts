@@ -29,7 +29,7 @@
 
 export const CLAIM_PROTOCOL_VERSION = 2
 
-/** The zone Frizz's own registrar hands names out in. */
+/** The zone Frizz's own registrar hands names out in. Every hostname inside it is served by the relay. */
 export const CLAIM_ZONE = "frizz.sh"
 
 /**

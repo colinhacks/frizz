@@ -1101,7 +1101,7 @@ test("a signed-out tab on a frizz.sh address is told the two ways in; a fetch or
     assert.doesNotMatch(spent.body, /neverissued/)
 
     const hostile = await proxied(port, "/x'<img/src=x>?q=<script>", { host: "maple.frizz.sh", ...tab })
-    assert.doesNotMatch(hostile.body, /<img|q=<script/)
+    assert.doesNotMatch(hostile.body, /<img\/src|q=<script/)
 
     assert.doesNotMatch((await proxied(port, path, { host: "maple.frizz.sh" })).body, /frizz|127\.0\.0\.1/i)
     for (const origin of ["https://board.example.com", "https://notfrizz.sh"]) {

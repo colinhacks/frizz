@@ -6,11 +6,11 @@ import { dirname, join } from "node:path";
 import type { RemoteLink } from "@frizz/server/restart-supervisor";
 import { findOnPath } from "@frizz/server/find-on-path";
 import { frizzPaths } from "@frizz/server/frizz-paths";
-import { claimNameIsValid, exportClaimPublicKey, isAnonymousClaimName, normalizeClaimName, pickAnonymousClaimName } from "@frizz/shared/claim";
+import { CLAIM_ZONE, claimNameIsValid, exportClaimPublicKey, isAnonymousClaimName, normalizeClaimName, pickAnonymousClaimName } from "@frizz/shared/claim";
 import { type RelayAccess } from "@frizz/shared/relay-protocol";
 import { loadOrCreateClaimIdentity } from "./identity.ts";
 import { frizzGithubSignIn, type GithubAuthorizer } from "./github-claim-identity.ts";
-import { CLAIM_ZONE, ClaimError, claimName } from "./registrar-client.ts";
+import { ClaimError, claimName } from "./registrar-client.ts";
 import { connectRelay, defaultBackoff, SETTLED_MS } from "./relay-connection.ts";
 
 /**
@@ -151,7 +151,7 @@ export function isRelayConfig(config: CloudConfig): boolean {
   return isClaimedConfig(config) && config.serve === "relay";
 }
 
-/** The zone the registrar hands names out in (registrar-client.ts). Every hostname inside it is served by the relay. */
+/** The zone the registrar hands names out in (@frizz/shared/claim). Every hostname inside it is served by the relay. */
 export { CLAIM_ZONE };
 
 /**

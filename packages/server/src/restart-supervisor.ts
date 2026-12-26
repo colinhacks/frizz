@@ -12,6 +12,7 @@ import {
   liveSessions,
   secretsMatch,
   type AccessCode,
+  type AccessRefusal,
   type SessionDirectory,
   type SessionRecord,
 } from "./access-codes.ts"
@@ -1336,13 +1337,15 @@ export class RestartSupervisorProxy {
    *
    * The local address is this proxy's own port on LOOPBACK_BIND_HOST, which is where every launcher binds it.
    */
-  private refuseSignedOut(req: IncomingMessage, res: ServerResponse, reason?: "unknown" | "expired" | "already-used"): void {
+  private refuseSignedOut(req: IncomingMessage, res: ServerResponse, reason?: AccessRefusal): void {
     let page = unauthorizedPage(reason)
-    if (hostOf(this.publicOrigin)?.endsWith(`.${CLAIM_ZONE}`) && isDocumentNavigation(req.headers)) {
+    const host = hostOf(this.publicOrigin)
+    if (host?.endsWith(`.${CLAIM_ZONE}`) && isDocumentNavigation(req.headers)) {
       const url = new URL(req.url ?? "/", "http://frizz.invalid")
       url.searchParams.delete(ACCESS_CODE_PARAM)
       const target = safeSameOriginTarget(`${url.pathname}${url.search}`)
       page = signedOutPage({
+        host,
         localUrl: `http://${LOOPBACK_BIND_HOST}:${this.options.port}${target}`,
         command: this.options.command ?? "npx frizz",
         reason,

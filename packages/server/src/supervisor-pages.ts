@@ -1,9 +1,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { FRIZZ_MARK_PATH, FRIZZ_MARK_STROKE, FRIZZ_MARK_VIEWBOX } from "./frizz-mark.ts"
+import { frizzAddressPage } from "@frizz/shared/relay-protocol"
+import type { AccessRefusal } from "./access-codes.ts"
 import { DOCUMENT_ISOLATION_HEADERS, isDocumentNavigation, safeSameOriginTarget } from "./local-origin.ts"
 
 // The pages the DURABLE launcher draws itself, with no disposable child behind it: the recovery page a
-// restart puts up, and the two refusals an exposed board answers with.
+// restart puts up, and the refusals an exposed board answers with.
 //
 // EVERYTHING THEY NEED IS INLINE — tokens, layout, the one script — and that is a constraint rather
 // than a style choice. While one of these is on screen the launcher is answering *every* request with
@@ -555,8 +556,11 @@ export function shareGonePage(): string {
   })
 }
 
-/** Why a sign-in link opened nothing. Absent, the visitor brought none. */
-type AccessRefusal = "unknown" | "expired" | "already-used"
+const REFUSED_LINK: Record<AccessRefusal, string> = {
+  unknown: "That link is not valid.",
+  expired: "That link expired.",
+  "already-used": "That link has already been used.",
+}
 
 /**
  * Deliberately says nothing about what this product is or whose machine this is — which is why it takes
@@ -566,54 +570,41 @@ type AccessRefusal = "unknown" | "expired" | "already-used"
  * somebody who did not already hold a link.
  */
 export function unauthorizedPage(reason?: AccessRefusal): string {
-  const detail = reason === "already-used"
-    ? "That link has already been used. Generate a fresh one."
-    : reason === "expired"
-      ? "That link expired. Generate a fresh one."
-      : "This address needs a current access link."
+  const detail = reason && reason !== "unknown"
+    ? `${REFUSED_LINK[reason]} Generate a fresh one.`
+    : "This address needs a current access link."
   return documentShell({
     title: "Unauthorized",
     body: `<h1>Unauthorized</h1><p class="detail">${detail}</p>`,
   })
 }
 
-// THE SIGNED-OUT PAGE is the app's welcome page (web WelcomePage.tsx) at the launcher's altitude: no card,
-// the 76px tile, a 19px heading over 13px muted lines, and a row to copy as the sign-in modal draws one
-// (SignInModal.tsx CopyRow). The tile stays dark and gold under the light theme, as favicon.svg does.
+// THE SIGNED-OUT PAGE is drawn in the relay's frame (frizzAddressPage), not in this file's card: both answer on
+// the same address, and a phone waiting on the relay's "Offline" page reloads into this one when the computer
+// wakes. These rules follow that frame's stylesheet and use its tokens.
 //
 // The local address is hidden on a touch screen: a phone is never the computer Frizz runs on.
 const SIGNED_OUT_STYLE = `
-main{max-width:400px;padding:0;border:0;border-radius:0;background:none}
-.tile{display:block;width:76px;height:76px;margin:0 auto 10px}
-h1{display:block;text-align:center;font-size:19px}
-.reason{margin-top:6px;text-align:center;font-size:13px;color:var(--muted)}
-section{margin-top:24px}
-h2{margin:0;font-size:13px;font-weight:600;line-height:1.4}
-section p{margin-top:2px;font-size:13px;color:var(--muted)}
-.copy{margin-top:8px;display:flex;align-items:center;gap:8px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2);padding:7px 7px 7px 12px}
-.copy code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;padding:0;border:0;border-radius:0;background:none;font-size:12.5px;user-select:all;-webkit-user-select:all}
-.copy button{appearance:none;flex:none;display:flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:none;color:var(--muted);cursor:pointer;transition:background-color 120ms var(--ease),color 120ms var(--ease)}
+:root{--ok:#6ad58b}
+@media(prefers-color-scheme:light){:root{--ok:#1a7f37}}
+.dot{background:var(--ok)}
+section{align-self:stretch;margin-top:28px}
+h2{margin:0 0 2px;font-size:15px;font-weight:600;line-height:1.5}
+.copy{margin-top:10px;display:flex;align-items:center;gap:8px;border-radius:8px;background:var(--code);padding:6px 6px 6px 12px}
+.copy code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;user-select:all;-webkit-user-select:all}
+.copy button{flex:none;display:flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:none;color:var(--muted)}
 .copy button:hover{background:color-mix(in srgb,var(--fg) 9%,transparent);color:var(--fg)}
-.copy button:focus-visible{outline:none;box-shadow:0 0 0 2px var(--focus-ring)}
 .copy svg{display:block;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.copy .done{display:none}
+.copy .done{display:none;color:var(--ok)}
 .copy [data-copied] .done{display:block}
 .copy [data-copied] .idle{display:none}
 @media(pointer:coarse){
   .local{display:none}
-  .reason,section p{font-size:15px}
-  h2{font-size:15px}
-  .copy{padding:0 2px 0 14px}
-  .copy code{font-size:14px}
+  .copy{padding:0 2px 0 12px}
   .copy button{width:44px;height:44px}
   .copy svg{width:17px;height:17px}
 }
 `.trim()
-
-const SIGNED_OUT_TILE = `<svg class="tile" viewBox="16 16 480 480" aria-hidden="true">`
-  + `<rect x="17" y="17" width="478" height="478" rx="115" fill="#131418" stroke="#2b2e35" stroke-width="2"/>`
-  + `<svg x="56" y="56" width="400" height="400" viewBox="${FRIZZ_MARK_VIEWBOX}">`
-  + `<path d="${FRIZZ_MARK_PATH}" fill="none" stroke="#eabe2c" stroke-width="${FRIZZ_MARK_STROKE}" stroke-linecap="round" stroke-linejoin="round"/></svg></svg>`
 
 // lucide's Copy and Check, as the board's own copy buttons.
 const COPY_ICONS = `<svg class="idle" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`
@@ -639,28 +630,21 @@ function copyRow(value: string, label: string): string {
 }
 
 /**
- * The 401 on a frizz.sh address, for a tab. It names Frizz, unlike unauthorizedPage, because the address
- * already has; every other public origin keeps that page. It says the two ways in: the same page on this
- * machine's own address, which asks for no sign-in, and the command that prints a sign-in link.
+ * The 401 on a frizz.sh address, for a tab. It names Frizz, unlike unauthorizedPage, because the address and
+ * the relay's own pages on it already have; every other public origin keeps that page. It says the two ways in:
+ * the same page on this machine's own address, which asks for no sign-in, and the command that prints a
+ * sign-in link.
  *
  * The address is text to copy, never a link: the origin gate refuses a file another site's page links to
  * (local-origin.ts visitorOpenedDocument), and an address the visitor pastes is one it allows.
  */
-export function signedOutPage(options: { localUrl: string; command: string; reason?: AccessRefusal }): string {
-  const reason = options.reason === "already-used"
-    ? "That link has already been used."
-    : options.reason === "expired"
-      ? "That link expired."
-      : options.reason === "unknown"
-        ? "That link is not valid."
-        : undefined
-  return documentShell({
-    title: "Signed out | Frizz",
+export function signedOutPage(options: { host: string; localUrl: string; command: string; reason?: AccessRefusal }): string {
+  return frizzAddressPage({
+    host: options.host,
+    title: "Signed out",
     style: SIGNED_OUT_STYLE,
-    appearance: true,
-    body: SIGNED_OUT_TILE
-      + `<h1>This browser isn't signed in</h1>`
-      + (reason ? `<p class="reason">${reason}</p>` : "")
+    body: `<h1>This browser isn't signed in</h1>`
+      + (options.reason ? `<p>${REFUSED_LINK[options.reason]}</p>` : "")
       + `<section class="local"><h2>On the computer running Frizz</h2><p>Open this address instead. It needs no sign-in.</p>${copyRow(options.localUrl, "Copy address")}</section>`
       + `<section><h2>To sign in on this device</h2><p>Run this on the computer running Frizz, then scan the code or open the link it prints.</p>${copyRow(`${options.command} link`, "Copy command")}</section>`,
     script: COPY_SCRIPT,

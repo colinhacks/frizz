@@ -173,8 +173,8 @@ export function installSignOutListener(go: typeof navigate = navigate): void {
 }
 
 /**
- * Where a signed-out browser goes: the root, which the supervisor now answers with the same
- * "needs a current access link" page any visitor without a session gets. `replace`, so Back cannot
+ * Where a signed-out browser goes: the root, which the supervisor now answers with the same signed-out
+ * page any visitor without a session gets. `replace`, so Back cannot
  * return to a board this browser can no longer load.
  *
  * Clears `sessionStorage` (including `frizz-auto-navigations`) before calling `navigate()`, so an
