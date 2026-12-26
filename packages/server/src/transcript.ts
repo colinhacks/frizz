@@ -103,8 +103,9 @@ export const LATEST_WINDOW_ASK_REACH_BYTES = 512 * 1024
 export const LATEST_WINDOW_MAX_BYTES = 3 * 1024 * 1024
 
 // The RECENT window: what a page on a slow connection opens a thread with (shared RecentTranscript). Its newest
-// messages by these two bounds, and always back to the human's newest turn (recentWindowStart).
-export const RECENT_WINDOW = { items: 40, maxBytes: 512 * 1024 }
+// messages by these two bounds, and always back to the human's newest turn, with `lead` messages over it
+// (recentWindowStart).
+export const RECENT_WINDOW = { items: 40, maxBytes: 512 * 1024, lead: 10 }
 
 // The runtime's own interrupt receipt — see isInterruptMarker (moved to @frizz/shared when the tailer
 // needed it too). Dropped from the chat here; read as "the turn is over" by the fold there.
@@ -3661,12 +3662,16 @@ function countBoundedStart(messages: readonly TranscriptMessage[], sizeOf: (mess
  *  the first sign-off under it and the work folded between them, on a phone as everywhere (web lib/openLanding), and
  *  the place a reader left a thread at is kept against it (web lib/transcriptScrollMemory). Bounded by a count alone,
  *  127 of 393 real threads that open on it would have opened on a later sign-off instead (2026-12-25). A turn even
- *  the latest window does not reach leaves that window whole. */
+ *  the latest window does not reach leaves that window whole.
+ *
+ *  AND A FEW MESSAGES OVER IT. A window beginning on that turn opened the thread with "Load earlier messages" at the
+ *  top of the screen, where the end of the last write-up had been out of sight above, and so near the list's top
+ *  that the first touch, to read down, asked for a page. */
 export function recentWindowStart(messages: readonly TranscriptMessage[], latest = latestWindowStart(messages), memo?: MessageJsonMemo): number {
   const sizeOf = memo ? (message: TranscriptMessage) => memo.bytes(message) : messageBytes
   const tail = byteBoundedStart(messages, Math.max(latest, messages.length - RECENT_WINDOW.items), sizeOf, RECENT_WINDOW.maxBytes)
   const human = lastHumanTurn(messages)
-  return notAtSignOffFile(messages, human < 0 ? tail : Math.max(latest, Math.min(tail, human)))
+  return notAtSignOffFile(messages, human < 0 ? tail : Math.max(latest, Math.min(tail, human - RECENT_WINDOW.lead)))
 }
 
 const isPendingBackground = (call: TranscriptToolCall): boolean => call.status === "pending" && call.backgroundState === "background"
@@ -4781,9 +4786,9 @@ function defaultCodexBackend(): AgentBackend {
 
 // ── bounded, turn-aligned backward pagination ──────────────────────────────────────────────────────
 // The normal live transcript remains the latest MAX_MESSAGES projection. Older history is fetched only
-// on demand. A page walks backward to the previous PROJECTED user message; provider records that do not
-// render have already disappeared by this point, so Claude/Codex plumbing can never manufacture a turn
-// boundary. Pathological single turns continue in bounded chunks instead of creating an unbounded RPC.
+// on demand. A page walks backward by whole turns, each opened by a PROJECTED user message; provider records
+// that do not render have already disappeared by this point, so Claude/Codex plumbing can never manufacture a
+// turn boundary. Pathological single turns continue in bounded chunks instead of creating an unbounded RPC.
 export const TRANSCRIPT_EARLIER_MAX_ITEMS = 100
 export const TRANSCRIPT_EARLIER_MAX_BYTES = 512 * 1024
 
@@ -5495,19 +5500,16 @@ export function pageProjectedTranscript(
   // the exchange being summarised. An `agentInstruction` is also user-side but belongs to a CHILD's
   // coordinator/peer conversation, never the operator's turn — and so does a `sessionPeer`, another
   // thread messaging this one.
-  let boundary = 0
-  for (let i = anchor - 1; i >= 0; i--) {
-    const m = messages[i]
-    if (isHumanBoundary(m)) {
-      boundary = i
-      break
-    }
-  }
+  //
+  // AND AS MANY WHOLE TURNS AS FIT, not one. A phone opens a thread on its newest messages alone
+  // (recentWindowStart), so a reader scrolling back is on these pages after a screen or two, and at one short
+  // exchange a page, a thousand messages took 254 round trips, each a wait on a slow connection.
   const maxItems = Math.max(1, Math.floor(limits.maxItems ?? TRANSCRIPT_EARLIER_MAX_ITEMS))
   const maxBytes = Math.max(1, Math.floor(limits.maxBytes ?? TRANSCRIPT_EARLIER_MAX_BYTES))
   let start = anchor
+  let turn = -1
   let bytes = 0
-  while (start > boundary && anchor - start < maxItems) {
+  while (start > 0 && anchor - start < maxItems) {
     const nextBytes = messageBytes(messages[start - 1])
     // One canonical message is atomic, so it is never cut. A page always carries at least one, the same
     // floor the latest window keeps (byteBoundedStart): a message past the ceiling goes out as a page of
@@ -5517,12 +5519,15 @@ export function pageProjectedTranscript(
     if (start < anchor && bytes + nextBytes > maxBytes) break
     start--
     bytes += nextBytes
+    if (start === 0 || isHumanBoundary(messages[start])) turn = start
   }
+  // A turn too long for one page goes out in pieces.
+  if (turn >= 0) start = turn
   start = notAtSignOffFile(messages, start)
   return {
     start,
     messages: messages.slice(start, anchor),
-    reachedTurnBoundary: start === boundary,
+    reachedTurnBoundary: start === turn,
   }
 }
 
@@ -5898,8 +5903,8 @@ export function readEarlierThreadTranscriptPage(
 export const TRANSCRIPT_THROUGH_MAX_BYTES = 16 * 1024 * 1024
 
 /**
- * The earlier page before `anchor`, or with `through`, the page reaching back to the start of the turn that
- * holds that message (the page an anchor just after it would give), however many ordinary pages away it is.
+ * The earlier page before `anchor`, or with `through`, the page reaching back to the turn that holds that message
+ * (as far as the page an anchor just after it would give), however many ordinary pages away it is.
  */
 function throughPage(projected: readonly TranscriptMessage[], anchor: number, through: string | undefined): ProjectedEarlierPage {
   const page = pageProjectedTranscript(projected, anchor)

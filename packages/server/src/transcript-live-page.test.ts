@@ -249,6 +249,8 @@ test("a recent window opens a thread where the latest one does", () => {
     assert.equal(landing(start), opens, name)
     assert.equal(start > latest, cuts, name)
     assert.ok(messages.length - start >= RECENT_WINDOW.items, name)
+    // The thread goes on above the turn it opens on, unless that is where the latest window ends too.
+    assert.ok(start === latest || messages.findIndex((m) => m.sourceId === opens) - start >= RECENT_WINDOW.lead, name)
   }
 })
 
