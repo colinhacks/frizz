@@ -37,11 +37,16 @@ import { subscribeTranscript, transcriptPushed, unsubscribeTranscript } from "./
 const MAX_LIVE = 24
 const DRIP_BATCH = 6
 const DRIP_MS = 700
+// A subscription made while the thread's first read is still coming down has nothing to name as held
+// (wirePatch.ts `sub`), so the server sends the same window again beside it: on a slow connection, everything
+// twice. It waits for that read, and no longer than this, since a push is also what fills a read that hangs.
+const FIRST_READ_WAIT_MS = 10_000
 
 interface Tracked {
   observers: number
   live: boolean // we currently hold one subscribeTranscript ref for this slug
   queued: boolean // waiting in the drip queue for a subscription slot
+  observedAt: number
   lastActivityAt: string | undefined // last board activity marker we acted on (edge detection)
 }
 
@@ -58,6 +63,11 @@ function transcriptSlug(queryKey: unknown): string | null {
 
 function threadActivity(slug: string): string | undefined {
   return threadBySlug(store.board as BoardSnapshot | null, slug)?.lastActivityAt
+}
+
+function firstReadInFlight(slug: string, t: Tracked): boolean {
+  const query = client?.getQueryState(["transcript", slug])
+  return query?.data === undefined && query?.fetchStatus === "fetching" && Date.now() - t.observedAt < FIRST_READ_WAIT_MS
 }
 
 // The live set is the MAX_LIVE most recently observed slugs. Newly observed slugs enter through the drip
@@ -98,6 +108,7 @@ function scheduleDrip(): void {
     for (const [slug, t] of tracked) {
       if (granted >= DRIP_BATCH || liveCount >= MAX_LIVE) break
       if (!t.queued) continue
+      if (t.observers > 0 && !t.live && firstReadInFlight(slug, t)) continue
       t.queued = false
       if (t.observers <= 0 || t.live) continue
       t.live = true
@@ -157,6 +168,7 @@ export function initTranscriptLive(queryClient: QueryClient): void {
         observers,
         live: existing?.live ?? false,
         queued: existing?.queued ?? false,
+        observedAt: existing?.observedAt ?? Date.now(),
         lastActivityAt: existing ? existing.lastActivityAt : threadActivity(slug),
       })
     } else if (existing) {

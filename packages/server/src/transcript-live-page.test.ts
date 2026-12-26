@@ -1,3 +1,4 @@
+import type { TranscriptMessage } from "@frizz/shared"
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import fs, { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
@@ -14,6 +15,9 @@ import {
   latestWindowStart,
   readEarlierThreadTranscriptPage,
   readLatestThreadTranscriptPage,
+  readLatestThreadTranscriptPageRead,
+  RECENT_WINDOW,
+  recentWindowStart,
   readLatestThreadTranscriptPageWithFiles,
   readLatestThreadFiles,
   projectClaudeTranscript,
@@ -142,6 +146,79 @@ test("latestTranscriptWindow given the head it would compute returns the identic
   const start = latestWindowStart(all)
   assert.ok(start > 0)
   assert.deepEqual(latestTranscriptWindow(all, start), latestTranscriptWindow(all))
+})
+
+test("the recent window pages back into the rest, keeps its head as messages arrive, and is never wider than the latest one", () => {
+  const h = harness()
+  const texts = (page: { messages: readonly { text: string }[] }) => page.messages.map((m) => m.text)
+  const recent = (held: true | string) => readLatestThreadTranscriptPageRead(h.project, h.store, "t")!.recentPage!(held)
+  try {
+    writeFileSync(h.path, exchanges(0, 60))
+    const all = texts(readLatestThreadTranscriptPage(h.project, h.store, "t"))
+    const first = recent(true)
+    assert.deepEqual(texts(first), all.slice(-RECENT_WINDOW.items))
+    assert.ok(first.hasEarlier)
+    const earlier = readEarlierThreadTranscriptPage(h.project, h.store, "t", first.beforeCursor!)
+    assert.deepEqual([...texts(earlier), ...texts(first)], all.slice(-first.messages.length - earlier.messages.length), "nothing between the two pages")
+
+    appendFileSync(h.path, exchanges(60, 5))
+    const grown = recent(first.beforeCursor!)
+    assert.deepEqual(texts(grown), texts({ messages: readLatestThreadTranscriptPage(h.project, h.store, "t").messages.slice(-first.messages.length - 10) }), "the head stays where it was")
+    assert.equal(grown.messages[0].sourceId, first.messages[0].sourceId)
+
+    appendFileSync(h.path, exchanges(65, 200))
+    assert.deepEqual(recent(grown.beforeCursor!), readLatestThreadTranscriptPage(h.project, h.store, "t"))
+
+    rmSync(h.path)
+    writeFileSync(`${h.path}.new`, exchanges(900, 60))
+    fs.renameSync(`${h.path}.new`, h.path)
+    assert.equal(recent(first.beforeCursor!).messages.length, RECENT_WINDOW.items, "a cursor from a transcript since replaced holds nothing")
+
+    writeFileSync(h.path, exchanges(0, 3))
+    assert.deepEqual(recent(true), readLatestThreadTranscriptPage(h.project, h.store, "t"), "a short thread is whole")
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("a recent window cut later shows what a cut of the whole thread shows, background work from before the latest window included", () => {
+  const h = harness()
+  try {
+    const shell = JSON.stringify({ type: "assistant", timestamp: "2026-07-20T00:00:01.000Z", message: { id: "m-bg", content: [{ type: "tool_use", id: "bash-bg", name: "Bash", input: { command: "npx vite", description: "Starting vite", run_in_background: true } }] } })
+    writeFileSync(h.path, `${USER("go")}\n${shell}\n${exchanges(0, 250)}`)
+    const all = projectClaudeTranscript(fs.readFileSync(h.path, "utf8"))
+    const cut = readLatestThreadTranscriptPageRead(h.project, h.store, "t")!.recentPage!(true)
+    assert.ok(cut.messages.some((m) => m.tools.some((t) => t.backgroundState === "background")))
+    const shown = (messages: readonly TranscriptMessage[]) => messages.map(({ text, tools, at }) => ({ text, tools, at }))
+    assert.deepEqual(shown(cut.messages), shown(latestTranscriptWindow(all, recentWindowStart(all))))
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("a recent window still opens on a sign-off file saved before the latest window", () => {
+  const h = harness()
+  try {
+    h.store.setSignOffFile("t")
+    h.store.saveSignOff("t", { atMs: Date.parse("2026-07-10T18:00:00.500Z"), note: "saved", text: "What is true now" })
+    writeFileSync(h.path, `${USER("ask")}\n${Array.from({ length: 600 }, (_, i) => ASSISTANT(`s-${i}`, `step ${i}`)).join("\n")}`)
+    const copies = (messages: readonly TranscriptMessage[]) => messages.flatMap((m) => (m.pinnedFromSourceId ? [m.text] : []))
+    const latest = readLatestThreadTranscriptPage(h.project, h.store, "t")
+    assert.ok(copies(latest.messages).includes("What is true now") && copies(latest.messages).includes("ask"))
+    const cut = readLatestThreadTranscriptPageRead(h.project, h.store, "t")!.recentPage!(true)
+    assert.deepEqual(copies(cut.messages), copies(latest.messages))
+    assert.equal(cut.messages.length, RECENT_WINDOW.items + copies(latest.messages).length)
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("the recent window reaches the human's last message when it is near, and stays put when it is far", () => {
+  const thread = (since: number) => projectClaudeTranscript([USER("older"), ASSISTANT("a", "older"), USER("ask"), ...Array.from({ length: since }, (_, i) => ASSISTANT(`s-${i}`, `step ${i}`))].join("\n"))
+  const near = thread(RECENT_WINDOW.items + 50)
+  assert.equal(near[recentWindowStart(near)].text, "ask")
+  const far = thread(RECENT_WINDOW.items + RECENT_WINDOW.askReachItems + 50)
+  assert.equal(far.length - recentWindowStart(far), RECENT_WINDOW.items)
 })
 
 test("a cold fold runs in slices with the event loop between them, and the read after it sees what one whole fold would", async () => {

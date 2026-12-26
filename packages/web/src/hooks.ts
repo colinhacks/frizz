@@ -16,6 +16,7 @@ import { transcriptFedBySocket } from "./api/transcript-live.ts"
 import { commitTranscriptPage, threadFilesTicket, ticketTranscriptPage } from "./lib/threadFilesRefresh.ts"
 import { mergeOptimistic, preserveMessageIdentity, isTranscriptStale, newestRenderedAt } from "./lib/transcript-sync.ts"
 import { pendingInteractionsKey } from "./api/interaction-cache.ts"
+import { recentTranscript } from "./lib/recentTranscript.ts"
 import { reconcileLatestPage, type PaginatedTranscriptData } from "./lib/transcriptPagination.ts"
 
 // A transcript message carrying a transient client-only flag: a follow-up we optimistically appended
@@ -428,7 +429,8 @@ export function latestConfirmation(dataUpdatedAt: number | undefined, newestRend
 // Preserve optimistic sends across a poll refetch too (not just the socket push) — see mergeOptimistic.
 async function fetchTranscript(qc: QueryClient, slug: string): Promise<TranscriptData> {
   const ticket = threadFilesTicket(slug)
-  const res = await rpc.threadTranscript({ slug })
+  const recent = recentTranscript(qc.getQueryData<PaginatedTranscriptData>(["transcript", slug]))
+  const res = await rpc.threadTranscript(recent === undefined ? { slug } : { slug, recent })
   const prev = qc.getQueryData<TranscriptData>(["transcript", slug])
   const reconciled = reconcileLatestPage(prev as PaginatedTranscriptData | undefined, res)
   // The page carries the rail's file groups too. Whether they are written is decided when React Query

@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query"
-import type { BoardDelta, JsonPatchOp, SocketServerMsg, ThreadView, TranscriptMessage } from "@frizz/shared"
+import type { BoardDelta, JsonPatchOp, SocketClientMsg, SocketServerMsg, ThreadView, TranscriptMessage, TranscriptPage } from "@frizz/shared"
 import { applyJsonPatch, applyWindowSplice, SOCKET_HELD_CLAIM_MESSAGES, transcriptMessageDigest } from "@frizz/shared"
+import { recentTranscript } from "../lib/recentTranscript.ts"
 import { sameContent } from "../lib/transcript-sync.ts"
 
 // THE CLIENT HALF OF THE SOCKET'S PATCHES (server: app-socket.ts, shared: wire-patch.ts).
@@ -28,6 +29,16 @@ function digestOf(message: TranscriptMessage): string {
   let digest = digests.get(message)
   if (digest === undefined) digests.set(message, (digest = transcriptMessageDigest(JSON.stringify(message))))
   return digest
+}
+
+/** What a server said it takes in its hello. One from before a field would close the socket on it. */
+export interface ServerTakes {
+  held: boolean
+  recent: boolean
+}
+
+export function serverTakes(hello: Extract<SocketServerMsg, { t: "hello" }>): ServerTakes {
+  return { held: hello.transcriptHeld === true, recent: hello.transcriptRecent === true }
 }
 
 /**
@@ -59,6 +70,18 @@ export class TranscriptTails {
     if (!window.length) return undefined
     this.held.set(slug, window)
     return window.map(digestOf)
+  }
+
+  /**
+   * A thread's `sub`. It names the window the cache already holds when the server takes that — an HTTP read as
+   * the thread opened, or what the last socket left before the page slept — so the server answers with only the
+   * tail it lacks (app-socket.ts `claimedTranscripts`), and on a phone it asks for the recent window
+   * (lib/recentTranscript.ts). `held: false` asks for the window from nothing held.
+   */
+  sub(slug: string, cached: Partial<TranscriptPage> | undefined, takes: ServerTakes): SocketClientMsg {
+    const held = takes.held ? this.claim(slug, cached?.messages) : undefined
+    const recent = takes.recent ? recentTranscript(cached) : undefined
+    return { t: "sub", topic: "transcript", slug, ...(held ? { held } : {}), ...(recent === undefined ? {} : { recent }) }
   }
 
   /** The whole window a tail stands for, or null when it was not made against the window held. */
@@ -109,9 +132,14 @@ export class TranscriptTails {
   }
 }
 
-/** The messages the query cache holds for a transcript, as `TranscriptTails.adopt` takes them. */
+/** What the query cache holds for a transcript, as `TranscriptTails.sub` takes it. */
+export function cachedTranscript(qc: QueryClient | null, key: string): Partial<TranscriptPage> | undefined {
+  return qc?.getQueryData<Partial<TranscriptPage>>(["transcript", key])
+}
+
+/** Its messages, as `TranscriptTails.adopt` takes them. */
 export function cachedMessages(qc: QueryClient | null, key: string): readonly TranscriptMessage[] | undefined {
-  return (qc?.getQueryData(["transcript", key]) as { messages?: TranscriptMessage[] } | undefined)?.messages
+  return cachedTranscript(qc, key)?.messages
 }
 
 /**

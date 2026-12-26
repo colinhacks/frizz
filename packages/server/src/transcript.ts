@@ -35,6 +35,7 @@ import {
   type GithubWakeSteer,
   type TranscriptMessage,
   type TranscriptPage,
+  type RecentTranscript,
   type ThreadFiles,
   type TranscriptTodo,
   type TranscriptToolCall,
@@ -100,6 +101,27 @@ export const LATEST_WINDOW_ASK_REACH_BYTES = 512 * 1024
 // prefix (latestTranscriptWindow). The window is cut at a message boundary from the tail, always keeps
 // the newest message, and "Load earlier messages" pages the rest exactly as it does past the count cap.
 export const LATEST_WINDOW_MAX_BYTES = 3 * 1024 * 1024
+
+interface WindowLimits {
+  items: number
+  askReachItems: number
+  askReachBytes: number
+  maxBytes: number
+}
+const LATEST_WINDOW: WindowLimits = {
+  items: MAX_MESSAGES,
+  askReachItems: LATEST_WINDOW_ASK_REACH_ITEMS,
+  askReachBytes: LATEST_WINDOW_ASK_REACH_BYTES,
+  maxBytes: LATEST_WINDOW_MAX_BYTES,
+}
+// The RECENT window: what a page on a slow connection opens a thread with (shared RecentTranscript), by the
+// same rules as the latest one and never wider than it.
+export const RECENT_WINDOW: WindowLimits = {
+  items: 40,
+  askReachItems: 100,
+  askReachBytes: 256 * 1024,
+  maxBytes: 512 * 1024,
+}
 
 // The runtime's own interrupt receipt — see isInterruptMarker (moved to @frizz/shared when the tailer
 // needed it too). Dropped from the chat here; read as "the turn is over" by the fold there.
@@ -3611,11 +3633,11 @@ const notAtSignOffFile = (messages: readonly TranscriptMessage[], start: number)
 
 // The ceiling on the count-and-reach start: walk back from the newest message and stop where the
 // window would pass LATEST_WINDOW_MAX_BYTES. Never past `start`, never before the newest message.
-function byteBoundedStart(messages: readonly TranscriptMessage[], start: number, sizeOf: (message: TranscriptMessage) => number): number {
+function byteBoundedStart(messages: readonly TranscriptMessage[], start: number, sizeOf: (message: TranscriptMessage) => number, maxBytes = LATEST_WINDOW.maxBytes): number {
   let bytes = 0
   for (let i = messages.length - 1; i >= start; i--) {
     bytes += sizeOf(messages[i])
-    if (bytes > LATEST_WINDOW_MAX_BYTES) return Math.min(i + 1, messages.length - 1)
+    if (bytes > maxBytes) return Math.min(i + 1, messages.length - 1)
   }
   return start
 }
@@ -3626,8 +3648,8 @@ function isHumanBoundary(m: TranscriptMessage): boolean {
   return (m.role === "user" && !m.queued && !sentByOthers(m)) || (m.kind === "event" && m.boundary === "human")
 }
 
-function countBoundedStart(messages: readonly TranscriptMessage[], sizeOf: (message: TranscriptMessage) => number): number {
-  const tail = Math.max(0, messages.length - MAX_MESSAGES)
+function countBoundedStart(messages: readonly TranscriptMessage[], sizeOf: (message: TranscriptMessage) => number, limits = LATEST_WINDOW): number {
+  const tail = Math.max(0, messages.length - limits.items)
   if (tail === 0) return 0
   let boundary = -1
   for (let i = tail - 1; i >= 0; i--) {
@@ -3640,16 +3662,29 @@ function countBoundedStart(messages: readonly TranscriptMessage[], sizeOf: (mess
   if (boundary < 0) return tail
   let start = tail
   let bytes = 0
-  while (start > boundary && tail - start < LATEST_WINDOW_ASK_REACH_ITEMS) {
+  while (start > boundary && tail - start < limits.askReachItems) {
     const nextBytes = sizeOf(messages[start - 1])
-    if (bytes + nextBytes > LATEST_WINDOW_ASK_REACH_BYTES) break
+    if (bytes + nextBytes > limits.askReachBytes) break
     start--
     bytes += nextBytes
   }
   return start === boundary ? start : tail
 }
 
+/** Where the RECENT window begins, for a page that holds nothing of the thread yet. */
+export function recentWindowStart(messages: readonly TranscriptMessage[], memo?: MessageJsonMemo): number {
+  const sizeOf = memo ? (message: TranscriptMessage) => memo.bytes(message) : messageBytes
+  const tail = Math.max(0, messages.length - RECENT_WINDOW.items)
+  const holdsAsk = messages.some((message, i) => i >= tail && isHumanBoundary(message))
+  const start = holdsAsk ? tail : countBoundedStart(messages, sizeOf, RECENT_WINDOW)
+  return notAtSignOffFile(messages, byteBoundedStart(messages, start, sizeOf, RECENT_WINDOW.maxBytes))
+}
+
 const isPendingBackground = (call: TranscriptToolCall): boolean => call.status === "pending" && call.backgroundState === "background"
+
+/** What `latestTranscriptWindow` draws from before its start. */
+const showsAheadOfWindow = (message: TranscriptMessage): boolean =>
+  !!message.agentInstruction || message.signOffFile !== undefined || (message.role === "user" && isHumanBoundary(message)) || message.tools.some(isPendingBackground)
 
 // sha256 of a source id, kept: a pinned row is re-minted on every read for as long as its shell runs.
 const pinnedIds = new Map<string, string>()
@@ -5395,8 +5430,10 @@ function fullDigest(snapshot: FixedTranscriptSnapshot): string {
   return entry.digest
 }
 
-function encodeTranscriptCursor(snapshot: FixedTranscriptSnapshot, anchorSourceId: string, cold = false): string {
-  const payload: TranscriptCursorPayload = {
+type TranscriptCursorBase = Omit<TranscriptCursorPayload, "anchorSourceId">
+
+function transcriptCursorBase(snapshot: FixedTranscriptSnapshot, cold: boolean): TranscriptCursorBase {
+  return {
     v: 1,
     slug: snapshot.slug,
     sessionId: snapshot.sessionId,
@@ -5406,9 +5443,16 @@ function encodeTranscriptCursor(snapshot: FixedTranscriptSnapshot, anchorSourceI
     fileKey: snapshot.fileKey,
     snapshotBytes: snapshot.size,
     prefixDigest: cold ? digestPrefix(snapshot, snapshot.size) : fullDigest(snapshot),
-    anchorSourceId,
   }
+}
+
+function encodeCursorAt(base: TranscriptCursorBase, anchorSourceId: string): string {
+  const payload: TranscriptCursorPayload = { ...base, anchorSourceId }
   return Buffer.from(JSON.stringify(payload)).toString("base64url")
+}
+
+function encodeTranscriptCursor(snapshot: FixedTranscriptSnapshot, anchorSourceId: string, cold = false): string {
+  return encodeCursorAt(transcriptCursorBase(snapshot, cold), anchorSourceId)
 }
 
 function decodeTranscriptCursor(cursor: string): TranscriptCursorPayload {
@@ -5566,6 +5610,8 @@ export function readLatestThreadTranscriptPage(
  * fold, no memo, no cached digest. It is the reference a warm read must equal, which is what the socket's
  * FRIZZ_TRANSCRIPT_PUSH_VERIFY net compares every push against (app-socket.ts). Claude transcripts only;
  * for another backend, or a file that is no longer at least that long, it returns undefined.
+ *
+ * `recentPage` cuts the RECENT window from this same read, for a subscriber that asked for one.
  */
 export function readLatestThreadTranscriptPageRead(
   project: Project,
@@ -5573,10 +5619,10 @@ export function readLatestThreadTranscriptPageRead(
   slug: string,
   backendFor?: (kind?: string) => AgentBackend,
   opts: { memo?: MessageJsonMemo; coldAt?: number } = {},
-): { page: TranscriptPage; bytes?: number } | undefined {
-  const read = latestThreadPage(project, storage, slug, backendFor, opts)
+): { page: TranscriptPage; recentPage?: (recent: RecentTranscript) => TranscriptPage; bytes?: number } | undefined {
+  const read = latestThreadPage(project, storage, slug, backendFor, { ...opts, keepRecent: true })
   if (opts.coldAt !== undefined && read.bytes !== opts.coldAt) return undefined
-  return { page: read.page, bytes: read.bytes }
+  return { page: read.page, recentPage: read.recentPage, bytes: read.bytes }
 }
 
 /**
@@ -5590,8 +5636,9 @@ export async function readLatestThreadTranscriptPageWithFiles(
   storage: Storage,
   slug: string,
   backendFor?: (kind?: string) => AgentBackend,
+  recent?: RecentTranscript,
 ): Promise<TranscriptPage> {
-  const { page, projected } = latestThreadPage(project, storage, slug, backendFor)
+  const { page, projected } = latestThreadPage(project, storage, slug, backendFor, { recent })
   if (!projected) return page
   return { ...page, ...(await threadFilesOf(project, storage, slug, projected)) }
 }
@@ -5662,13 +5709,28 @@ async function threadFilesOf(project: Project, storage: Storage, slug: string, p
   return { editedFiles, ...(changes.length > 0 ? { worktreeChanges: changes } : {}), ...(scratch ? { scratch } : {}) }
 }
 
+interface LatestPageOptions {
+  memo?: MessageJsonMemo
+  coldAt?: number
+  recent?: RecentTranscript
+  /** Answer with a `recentPage` as well, for a caller that may cut one later. */
+  keepRecent?: boolean
+}
+
+interface LatestPageRead {
+  page: TranscriptPage
+  recentPage?: (recent: RecentTranscript) => TranscriptPage
+  projected?: readonly TranscriptMessage[]
+  bytes?: number
+}
+
 function latestThreadPage(
   project: Project,
   storage: Storage,
   slug: string,
   backendFor?: (kind?: string) => AgentBackend,
-  opts: { memo?: MessageJsonMemo; coldAt?: number } = {},
-): { page: TranscriptPage; projected?: readonly TranscriptMessage[]; bytes?: number } {
+  opts: LatestPageOptions = {},
+): LatestPageRead {
   return withHeldTranscriptFiles(() => readLatestThreadPage(project, storage, slug, backendFor, opts))
 }
 
@@ -5677,8 +5739,8 @@ function readLatestThreadPage(
   storage: Storage,
   slug: string,
   backendFor: ((kind?: string) => AgentBackend) | undefined,
-  opts: { memo?: MessageJsonMemo; coldAt?: number },
-): { page: TranscriptPage; projected?: readonly TranscriptMessage[]; bytes?: number } {
+  opts: LatestPageOptions,
+): LatestPageRead {
   const { memo, coldAt } = opts
   let source = sourceForThread(project, storage, slug, backendFor)
   if (!source) return { page: emptyLatestTranscriptPage(project, storage, slug) }
@@ -5713,7 +5775,6 @@ function readLatestThreadPage(
   // back for the human's ask, a cursor anchored at the cut sits INSIDE what was already sent, and the
   // first "Load earlier messages" click would page over messages the card is already showing.
   const canonicalStart = latestWindowStart(projected, memo)
-  const latest = latestTranscriptWindow(projected, canonicalStart)
   // The latest window carries the delivery-ledger projection (same as readThreadTranscript): a tracked
   // follow-up renders as its gray queued bubble at the tail even before any JSONL evidence exists. The
   // LATEST page only — earlier pages are settled history a pending send can never belong to.
@@ -5721,20 +5782,66 @@ function readLatestThreadPage(
   // materialises it, and this paginated reader is what the drawer loads with — excluding codex here
   // meant the bubble was present over the socket push but ABSENT on load and on every refetch.
   const row = storage.getSession(slug)
-  const pageMessages = row
-    ? projectDeliveryLedger(latest, parseDeliveryLedger(row.delivery_ledger))
-    : latest
-  return {
-    projected,
-    bytes: snapshot.size,
-    page: {
-      messages: pageMessages,
-      beforeCursor: canonicalStart > 0 ? encodeTranscriptCursor(snapshot, projected[canonicalStart].sourceId!, cold) : null,
-      hasEarlier: canonicalStart > 0,
-      reachedTurnBoundary: true,
-      transcriptKey: snapshot.transcriptKey,
-    },
+  const ledger = row ? parseDeliveryLedger(row.delivery_ledger) : undefined
+  const window = latestTranscriptWindow(projected, canonicalStart)
+  const page: TranscriptPage = {
+    messages: ledger ? projectDeliveryLedger(window, ledger) : window,
+    beforeCursor: canonicalStart > 0 ? encodeTranscriptCursor(snapshot, projected[canonicalStart].sourceId!, cold) : null,
+    hasEarlier: canonicalStart > 0,
+    reachedTurnBoundary: true,
+    transcriptKey: snapshot.transcriptKey,
   }
+  const bytes = snapshot.size
+  if (cold || !projected.length || (opts.recent === undefined && !opts.keepRecent)) return { projected, bytes, page }
+  const ahead = projected.slice(0, canonicalStart).filter(showsAheadOfWindow)
+  const recentPage = recentPageReader({
+    messages: [...ahead, ...projected.slice(canonicalStart)],
+    start: ahead.length,
+    hasEarlier: page.hasEarlier,
+    cursor: transcriptCursorBase(snapshot, cold),
+    transcriptKey: snapshot.transcriptKey,
+    ledger,
+    memo,
+  })
+  return { projected, bytes, page: opts.recent === undefined ? page : recentPage(opts.recent), recentPage }
+}
+
+/** The latest window, with the few messages before it that a window shows ahead of itself. */
+interface KeptWindow {
+  messages: readonly TranscriptMessage[]
+  start: number
+  hasEarlier: boolean
+  cursor: TranscriptCursorBase
+  transcriptKey: string
+  ledger: ReturnType<typeof parseDeliveryLedger> | undefined
+  memo: MessageJsonMemo | undefined
+}
+
+// Out here, on a KeptWindow, because the socket caches the reader with its snapshot: a closure in the read above
+// would hold the thread's whole projection, and for some backends the file's text, past every budget they have.
+function recentPageReader(kept: KeptWindow): (recent: RecentTranscript) => TranscriptPage {
+  return (recent) => {
+    const held = recent === true ? undefined : heldWindowStart(kept, recent)
+    const start = Math.max(kept.start, held ?? recentWindowStart(kept.messages, kept.memo))
+    const window = latestTranscriptWindow(kept.messages, start)
+    const hasEarlier = kept.hasEarlier || start > kept.start
+    return {
+      messages: kept.ledger ? projectDeliveryLedger(window, kept.ledger) : window,
+      beforeCursor: hasEarlier ? encodeCursorAt(kept.cursor, kept.messages[start].sourceId!) : null,
+      hasEarlier,
+      reachedTurnBoundary: true,
+      transcriptKey: kept.transcriptKey,
+    }
+  }
+}
+
+// Where the window a page already holds begins, off its own cursor, or undefined when this transcript is not the
+// one it was cut from. One that begins before the latest window (-1) is answered with the latest window. Only the
+// place is read, never the prefix: the answer replaces what the page holds.
+function heldWindowStart({ messages, cursor }: KeptWindow, recent: string): number | undefined {
+  const held = decodeTranscriptCursor(recent)
+  if (held.sessionId !== cursor.sessionId || held.nativeId !== cursor.nativeId || held.fileKey !== cursor.fileKey) return undefined
+  return messages.findLastIndex((message) => message.sourceId === held.anchorSourceId)
 }
 
 export function readEarlierThreadTranscriptPage(

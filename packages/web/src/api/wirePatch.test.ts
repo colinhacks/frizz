@@ -98,3 +98,23 @@ test("a claim names a long window whole, pinned cards included, and the server's
   const rebuilt = tails.tail({ t: "transcript-tail", slug: "t", from: window.length, drop: 0, keep: window.length, messages: [] })
   assert.deepEqual(rebuilt, window)
 })
+
+test("a phone's subscription asks for the recent window from where its own begins, and a desktop's never does", () => {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "window")
+  const layout = (phone: boolean) => Object.defineProperty(globalThis, "window", { configurable: true, value: { matchMedia: () => ({ matches: phone }) } })
+  const sub = (cached: Parameters<TranscriptTails["sub"]>[1], recent = true) => new TranscriptTails().sub("t", cached, { held: false, recent })
+  const plain = { t: "sub", topic: "transcript", slug: "t" }
+  const page = { messages: [], transcriptKey: "k", hasEarlier: true, beforeCursor: "c-1" }
+  try {
+    layout(true)
+    assert.deepEqual(sub(undefined), { ...plain, recent: true })
+    assert.deepEqual(sub(page), { ...plain, recent: "c-1" })
+    assert.deepEqual(sub({ ...page, hasEarlier: false, beforeCursor: null }), plain, "a page holding the thread from its start asks for all of it")
+    assert.deepEqual(sub(page, false), plain, "a server from before the field is not sent it")
+    layout(false)
+    assert.deepEqual(sub(page), plain)
+  } finally {
+    if (saved) Object.defineProperty(globalThis, "window", saved)
+    else delete (globalThis as { window?: unknown }).window
+  }
+})

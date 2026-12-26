@@ -40,6 +40,24 @@ test("an observed transcript query becomes live after the drip; unobserving rele
   assert.equal(_transcriptLiveState().tracked.has("alpha"), false)
 })
 
+test("a thread whose first read is still coming down is subscribed once it lands", async () => {
+  const qc = makeClient()
+  initTranscriptLive(qc)
+  let land = (_page: { messages: never[] }) => {}
+  const observer = new QueryObserver(qc, {
+    queryKey: ["transcript", "slow"],
+    queryFn: () => new Promise<{ messages: never[] }>((resolve) => { land = resolve }),
+  })
+  const stops = [observer.subscribe(() => {}), observe(qc, "beside")]
+  await sleep(DRIP_WAIT)
+  assert.equal(_transcriptLiveState().tracked.get("slow")?.live, false)
+  assert.equal(_transcriptLiveState().tracked.get("beside")?.live, true)
+  land({ messages: [] })
+  await sleep(DRIP_WAIT)
+  assert.equal(_transcriptLiveState().tracked.get("slow")?.live, true)
+  stops.forEach((stop) => stop())
+})
+
 test("the live window caps at 24 by observation recency; older slugs stay tracked but not live", async () => {
   const qc = makeClient()
   initTranscriptLive(qc)
