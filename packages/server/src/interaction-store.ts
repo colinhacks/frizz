@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto"
 import type Database from "./sqlite.ts"
-import { namedParameters, type Statement } from "./sqlite.ts"
+import type { RowOf } from "./sqlite.ts"
+import type { Cardinality, Materialize, ParamsArg, Query } from "reylo"
+import { written } from "./project-scope.ts"
 import {
   INTERACTION_LIST_MAX,
   CancelInteractionInput,
@@ -23,6 +25,37 @@ import {
   type ResolveInteractionInput as ResolveInteractionInputType,
   type CancelInteractionInput as CancelInteractionInputType,
 } from "@frizz/shared"
+import cancelInteractionQuery from "../queries/interaction_journal/cancel_interaction.sql"
+import cancelProviderInteractionQuery from "../queries/interaction_journal/cancel_provider_interaction.sql"
+import cancelSessionInteractionsQuery from "../queries/interaction_journal/cancel_session_interactions.sql"
+import countPendingInteractionsQuery from "../queries/interaction_journal/count_pending_interactions.sql"
+import expireInteractionsQuery from "../queries/interaction_journal/expire_interactions.sql"
+import getInteractionQuery from "../queries/interaction_journal/get_interaction.sql"
+import getInteractionByProviderRequestQuery from "../queries/interaction_journal/get_interaction_by_provider_request.sql"
+import getInteractionByResponseQuery from "../queries/interaction_journal/get_interaction_by_response.sql"
+import getSessionInteractionQuery from "../queries/interaction_journal/get_session_interaction.sql"
+import hasInteractionEndedSinceQuery from "../queries/interaction_journal/has_interaction_ended_since.sql"
+import insertInteractionQuery from "../queries/interaction_journal/insert_interaction.sql"
+import invalidateProviderInteractionQuery from "../queries/interaction_journal/invalidate_provider_interaction.sql"
+import listExpiredInteractionsQuery from "../queries/interaction_journal/list_expired_interactions.sql"
+import listPendingInteractionsQuery from "../queries/interaction_journal/list_pending_interactions.sql"
+import listSessionPendingInteractionsQuery from "../queries/interaction_journal/list_session_pending_interactions.sql"
+import resolveInteractionQuery from "../queries/interaction_journal/resolve_interaction.sql"
+import resolveProviderInteractionQuery from "../queries/interaction_journal/resolve_provider_interaction.sql"
+import acknowledgeDeliveryQuery from "../queries/interaction_provider_delivery/acknowledge_delivery.sql"
+import cancelDeliveryQuery from "../queries/interaction_provider_delivery/cancel_delivery.sql"
+import cancelExpiredDeliveriesQuery from "../queries/interaction_provider_delivery/cancel_expired_deliveries.sql"
+import cancelSessionDeliveriesQuery from "../queries/interaction_provider_delivery/cancel_session_deliveries.sql"
+import cancelUnsentDeliveryQuery from "../queries/interaction_provider_delivery/cancel_unsent_delivery.sql"
+import claimDeliveryQuery from "../queries/interaction_provider_delivery/claim_delivery.sql"
+import getDeliveryQuery from "../queries/interaction_provider_delivery/get_delivery.sql"
+import getDeliveryByResponseQuery from "../queries/interaction_provider_delivery/get_delivery_by_response.sql"
+import getDeliveryByRpcQuery from "../queries/interaction_provider_delivery/get_delivery_by_rpc.sql"
+import getSessionDeliveryQuery from "../queries/interaction_provider_delivery/get_session_delivery.sql"
+import insertDeliveryQuery from "../queries/interaction_provider_delivery/insert_delivery.sql"
+import listQueuedDeliveriesQuery from "../queries/interaction_provider_delivery/list_queued_deliveries.sql"
+import queueDeliveryQuery from "../queries/interaction_provider_delivery/queue_delivery.sql"
+import rebindDeliveryQuery from "../queries/interaction_provider_delivery/rebind_delivery.sql"
 
 export const INTERACTION_DB_SCHEMA_VERSION = 2
 const INTERACTION_RECORD_SCHEMA_VERSION = 1
@@ -82,7 +115,8 @@ export interface CancelStoredInteractionResult {
   interaction: InteractionRecordType
 }
 
-export type ProviderDeliveryState = "awaiting-user" | "queued" | "sent" | "acknowledged" | "cancelled"
+const PROVIDER_DELIVERY_STATES = ["awaiting-user", "queued", "sent", "acknowledged", "cancelled"] as const
+export type ProviderDeliveryState = (typeof PROVIDER_DELIVERY_STATES)[number]
 
 export interface ProviderRequestBinding {
   provider: string
@@ -177,48 +211,9 @@ export interface InteractionStore {
   dispose(): void
 }
 
-interface InteractionRow {
-  id: string
-  schema_version: number
-  project_id: string
-  thread_slug: string
-  session_id: string
-  session_epoch: number
-  capability_revision: number
-  provider: string
-  provider_request_id: string
-  kind: string
-  request_json: string
-  lifecycle: InteractionLifecycle
-  record_revision: number
-  response_id: string | null
-  response_json: string | null
-  cancellation_reason: InteractionCancellationReasonType | null
-  created_at: string
-  updated_at: string
-  expires_at: string | null
-  completed_at: string | null
-}
+type InteractionRow = RowOf<typeof getInteractionQuery>
 
-interface ProviderDeliveryRow {
-  interaction_id: string
-  project_id: string
-  provider: string
-  logical_request_id: string
-  request_method: string
-  connection_epoch: number
-  rpc_request_id_json: string
-  state: ProviderDeliveryState
-  response_id: string | null
-  provider_response_json: string | null
-  provider_context_json: string | null
-  resolution_json: string | null
-  attempts: number
-  created_at: string
-  updated_at: string
-  sent_at: string | null
-  acknowledged_at: string | null
-}
+type ProviderDeliveryRow = RowOf<typeof getDeliveryQuery>
 
 interface InteractionStoreOptions {
   now?: () => Date
@@ -227,10 +222,9 @@ interface InteractionStoreOptions {
    * The project this store belongs to. Every project's store is built over ONE shared connection, and
    * a card's owner names its project, but several statements reach rows by something else: a deadline,
    * a session, a provider's RPC id, an interaction id. Bound, each of those sees this project's rows
-   * alone (see `own`). `createStorage` always binds it. Unset, they see every project's, which is what
-   * a test driving several projects through one store wants and nothing else should.
+   * alone (see `own`).
    */
-  projectId?: string
+  projectId: string
 }
 
 function iso(now: () => Date): string {
@@ -354,7 +348,8 @@ function rowToProviderDelivery(row: ProviderDeliveryRow): ProviderDelivery {
   }
   const providerResponse = parseObject(row.provider_response_json, "response")
   const providerContext = parseObject(row.provider_context_json, "context")
-  if (!(["awaiting-user", "queued", "sent", "acknowledged", "cancelled"] as const).includes(row.state)) {
+  const state = PROVIDER_DELIVERY_STATES.find((known) => known === row.state)
+  if (state === undefined) {
     throw new InteractionStoreError("corrupt-journal", "provider delivery has an invalid state")
   }
   const responseId = row.response_id === null ? null : InteractionOpaqueId.parse(row.response_id)
@@ -400,7 +395,7 @@ function rowToProviderDelivery(row: ProviderDeliveryRow): ProviderDelivery {
     method: InteractionOpaqueId.parse(row.request_method),
     connectionEpoch: InteractionRevision.parse(row.connection_epoch),
     rpcRequestId: parseRpcRequestId(row.rpc_request_id_json),
-    state: row.state,
+    state,
     responseId,
     providerResponse,
     providerContext,
@@ -548,7 +543,7 @@ export function ensureInteractionSchema(db: Database): void {
   `)
   db.exec(`
     CREATE TABLE IF NOT EXISTS interaction_journal (
-      id                  TEXT PRIMARY KEY,
+      id                  TEXT PRIMARY KEY NOT NULL,
       schema_version      INTEGER NOT NULL CHECK (schema_version = 1),
       project_id          TEXT NOT NULL,
       thread_slug         TEXT NOT NULL,
@@ -581,7 +576,7 @@ export function ensureInteractionSchema(db: Database): void {
     -- write attempt; the interaction journal deliberately remains pending until the provider emits
     -- its explicit resolved notification. A process restart never rewinds SENT to QUEUED.
     CREATE TABLE IF NOT EXISTS interaction_provider_delivery (
-      interaction_id         TEXT PRIMARY KEY REFERENCES interaction_journal(id) ON DELETE CASCADE,
+      interaction_id         TEXT PRIMARY KEY NOT NULL REFERENCES interaction_journal(id) ON DELETE CASCADE,
       project_id             TEXT NOT NULL,
       provider               TEXT NOT NULL,
       logical_request_id     TEXT NOT NULL,
@@ -642,7 +637,7 @@ function dropMachineWideRpcUniqueness(db: Database): void {
   db.transaction(() => {
     db.exec(`
       CREATE TABLE interaction_provider_delivery_rebuilt (
-        interaction_id         TEXT PRIMARY KEY REFERENCES interaction_journal(id) ON DELETE CASCADE,
+        interaction_id         TEXT PRIMARY KEY NOT NULL REFERENCES interaction_journal(id) ON DELETE CASCADE,
         project_id             TEXT NOT NULL,
         provider               TEXT NOT NULL,
         logical_request_id     TEXT NOT NULL,
@@ -677,7 +672,8 @@ function dropMachineWideRpcUniqueness(db: Database): void {
   })()
 }
 
-export function createInteractionStore(db: Database, options: InteractionStoreOptions = {}): InteractionStore {
+export function createInteractionStore(db: Database, options: InteractionStoreOptions): InteractionStore {
+  if (typeof options?.projectId !== "string" || options.projectId.length === 0) throw new Error("an interaction store needs a project id")
   const now = options.now ?? (() => new Date())
   const makeId = options.id ?? randomUUID
   const listeners = new Set<(change: InteractionChange) => void>()
@@ -749,228 +745,19 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
   // called. `deliveryByRpc` and the queued-delivery read matched another project's delivery on the same
   // (epoch, request id), which every project's bridge counts from 1.
   //
-  // So every statement here is prepared through `own`, which REFUSES one that does not name
-  // `@project_id`, at construction, the way ProjectScope does for the rest of the registry. A statement
-  // that already names its owner's project binds that id as before, and `OWN` is the same condition for
-  // the rest: this store's project when it has one, any project when it has none (a test's store).
-  const boundProject = options.projectId ?? null
-  const OWN = "(@project_id IS NULL OR project_id = @project_id)"
-  const own = <_Bind extends unknown[] | object = unknown[], Row = unknown>(sql: string): Statement<Row> => {
-    if (!namedParameters(sql).includes("project_id")) {
-      throw new InteractionStoreError("corrupt-journal", `unscoped interaction statement: ${sql.trim().slice(0, 120)}`)
-    }
-    const statement = db.prepare<any[], Row>(sql)
-    const isBag = (value: unknown) => typeof value === "object" && value !== null && !Array.isArray(value)
-    const bind = (params: any[]): any[] => params.length >= 1 && isBag(params[0])
-      ? [{ ...(params[0] as Record<string, unknown>), project_id: boundProject }, ...params.slice(1)]
-      : [{ project_id: boundProject }, ...params]
-    return {
-      run: (...params: any[]) => statement.run(...bind(params)),
-      get: (...params: any[]) => statement.get(...bind(params)),
-      all: (...params: any[]) => statement.all(...bind(params)),
-    }
+  // So every statement here runs through `own`, which takes only a query that names `:project_id`, the way
+  // ProjectScope does for the rest of the registry, and binds this store's project to it. A call that also
+  // names its owner's project (`projectId`) finds nothing when that is another one: no project has an empty
+  // id. The two INSERTs name the owner's project as a VALUE, so there is no row to filter: `ownOwner`
+  // refuses another project's owner before either runs.
+  const boundProject = options.projectId
+  const own = <Params, Row, C extends Cardinality>(
+    query: Query<Params, Row, C, "sqlite", any> & ("project_id" extends keyof Params ? unknown : never),
+    ...[params]: ParamsArg<Omit<Params, "project_id">> | [Omit<Params, "project_id"> & { projectId: string }]
+  ): Materialize<Row, C> => {
+    const { projectId = boundProject, ...rest } = (params ?? {}) as { projectId?: string }
+    return db.run(query, { ...rest, project_id: projectId === boundProject ? boundProject : "" } as any)
   }
-  const byId = own<[string], InteractionRow>(`SELECT * FROM interaction_journal WHERE id = ? AND ${OWN}`)
-  const byScopedId = own<[string, string, string, string], InteractionRow>(`
-    SELECT * FROM interaction_journal
-    WHERE id = ? AND project_id = ? AND thread_slug = ? AND session_id = ? AND ${OWN}
-  `)
-  const byProviderRequest = own<[string, string, string, number, string, string], InteractionRow>(`
-    SELECT * FROM interaction_journal
-    WHERE project_id = ? AND thread_slug = ? AND session_id = ? AND session_epoch = ? AND provider = ? AND provider_request_id = ?
-      AND ${OWN}
-  `)
-  const byResponseId = own<[string, string], InteractionRow>(
-    `SELECT * FROM interaction_journal WHERE project_id = ? AND response_id = ? AND ${OWN}`,
-  )
-  const deliveryByInteraction = own<[string], ProviderDeliveryRow>(
-    `SELECT * FROM interaction_provider_delivery WHERE interaction_id = ? AND ${OWN}`,
-  )
-  const deliveryByScopedInteraction = own<[string, string, string, string], ProviderDeliveryRow>(`
-    SELECT d.* FROM interaction_provider_delivery d
-    JOIN interaction_journal j ON j.id = d.interaction_id
-    WHERE d.interaction_id = ? AND j.project_id = ? AND j.thread_slug = ? AND j.session_id = ?
-      AND d.project_id = j.project_id AND (@project_id IS NULL OR d.project_id = @project_id)
-  `)
-  const deliveryByRpc = own<[string, number, string], ProviderDeliveryRow>(`
-    SELECT * FROM interaction_provider_delivery
-    WHERE provider = ? AND connection_epoch = ? AND rpc_request_id_json = ? AND ${OWN}
-  `)
-  const deliveryByResponseId = own<[string, string], ProviderDeliveryRow>(
-    `SELECT * FROM interaction_provider_delivery WHERE project_id = ? AND response_id = ? AND ${OWN}`,
-  )
-  const queuedDeliveries = own<[string, number], ProviderDeliveryRow>(`
-    SELECT d.* FROM interaction_provider_delivery d
-    JOIN interaction_journal j ON j.id = d.interaction_id
-    WHERE d.provider = ? AND d.connection_epoch = ? AND d.state = 'queued' AND j.lifecycle = 'pending'
-      AND (@project_id IS NULL OR d.project_id = @project_id)
-    ORDER BY d.created_at ASC, d.interaction_id ASC
-  `)
-  const listPendingStmt = own<[string, string, string, number], InteractionRow>(`
-    SELECT * FROM interaction_journal
-    WHERE project_id = ? AND thread_slug = ? AND session_id = ? AND lifecycle = 'pending' AND ${OWN}
-    ORDER BY created_at ASC, id ASC LIMIT ?
-  `)
-  const pendingCount = own<[string, string, string], { count: number }>(`
-    SELECT COUNT(*) AS count FROM interaction_journal
-    WHERE project_id = ? AND thread_slug = ? AND session_id = ? AND lifecycle = 'pending' AND ${OWN}
-  `)
-  const terminalSince = own<[string, string, string, string], { found: number }>(`
-    SELECT EXISTS (
-      SELECT 1 FROM interaction_journal
-      WHERE project_id = ? AND thread_slug = ? AND session_id = ? AND lifecycle != 'pending' AND completed_at >= ?
-        AND ${OWN}
-    ) AS found
-  `)
-  // The two INSERTs name their project as a VALUE, the owner's, so there is no row to filter: `ownOwner`
-  // refuses an owner from another project before either runs.
-  const insert = db.prepare(`
-    INSERT INTO interaction_journal (
-      id, schema_version, project_id, thread_slug, session_id, session_epoch, capability_revision,
-      provider, provider_request_id, kind, request_json, lifecycle, record_revision,
-      created_at, updated_at, expires_at
-    ) VALUES (
-      @id, @schemaVersion, @projectId, @threadSlug, @sessionId, @sessionEpoch, @capabilityRevision,
-      @provider, @providerRequestId, @kind, @requestJson, 'pending', 0,
-      @createdAt, @createdAt, @expiresAt
-    )
-    ON CONFLICT (project_id, thread_slug, session_id, session_epoch, provider, provider_request_id)
-    DO NOTHING
-  `)
-  const insertDelivery = db.prepare(`
-    INSERT INTO interaction_provider_delivery (
-      interaction_id, project_id, provider, logical_request_id, request_method,
-      connection_epoch, rpc_request_id_json, provider_context_json, state, created_at, updated_at
-    ) VALUES (
-      @interactionId, @projectId, @provider, @logicalRequestId, @method,
-      @connectionEpoch, @rpcRequestIdJson, @providerContextJson, 'awaiting-user', @at, @at
-    )
-  `)
-  const rebindDelivery = own<object>(`
-    UPDATE interaction_provider_delivery SET
-      connection_epoch = @connectionEpoch,
-      rpc_request_id_json = @rpcRequestIdJson,
-      state = CASE WHEN state = 'sent' AND response_id IS NOT NULL THEN 'queued' ELSE state END,
-      updated_at = @at,
-      sent_at = CASE WHEN state = 'sent' AND response_id IS NOT NULL THEN NULL ELSE sent_at END
-    WHERE interaction_id = @interactionId
-      AND state IN ('awaiting-user', 'queued', 'sent')
-      AND connection_epoch <= @connectionEpoch
-      AND NOT (connection_epoch = @connectionEpoch AND rpc_request_id_json = @rpcRequestIdJson)
-      AND ${OWN}
-  `)
-  const queueDelivery = own<object>(`
-    UPDATE interaction_provider_delivery SET
-      state = 'queued', response_id = @responseId,
-      provider_response_json = @providerResponseJson, resolution_json = @resolutionJson,
-      updated_at = @at
-    WHERE interaction_id = @interactionId AND state = 'awaiting-user' AND ${OWN}
-  `)
-  const claimDelivery = own<object>(`
-    UPDATE interaction_provider_delivery SET
-      state = 'sent', attempts = attempts + 1, updated_at = @at, sent_at = @at
-    WHERE interaction_id = @interactionId AND state = 'queued'
-      AND connection_epoch = @connectionEpoch AND rpc_request_id_json = @rpcRequestIdJson AND ${OWN}
-  `)
-  const resolveStmt = own<object>(`
-    UPDATE interaction_journal SET
-      lifecycle = 'resolved', record_revision = record_revision + 1,
-      response_id = @responseId, response_json = @responseJson,
-      cancellation_reason = NULL, updated_at = @resolvedAt, completed_at = @resolvedAt
-    WHERE id = @id AND project_id = @projectId AND thread_slug = @threadSlug AND session_id = @sessionId
-      AND lifecycle = 'pending' AND record_revision = @expectedRecordRevision
-      AND session_epoch = @sessionEpoch AND capability_revision = @capabilityRevision
-      AND (expires_at IS NULL OR expires_at > @resolvedAt) AND ${OWN}
-  `)
-  const providerResolveStmt = own<object>(`
-    UPDATE interaction_journal SET
-      lifecycle = 'resolved', record_revision = record_revision + 1,
-      response_id = @responseId, response_json = @responseJson,
-      cancellation_reason = NULL, updated_at = @resolvedAt, completed_at = @resolvedAt
-    WHERE id = @id AND lifecycle = 'pending'
-      AND session_epoch = @sessionEpoch AND capability_revision = @capabilityRevision AND ${OWN}
-  `)
-  const cancelStmt = own<object>(`
-    UPDATE interaction_journal SET
-      lifecycle = 'cancelled', record_revision = record_revision + 1,
-      cancellation_reason = 'user-cancelled', updated_at = @cancelledAt, completed_at = @cancelledAt
-    WHERE id = @id AND project_id = @projectId AND thread_slug = @threadSlug AND session_id = @sessionId
-      AND lifecycle = 'pending' AND record_revision = @expectedRecordRevision
-      AND session_epoch = @sessionEpoch AND capability_revision = @capabilityRevision
-      AND (expires_at IS NULL OR expires_at > @cancelledAt) AND ${OWN}
-  `)
-  const providerCancelStmt = own<object>(`
-    UPDATE interaction_journal SET
-      lifecycle = 'cancelled', record_revision = record_revision + 1,
-      cancellation_reason = 'provider-cancelled', updated_at = @at, completed_at = @at
-    WHERE id = @id AND lifecycle = 'pending' AND ${OWN}
-  `)
-  const invalidateProviderStmt = own<object>(`
-    UPDATE interaction_journal SET
-      lifecycle = 'cancelled', record_revision = record_revision + 1,
-      cancellation_reason = @reason, updated_at = @at, completed_at = @at
-    WHERE id = @id AND project_id = @projectId AND thread_slug = @threadSlug
-      AND session_id = @sessionId AND lifecycle = 'pending' AND ${OWN}
-  `)
-  const acknowledgeDeliveryStmt = own<object>(`
-    UPDATE interaction_provider_delivery SET
-      state = 'acknowledged', updated_at = @at, acknowledged_at = @at
-    WHERE interaction_id = @interactionId AND state = 'sent' AND ${OWN}
-  `)
-  const cancelDeliveryStmt = own<object>(`
-    UPDATE interaction_provider_delivery SET
-      state = 'cancelled', updated_at = @at, acknowledged_at = @at
-    WHERE interaction_id = @interactionId AND state IN ('awaiting-user', 'queued') AND ${OWN}
-  `)
-  const cancelActiveDeliveryStmt = own<object>(`
-    UPDATE interaction_provider_delivery SET
-      state = 'cancelled', updated_at = @at, acknowledged_at = @at
-    WHERE interaction_id = @interactionId AND state IN ('awaiting-user', 'queued', 'sent') AND ${OWN}
-  `)
-  const pendingForSession = own<[string, string], InteractionRow>(`
-    SELECT * FROM interaction_journal WHERE thread_slug = ? AND session_id = ? AND lifecycle = 'pending' AND ${OWN}
-  `)
-  const cancelSessionStmt = own<object>(`
-    UPDATE interaction_journal SET
-      lifecycle = 'cancelled', record_revision = record_revision + 1,
-      cancellation_reason = @reason, updated_at = @at, completed_at = @at
-    WHERE thread_slug = @threadSlug AND session_id = @sessionId AND lifecycle = 'pending' AND ${OWN}
-  `)
-  const cancelSessionDeliveriesStmt = own<object>(`
-    UPDATE interaction_provider_delivery SET
-      state = 'cancelled', updated_at = @at, acknowledged_at = @at
-    WHERE state IN ('awaiting-user', 'queued', 'sent') AND ${OWN} AND interaction_id IN (
-      SELECT id FROM interaction_journal
-      WHERE thread_slug = @threadSlug AND session_id = @sessionId AND lifecycle = 'cancelled' AND ${OWN}
-    )
-  `)
-  const dueStmt = own<[string], InteractionRow>(`
-    SELECT j.* FROM interaction_journal j
-    WHERE j.lifecycle = 'pending' AND j.expires_at IS NOT NULL AND j.expires_at <= ?
-      AND (@project_id IS NULL OR j.project_id = @project_id)
-      AND NOT EXISTS (
-        SELECT 1 FROM interaction_provider_delivery d
-        WHERE d.interaction_id = j.id AND d.state IN ('queued', 'sent')
-      )
-  `)
-  const expireStmt = own<object>(`
-    UPDATE interaction_journal SET
-      lifecycle = 'expired', record_revision = record_revision + 1,
-      cancellation_reason = 'expired', updated_at = @at, completed_at = @at
-    WHERE lifecycle = 'pending' AND expires_at IS NOT NULL AND expires_at <= @at
-      AND ${OWN}
-      AND NOT EXISTS (
-        SELECT 1 FROM interaction_provider_delivery d
-        WHERE d.interaction_id = interaction_journal.id AND d.state IN ('queued', 'sent')
-      )
-  `)
-  const expireDeliveriesStmt = own<object>(`
-    UPDATE interaction_provider_delivery SET
-      state = 'cancelled', updated_at = @at, acknowledged_at = @at
-    WHERE state = 'awaiting-user' AND ${OWN} AND interaction_id IN (
-      SELECT id FROM interaction_journal WHERE lifecycle = 'expired' AND ${OWN}
-    )
-  `)
 
   function changeKey(change: InteractionChange): string {
     return [
@@ -1003,7 +790,7 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
     deferredChanges.clear()
     for (const expected of pending) {
       try {
-        const row = byId.get(expected.interactionId)
+        const row = own(getInteractionQuery, { id: expected.interactionId })
         if (!row) continue
         const current = changeOf(rowToRecord(row))
         if (changeKey(current) === changeKey(expected)) publish(current)
@@ -1036,7 +823,7 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
   /** A store bound to a project journals for that project alone (see `own`). `createProviderRequest`
    *  journals through `createTxn` too, so this one check covers both INSERTs. */
   function ownOwner(owner: { projectId: string }): void {
-    if (boundProject !== null && owner.projectId !== boundProject) {
+    if (owner.projectId !== boundProject) {
       throw new InteractionStoreError("owner-mismatch", "interaction belongs to another project")
     }
   }
@@ -1045,14 +832,7 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
     const request = InteractionRequest.parse(raw)
     ownOwner(request.owner)
     const requestJson = canonicalJson(request)
-    const existing = byProviderRequest.get(
-      request.owner.projectId,
-      request.owner.threadSlug,
-      request.owner.sessionId,
-      request.owner.sessionEpoch,
-      request.provider.kind,
-      request.providerRequestId,
-    )
+    const existing = own(getInteractionByProviderRequestQuery, { ...request.owner, provider: request.provider.kind, providerRequestId: request.providerRequestId })
     if (existing) {
       if (existing.request_json !== requestJson) {
         throw new InteractionStoreError("provider-id-conflict", "provider request id was reused with different interaction data")
@@ -1063,13 +843,13 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
     if (request.expiresAt !== null && request.expiresAt <= createdAt) {
       throw new InteractionStoreError("expired", "interaction already expired before it was journaled")
     }
-    const count = pendingCount.get(request.owner.projectId, request.owner.threadSlug, request.owner.sessionId)?.count ?? 0
+    const { count } = own(countPendingInteractionsQuery, request.owner)
     if (count >= INTERACTION_LIST_MAX) throw new InteractionStoreError("capacity", "too many pending interactions for this session")
 
     const id = InteractionOpaqueId.parse(makeId())
     let changes: number
     try {
-      changes = insert.run({
+      changes = written(db.run(insertInteractionQuery, {
         id,
         schemaVersion: INTERACTION_RECORD_SCHEMA_VERSION,
         projectId: request.owner.projectId,
@@ -1083,26 +863,19 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
         requestJson,
         createdAt,
         expiresAt: request.expiresAt,
-      }).changes
+      }))
     } catch (error) {
-      if (byId.get(id)) throw new InteractionStoreError("id-conflict", "generated interaction id already exists")
+      if (own(getInteractionQuery, { id })) throw new InteractionStoreError("id-conflict", "generated interaction id already exists")
       throw error
     }
     if (changes === 1) {
-      const inserted = byId.get(id)
+      const inserted = own(getInteractionQuery, { id })
       if (!inserted) throw new InteractionStoreError("corrupt-journal", "created interaction disappeared from its journal")
       return { effect: "created", interaction: rowToRecord(inserted) }
     }
 
     // Another connection won the unique provider-request race after our initial read.
-    const winner = byProviderRequest.get(
-      request.owner.projectId,
-      request.owner.threadSlug,
-      request.owner.sessionId,
-      request.owner.sessionEpoch,
-      request.provider.kind,
-      request.providerRequestId,
-    )
+    const winner = own(getInteractionByProviderRequestQuery, { ...request.owner, provider: request.provider.kind, providerRequestId: request.providerRequestId })
     if (!winner || winner.request_json !== requestJson) {
       throw new InteractionStoreError("provider-id-conflict", "provider request id was reused with different interaction data")
     }
@@ -1126,24 +899,24 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
     if (interaction.lifecycle !== "pending") {
       throw new InteractionStoreError("not-pending", "provider request is already terminal")
     }
-    const existing = deliveryByInteraction.get(interaction.id)
+    const existing = own(getDeliveryQuery, { interactionId: interaction.id })
     const at = iso(now)
     if (!existing) {
       try {
-        insertDelivery.run({
+        db.run(insertDeliveryQuery, {
           interactionId: interaction.id,
           projectId: interaction.owner.projectId,
           ...binding,
           at,
         })
       } catch (error) {
-        const collision = deliveryByRpc.get(binding.provider, binding.connectionEpoch, binding.rpcRequestIdJson)
+        const collision = own(getDeliveryByRpcQuery, binding)
         if (collision?.interaction_id !== interaction.id) {
           throw new InteractionStoreError("provider-id-conflict", "provider request id is already bound to another interaction")
         }
         throw error
       }
-      return { ...result, delivery: rowToProviderDelivery(deliveryByInteraction.get(interaction.id)!) }
+      return { ...result, delivery: rowToProviderDelivery(own(getDeliveryQuery, { interactionId: interaction.id })!) }
     }
 
     if (
@@ -1166,23 +939,23 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
       existing.rpc_request_id_json !== binding.rpcRequestIdJson
     ) {
       try {
-        const changed = rebindDelivery.run({
+        const changed = written(own(rebindDeliveryQuery, {
           interactionId: interaction.id,
           connectionEpoch: binding.connectionEpoch,
           rpcRequestIdJson: binding.rpcRequestIdJson,
           at,
-        }).changes
+        }))
         if (changed !== 1) throw new InteractionStoreError("stale-session", "provider request could not be rebound")
       } catch (error) {
         if (error instanceof InteractionStoreError) throw error
-        const collision = deliveryByRpc.get(binding.provider, binding.connectionEpoch, binding.rpcRequestIdJson)
+        const collision = own(getDeliveryByRpcQuery, binding)
         if (collision?.interaction_id !== interaction.id) {
           throw new InteractionStoreError("provider-id-conflict", "provider request id is already bound to another interaction")
         }
         throw error
       }
     }
-    return { ...result, delivery: rowToProviderDelivery(deliveryByInteraction.get(interaction.id)!) }
+    return { ...result, delivery: rowToProviderDelivery(own(getDeliveryQuery, { interactionId: interaction.id })!) }
   })
 
   const queueProviderResponseTxn = db.transaction((
@@ -1194,7 +967,7 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
     if (input.slug !== scope.threadSlug || input.sessionId !== scope.sessionId) {
       throw new InteractionStoreError("owner-mismatch", "interaction does not belong to this project session")
     }
-    const currentRow = byScopedId.get(input.interactionId, scope.projectId, scope.threadSlug, scope.sessionId)
+    const currentRow = own(getSessionInteractionQuery, { ...scope, id: input.interactionId })
     if (!currentRow) throw new InteractionStoreError("not-found", "interaction not found")
     const current = rowToRecord(currentRow)
     assertEpochs(current, input)
@@ -1215,7 +988,7 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
     }
     const providerResponseJson = boundedProviderJson(providerResponse)
     const resolutionJson = canonicalJson(resolution)
-    const deliveryRow = deliveryByInteraction.get(current.id)
+    const deliveryRow = own(getDeliveryQuery, { interactionId: current.id })
     if (!deliveryRow) throw new InteractionStoreError("not-found", "interaction has no provider delivery binding")
     const delivery = rowToProviderDelivery(deliveryRow)
 
@@ -1235,27 +1008,27 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
       }
     }
 
-    const responseOwner = deliveryByResponseId.get(scope.projectId, input.responseId)
+    const responseOwner = own(getDeliveryByResponseQuery, { projectId: scope.projectId, responseId: input.responseId })
     if (responseOwner && responseOwner.interaction_id !== current.id) {
       throw new InteractionStoreError("response-id-conflict", "response id was reused for another interaction")
     }
-    const journalResponseOwner = byResponseId.get(scope.projectId, input.responseId)
+    const journalResponseOwner = own(getInteractionByResponseQuery, { projectId: scope.projectId, responseId: input.responseId })
     if (journalResponseOwner && journalResponseOwner.id !== current.id) {
       throw new InteractionStoreError("response-id-conflict", "response id was reused for another interaction")
     }
     if (delivery.state !== "awaiting-user") throw new InteractionStoreError("not-pending", "provider delivery is no longer awaiting a response")
     try {
-      const changed = queueDelivery.run({
+      const changed = written(own(queueDeliveryQuery, {
         interactionId: current.id,
         responseId: input.responseId,
         providerResponseJson,
         resolutionJson,
         at,
-      }).changes
+      }))
       if (changed !== 1) throw new InteractionStoreError("stale-revision", "provider response queue changed concurrently")
     } catch (error) {
       if (error instanceof InteractionStoreError) throw error
-      const owner = deliveryByResponseId.get(scope.projectId, input.responseId)
+      const owner = own(getDeliveryByResponseQuery, { projectId: scope.projectId, responseId: input.responseId })
       if (owner?.interaction_id !== current.id) {
         throw new InteractionStoreError("response-id-conflict", "response id was reused for another interaction")
       }
@@ -1264,7 +1037,7 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
     return {
       effect: "queued",
       interaction: current,
-      delivery: rowToProviderDelivery(deliveryByInteraction.get(current.id)!),
+      delivery: rowToProviderDelivery(own(getDeliveryQuery, { interactionId: current.id })!),
     }
   })
 
@@ -1276,23 +1049,23 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
     const id = InteractionOpaqueId.parse(interactionId)
     const epoch = InteractionRevision.parse(connectionEpoch)
     const requestId = rpcRequestIdJson(rawRpcRequestId)
-    const row = deliveryByInteraction.get(id)
+    const row = own(getDeliveryQuery, { interactionId: id })
     if (!row) throw new InteractionStoreError("not-found", "provider delivery not found")
-    const journal = byId.get(id)
+    const journal = own(getInteractionQuery, { id })
     if (!journal || journal.lifecycle !== "pending") throw new InteractionStoreError("not-pending", "interaction is no longer pending")
     if (row.connection_epoch !== epoch || row.rpc_request_id_json !== requestId) {
       throw new InteractionStoreError("stale-session", "provider delivery binding is stale")
     }
     if (row.state === "sent") throw new InteractionStoreError("not-pending", "provider delivery was already claimed for send")
     if (row.state !== "queued") throw new InteractionStoreError("not-pending", "provider delivery is not queued")
-    const changed = claimDelivery.run({
+    const changed = written(own(claimDeliveryQuery, {
       interactionId: id,
       connectionEpoch: epoch,
       rpcRequestIdJson: requestId,
       at: iso(now),
-    }).changes
+    }))
     if (changed !== 1) throw new InteractionStoreError("stale-revision", "provider delivery changed concurrently")
-    return rowToProviderDelivery(deliveryByInteraction.get(id)!)
+    return rowToProviderDelivery(own(getDeliveryQuery, { interactionId: id })!)
   })
 
   const acknowledgeProviderResponseTxn = db.transaction((
@@ -1304,10 +1077,10 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
     const parsedProvider = InteractionOpaqueId.parse(provider)
     const epoch = InteractionRevision.parse(connectionEpoch)
     const requestId = rpcRequestIdJson(rawRpcRequestId)
-    const delivery = deliveryByRpc.get(parsedProvider, epoch, requestId)
+    const delivery = own(getDeliveryByRpcQuery, { provider: parsedProvider, connectionEpoch: epoch, rpcRequestIdJson: requestId })
     if (!delivery) return undefined
     const decodedDelivery = rowToProviderDelivery(delivery)
-    const currentRow = byId.get(delivery.interaction_id)
+    const currentRow = own(getInteractionQuery, { id: delivery.interaction_id })
     if (!currentRow) throw new InteractionStoreError("corrupt-journal", "provider delivery lost its interaction")
     const current = rowToRecord(currentRow)
     if (decodedDelivery.projectId !== current.owner.projectId || decodedDelivery.interactionId !== current.id) {
@@ -1322,7 +1095,7 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
     }
     if (current.lifecycle !== "pending") {
       if (["awaiting-user", "queued", "sent"].includes(delivery.state)) {
-        cancelActiveDeliveryStmt.run({ interactionId: current.id, at: iso(now) })
+        own(cancelDeliveryQuery, { interactionId: current.id, at: iso(now) })
       }
       return { effect: "already-terminal", interaction: current }
     }
@@ -1338,35 +1111,35 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
       }
       const resolution = InteractionResolution.parse({ ...staged.data, resolvedAt: at })
       try {
-        const changed = providerResolveStmt.run({
+        const changed = written(own(resolveProviderInteractionQuery, {
           id: current.id,
           sessionEpoch: current.owner.sessionEpoch,
           capabilityRevision: current.owner.capabilityRevision,
           responseId: delivery.response_id,
           responseJson: canonicalJson(resolution),
           resolvedAt: at,
-        }).changes
+        }))
         if (changed !== 1) throw new InteractionStoreError("stale-revision", "interaction changed before provider acknowledgement")
       } catch (error) {
         if (error instanceof InteractionStoreError) throw error
-        const owner = byResponseId.get(current.owner.projectId, delivery.response_id)
+        const owner = own(getInteractionByResponseQuery, { projectId: current.owner.projectId, responseId: delivery.response_id })
         if (owner?.id !== current.id) throw new InteractionStoreError("response-id-conflict", "response id was reused for another interaction")
         throw error
       }
-      if (acknowledgeDeliveryStmt.run({ interactionId: current.id, at }).changes !== 1) {
+      if (written(own(acknowledgeDeliveryQuery, { interactionId: current.id, at })) !== 1) {
         throw new InteractionStoreError("stale-revision", "provider delivery acknowledgement changed concurrently")
       }
-      return { effect: "resolved", interaction: rowToRecord(byId.get(current.id)!) }
+      return { effect: "resolved", interaction: rowToRecord(own(getInteractionQuery, { id: current.id })!) }
     }
 
     if (delivery.state === "awaiting-user" || delivery.state === "queued") {
-      if (providerCancelStmt.run({ id: current.id, at }).changes !== 1) {
+      if (written(own(cancelProviderInteractionQuery, { id: current.id, at })) !== 1) {
         throw new InteractionStoreError("stale-revision", "interaction changed before provider cancellation")
       }
-      if (cancelDeliveryStmt.run({ interactionId: current.id, at }).changes !== 1) {
+      if (written(own(cancelUnsentDeliveryQuery, { interactionId: current.id, at })) !== 1) {
         throw new InteractionStoreError("stale-revision", "provider delivery cancellation changed concurrently")
       }
-      return { effect: "cancelled", interaction: rowToRecord(byId.get(current.id)!) }
+      return { effect: "cancelled", interaction: rowToRecord(own(getInteractionQuery, { id: current.id })!) }
     }
 
     return { effect: "already-terminal", interaction: current }
@@ -1381,10 +1154,10 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
     const projectId = InteractionOpaqueId.parse(scope.projectId)
     const threadSlug = InteractionOpaqueId.parse(scope.threadSlug)
     const sessionId = InteractionOpaqueId.parse(scope.sessionId)
-    const currentRow = byScopedId.get(interactionId, projectId, threadSlug, sessionId)
+    const currentRow = own(getSessionInteractionQuery, { id: interactionId, projectId, threadSlug, sessionId })
     if (!currentRow) throw new InteractionStoreError("not-found", "provider interaction not found")
     const current = rowToRecord(currentRow)
-    const deliveryRow = deliveryByInteraction.get(current.id)
+    const deliveryRow = own(getDeliveryQuery, { interactionId: current.id })
     if (!deliveryRow) throw new InteractionStoreError("not-found", "interaction has no provider delivery binding")
     const delivery = rowToProviderDelivery(deliveryRow)
     if (delivery.projectId !== current.owner.projectId || delivery.interactionId !== current.id) {
@@ -1398,23 +1171,23 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
     }
     const responseInFlight = delivery.state === "queued" || delivery.state === "sent"
     const at = iso(now)
-    if (invalidateProviderStmt.run({
+    if (written(own(invalidateProviderInteractionQuery, {
       id: current.id,
       projectId,
       threadSlug,
       sessionId,
       reason,
       at,
-    }).changes !== 1) {
+    })) !== 1) {
       throw new InteractionStoreError("stale-revision", "provider interaction changed during invalidation")
     }
-    if (cancelActiveDeliveryStmt.run({ interactionId: current.id, at }).changes !== 1) {
+    if (written(own(cancelDeliveryQuery, { interactionId: current.id, at })) !== 1) {
       throw new InteractionStoreError("stale-revision", "provider delivery changed during invalidation")
     }
     return {
       effect: responseInFlight ? "response-in-flight" : "cancelled",
-      interaction: rowToRecord(byId.get(current.id)!),
-      delivery: rowToProviderDelivery(deliveryByInteraction.get(current.id)!),
+      interaction: rowToRecord(own(getInteractionQuery, { id: current.id })!),
+      delivery: rowToProviderDelivery(own(getDeliveryQuery, { interactionId: current.id })!),
     }
   })
 
@@ -1423,11 +1196,11 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
     if (input.slug !== scope.threadSlug || input.sessionId !== scope.sessionId) {
       throw new InteractionStoreError("owner-mismatch", "interaction does not belong to this project session")
     }
-    const currentRow = byScopedId.get(input.interactionId, scope.projectId, scope.threadSlug, scope.sessionId)
+    const currentRow = own(getSessionInteractionQuery, { ...scope, id: input.interactionId })
     if (!currentRow) throw new InteractionStoreError("not-found", "interaction not found")
     const current = rowToRecord(currentRow)
     assertEpochs(current, input)
-    if (deliveryByInteraction.get(current.id)) {
+    if (own(getDeliveryQuery, { interactionId: current.id })) {
       throw new InteractionStoreError("invalid-response", "provider-backed interaction must use acknowledged delivery")
     }
     const at = iso(now)
@@ -1443,13 +1216,13 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
     if (current.lifecycle !== "pending") throw new InteractionStoreError("not-pending", "interaction is no longer pending")
     if (current.recordRevision !== input.expectedRecordRevision) throw new InteractionStoreError("stale-revision", "interaction record revision is stale")
 
-    const queuedResponseOwner = deliveryByResponseId.get(scope.projectId, input.responseId)
+    const queuedResponseOwner = own(getDeliveryByResponseQuery, { projectId: scope.projectId, responseId: input.responseId })
     if (queuedResponseOwner && queuedResponseOwner.interaction_id !== current.id) {
       throw new InteractionStoreError("response-id-conflict", "response id was reused for another interaction")
     }
 
     try {
-      const changed = resolveStmt.run({
+      const changed = written(own(resolveInteractionQuery, {
         id: input.interactionId,
         projectId: scope.projectId,
         threadSlug: scope.threadSlug,
@@ -1460,15 +1233,15 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
         responseId: input.responseId,
         responseJson: canonicalJson(resolution),
         resolvedAt: at,
-      }).changes
-      if (changed === 1) return { effect: "resolved", interaction: rowToRecord(byId.get(input.interactionId)!) }
+      }))
+      if (changed === 1) return { effect: "resolved", interaction: rowToRecord(own(getInteractionQuery, { id: input.interactionId })!) }
     } catch (error) {
-      const owner = byResponseId.get(scope.projectId, input.responseId)
+      const owner = own(getInteractionByResponseQuery, { projectId: scope.projectId, responseId: input.responseId })
       if (owner?.id !== input.interactionId) throw new InteractionStoreError("response-id-conflict", "response id was reused for another interaction")
       throw error
     }
 
-    const after = rowToRecord(byId.get(input.interactionId)!)
+    const after = rowToRecord(own(getInteractionQuery, { id: input.interactionId })!)
     if (after.lifecycle === "resolved" && after.resolution?.responseId === input.responseId && comparableResolution(after.resolution) === comparableResolution(resolution)) {
       return { effect: "already-resolved", interaction: after }
     }
@@ -1484,11 +1257,11 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
     if (input.slug !== scope.threadSlug || input.sessionId !== scope.sessionId) {
       throw new InteractionStoreError("owner-mismatch", "interaction does not belong to this project session")
     }
-    const currentRow = byScopedId.get(input.interactionId, scope.projectId, scope.threadSlug, scope.sessionId)
+    const currentRow = own(getSessionInteractionQuery, { ...scope, id: input.interactionId })
     if (!currentRow) throw new InteractionStoreError("not-found", "interaction not found")
     const current = rowToRecord(currentRow)
     assertEpochs(current, input)
-    if (deliveryByInteraction.get(current.id)) {
+    if (own(getDeliveryQuery, { interactionId: current.id })) {
       throw new InteractionStoreError("invalid-response", "provider-backed interaction must use its advertised provider decision")
     }
     if (current.lifecycle === "cancelled" && current.cancellationReason === "user-cancelled") {
@@ -1498,7 +1271,7 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
     if (current.lifecycle !== "pending") throw new InteractionStoreError("not-pending", "interaction is no longer pending")
     if (current.recordRevision !== input.expectedRecordRevision) throw new InteractionStoreError("stale-revision", "interaction record revision is stale")
     const at = iso(now)
-    const changed = cancelStmt.run({
+    const changed = written(own(cancelInteractionQuery, {
       id: input.interactionId,
       projectId: scope.projectId,
       threadSlug: scope.threadSlug,
@@ -1507,9 +1280,9 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
       capabilityRevision: input.capabilityRevision,
       expectedRecordRevision: input.expectedRecordRevision,
       cancelledAt: at,
-    }).changes
-    if (changed === 1) return { effect: "cancelled", interaction: rowToRecord(byId.get(input.interactionId)!) }
-    const after = rowToRecord(byId.get(input.interactionId)!)
+    }))
+    if (changed === 1) return { effect: "cancelled", interaction: rowToRecord(own(getInteractionQuery, { id: input.interactionId })!) }
+    const after = rowToRecord(own(getInteractionQuery, { id: input.interactionId })!)
     if (after.lifecycle === "cancelled" && after.cancellationReason === "user-cancelled") {
       return { effect: "already-cancelled", interaction: after }
     }
@@ -1520,28 +1293,28 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
   })
 
   const cancelForSessionTxn = db.transaction((threadSlug: string, sessionId: string, reason: Exclude<InteractionCancellationReasonType, "expired">) => {
-    const before = pendingForSession.all(threadSlug, sessionId)
+    const before = own(listSessionPendingInteractionsQuery, { threadSlug, sessionId })
     if (before.length === 0) return []
     const at = iso(now)
-    cancelSessionStmt.run({ threadSlug, sessionId, reason, at })
-    cancelSessionDeliveriesStmt.run({ threadSlug, sessionId, at })
-    return before.map((row) => rowToRecord(byId.get(row.id)!))
+    own(cancelSessionInteractionsQuery, { threadSlug, sessionId, reason, at })
+    own(cancelSessionDeliveriesQuery, { threadSlug, sessionId, at })
+    return before.map((row) => rowToRecord(own(getInteractionQuery, { id: row.id })!))
   })
 
   const withdrawTxn = db.transaction((scope: InteractionSessionScope, interactionId: string): InteractionRecordType | undefined => {
-    const row = byScopedId.get(interactionId, scope.projectId, scope.threadSlug, scope.sessionId)
+    const row = own(getSessionInteractionQuery, { ...scope, id: interactionId })
     if (!row || row.lifecycle !== "pending") return undefined
-    if (deliveryByInteraction.get(row.id)) throw new InteractionStoreError("invalid-response", "a provider-delivered interaction is withdrawn through invalidateProviderRequest")
-    if (providerCancelStmt.run({ id: row.id, at: iso(now) }).changes !== 1) return undefined
-    return rowToRecord(byId.get(row.id)!)
+    if (own(getDeliveryQuery, { interactionId: row.id })) throw new InteractionStoreError("invalid-response", "a provider-delivered interaction is withdrawn through invalidateProviderRequest")
+    if (written(own(cancelProviderInteractionQuery, { id: row.id, at: iso(now) })) !== 1) return undefined
+    return rowToRecord(own(getInteractionQuery, { id: row.id })!)
   })
 
   const expireTxn = db.transaction((at: string) => {
-    const before = dueStmt.all(at)
+    const before = own(listExpiredInteractionsQuery, { at })
     if (before.length === 0) return []
-    expireStmt.run({ at })
-    expireDeliveriesStmt.run({ at })
-    return before.map((row) => rowToRecord(byId.get(row.id)!))
+    own(expireInteractionsQuery, { at })
+    own(cancelExpiredDeliveriesQuery, { at })
+    return before.map((row) => rowToRecord(own(getInteractionQuery, { id: row.id })!))
   })
 
   return {
@@ -1567,18 +1340,18 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
     get(scope, interactionId) {
       const expired = expireTxn(iso(now))
       emit(expired)
-      const row = byScopedId.get(interactionId, scope.projectId, scope.threadSlug, scope.sessionId)
+      const row = own(getSessionInteractionQuery, { ...scope, id: interactionId })
       if (!row) return undefined
       return rowToRecord(row)
     },
     listPending(scope) {
       const expired = expireTxn(iso(now))
       emit(expired)
-      return listPendingStmt.all(scope.projectId, scope.threadSlug, scope.sessionId, INTERACTION_LIST_MAX).map(rowToRecord)
+      return own(listPendingInteractionsQuery, { ...scope, limit: INTERACTION_LIST_MAX }).map(rowToRecord)
     },
     settledSince(scope, since) {
-      if ((pendingCount.get(scope.projectId, scope.threadSlug, scope.sessionId)?.count ?? 0) > 0) return false
-      return terminalSince.get(scope.projectId, scope.threadSlug, scope.sessionId, since)?.found === 1
+      if (own(countPendingInteractionsQuery, scope).count > 0) return false
+      return own(hasInteractionEndedSinceQuery, { ...scope, since }).found
     },
     resolve(scope, input) {
       const expired = expireTxn(iso(now))
@@ -1588,12 +1361,7 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
       return result
     },
     providerDelivery(scope, interactionId) {
-      const row = deliveryByScopedInteraction.get(
-        InteractionOpaqueId.parse(interactionId),
-        InteractionOpaqueId.parse(scope.projectId),
-        InteractionOpaqueId.parse(scope.threadSlug),
-        InteractionOpaqueId.parse(scope.sessionId),
-      )
+      const row = own(getSessionDeliveryQuery, { interactionId: InteractionOpaqueId.parse(interactionId), projectId: InteractionOpaqueId.parse(scope.projectId), threadSlug: InteractionOpaqueId.parse(scope.threadSlug), sessionId: InteractionOpaqueId.parse(scope.sessionId) })
       return row ? rowToProviderDelivery(row) : undefined
     },
     queueProviderResponse(scope, input, providerResponse) {
@@ -1606,11 +1374,11 @@ export function createInteractionStore(db: Database, options: InteractionStoreOp
     listQueuedProviderResponses(provider, connectionEpoch) {
       const parsedProvider = InteractionOpaqueId.parse(provider)
       const epoch = InteractionRevision.parse(connectionEpoch)
-      return queuedDeliveries.all(parsedProvider, epoch).map(rowToProviderDelivery)
+      return own(listQueuedDeliveriesQuery, { provider: parsedProvider, connectionEpoch: epoch }).map(rowToProviderDelivery)
     },
     claimProviderResponseForSend(interactionId, connectionEpoch, rpcRequestId) {
       const delivery = claimProviderResponseTxn.immediate(interactionId, connectionEpoch, rpcRequestId)
-      const row = byId.get(delivery.interactionId)
+      const row = own(getInteractionQuery, { id: delivery.interactionId })
       if (row) emit([rowToRecord(row)])
       return delivery
     },

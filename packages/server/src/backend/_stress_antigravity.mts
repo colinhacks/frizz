@@ -32,7 +32,7 @@ const rigs: Rig[] = []
 function rig(opts: RigOpts = {}): Rig {
   const stateDir = opts.stateDir ?? mkdtempSync(join(tmpdir(), "agy-stress-"))
   const log = join(stateDir, "agy-frames.jsonl")
-  const store = createInteractionStore(new Database(opts.persistentStore ? join(stateDir, "interactions.db") : ":memory:"))
+  const store = createInteractionStore(new Database(opts.persistentStore ? join(stateDir, "interactions.db") : ":memory:"), { projectId: "proj-1" })
   const r: Rig = { stateDir, store, log, status: 0, diagnostics: [], bridge: undefined as unknown as AntigravityBridge }
   const asNode = <T extends { command: string; args: readonly string[] }>(o: T): T => ({ ...o, command: process.execPath, args: [FAKE, ...o.args] })
   r.bridge = createAntigravityBridge({

@@ -496,7 +496,7 @@ test("a child's rest is handed over at the next sweep, however lately a wake of 
   w.storage.armThreadTimer({ id: "tmr_1", slug: "worker", prompt: "Look again.", fireAtMs: Date.now() - 5_000, createdAtMs: Date.now() - 6_000 })
   await w.scheduler.tick()
   assert.deepEqual(w.woken.map((wake) => wake.slug), ["worker"])
-  const open = () => w.storage.scope.prepare("SELECT state FROM wake_delivery WHERE project_id = @project_id AND thread_slug = ?").all("worker")
+  const open = () => w.storage.db.prepare("SELECT state FROM wake_delivery WHERE project_id = ? AND thread_slug = ?").all(w.storage.projectId, "worker")
   assert.deepEqual(open(), [{ state: "leased" }])
   w.restAgain("worker", { turn: "idle", lastFence: { kind: "done", body: "- Looked again.", hints: [] } })
   await w.scheduler.tick()

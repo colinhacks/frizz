@@ -47,6 +47,7 @@ test("dev supervisor classifies runtime and launcher/config changes without touc
   assert.equal(isDevServerSource(join(shared, "index.ts")), true)
   assert.equal(isDevServerSource(join(rpc, "client.ts")), true)
   assert.equal(classifyDevChange(join(server, "router.ts")), "child")
+  assert.equal(classifyDevChange(join(server, "..", "queries", "wake", "get_wake.sql")), "child")
   assert.equal(classifyDevChange(join(shared, "index.ts")), "child")
   assert.equal(classifyDevChange(join(rpc, "client.ts")), "child")
   assert.equal(classifyDevChange(join(sdk, "src", "index.ts")), "child")

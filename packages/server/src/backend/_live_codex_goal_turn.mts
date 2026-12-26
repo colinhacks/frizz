@@ -22,7 +22,7 @@ const dir = mkdtempSync(join(tmpdir(), "frizz-goal-turn-"))
 const db = new Database(join(dir, "ui.db"))
 db.pragma("journal_mode = WAL")
 let iid = 0, cid = 0
-const interactions = createInteractionStore(db, { now: () => new Date(), id: () => `i-${++iid}` })
+const interactions = createInteractionStore(db, { projectId: "live", now: () => new Date(), id: () => `i-${++iid}` })
 const spawn: CodexAppServerSpawn = (binary, args, options) =>
   spawnChild(binary, [...args], { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"] })
 const bridge = new CodexAppServerBridge({

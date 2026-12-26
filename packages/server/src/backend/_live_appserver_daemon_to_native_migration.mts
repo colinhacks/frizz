@@ -47,7 +47,7 @@ function makeBridge(label: string, host: typeof daemonCodexAppServerHost) {
   const db = new Database(dbPath)
   db.pragma("journal_mode = WAL")
   let iid = 0
-  const interactions = createInteractionStore(db, { now: () => new Date(), id: () => `i-${label}-${++iid}` })
+  const interactions = createInteractionStore(db, { projectId: PROJECT, now: () => new Date(), id: () => `i-${label}-${++iid}` })
   const bridge = new CodexAppServerBridge({
     projectId: PROJECT, projectDir: root, stateDir: root, db, interactions,
     codexBin: CODEX_BIN, now: () => new Date(), requestTimeoutMs: 60_000,

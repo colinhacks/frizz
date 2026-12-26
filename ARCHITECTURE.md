@@ -289,7 +289,9 @@ The thread view always draws the virtualized transcript. The plain list it kept 
   project slug: rpc mounts at `/_frizz/rpc` (and `/_frizz/<project>/rpc` — see § URL shape), SSE at
   `/_frizz/events`, the multiplex socket at `/_frizz/ws`, static web assets in prod, Vite
   middleware in dev (`src/dev.ts`). Subsystems: `bus.ts` (EventEmitter → SSE), `board.ts`
-  (.frizz watcher + read model), `storage.ts` (the SQLite registry, on `node:sqlite`),
+  (.frizz watcher + read model), `storage.ts` (the SQLite registry, on `node:sqlite`; its statements are the `.sql` files in
+  `packages/server/queries/`, imported directly and typed by Reylo against the schema a fresh
+  database gets, `queries/database.mjs`),
   `tailer.ts` (JSONL), `dispatch.ts` (prompt compose + spawn: a thread is a session row and an
   empty scratch folder, and no thread file is written), `settings.ts`.
 - `web` — React 19 + Vite 8 + Tailwind v4 + valtio + TanStack Query.

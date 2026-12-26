@@ -437,6 +437,7 @@ import { listFolder, readablePath, suggestFolders } from "./folder-browse.ts"
 import Database from "./sqlite.ts"
 import { projectStateDir } from "./frizz-paths.ts"
 import { leaveRelocationLink, stampRelocation } from "./project-relocation.ts"
+import listThreadProjectsQuery from "../queries/session/list_thread_projects.sql"
 
 const SlugInput = z.object({ slug: ThreadSlug }).strict()
 
@@ -8685,9 +8686,7 @@ export function createRouter(ctx: AppContext) {
       output: z.array(ThreadLocation),
       handler: async ({ input }) => {
         const owners = new Set(
-          ctx.storage.db.prepare<[string], { project_id: string }>(
-            "SELECT DISTINCT project_id FROM session WHERE slug = ?",
-          ).all(input.slug).map((row) => row.project_id),
+          ctx.storage.db.run(listThreadProjectsQuery, { slug: input.slug }).map((row) => row.project_id),
         )
         const found: ThreadLocation[] = []
         for (const entry of listProjects()) {

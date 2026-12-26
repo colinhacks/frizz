@@ -466,6 +466,7 @@ export function classifyDevChange(path: string, roots = defaultDevWatchRoots()):
   if (CONFIG_NAMES.has(name) || /^tsconfig(?:\.[^.]+)?\.json$/.test(name) || /^vite(?:\.[^.]+)?\.config\.[cm]?[jt]s$/.test(name)) {
     return "launcher"
   }
+  if (parts[0] === "packages" && parts[1] === "server" && parts[2] === "queries" && extname(name) === ".sql") return "child"
   if (!SOURCE_EXTENSIONS.has(extname(name))) return null
 
   // The CLI is the published root package, so its source is `src/` at the workspace root rather than

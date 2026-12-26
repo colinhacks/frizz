@@ -8,7 +8,8 @@
 // floor of its own beyond the release that shipped it (22.13 / 23.4), and no way for that floor to
 // change under a `pnpm update`.
 //
-// This adapter keeps the ~300 existing `prepare`/`run`/`get`/`all` call sites exactly as they were.
+// Most of Frizz's statements are .sql files, which go through `Database.run`. `prepare` is for the rest:
+// PRAGMAs, migrations, and tables only a connection of its own has.
 // It is intentionally NOT a general better-sqlite3 polyfill — it implements the surface Frizz actually
 // uses and nothing else, so there is no dead code pretending to be supported.
 //
@@ -26,6 +27,7 @@
 import { createRequire } from "node:module"
 import "./sqlite-quiet.ts"
 import type { DatabaseSync as DatabaseSyncType, StatementSync } from "node:sqlite"
+import type { Cardinality, Materialize, ParamsArg, Query } from "reylo"
 
 // Loaded through createRequire rather than `import { DatabaseSync } from "node:sqlite"`, and the
 // difference is load-bearing. A static import of an EXTERNAL module is hoisted to the very top of
@@ -36,6 +38,9 @@ import type { DatabaseSync as DatabaseSyncType, StatementSync } from "node:sqlit
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
   DatabaseSync: typeof DatabaseSyncType
 }
+
+/** One row of a query written as a .sql file. */
+export type RowOf<Q> = Q extends Query<any, infer Row, any, "sqlite", any> ? Row : never
 
 export interface RunResult {
   changes: number
@@ -155,13 +160,6 @@ class PreparedStatement<Row> implements Statement<Row> {
    * A name the caller never supplied throws, rather than binding NULL the way node:sqlite would.
    * See the file header: silently writing NULL where a value was expected is the one difference that
    * could quietly corrupt data instead of failing.
-   *
-   * A bag FOLLOWED BY positional values binds both (2026-08-27): node:sqlite's own signature is
-   * `run(namedParameters?, ...anonymousParameters)`, and `?` placeholders take the anonymous values in
-   * order no matter where the named ones sit in the text (measured on Node 26 before this shipped).
-   * better-sqlite3 accepted the same mix. It is what lets a project-scoped statement carry
-   * `project_id = @project_id` while its call sites keep passing their existing positional arguments —
-   * see project-scope.ts.
    */
   #bind(params: any[]): any[] {
     if (params.length >= 1 && this.#required.length > 0 && isNamedBagCandidate(params[0])) {
@@ -176,7 +174,7 @@ class PreparedStatement<Row> implements Statement<Row> {
         const value = name in bag ? bag[name] : (bag[`@${name}`] ?? bag[`:${name}`] ?? bag[`$${name}`])
         bound[name] = value === undefined ? null : value
       }
-      return [bound, ...params.slice(1).map((value) => (value === undefined ? null : value))]
+      return [bound]
     }
     return params.map((value) => (value === undefined ? null : value))
   }
@@ -219,7 +217,7 @@ function transactionControl(sql: string): "open" | "close" | null {
   return last
 }
 
-/** Distinct SQL texts kept compiled per connection. Frizz prepares a few hundred; see Database.#compiled. */
+/** Distinct SQL texts kept compiled per connection. See Database.#compiled. */
 export const STATEMENT_CACHE_CAP = 1024
 
 export class Database {
@@ -235,6 +233,15 @@ export class Database {
   get compiledStatements(): number {
     return this.#statements.size
   }
+  /**
+   * Runs a query written as a .sql file. It goes to node:sqlite's own connection, which Reylo reads rows
+   * from as arrays, building each object once; through `prepare` every row would be copied to an ordinary
+   * object and then built again. Same connection, so the same transaction.
+   */
+  run<Params, Row, C extends Cardinality>(query: Query<Params, Row, C, "sqlite", any>, ...params: ParamsArg<Params>): Materialize<Row, C> {
+    return query.runSync(this.#db, ...(params as any))
+  }
+
   /** better-sqlite3 exposes the database file here; the scheduler tests reopen a store through it. */
   readonly name: string
 
@@ -261,10 +268,11 @@ export class Database {
   /**
    * ONE compiled statement per distinct SQL text on this connection, however many callers prepare it.
    *
-   * Every project's storage (and its interaction and wake stores) prepares the same ~190 statements
+   * Every project's storage (and its interaction and wake stores) prepared the same ~190 statements
    * against the one shared connection, differing only in the `@project_id` they BIND — so a server
    * serving 12 projects held 12 compiled copies of each: ~2,300 statements, ~1.4 MB of SQLite malloc
    * per project (measured: 12 storages on one connection took MALLOC_SMALL from 20.5 to 35.8 MB).
+   * Those statements are .sql files now, and Reylo keeps one compiled copy per connection the same way.
    *
    * Sharing is safe because nothing outside this file can reach the native statement: a
    * PreparedStatement exposes only run/get/all, each of which binds afresh and runs to completion

@@ -28,8 +28,8 @@ const claudeBin = execFileSync("which", ["claude"], { encoding: "utf8" }).trim()
 const stateDir = mkdtempSync(join(tmpdir(), "askmech-state-"))
 const cwd = realpathSync(mkdtempSync(join(tmpdir(), "askmech-repo-"))); execFileSync("git", ["init", "-q", cwd])
 const db = new Database(join(stateDir, "ui.db")); db.pragma("journal_mode = WAL")
-const interactions = createInteractionStore(db)
 const projectId = "askmech"
+const interactions = createInteractionStore(db, { projectId })
 const env = Object.fromEntries(["PATH", "HOME", "USER", "LANG", "SHELL", "TMPDIR", "CLAUDE_CODE_OAUTH_TOKEN"].filter((k) => process.env[k]).map((k) => [k, process.env[k]!]))
 
 let failures = 0
