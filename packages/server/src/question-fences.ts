@@ -44,6 +44,7 @@ import {
 import type { QuestionSighting } from "./backend/types.ts"
 import type { FenceView } from "./tailer.ts"
 import { parentChanges, parentSlugAt } from "./child-threads.ts"
+import { keepsSignOffFile } from "./sign-off-mode.ts"
 import type { SessionRow, Storage, ThreadQuestionRow } from "./storage.ts"
 
 /** No fence written before this instant registers or is corrected. Before it a ```question fence with a
@@ -166,7 +167,7 @@ const bare = (q: AskedQuestion) => JSON.stringify({ ...q, options: q.options?.ma
 /** Is a fence the SAME question as a stored node? Compared without follow-ups: a worker restating its
  *  question in a later message writes the parent fence and rarely its branches again, so a restatement
  *  can place the card and ADD a branch (see `grow` below), never change what a node asks. */
-function sameNode(stored: AskedQuestion, spec: AskedQuestion): boolean {
+export function sameNode(stored: AskedQuestion, spec: AskedQuestion): boolean {
   return bare(stored) === bare(spec)
 }
 
@@ -226,6 +227,9 @@ interface QuestionFenceSyncInput {
    *  under, so the same fence reads the same way on every tick, before and after `frizzctl adopt` or
    *  `promote`. Undefined for a thread that has never been a child. */
   childOf?: ParentTimeline
+  /** This thread keeps its sign-off in a file (sign-off-mode.ts), and the file is where its questions are: one a
+   *  message asks is refused, and its worker told where it goes. Two places to ask in are two places to answer. */
+  signOffFile?: boolean
   /** Where this pass's faults are recorded for the board (QuestionFaultBook). Every production caller
    *  passes its context's one book. */
   faultBook?: QuestionFaultBook
@@ -249,6 +253,7 @@ interface QuestionFenceMemo {
   childOf: string | undefined
   out: QuestionFenceSync
 }
+const IN_THE_FILE = "a question of this thread stands in its sign-off, never in a message"
 const fenceMemos = new WeakMap<QuestionFenceStorage, Map<string, QuestionFenceMemo>>()
 
 function readQuestionFences(storage: QuestionFenceStorage, input: QuestionFenceSyncInput): QuestionFenceSync {
@@ -444,6 +449,10 @@ function readQuestionFences(storage: QuestionFenceStorage, input: QuestionFenceS
       // one the worker had been told was not asked and had since decided, now on the human's board and
       // blocking `done`. The row also gives the web something true to draw in the fence's slot, where a
       // refusal it could not see stayed a card that looked askable.
+      if (input.signOffFile) {
+        refuse(ask.spec, ask.id, IN_THE_FILE)
+        continue
+      }
       if (childFault && !ask.spec.secret) {
         refuse(ask.spec, ask.id, childFault)
         continue
@@ -529,8 +538,9 @@ function readQuestionFences(storage: QuestionFenceStorage, input: QuestionFenceS
         refuse(f.spec, f.id, `\`when: ${f.parent} = ${f.option}\` names \`${f.parent}\`, whose stored question could not be read — ask this as its own question, without the \`when:\` line`)
         continue
       }
-      if (autonomousFault ?? childFault) {
-        refuse(f.spec, f.id, (autonomousFault ?? childFault)!)
+      const declined = input.signOffFile ? IN_THE_FILE : autonomousFault ?? childFault
+      if (declined) {
+        refuse(f.spec, f.id, declined)
         continue
       }
       if (target.node.kind === "multi") {
@@ -637,10 +647,13 @@ function settledParentFault(parent: string, state: ThreadQuestionRow["state"]): 
 export function standingQuestions(
   rows: readonly ThreadQuestionRow[],
   tele: { lastUserAt?: string; restFromAt?: string; questionSightings?: readonly QuestionSighting[]; lastFence?: FenceView } | undefined,
-  faults?: readonly QuestionFenceFault[],
+  faults: readonly QuestionFenceFault[] | undefined,
+  /** The thread keeps its sign-off in a file: a question is in it until it is settled or taken out, so every open
+   *  one stands, whatever the human has typed since (sign-off-files.ts). */
+  signOffFile: boolean,
 ): ThreadQuestionRow[] {
   const open = rows.filter((q) => q.state === "open")
-  if (open.length === 0) return []
+  if (signOffFile || open.length === 0) return open
   const from = tele?.restFromAt ?? tele?.lastUserAt
   const restFrom = from ? Date.parse(from) : Number.NEGATIVE_INFINITY
   const named = new Set<string>()
@@ -676,7 +689,7 @@ export function standingQuestions(
  *  The worker's natural fix is the same message with the fence repaired — and the done fence still under
  *  it, which the scheduler then corrects at the next rest (SOURCE 15): two turns for one message's worth of
  *  news. One sentence here saves the second. Every other rest gets the text as it has always read. */
-export function questionFenceCorrection(faults: readonly QuestionFenceFault[], opts: { closedOnDone?: boolean; typedPast?: boolean } = {}): string {
+export function questionFenceCorrection(faults: readonly QuestionFenceFault[], opts: { closedOnDone?: boolean; typedPast?: boolean; signOffFile?: boolean } = {}): string {
   // Only a reference to a question that WAS asked and has since closed "placed nothing": a reference to an
   // id nothing ever asked is a question the human has not been asked, and the lead says so.
   const asks = faults.some((f) => f.faults.some((x) => !/nothing left to reference/.test(x)))
@@ -685,11 +698,13 @@ export function questionFenceCorrection(faults: readonly QuestionFenceFault[], o
     "",
     ...faults.flatMap((f) => f.faults.map((x) => `- ${f.id ? `\`${f.id}\` — ` : ""}${x}`)),
     "",
-    "Fix the fence and write it again in your next message; a fence that registers needs nothing else.",
+    opts.signOffFile
+      ? "Put it in the sign-off with `frizzctl signoff`, under the paragraph it decides."
+      : "Fix the fence and write it again in your next message; a fence that registers needs nothing else.",
     "The shape: `id:` (a slug of your own), `kind:` (`choice`, `multi`, `text` or `secret`), a one-line",
     "`question:`, and for `choice`/`multi` two or more `options:` — each `- label: …`, with optional",
     "`description:`, `recommended: true` and an indented `detail: |` block. Anything else the human needs",
-    "goes below a `---` line as markdown. A fence with `id:` alone references a question you already asked.",
+    `goes below a \`---\` line as markdown.${opts.signOffFile ? "" : " A fence with `id:` alone references a question you already asked."}`,
   ]
   if (opts.typedPast) lines.push("", QUESTION_FENCE_TYPED_PAST_HINT)
   if (opts.closedOnDone) lines.push("", QUESTION_FENCE_UNDER_DONE_HINT)
@@ -705,6 +720,14 @@ export const QUESTION_FENCE_TYPED_PAST_HINT =
 export const QUESTION_FENCE_UNDER_DONE_HINT =
   "This rest also closed on a ```done fence, and a done fence cannot stand beside a question once it registers: " +
   "the message that carries the fixed fence carries no ```done fence, and the sign-off as done comes once the question is answered."
+
+/** Why a thread on a standing Goal does not put a decision to the human: it was told to make them. */
+export const autonomousAskRefusal = (goal: string): string =>
+  "This thread is running autonomously — decide it yourself and proceed. Its standing " +
+  `instruction is:\n\n${goal}\n\nSay which way you went and why in your write-up, so the ` +
+  "human can course-correct. If the call is genuinely theirs — something destructive or " +
+  "irreversible — say so in your final message instead; a thread on autonomous mode is not a " +
+  "thread with no human reading it."
 
 type ParentNames = { getSession(slug: string): { slug: string; title?: string | null } | undefined }
 
@@ -810,6 +833,7 @@ export function createQuestionRegistrar(deps: {
             sightings,
             autonomousGoal: autonomousGoalOf(row),
             childOf: deps.storage.getSession ? parentTimeline({ getSession: deps.storage.getSession }, row) : undefined,
+            signOffFile: keepsSignOffFile(row),
             faultBook: deps.faultBook,
           })
         } catch (err) {

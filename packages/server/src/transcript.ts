@@ -18,6 +18,9 @@ import {
   isWakeDelivery,
   parseAgentMessage,
   parseCrossSessionMessage,
+  readSignedOff,
+  SIGN_OFF_FILE,
+  SIGNED_OFF_MARK,
   threadMessagePeer,
   parseAskUserQuestionAnswers,
   parseAskUserQuestionInput,
@@ -59,7 +62,9 @@ import { createAntigravityNativeLineProjector, isAntigravityInheritedModel, isAn
 import { discoverTranscriptDir, discoverTranscriptId, DISCOVERY_GRACE_MS } from "./discover.ts"
 import { isMonitorTimeoutEvent, isSyntheticPlaceholder, parseSignalFence } from "./tailer.ts"
 import { faultSummary, log as frizzLog } from "./logging.ts"
+import { keepsSignOffFile } from "./sign-off-mode.ts"
 import { projectSignOffs } from "./sign-offs.ts"
+import { noteSignedOff, projectSignOffFile, type CurrentSignOff } from "./sign-off-projection.ts"
 import { ENCRYPTED_PAYLOAD, redactCredentialStructure, redactToolPayload } from "./credential-redaction.ts"
 import { capTodoText, TODO_ROWS_MAX, todoRows, todoStatus } from "./todo-rows.ts"
 import { BACKGROUND_JOB_REFUSAL, hasEscapingBackgroundJob } from "../../../cc-worker/hooks/bash-background.mjs"
@@ -754,7 +759,7 @@ export function createTranscriptFold(identityPrefix = "claude"): TranscriptFold 
   // fails the merge check below, so the message's remaining blocks would land in a SECOND bubble
   // underneath it. Holding it until a record arrives that is not a continuation of `msgId` keeps one
   // divider, in the right place, under one bubble.
-  let pendingRest: { sourceId: string; at?: string; msgId: string | null } | null = null
+  let pendingRest: { sourceId: string; at?: string; msgId: string | null; atCall?: true } | null = null
   // How many times the agent has come to REST so far. It is what tells a re-notify that merely repeats a
   // completion already drawn from the one that RE-INVOKED the agent across a rest — see `consumedShells`.
   const restEpoch = { n: 0 }
@@ -882,7 +887,11 @@ export function createTranscriptFold(identityPrefix = "claude"): TranscriptFold 
     // A held-back rest divider lands HERE — ahead of whatever record follows the turn that ended, so it
     // sits between the two turns. The one record that must not flush it is another chunk of the SAME
     // assistant message (see pendingRest): that is still the resting turn's own body.
-    if (pendingRest && !(rec.type === "assistant" && typeof rec.message?.id === "string" && rec.message.id === pendingRest.msgId)) {
+    if (pendingRest?.atCall && rec.type === "assistant") pendingRest = null
+    // What else a turn stopped at its call still writes: another tool's result out of the same batch, and the hook's
+    // own note that it stopped there.
+    const sameTurn = pendingRest?.atCall === true && (holdsToolResult(rec) || (rec.type === "attachment" && !isPromptDeliveryAttachment(rec.attachment)))
+    if (pendingRest && !sameTurn && !(rec.type === "assistant" && typeof rec.message?.id === "string" && rec.message.id === pendingRest.msgId)) {
       flushRest()
     }
 
@@ -1133,7 +1142,10 @@ export function createTranscriptFold(identityPrefix = "claude"): TranscriptFold 
     if (rec.type === "user") {
       // Back-fill any Read excerpts this record carries FIRST — a tool_result record is dropped as a
       // human bubble (isMeta / tool_result-only), but it still holds the file content we want to show.
-      attachToolResults(rec, pendingTools, backgroundShells, backgroundTaskIds, childDispatchIds, sourceId)
+      const signedOff = attachToolResults(rec, pendingTools, backgroundShells, backgroundTaskIds, childDispatchIds, sourceId)
+      // The turn ended on `frizzctl signoff`, so no assistant record will: Frizz stopped it at the call. One Frizz
+      // could not stop goes on to write, and the record it writes takes the rest back (above).
+      if (signedOff) pendingRest = { sourceId: `${sourceId}#rest`, at: rec.timestamp, msgId: null, atCall: true }
       // isMeta marks harness-injected user records (hook feedback, reminders, autonomous /loop
       // wakeups) — plumbing the human never typed, so it must not render as their bubble. But an
       // autonomous /loop wakeup is ENQUEUED like any follow-up (emitting a gray queued bubble),
@@ -1871,14 +1883,18 @@ export function claudeLastTurnEnd(project: Project, transcriptId: string): { uui
     let end = fstatSync(fd).size
     let tail: Buffer[] = []
     const finished = (line: Buffer, at: number) => {
-      if (!line.includes('"end_turn"')) return undefined
+      const atCall = line.includes(SIGNED_OFF_MARK)
+      if (!atCall && !line.includes('"end_turn"')) return undefined
       let rec: Raw | undefined
       try {
         rec = JSON.parse(line.toString("utf8"))
       } catch {
         return undefined
       }
-      if (rec?.type !== "assistant" || rec?.message?.stop_reason !== "end_turn" || typeof rec.uuid !== "string" || typeof rec.timestamp !== "string") return undefined
+      if (typeof rec?.uuid !== "string" || typeof rec.timestamp !== "string") return undefined
+      // …or on `frizzctl signoff`, whose result is then the turn's last record.
+      const signedOff = atCall && rec.type === "user" && Array.isArray(rec.message?.content) && rec.message.content.some((b: any) => b?.type === "tool_result" && b.is_error !== true && readSignedOff(toolResultText(b.content) ?? "", true))
+      if (!signedOff && (rec.type !== "assistant" || rec.message?.stop_reason !== "end_turn")) return undefined
       // The rest divider is named by its record's offset in the file.
       return { uuid: rec.uuid as string, at: rec.timestamp as string, rest: `claude:${transcriptId}:${at}#rest` }
     }
@@ -2086,7 +2102,8 @@ function autoBackgroundedToolResult(rec: Raw, text: string): string | boolean {
 // Back-fill real Claude tool results. Read keeps its dedicated excerpt field; ordinary tools expose a
 // bounded result pane. Successful edits suppress their redundant prose acknowledgement (the diff is
 // already the useful payload), while failures retain it. Agent's immediate result is only launch
-// metadata explicitly marked non-user-facing, so its card stays pending until completionEvent.
+// metadata explicitly marked non-user-facing, so its card stays pending until completionEvent. True when one of
+// them signed the turn off (sign-off-projection.ts).
 function attachToolResults(
   rec: Raw,
   pending: Map<string, PendingClaudeTool>,
@@ -2094,9 +2111,10 @@ function attachToolResults(
   backgroundTaskIds: Map<string, string>,
   childDispatchIds: Map<string, string>,
   sourceId?: string,
-): void {
+): boolean {
   const content = rec.message?.content
-  if (!Array.isArray(content)) return
+  if (!Array.isArray(content)) return false
+  let signedOff = false
   for (const b of content) {
     if (b?.type !== "tool_result" || typeof b.tool_use_id !== "string") continue
     const entry = pending.get(b.tool_use_id)
@@ -2218,6 +2236,7 @@ function attachToolResults(
     // between two digests (maintainer 2026-11-07), and since the hook refuses every escaping job before it runs, that refusal
     // was the only thing the `"unknown"` card still showed on a current worker.
     const refusedJob = failed && Boolean(text?.includes(BACKGROUND_JOB_REFUSAL))
+    if (entry.name === "Bash" && status === "completed" && entry.calls[0] && noteSignedOff(entry.calls[0], text)) signedOff = true
     for (const call of entry.calls) {
       call.status = status
       if (refusedJob && call.backgroundState === "unknown") delete call.backgroundState
@@ -2246,7 +2265,10 @@ function attachToolResults(
       else if (!call.edit || status !== "completed") call.output = capRead(text)
     }
   }
+  return signedOff
 }
+
+const holdsToolResult = (rec: Raw): boolean => rec.type === "user" && Array.isArray(rec.message?.content) && rec.message.content.some((b: any) => b?.type === "tool_result")
 
 // An OpenCode tool call is written in the vocabulary below (frizzToolShape), so it draws the same cards.
 export const opencodeToolCards: OpencodeToolCardBuilder = (block) => toolCalls(block)
@@ -3321,6 +3343,7 @@ export function createCodexTranscriptFold(identityPrefix = "codex"): TranscriptF
             if (result.output) pending.call.output = capRead(result.output)
           } else {
             applyCodexToolResult(pending.call, result)
+            if (result.status === "completed") noteSignedOff(pending.call, ev.text)
             // A rejected spawn (the "agent thread limit reached" class) created no child, so retract it
             // from the correlation map — applyCodexToolResult has just cleared its drill-in id for the
             // same reason, and a later same-named report must not be attributed to a dispatch that
@@ -3586,8 +3609,14 @@ const MAX_PINNED_BACKGROUND_OPERATIONS = 128
 // since the last read instead of serializing the window again; the answer is the same either way.
 export function latestWindowStart(messages: readonly TranscriptMessage[], memo?: MessageJsonMemo): number {
   const sizeOf = memo ? (message: TranscriptMessage) => memo.bytes(message) : messageBytes
-  return byteBoundedStart(messages, countBoundedStart(messages, sizeOf), sizeOf)
+  return notAtSignOffFile(messages, byteBoundedStart(messages, countBoundedStart(messages, sizeOf), sizeOf))
 }
+
+// A PAGE NEVER STARTS AT THE THREAD'S SIGN-OFF FILE (sign-off-projection.ts). The next page is asked for by the id of
+// the message this one starts at, and the file is the one message whose place moves: a save would send the reader
+// back to the wrong part of the chat. One message more keeps the id a settled one.
+const notAtSignOffFile = (messages: readonly TranscriptMessage[], start: number): number =>
+  start > 0 && messages[start]?.signOffFile !== undefined ? start - 1 : start
 
 // The ceiling on the count-and-reach start: walk back from the newest message and stop where the
 // window would pass LATEST_WINDOW_MAX_BYTES. Never past `start`, never before the newest message.
@@ -3661,11 +3690,19 @@ export function latestTranscriptWindow(messages: readonly TranscriptMessage[], s
   // This walks every message above the window on each read of a subscribed thread, so it allocates
   // nothing for a message that contributes nothing (most of them): no per-message filtered array, and
   // a pinned row's id is hashed once per source, not once per read.
+  //
+  // The sign-off file is what the reader came for, so a long turn since it was saved never leaves it a page
+  // away, nor the human's last message, which is what the closed chat draws beside it (web lib/signOffFile). Each
+  // comes ahead of the window, marked as a copy of itself, and the page that holds its real place replaces it.
   const earlierInstructions: TranscriptMessage[] = []
   const pinned: TranscriptMessage[] = []
+  let file = -1
+  let human = -1
   for (let i = 0; i < start; i++) {
     const message = messages[i]
     if (message.agentInstruction) earlierInstructions.push(message)
+    if (message.signOffFile !== undefined) file = i
+    if (message.role === "user" && isHumanBoundary(message)) human = i
     if (!message.sourceId || !message.tools.some(isPendingBackground)) continue
     const tools = message.tools.filter(isPendingBackground)
     pinned.push({
@@ -3678,7 +3715,12 @@ export function latestTranscriptWindow(messages: readonly TranscriptMessage[], s
       at: message.at,
     })
   }
-  return [...earlierInstructions, ...messages.slice(start), ...pinned.slice(-MAX_PINNED_BACKGROUND_OPERATIONS)]
+  const window = messages.slice(start)
+  const ahead: number[] = []
+  if (file >= 0) ahead.push(file)
+  if (human >= 0 && (file >= 0 || window.some((m) => m.signOffFile !== undefined)) && !window.some((m) => m.role === "user" && isHumanBoundary(m))) ahead.push(human)
+  const copies = ahead.sort((a, b) => a - b).map((i) => ({ ...messages[i], pinnedFromSourceId: messages[i].sourceId }))
+  return [...earlierInstructions, ...copies, ...window, ...pinned.slice(-MAX_PINNED_BACKGROUND_OPERATIONS)]
 }
 
 // The cards ONE codex tool call renders as — usually exactly one (`cards === [owner]`), the exception
@@ -5059,6 +5101,20 @@ export function threadLifecycleMarks(storage: Pick<Storage, "listHumanInteractio
   return marks.sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
 }
 
+/** What the store knows about a thread that its transcript does not say, and its chat shows. */
+interface ThreadMarks {
+  lifecycle?: readonly TranscriptLifecycleMark[]
+  /** Set on a thread that keeps its sign-off in a file, with the file as it stands once it has written one. */
+  signOffFile?: { current?: CurrentSignOff }
+}
+
+function threadMarks(storage: Storage, slug: string): ThreadMarks {
+  const lifecycle = threadLifecycleMarks(storage, slug)
+  if (storage.getSession(slug)?.sign_off_file !== 1) return { lifecycle }
+  const row = storage.signOffVersion(slug)
+  return { lifecycle, signOffFile: { ...(row ? { current: { rev: row.rev, text: row.text, at: new Date(row.at).toISOString() } } : {}) } }
+}
+
 /** Splice durable human lifecycle interactions (Snooze / Mark as done) chronologically into a projected
  *  transcript as `boundary: "human"` dividers. Runs BEFORE `projectSignOffs` over the whole projection so
  *  sign-off restatement checks, pagination cursors and the web's stretch-folding all agree on the exact
@@ -5122,7 +5178,12 @@ export function spliceHumanInteractions(
 // busy board, where these queue behind each other and behind the tailer tick). It now shares the SAME
 // retained fold as readTranscript (see retainedFoldEntry): an unchanged file costs no parse work, a live
 // one costs only the appended delta, and the two readers no longer fold the same bytes twice.
-function projectSnapshot(snapshot: FixedTranscriptSnapshot, cold = false, humanInteractions: readonly TranscriptLifecycleMark[] = []): TranscriptMessage[] {
+function projectSnapshot(snapshot: FixedTranscriptSnapshot, cold = false, marks: ThreadMarks = {}): TranscriptMessage[] {
+  const messages = projectFold(snapshot, cold, marks.lifecycle ?? [])
+  return marks.signOffFile ? projectSignOffFile(messages, marks.signOffFile.current) : messages
+}
+
+function projectFold(snapshot: FixedTranscriptSnapshot, cold: boolean, humanInteractions: readonly TranscriptLifecycleMark[]): TranscriptMessage[] {
   const prefix = `${snapshot.backend}:${snapshot.nativeId}`
   // Every branch ends in projectSignOffs, over the WHOLE projection before any page is cut from it: which
   // message a rest signed off on can depend on the rest after it (sign-offs.ts), and an earlier page must
@@ -5471,6 +5532,7 @@ export function pageProjectedTranscript(
     start--
     bytes += nextBytes
   }
+  start = notAtSignOffFile(messages, start)
   return {
     start,
     messages: messages.slice(start, anchor),
@@ -5612,7 +5674,7 @@ export function readWholeThreadTranscript(
   backendFor?: (kind?: string) => AgentBackend,
 ): { messages: readonly TranscriptMessage[]; path?: string; backend?: TranscriptSourceBinding["backend"]; found: boolean } {
   return withHeldTranscriptFiles(() => {
-    const marks = threadLifecycleMarks(storage, slug)
+    const marks = threadMarks(storage, slug)
     let source = sourceForThread(project, storage, slug, backendFor)
     let snapshot = source ? fixedSnapshot(source) : undefined
     let messages = snapshot ? projectSnapshot(snapshot, false, marks) : []
@@ -5637,8 +5699,8 @@ async function threadFilesOf(project: Project, storage: Storage, slug: string, p
   // (worktree-changes.ts), and its scratch directory a group listing the folder (scratch-files.ts). A file
   // the transcript shows it writing under any of them is in that group instead of this list.
   const worktrees = storage.listThreadWorktrees(slug)
-  const sessionId = storage.getSession(slug)?.session_id
-  const scratch = sessionId ? scratchFiles(project.dir, sessionId) : undefined
+  const session = storage.getSession(slug)
+  const scratch = session?.session_id ? scratchFiles(project.dir, session.session_id, keepsSignOffFile(session) ? [SIGN_OFF_FILE] : []) : undefined
   const roots = [...worktrees.map((worktree) => worktree.path), ...(scratch ? [scratch.root] : [])]
   const [editedFiles, changes] = await Promise.all([
     repoCarriedEditedFiles(project.dir, editedFilesOf(projected, project.dir).filter((file) => !underAnyRoot(file.path, roots))),
@@ -5680,8 +5742,8 @@ function readLatestThreadPage(
     snapshot = truncatedSnapshot(snapshot, coldAt)
   }
   const cold = coldAt !== undefined
-  const humanInteractions = threadLifecycleMarks(storage, slug)
-  let projected = projectSnapshot(snapshot, cold, humanInteractions)
+  const marks = threadMarks(storage, slug)
+  let projected = projectSnapshot(snapshot, cold, marks)
   // Match the legacy reader's gated, bounded drift recovery for old Claude sessions whose real file
   // was minted under a different native id. The cursor binds that discovered id; the follow-up read
   // repeats the same sentinel proof until the tailer persists the re-link.
@@ -5691,7 +5753,7 @@ function readLatestThreadPage(
     if (discoveredSnapshot && !cold) {
       source = discovered!
       snapshot = discoveredSnapshot
-      projected = projectSnapshot(snapshot, false, humanInteractions)
+      projected = projectSnapshot(snapshot, false, marks)
     }
   }
   // The cursor has to name the window's REAL head, not the raw MAX_MESSAGES cut: once the window reaches
@@ -5752,7 +5814,7 @@ export function readEarlierThreadTranscriptPage(
   if (digestPrefix(snapshot, payload.snapshotBytes) !== payload.prefixDigest) {
     throw new Error("transcript cursor is stale because prior transcript bytes changed")
   }
-  const projected = projectSnapshot(snapshot, false, threadLifecycleMarks(storage, slug))
+  const projected = projectSnapshot(snapshot, false, threadMarks(storage, slug))
   const anchor = projected.findIndex((message) => message.sourceId === payload.anchorSourceId)
   if (anchor < 0) throw new Error("transcript cursor boundary is no longer present")
   const page = throughPage(projected, anchor, through)

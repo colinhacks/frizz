@@ -163,6 +163,33 @@ test("a child's done reaches its parent once, through the board's own verdict, a
   await scheduler.stop()
 })
 
+// A child never keeps a sign-off file, but a thread adopted as one may. Its parent gets what the child told it at
+// this rest, and the sign-off the human was reading.
+test("an adopted child hands over what it said and its sign-off file", async (t) => {
+  const { storage, project } = sandbox(t)
+  storage.upsertSession(row("parent"))
+  storage.upsertSession(row("child"))
+  storage.setParentSlug("child", "parent")
+  storage.setSignOffFile("child")
+  storage.saveSignOff("child", { atMs: Date.parse(T1), note: "Fixed", text: "The resolver keys on the normalized id.\n" })
+  const tailer = tailerOf(new Map([
+    ["parent", tele({ turn: "in-flight", lastUserAt: T0 })],
+    ["child", tele({ lastUserAt: T0, lastAssistantAt: T1, lastFence: { kind: "awaiting", body: "", hints: [{ kind: "status", value: "needs_input" }, { kind: "title", value: "Fixed" }] } })],
+  ]))
+  const board = createBoard(project, storage, new Bus(), tailer, "boot")
+  const delivered: string[] = []
+  const scheduler = createScheduler({
+    storage, tailer, resume: () => {}, log: () => {}, wakeQuietWindowMs: 0, now: () => Date.parse(T2),
+    boardThreads: async () => (await board.rebuild()).threads,
+    lastAssistantText: () => "Yes, both callers are covered.",
+    deliverToThread: async (sent) => void delivered.push(sent.message),
+  })
+  await scheduler.tick()
+  await scheduler.stop()
+  assert.equal(delivered.length, 1)
+  assert.ok(delivered[0]!.includes("Yes, both callers are covered.") && delivered[0]!.includes("The resolver keys on the normalized id."), delivered[0])
+})
+
 // A parent a usage limit stopped would be restarted by the handoff into another refusal (scheduler.ts THE
 // WALL HOLD). The rest waits unreported, and goes once the parent's wall is down.
 test("a child's handoff waits while its parent is stopped by a usage limit, then goes once", async (t) => {

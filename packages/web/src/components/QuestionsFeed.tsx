@@ -9,6 +9,7 @@ import { ageSpan, relativeAge } from "../lib/activityTime.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { prefs } from "../lib/prefs.ts"
 import { ProjectScope } from "../lib/projectScope.tsx"
+import { useHeldQuestionsOf } from "../lib/heldQuestions.ts"
 import { feedCards, registerFeedStepper, type FeedQuestion } from "../lib/questionsFeed.ts"
 import { toParsedQuestion } from "../lib/registeredQuestion.ts"
 import { keyProject } from "../lib/threadKey.ts"
@@ -53,7 +54,8 @@ export function QuestionsFeed({ phone = false }: { /** The phone board's view: t
   // THE PHONE'S HEADER LABEL FILTER NARROWS THE TAB, as it narrows whichever list the bar shows; the desktop's filter
   // sits in the sidebar beside the lists it narrows, not over the pane, so the desktop feed keeps every question.
   const labelFilter = useLabelFilter()
-  const threads = useLabelFiltered(useBoardThreads(), phone ? labelFilter : NO_LABELS)
+  // A question being answered here keeps its card (lib/heldQuestions).
+  const threads = useHeldQuestionsOf(useLabelFiltered(useBoardThreads(), phone ? labelFilter : NO_LABELS))
   const direction = useSnapshot(prefs).queueOrder
   const onConsole = isConsolePath()
   const { bySlug } = useConsoleProjectList(onConsole)

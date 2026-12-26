@@ -128,6 +128,8 @@ export interface NormalizedTail {
   lastMidTurnDeliveryAt?: string
   // Every message of the turn now running or resting came from another thread — see FoldState.peerTurn.
   peerTurn?: boolean
+  // The human typed to the worker in the turn now running — see FoldState.humanInTurn.
+  humanInTurn?: boolean
   // When the human last TYPED a message to the thread — see FoldState.restFromAt. Absent reads as `lastUserAt`.
   restFromAt?: string
   // `restFromAt` is another thread's prompt, and no human has typed here — see FoldState.restFromSpawner.
@@ -264,6 +266,23 @@ export interface FoldState {
   // brackets disagree by backend (Codex writes its start before the message, ACP after), so the fold reads
   // the rest instead: a turn end, or a Claude record that ends on `end_turn`.
   peerTurnOpen?: boolean
+  // THE MESSAGE THIS TURN SIGNED OFF ON, when it ended on `frizzctl signoff` rather than on words of its own
+  // (shared signed-off.ts signedOffMessage). Kept until the next message opens a turn, because a harness
+  // Frizz cannot stop at the call goes on to write a closing line, and that line carries no fence: the turn
+  // still rests on what the command said.
+  signedOff?: string
+  // The newest call that runs `frizzctl signoff`, by its id. Its result is read for what the command printed
+  // wherever that stands in it, where any other call's has to end on it (shared signed-off.ts readSignedOff).
+  signOffCall?: string
+  // Where the last one said the thread stands, as its fence. A later turn that closes on "Nothing to add." and
+  // runs no command rests there again, and `restedQuietly` says it did.
+  signOffStands?: string
+  restedQuietly?: boolean
+  // THE HUMAN TYPED TO THE WORKER IN THE TURN NOW RUNNING: the message that opened it, or one it took at a tool
+  // boundary. What `frizzctl signoff` asks before it lets a turn end without a word to them (router
+  // saveSignOff). Not `restFromAt` against the last rest: a message typed while the turn before was still
+  // running opens this one with an instant older than that rest.
+  humanInTurn?: boolean
   // WHEN THE HUMAN LAST TYPED A MESSAGE TO THIS THREAD (shared isHumanTypedMessage) — the boundary an
   // open question stands across (question-fences.ts standingQuestions). Unlike `lastUserAt` it does NOT
   // move for anything Frizz delivers: a wake of any kind, a correction, a Goal prompt, an answer's

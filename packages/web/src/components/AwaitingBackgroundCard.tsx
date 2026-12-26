@@ -24,14 +24,14 @@
 // and the parent genuinely resumes; measured 15/15 times on a live worker thread, with idle windows as
 // short as 0.13s. This card is what makes that alternation legible.)
 import { Fragment, memo, useContext, useEffect, useState, type ReactNode } from "react"
-import { Bot, Check, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleSlash, CircleX, Clock, GitMerge, GitPullRequestClosed, Hourglass, ListTodo, Radio, RefreshCw, TerminalSquare, X } from "lucide-react"
+import { Bot, Check, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleSlash, CircleX, Clock, GitMerge, GitPullRequestClosed, Hourglass, ListTodo, Radio, RefreshCw, TerminalSquare, X, type LucideIcon } from "lucide-react"
 import { githubReadingStale, shortCommit, type AwaitingHint, type BgShellView, type GithubIssueStatus, type GithubWatchStatus, type ThreadView, type ThreadWatchView } from "@frizz/shared"
 import { awaitingFenceTitle, awaitingStepItems, awaitingSteps, childHeldOnHuman, commandRunClause, displayTitle, isDirectSubAgent } from "@frizz/shared"
 import { githubRefUrl } from "../lib/githubRef.ts"
 import { runCounterDanger, runCounterLabel, runRefUrl, runStatusLine, runVerdict, runWatchName } from "../lib/runWatch.ts"
 import { localFileDragProps } from "../lib/localFileDrag.ts"
 import { noteGithubRefs } from "../lib/githubHovercards.ts"
-import { AWAITING_KIND, AWAITING_NO_PROSE, awaitingProseBlock, carriesOwedSteps, prWatchRefs, SHELLS_KIND, showsRestingCard, STEPS_CARRIED_KIND, STEPS_CLOSED_KIND, STEPS_COMPLETED_KIND, STEPS_KIND } from "../lib/awaitingPresentation.ts"
+import { AWAITING_KIND, AWAITING_NO_PROSE, awaitingProseBlock, carriesOwedSteps, owesStepsAtRest, prWatchRefs, SHELLS_KIND, showsRestingCard, STEPS_CARRIED_KIND, STEPS_CLOSED_KIND, STEPS_COMPLETED_KIND, STEPS_KIND } from "../lib/awaitingPresentation.ts"
 import { CHILD_DISMISS_NOUN, CHILD_DISMISS_TITLE, CHILD_DISMISS_VERB, CHILD_RESTED_DOT_CLASS, CHILD_STALE_DOT_CLASS, CHILD_STALE_SHELL_TITLE, CHILD_STALE_TITLE, CHILD_THREAD_NEEDS_YOU, CHILD_THREAD_RESTED_TITLE, CHILD_THREAD_STALE_TITLE, CHILD_THREAD_WAITING, CHILD_THREAD_WAITING_TITLE, checksCounterLabel, issueCounterLabel } from "../lib/childOps.ts"
 import { childThreadStartedAt, childThreadState, childThreadWaiting, heldChildState } from "../lib/childThreads.ts"
 import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
@@ -55,7 +55,7 @@ import { sameFields, sameProps } from "../lib/sameWhileEqual.ts"
 import { heldCallback, heldKey } from "../lib/heldCallback.ts"
 import { PRIMER, PRIMER_DANGER_LINK } from "../lib/primer.ts"
 import { LinkedHtml } from "./LinkedHtml.tsx"
-import { LiveSteps, StepsList, useStepsList } from "./AwaitingSteps.tsx"
+import { LiveSteps, StepsList, useStepsList, type StepsListStatus } from "./AwaitingSteps.tsx"
 import { SnoozeCaret, useSnoozeActions } from "./SnoozeMenu.tsx"
 import { CARD_ACTION_EXPLAINER, CardActions, CARD_BODY, CARD_LINK, CARD_PRIMARY_ACTION, CARD_SPLIT, CARD_SPLIT_ACTION, CARD_SPLIT_CARET, CARD_SPLIT_SEAM, TranscriptCard, WRAP_ANYWHERE } from "./TranscriptCard.tsx"
 import { AppLink, threadLinkHref } from "./AppLink.tsx"
@@ -1323,14 +1323,14 @@ export { showsRestingCard }
  *  one that would draw if nothing outranked it. A snoozed thread draws the snooze card there
  *  instead, and the bar offered a second Snooze over it that would swap a dated park for "until activity"
  *  (colinhacks/frizz#165). The card itself only renders on that rung, so this changes nothing for it. */
-type RestSnoozeThread = RungThread & Pick<ThreadView, "kind" | "state" | "archived" | "waitStatus" | "humanTodos" | "queuedByChild">
+type RestSnoozeThread = RungThread & Pick<ThreadView, "kind" | "state" | "archived" | "waitStatus" | "humanTodos" | "queuedByChild" | "signOffFile">
 
 export function restSnoozeSlot(thread: RestSnoozeThread | undefined): "snooze" | "parked" | null {
   if (!thread) return null
   const hints = thread.lastFence?.kind === "awaiting" ? thread.lastFence.hints : NO_HINTS
-  // A rest that names steps, or carries the list an earlier one left owed (carriesOwedSteps), waits on the
+  // A rest that names steps, or leaves an earlier list owed (owesStepsAtRest), waits on the
   // reader, so it takes no Snooze: parking it would hide what the thread is queued on.
-  if (awaitingSteps(hints).length > 0 || carriesOwedSteps(thread) || !restingCardWins(thread, false) || !threadLifecycleAvailability(thread).snooze) return null
+  if (awaitingSteps(hints).length > 0 || owesStepsAtRest(thread) || !restingCardWins(thread, false) || !threadLifecycleAvailability(thread).snooze) return null
   // Nor a rest queued for a CHILD held on the human (ThreadView.queuedByChild), for the same reason: the
   // child's gate is what the thread is queued on, and its new activity is the reader's own answer to it.
   if (thread.queuedByChild) return null
@@ -1439,6 +1439,13 @@ function AwaitingParkedReadout() {
   )
 }
 
+/** How a card listing the human's steps is headed: what the list is doing now. */
+export function stepsCardHead(state: StepsListStatus): { icon: LucideIcon; kind: string; dimmed: boolean } {
+  if (state === "completed") return { icon: Check, kind: STEPS_COMPLETED_KIND, dimmed: false }
+  if (state === "live") return { icon: ListTodo, kind: STEPS_KIND, dimmed: false }
+  return { icon: ListTodo, kind: state === "carried" ? STEPS_CARRIED_KIND : STEPS_CLOSED_KIND, dimmed: true }
+}
+
 export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSnoozeFailed, onReplied, onReplyFailed, stepsDone, owedOnly = false }: {
   // `id` joins the Pick because the rows OPEN things now: a shell's output drawer and a sub-agent's
   // transcript are both addressed by the parent thread's slug. `lastFence` joined on 2026-08-24: the
@@ -1505,23 +1512,10 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
   // moved-below unchecked steps step back to the same `opacity-60` ClosedQuestionCard wears, with
   // dashed unfilled boxes.
   const stepsState = steps.length === 0 || stepsLive || carried ? "live" : settledSteps.status
-  const stepsDimmed = stepsState === "closed" || stepsState === "carried"
-  const cardIcon = stepsState === "completed"
-    ? Check
-    : steps.length > 0 || carried
-    ? ListTodo
-    : shellsAlone(work)
-    ? TerminalSquare
-    : Hourglass
-  const cardKind = stepsState === "completed"
-    ? STEPS_COMPLETED_KIND
-    : stepsState === "carried"
-    ? STEPS_CARRIED_KIND
-    : stepsState === "closed"
-    ? STEPS_CLOSED_KIND
-    : carried
-    ? STEPS_KIND
-    : awaitingBackgroundKind(work, hints)
+  const stepsHead = steps.length > 0 || carried ? stepsCardHead(stepsState) : undefined
+  const stepsDimmed = stepsHead?.dimmed === true
+  const cardIcon = stepsHead?.icon ?? (shellsAlone(work) ? TerminalSquare : Hourglass)
+  const cardKind = stepsHead && (carried || stepsState !== "live") ? stepsHead.kind : awaitingBackgroundKind(work, hints)
   const waiting = awaitsResults(work)
   // THE WORKER'S OWN HANDOFF, opening the card (maintainer 2026-08-24). Until
   // then the fence's body rendered as a SEPARATE message above this card (ChatView's FenceCard dropped

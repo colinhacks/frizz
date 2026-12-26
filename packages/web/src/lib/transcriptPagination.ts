@@ -66,16 +66,44 @@ function latestAtMs(messages: readonly TranscriptMessage[], from: number, to: nu
   return undefined
 }
 
+// What two copies of the chat can be lined up on. Not a copy the server put beside the window, which stands for a
+// message somewhere else, and not the thread's sign-off file, which moves down the chat as it is saved.
+const standsStill = (message: TranscriptMessage): boolean => !message.pinnedFromSourceId && message.signOffFile === undefined
+
+/** A message from further back than anything loaded, sent along with the window (server latestTranscriptWindow): the
+ *  sign-off file, or what the human last said. It heads whatever is loaded until the page with its own place is. */
+const fromFurtherBack = (message: TranscriptMessage): boolean => message.pinnedFromSourceId !== undefined && message.pinnedFromSourceId === message.sourceId
+
+/** The chat loaded so far, with the server's newest window laid over it from `overlap` on. The sign-off file is one
+ *  message however many pages hold it: the window's own when it stands there, and otherwise the window's words at
+ *  the place an earlier page gave it. */
+function layOver(previous: readonly TranscriptMessage[], incoming: readonly TranscriptMessage[], overlap: { previousIndex: number; incomingIndex: number }): TranscriptMessage[] {
+  let before = previous.slice(0, overlap.previousIndex).filter((message) => !message.pinnedFromSourceId)
+  const window = incoming.slice(overlap.incomingIndex)
+  const at = incoming.findLastIndex((message) => message.signOffFile !== undefined)
+  if (at < 0 || !fromFurtherBack(incoming[at])) before = before.filter((message) => message.signOffFile === undefined)
+  const head = incoming.filter((message) => {
+    if (!fromFurtherBack(message)) return false
+    const place = before.findIndex((loaded) => loaded.sourceId === message.sourceId)
+    if (place < 0) return true
+    const { pinnedFromSourceId: _, ...current } = message
+    before[place] = current
+    return false
+  })
+  const own = at >= 0 && at < overlap.incomingIndex && !fromFurtherBack(incoming[at]) ? [incoming[at]] : []
+  return [...head, ...before, ...own, ...window]
+}
+
 function firstOverlap(
   previous: readonly TranscriptMessage[],
   incoming: readonly TranscriptMessage[],
 ): { previousIndex: number; incomingIndex: number } | undefined {
   const priorIds = new Map<string, number>()
   previous.forEach((message, index) => {
-    if (message.sourceId) priorIds.set(message.sourceId, index)
+    if (message.sourceId && standsStill(message)) priorIds.set(message.sourceId, index)
   })
   for (let incomingIndex = 0; incomingIndex < incoming.length; incomingIndex++) {
-    const id = incoming[incomingIndex].sourceId
+    const id = standsStill(incoming[incomingIndex]) ? incoming[incomingIndex].sourceId : undefined
     const previousIndex = id ? priorIds.get(id) : undefined
     if (previousIndex !== undefined) return { previousIndex, incomingIndex }
   }
@@ -94,10 +122,7 @@ export function reconcileLatestPage(
   if (!overlap) return incoming
   return {
     ...incoming,
-    messages: [
-      ...previous.messages.slice(0, overlap.previousIndex).filter((message) => !message.pinnedFromSourceId),
-      ...incoming.messages.slice(overlap.incomingIndex),
-    ],
+    messages: layOver(previous.messages, incoming.messages, overlap),
     beforeCursor: previous.beforeCursor,
     hasEarlier: previous.hasEarlier,
     reachedTurnBoundary: previous.reachedTurnBoundary,
@@ -123,13 +148,7 @@ export function reconcileLiveMessages(
   const overlap = firstOverlap(previous.messages, incoming)
   if (!overlap) return { messages: [...incoming] }
   if (!previous.historyLoaded) return { ...previous, messages: [...incoming] }
-  return {
-    ...previous,
-    messages: [
-      ...previous.messages.slice(0, overlap.previousIndex).filter((message) => !message.pinnedFromSourceId),
-      ...incoming.slice(overlap.incomingIndex),
-    ],
-  }
+  return { ...previous, messages: layOver(previous.messages, incoming, overlap) }
 }
 
 // Apply one earlier response once. Source ids make retries/stale duplicate responses idempotent.
@@ -146,7 +165,7 @@ export function prependEarlierPage(
   const prepend = earlier.messages.filter((message) => !message.sourceId || !present.has(message.sourceId))
   return {
     ...current,
-    messages: [...prepend, ...retainedCurrent],
+    messages: [...retainedCurrent.filter(fromFurtherBack), ...prepend, ...retainedCurrent.filter((message) => !fromFurtherBack(message))],
     beforeCursor: earlier.beforeCursor,
     hasEarlier: earlier.hasEarlier,
     reachedTurnBoundary: earlier.reachedTurnBoundary,

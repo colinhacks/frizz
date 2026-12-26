@@ -28,6 +28,10 @@ export interface TakeoverOrientationInput {
   handoffPath: string
   moves: TakeoverMoves
   stopped?: string
+  /** The caller keeps a `SIGNOFF.md`, where its questions are asked (plans/sign-off-file.md). */
+  keepsSignOff?: boolean
+  /** …and it now starts from the source's own. */
+  signOffCarried?: boolean
 }
 
 function list(ids: readonly string[]): string {
@@ -38,6 +42,7 @@ export function takeoverOrientation(input: TakeoverOrientationInput): string {
   const { source, moves } = input
   const model = source.model ? `, ${source.model}` : ""
   const owned: string[] = []
+  if (input.signOffCarried) owned.push("- **Its sign-off**, which is your `SIGNOFF.md` now. The human reads it as yours, so correct what is no longer true.")
   if (moves.worktrees.length) {
     owned.push(`- **Worktrees**, now registered to you: ${moves.worktrees.map((w) => `\`${w.path}\``).join(", ")}. Its changes are there, committed or not.`)
   }
@@ -49,7 +54,7 @@ export function takeoverOrientation(input: TakeoverOrientationInput): string {
   if (moves.asksOut?.length) owned.push(`- **Questions it asked other threads**: ${list(moves.asksOut)}. Their answers come to you now.`)
   if (moves.timers.length) owned.push(`- **Timers**: ${list(moves.timers)}. Each prompt was written by the old worker to itself; read it as a note from it.`)
   if (moves.questions.length) {
-    owned.push(`- **Open questions** to the human: ${list(moves.questions.map((q) => q.name ?? q.id))}. The answer comes to you.`)
+    owned.push(`- **Open questions** to the human: ${list(moves.questions.map((q) => q.name ?? q.id))}. The answer comes to you.${input.keepsSignOff && !input.signOffCarried ? " Write each one into your sign-off under the same id: that is where the human answers it." : ""}`)
   }
   if (moves.renamedQuestions.length) {
     owned.push(`- **New ids**: you had used some of its question ids yourself, so ${moves.renamedQuestions.map(questionRenameText).join("; ")}.`)
@@ -71,7 +76,7 @@ export function takeoverOrientation(input: TakeoverOrientationInput): string {
     "",
     owned.length ? "Moved to you, so it wakes you instead:" : "It had nothing registered to move to you.",
     ...owned,
-    ...(moves.leftParent ? [`- **You are no longer a child thread** of \`${moves.leftParent}\`. You report to the human now: your rests go to their queue, and a decision you need is a \`\`\`question fence.`] : []),
+    ...(moves.leftParent ? [`- **You are no longer a child thread** of \`${moves.leftParent}\`. You report to the human now: your rests go to their queue, and a decision you need is a \`\`\`question ${input.keepsSignOff ? "block in your sign-off" : "fence"}.`] : []),
     ...(moves.goalKept ? ["- Its goal stayed on it, because you already have one of your own."] : []),
     "",
     ...(moves.title ? [`This thread goes by its title now, «${source.title}».`, ""] : []),

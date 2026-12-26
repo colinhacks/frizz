@@ -25,6 +25,8 @@
 // `disableAllHooks` in a settings file turns a plugin's hooks off and leaves these on.
 import { evaluateBashBackgroundHook } from "../../../../cc-worker/hooks/bash-background.mjs"
 import { scratchNudge } from "../../../../cc-worker/lib/scratch-nudge.mjs"
+import { runsSignOff } from "@frizz/shared/sign-off"
+import { readSignedOff, SIGNED_OFF_MARK } from "@frizz/shared/signed-off"
 
 import type { HookCallbackMatcher, HookInput, HookJSONOutput } from "@frizz/claude-agent-sdk-runtime"
 
@@ -33,6 +35,35 @@ export type ClaudeWorkerHooks = Record<ClaudeWorkerHookEvent, HookCallbackMatche
 
 /** What the plugin's hooks.json gives a hook, in seconds. */
 const HOOK_TIMEOUT_S = 30
+
+// ── `frizzctl signoff` ENDS THE TURN (plans/sign-off-file.md) ────────────────────────────────────────────
+// Claude Code answers every tool result with another request, so a worker that had just said everything it had to
+// say went on to say "Resting." and paid for its whole context again. This stops the turn at the result instead.
+// What the command printed is the message the turn rests on (shared signed-off.ts).
+
+/** The next turn's worker reads this in its transcript. Said as an end ("the turn is over"), a small model took it
+ *  to mean the thread was, and skipped its later updates. */
+const RESTED = "You rested here. The next message starts a new turn."
+
+const deny = (permissionDecisionReason: string): HookJSONOutput => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason } })
+
+function signOffRefusal(input: HookInput): HookJSONOutput {
+  if (input.hook_event_name !== "PreToolUse") return {}
+  const call = input.tool_input as { command?: unknown; run_in_background?: unknown } | undefined
+  if (typeof call?.command !== "string" || !runsSignOff(call.command)) return {}
+  if (input.agent_id) return deny("The sign-off is the thread's own, and only the thread writes it. Put what you found in your final report, and the thread that started you takes it from there.")
+  if (call.run_in_background === true) return deny("Run `frizzctl signoff` in the foreground: it ends the turn when it returns.")
+  return {}
+}
+
+function endTurnOnSignOff(input: HookInput): HookJSONOutput {
+  if (input.hook_event_name !== "PostToolUse" || input.agent_id) return {}
+  const { stdout } = (input.tool_response ?? {}) as { stdout?: unknown }
+  const { command } = (input.tool_input ?? {}) as { command?: unknown }
+  // A worker reading a transcript prints the marks too, so it takes the command and what it printed.
+  if (typeof stdout !== "string" || !stdout.includes(SIGNED_OFF_MARK) || typeof command !== "string" || !runsSignOff(command)) return {}
+  return readSignedOff(stdout, true) ? { continue: false, stopReason: RESTED } : {}
+}
 
 export function claudeWorkerHooks(options: {
   /** The worker's environment: the rules are inert without its FRIZZ_THREAD. */
@@ -64,9 +95,12 @@ export function claudeWorkerHooks(options: {
     PreToolUse: [{
       matcher: "Bash",
       timeout: HOOK_TIMEOUT_S,
-      hooks: [answer("bash-background", "PreToolUse", (input) => evaluateBashBackgroundHook(input, env))],
+      hooks: [
+        answer("bash-background", "PreToolUse", (input) => evaluateBashBackgroundHook(input, env)),
+        answer("sign-off", "PreToolUse", signOffRefusal),
+      ],
     }],
-    PostToolUse: [nudge("PostToolUse")],
+    PostToolUse: [nudge("PostToolUse"), { matcher: "Bash", timeout: HOOK_TIMEOUT_S, hooks: [answer("sign-off", "PostToolUse", endTurnOnSignOff)] }],
     UserPromptSubmit: [nudge("UserPromptSubmit")],
   }
 }

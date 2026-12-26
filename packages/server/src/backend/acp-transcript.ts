@@ -5,6 +5,7 @@ import type { AgentBackend, BuiltCommand, FoldState, NormalizedEvent, ResumeOpts
 import type { AcpPlanEntry } from "./acp-types.ts"
 import { applyEvent } from "../tailer.ts"
 import { todoRows } from "../todo-rows.ts"
+import { noteSignedOff } from "../sign-off-projection.ts"
 import { createLineFramer, isWholeJsonLine, type LineHandler } from "../line-fold.ts"
 
 // The ACP backend's transcript: a JSONL file FRIZZ writes, one per thread, at
@@ -478,6 +479,7 @@ export function createAcpLineProjector(identityPrefix = "acp", userProjector?: A
         const call = openTools.get(rec.id)
         if (!call) break
         openTools.delete(rec.id)
+        noteSignedOff(call, rec.text)
         if (dialect?.toolResult) { dialect.toolResult(call, rec); break }
         const failed = (rec as { acp?: { status?: string } }).acp?.status === "failed" || (rec as { acp?: { kind?: string } }).acp?.kind === "failed"
         call.status = failed ? "failed" : "completed"

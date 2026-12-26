@@ -216,16 +216,16 @@ test("a question stands at the rest that asked it and at a rest that references 
     const rows = h.storage.listThreadQuestions("t")
     // The human spoke at minute 5: old-one was asked at an earlier rest, new-one at this one.
     const tele = { lastUserAt: at(5), questionSightings: [{ at: at(10), text: choice("new-one") }] }
-    assert.deepEqual(standingQuestions(rows, tele).map((q) => q.handle), ["new-one"])
+    assert.deepEqual(standingQuestions(rows, tele, undefined, false).map((q) => q.handle), ["new-one"])
     // A reference at this rest brings the old one back to it.
     const referenced = { ...tele, questionSightings: [...tele.questionSightings, { at: at(11), text: fence("id: old-one") }] }
-    assert.deepEqual(standingQuestions(rows, referenced).map((q) => q.handle).sort(), ["new-one", "old-one"])
+    assert.deepEqual(standingQuestions(rows, referenced, undefined, false).map((q) => q.handle).sort(), ["new-one", "old-one"])
     // A worker on the older contract claims it with `questions:` — still read.
     const claimed = { ...tele, lastFence: { kind: "awaiting" as const, hints: [{ kind: "question" as const, value: rows[0].id }] } }
-    assert.deepEqual(standingQuestions(rows, claimed as never).map((q) => q.handle).sort(), ["new-one", "old-one"])
+    assert.deepEqual(standingQuestions(rows, claimed as never, undefined, false).map((q) => q.handle).sort(), ["new-one", "old-one"])
     // Answered is never standing.
     h.storage.answerThreadQuestion(rows[1].id, "{}", Date.parse(at(12)))
-    assert.deepEqual(standingQuestions(h.storage.listThreadQuestions("t"), referenced).map((q) => q.handle), ["old-one"])
+    assert.deepEqual(standingQuestions(h.storage.listThreadQuestions("t"), referenced, undefined, false).map((q) => q.handle), ["old-one"])
   } finally { h.close() }
 })
 
@@ -617,7 +617,7 @@ test("a follow-up whose first `when:` named the wrong label is told the real lab
       assert.ok(out.refs.some((r) => r.at === at(5) && r.rowId === q.id), `${shape}: the parent is referenced by the message that grew it`)
       assert.deepEqual(unaccounted(h.storage, out, second), [], shape)
       // …so it stands at that rest, though a human turn has passed since it was asked.
-      assert.deepEqual(standingQuestions(h.storage.listThreadQuestions("t"), { lastUserAt: at(2), questionSightings: [first, second] }).map((x) => x.handle), ["prefs-store"], shape)
+      assert.deepEqual(standingQuestions(h.storage.listThreadQuestions("t"), { lastUserAt: at(2), questionSightings: [first, second] }, undefined, false).map((x) => x.handle), ["prefs-store"], shape)
 
       // REPLAYED — a refold after a restart, the scheduler's next tick: nothing new, nothing moved.
       const before = JSON.stringify(h.storage.listThreadQuestions("t"))
