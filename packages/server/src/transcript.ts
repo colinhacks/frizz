@@ -5245,6 +5245,7 @@ const coldFoldQueue: Array<() => void> = []
 // is a reader's fold itself from the moment one asks for it.
 const foldsAhead = new Set<string>()
 const FOLD_AHEAD_RECHECK_MS = 20
+const readerFolding = (): boolean => [...coldFolds.keys()].some((key) => !foldsAhead.has(key))
 
 /** One slice of a cold fold. True while there is more of the file to fold. */
 function foldSlice(snapshot: FixedTranscriptSnapshot): boolean {
@@ -5267,7 +5268,7 @@ async function foldInSlices(snapshot: FixedTranscriptSnapshot, key: string): Pro
   try {
     let more = true
     while (more) {
-      if (foldsAhead.has(key) && coldFolds.size > foldsAhead.size) {
+      if (foldsAhead.has(key) && readerFolding()) {
         await new Promise((resolve) => setTimeout(resolve, FOLD_AHEAD_RECHECK_MS))
         continue
       }

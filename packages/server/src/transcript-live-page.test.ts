@@ -365,6 +365,15 @@ test("a fold made ahead stands aside for a thread someone opens, until someone o
     }
     assert.deepEqual(await finished(false), ["opened", "ahead"])
     assert.deepEqual(await finished(true), ["ahead", "opened"])
+
+    // Short enough for one slice, and started second: not even that one is taken from the reader.
+    writeFileSync(join(h.path, "..", `${ahead}.jsonl`), exchanges(0, 1000))
+    __clearTranscriptCacheForTests()
+    const order: string[] = []
+    const reader = transcriptFoldCaughtUp(h.project, h.store, opened).then(() => order.push("opened"))
+    assert.equal(await warmTranscriptFold(h.project, h.store, ahead).finally(() => order.push("ahead")), true)
+    await reader
+    assert.deepEqual(order, ["opened", "ahead"])
   } finally {
     __clearTranscriptCacheForTests()
     h.cleanup()
