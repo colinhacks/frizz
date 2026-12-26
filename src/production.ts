@@ -779,6 +779,7 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
     port,
     host: LOOPBACK_BIND_HOST,
     allowedHosts: [],
+    command: launcherCommand,
       // A spent code repaints the open QR pane as stale, so nobody photographs a dead link.
       onCodeConsumed: () => accessPane?.markConsumed(),
     onDeviceSignedIn: ({ label, devices }) => activityReadout?.notice("done", "Remote", `${label} signed in · ${remoteDevicesLine(devices)}`),

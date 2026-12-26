@@ -1,4 +1,4 @@
-import { CLAIM_PROTOCOL_VERSION, type ClaimIdentity, normalizeClaimName, signClaim } from "@frizz/shared/claim";
+import { CLAIM_PROTOCOL_VERSION, CLAIM_ZONE, type ClaimIdentity, normalizeClaimName, signClaim } from "@frizz/shared/claim";
 
 /**
  * The CLI half of claiming `<name>.frizz.sh`.
@@ -11,9 +11,6 @@ import { CLAIM_PROTOCOL_VERSION, type ClaimIdentity, normalizeClaimName, signCla
 
 /** Overridable so a test, or a self-hoster running their own registrar, can point somewhere else. */
 export const DEFAULT_REGISTRAR = "https://registrar.frizz.sh";
-
-/** The zone Frizz's own registrar hands names out in. Every hostname inside it is served by the relay. */
-export const CLAIM_ZONE = "frizz.sh";
 
 export function registrarOrigin(env: NodeJS.ProcessEnv = process.env): string {
   return env.FRIZZ_REGISTRAR?.trim() || DEFAULT_REGISTRAR;

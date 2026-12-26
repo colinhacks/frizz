@@ -3,6 +3,7 @@ import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import {
   CLAIM_PROTOCOL_VERSION,
+  CLAIM_ZONE,
   type ClaimIdentity,
   claimNameIsValid,
   exportClaimPublicKey,
@@ -14,7 +15,7 @@ import {
 import { loadOrCreateClaimIdentity } from "../claim-identity.ts"
 import { frizzPaths } from "../frizz-paths.ts"
 import { GithubCredentialError, githubClaimToken } from "../github-credential.ts"
-import { CLAIM_ZONE, type CloudConfig, CUSTOM_NAMES_PAUSED, customNamesOffered } from "./setup.ts"
+import { type CloudConfig, CUSTOM_NAMES_PAUSED, customNamesOffered } from "./setup.ts"
 
 /**
  * CLAIMING `<name>.frizz.sh` FROM THE R MENU — the server's copy of the claim.
