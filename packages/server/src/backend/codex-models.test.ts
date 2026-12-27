@@ -3,9 +3,8 @@ import assert from "node:assert/strict"
 import { chmodSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
-import {
-  parseCodexModelList, parseCodexModelsCache, readCodexModels, refreshCodexModels, resetCodexModelsCache, CODEX_MODELS_FALLBACK,
-} from "./codex-models.ts"
+import { parseCodexModelsCache, readCodexModels, resetCodexModelsCache, CODEX_MODELS_FALLBACK } from "./codex-models.ts"
+import { parseCodexModelList, refreshCodexModels, resetCodexModelsReads } from "./codex-models-live.ts"
 import { CODEX_MODELS_FALLBACK_VERSION } from "@frizz/shared"
 import { CODEX_APP_SERVER_SUPPORTED_VERSION } from "./codex-app-server.ts"
 
@@ -371,6 +370,7 @@ function signedInHome(): string {
 
 test("readCodexModels serves the pinned runtime's own list once read, with the file's windows for the models both name", { skip: process.platform === "win32" }, async () => {
   resetCodexModelsCache()
+  resetCodexModelsReads()
   const home = signedInHome()
   try {
     // The file is the pinned runtime's own and knows an older model the runtime no longer lists.
@@ -402,6 +402,7 @@ test("readCodexModels serves the pinned runtime's own list once read, with the f
 
 test("refreshCodexModels: a held list is served at once and re-read behind the answer once it is stale", { skip: process.platform === "win32" }, async () => {
   resetCodexModelsCache()
+  resetCodexModelsReads()
   const home = signedInHome()
   try {
     let clock = 1_000_000
@@ -428,6 +429,7 @@ const SIGN_IN_KEYS = ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"] a
 
 test("refreshCodexModels: a failed read keeps the file's answer and is not retried at once; a signed-out Codex is never started", { skip: process.platform === "win32" }, async () => {
   resetCodexModelsCache()
+  resetCodexModelsReads()
   const savedKeys = Object.fromEntries(SIGN_IN_KEYS.map((key) => [key, process.env[key]]))
   const home = signedInHome()
   try {
