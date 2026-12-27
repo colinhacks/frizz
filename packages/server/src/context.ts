@@ -46,7 +46,7 @@ resumeThread,
 } from "./resume.ts"
 import { createClaudeBackend } from "./backend/claude.ts"
 import { createCodexBackend, codexSandbox } from "./backend/codex.ts"
-import { readCodexModels } from "./backend/codex-models.ts"
+import { readCodexModels, refreshCodexModels } from "./backend/codex-models.ts"
 import { createAcpBackend } from "./backend/acp-transcript.ts"
 import { createOpencodeBackend } from "./backend/opencode-transcript.ts"
 import { createAntigravityBackend } from "./backend/antigravity-transcript.ts"
@@ -1369,6 +1369,8 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
   contextUnsubscribers.push(attachTranscriptSearch(home, projectTranscriptSources({ project, storage, backendFor, tailer })))
   if (process.env.FRIZZ_WAKERS_OFF !== "1") {
     void readClaudeModels({ claudeBin: opts.claudeBin, cwd: project.dir, log: (message) => frizzLog.warn("server", message) })
+    // The same for Codex, so the first picker opened finds the runtime's own list already read.
+    void refreshCodexModels({ codexBin: opts.codexBin, codexVersion: opts.codexVersion })
   }
   opts.startup?.afterPhase?.("board watcher")
   const dispatcher = createDispatcher({

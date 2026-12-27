@@ -1,9 +1,11 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { parseCodexModelsCache, readCodexModels, CODEX_MODELS_FALLBACK } from "./codex-models.ts"
+import {
+  parseCodexModelList, parseCodexModelsCache, readCodexModels, refreshCodexModels, resetCodexModelsCache, CODEX_MODELS_FALLBACK,
+} from "./codex-models.ts"
 import { CODEX_MODELS_FALLBACK_VERSION } from "@frizz/shared"
 import { CODEX_APP_SERVER_SUPPORTED_VERSION } from "./codex-app-server.ts"
 
@@ -304,4 +306,157 @@ test("the window pair rides each model when the cache carries it, and is simply 
   // Neither key is present at all, so a consumer can tell "unknown" from a number.
   assert.ok(!("contextWindow" in by["old-cache-shape"]!) && !("maxContextWindow" in by["old-cache-shape"]!))
   assert.ok(!("contextWindow" in by["junk"]!) && !("maxContextWindow" in by["junk"]!), "a string or a 0 is not a window")
+})
+
+// Two REAL `model/list` rows from codex-cli 0.177.1 (2026-12-11, the list compiled into the binary),
+// trimmed of descriptions and of the sidecar fields the parser ignores.
+const effortRows = (efforts: string[]) => efforts.map((reasoningEffort) => ({ reasoningEffort, description: "" }))
+const LIVE_SOL = {
+  id: "gpt-6.2-sol", model: "gpt-6.2-sol", upgrade: null, displayName: "GPT-6.2-Sol", hidden: false,
+  supportedReasoningEfforts: effortRows(["low", "medium", "high", "xhigh", "max", "ultra"]), defaultReasoningEffort: "low",
+  inputModalities: ["text", "image"], serviceTiers: [{ id: "priority", name: "Fast", description: "" }], isDefault: true,
+}
+const LIVE_LUNA = {
+  id: "gpt-6-luna", model: "gpt-6-luna", upgrade: null, displayName: "GPT-6-Luna", hidden: false,
+  supportedReasoningEfforts: effortRows(["low", "medium", "high", "xhigh", "max"]), defaultReasoningEffort: "medium", isDefault: false,
+}
+
+test("parseCodexModelList: the runtime's rows, default first, hidden and unusable rows dropped", () => {
+  const models = parseCodexModelList([
+    LIVE_LUNA,
+    LIVE_SOL,
+    { ...LIVE_LUNA, model: "codex-auto-review", id: "codex-auto-review", hidden: true },
+    { ...LIVE_LUNA, model: "no-efforts", id: "no-efforts", supportedReasoningEfforts: [] },
+    { ...LIVE_LUNA, model: "odd-default", id: "odd-default", defaultReasoningEffort: "ultra" },
+    { ...LIVE_LUNA, model: "new-level", id: "new-level", supportedReasoningEfforts: effortRows(["low", "level-frizz-does-not-know"]), defaultReasoningEffort: "level-frizz-does-not-know" },
+    "not a row",
+  ])
+  assert.deepEqual(models, [
+    { slug: "gpt-6.2-sol", displayName: "GPT-6.2-Sol", defaultEffort: "low", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
+    { slug: "gpt-6-luna", displayName: "GPT-6-Luna", defaultEffort: "medium", efforts: ["low", "medium", "high", "xhigh", "max"] },
+    // A default the model does not take falls back to its first level, as in the file.
+    { slug: "odd-default", displayName: "GPT-6-Luna", defaultEffort: "low", efforts: ["low", "medium", "high", "xhigh", "max"] },
+    // A level Frizz would drop on the way to Codex is not offered.
+    { slug: "new-level", displayName: "GPT-6-Luna", defaultEffort: "low", efforts: ["low"] },
+  ])
+  assert.equal(parseCodexModelList([]), undefined)
+  assert.equal(parseCodexModelList([{ ...LIVE_SOL, hidden: true }]), undefined)
+})
+
+// A stand-in `codex` that speaks just enough app-server: it answers the handshake and serves `model/list`
+// in two pages, and appends a line to `runs` every time it starts.
+function standInCodex(dir: string, pages: unknown[][]): { bin: string; runs: () => number } {
+  const runs = join(dir, "runs")
+  const reply = (id: number, data: unknown[], nextCursor: string | null) => JSON.stringify({ id, result: { data, nextCursor } })
+  const bin = join(dir, "codex-stand-in")
+  writeFileSync(bin, `#!/bin/sh
+echo run >> '${runs}'
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*) printf '%s\\n' '{"id":1,"result":{}}' ;;
+    *'"cursor":"page-2"'*) printf '%s\\n' '${reply(3, pages[1] ?? [], null)}' ;;
+    *'"method":"model/list"'*) printf '%s\\n' '${reply(2, pages[0] ?? [], pages.length > 1 ? "page-2" : null)}' ;;
+  esac
+done
+`)
+  chmodSync(bin, 0o755)
+  return { bin, runs: () => { try { return readFileSync(runs, "utf8").split("\n").filter(Boolean).length } catch { return 0 } } }
+}
+
+function signedInHome(): string {
+  const home = mkdtempSync(join(tmpdir(), "frizz-codex-live-"))
+  writeFileSync(join(home, "auth.json"), JSON.stringify({ tokens: { access_token: "stand-in" } }))
+  return home
+}
+
+test("readCodexModels serves the pinned runtime's own list once read, with the file's windows for the models both name", { skip: process.platform === "win32" }, async () => {
+  resetCodexModelsCache()
+  const home = signedInHome()
+  try {
+    // The file is the pinned runtime's own and knows an older model the runtime no longer lists.
+    const cacheEntry = (slug: string, priority: number, extra: Record<string, unknown> = {}) => ({
+      slug, display_name: slug, visibility: "list", priority, default_reasoning_level: "medium",
+      supported_reasoning_levels: [{ effort: "medium", description: "" }], ...extra,
+    })
+    writeFileSync(join(home, "models_cache.json"), JSON.stringify({ client_version: "9.9.9", models: [
+      cacheEntry("gpt-6-luna", 1, { context_window: 272_000, max_context_window: 872_000 }),
+      cacheEntry("gpt-5.5", 2),
+    ] }))
+    assert.deepEqual(readCodexModels(home, "9.9.9").map((m) => m.slug), ["gpt-6-luna", "gpt-5.5"], "before the live read: the file")
+
+    const codex = standInCodex(home, [[LIVE_SOL], [LIVE_LUNA]])
+    await refreshCodexModels({ codexHome: home, codexBin: codex.bin, codexVersion: "9.9.9" })
+    const models = readCodexModels(home, "9.9.9")
+    assert.deepEqual(models.map((m) => m.slug), ["gpt-6.2-sol", "gpt-6-luna"], "both pages, in the runtime's order; the file-only model is gone")
+    assert.equal(models[0]!.displayName, "GPT-6.2-Sol")
+    assert.ok(!("contextWindow" in models[0]!), "the file does not know gpt-6.2-sol, so it carries no window")
+    assert.equal(models[1]!.contextWindow, 272_000)
+    assert.equal(models[1]!.maxContextWindow, 872_000)
+    // Another runtime version is another catalogue: the live list is not served under it.
+    assert.deepEqual(readCodexModels(home, "1.0.0"), CODEX_MODELS_FALLBACK)
+    assert.equal(codex.runs(), 1)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test("refreshCodexModels: a held list is served at once and re-read behind the answer once it is stale", { skip: process.platform === "win32" }, async () => {
+  resetCodexModelsCache()
+  const home = signedInHome()
+  try {
+    let clock = 1_000_000
+    const now = () => clock
+    const codex = standInCodex(home, [[LIVE_SOL, LIVE_LUNA]])
+    const runtime = { codexHome: home, codexBin: codex.bin, codexVersion: "9.9.9", now }
+    await refreshCodexModels(runtime)
+    await refreshCodexModels(runtime)
+    assert.equal(codex.runs(), 1, "a fresh list is not re-read")
+
+    clock += 16 * 60_000
+    // Stale: the call returns before the re-read has finished, and the held list is still the answer.
+    await refreshCodexModels(runtime)
+    assert.deepEqual(readCodexModels(home, "9.9.9").map((m) => m.slug), ["gpt-6.2-sol", "gpt-6-luna"])
+    const deadline = Date.now() + 5_000
+    while (codex.runs() < 2 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.equal(codex.runs(), 2, "the stale list was re-read in the background")
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+const SIGN_IN_KEYS = ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"] as const
+
+test("refreshCodexModels: a failed read keeps the file's answer and is not retried at once; a signed-out Codex is never started", { skip: process.platform === "win32" }, async () => {
+  resetCodexModelsCache()
+  const savedKeys = Object.fromEntries(SIGN_IN_KEYS.map((key) => [key, process.env[key]]))
+  const home = signedInHome()
+  try {
+    let clock = 1_000_000
+    const now = () => clock
+    const broken = join(home, "codex-broken")
+    writeFileSync(broken, `#!/bin/sh\necho run >> '${join(home, "runs")}'\nexit 3\n`)
+    chmodSync(broken, 0o755)
+    const runs = () => readFileSync(join(home, "runs"), "utf8").split("\n").filter(Boolean).length
+    const runtime = { codexHome: home, codexBin: broken, codexVersion: "9.9.9", now }
+    await refreshCodexModels(runtime)
+    assert.deepEqual(readCodexModels(home, "9.9.9"), CODEX_MODELS_FALLBACK, "no file and no live list: the fallback")
+    await refreshCodexModels(runtime)
+    assert.equal(runs(), 1, "the failure is not retried inside the backoff")
+    clock += 6 * 60_000
+    await refreshCodexModels(runtime)
+    assert.equal(runs(), 2, "and is retried after it")
+
+    // Signed out means no auth.json AND none of the keys Codex also authenticates from.
+    for (const key of SIGN_IN_KEYS) delete process.env[key]
+    rmSync(join(home, "auth.json"))
+    clock += 6 * 60_000
+    await refreshCodexModels(runtime)
+    assert.equal(runs(), 2, "signed out: nothing to ask, so nothing started")
+  } finally {
+    for (const key of SIGN_IN_KEYS) {
+      if (savedKeys[key] === undefined) delete process.env[key]
+      else process.env[key] = savedKeys[key]
+    }
+    rmSync(home, { recursive: true, force: true })
+  }
 })

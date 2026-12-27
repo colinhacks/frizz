@@ -382,7 +382,7 @@ import { githubAppInstallGapFor } from "./github-app-install.ts"
 import { createGithubHovercardService } from "./github-hovercard.ts"
 import { cancelGithubSignIn, clearGithubCredential, githubAppClientId, githubCredentialStatus, githubSignInState, startGithubSignIn } from "./github-credential.ts"
 import { resolveLegacyThreadFile, openScratchFile, type ScratchFileHandle, scratchDirRelPath, claudeResumeOptions, type DispatchOptions, forkOrientation, forkTitle, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
-import { readCodexModels } from "./backend/codex-models.ts"
+import { readCodexModels, refreshCodexModels } from "./backend/codex-models.ts"
 import { sharedChangelogReader } from "./changelog.ts"
 import { peekClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
 import { deliverableInputText } from "./backend/claude-agent-sdk-protocol.ts"
@@ -8010,12 +8010,15 @@ export function createRouter(ctx: AppContext) {
       },
     }),
 
-    // The selectable Codex models + PER-MODEL effort options, read fresh (short TTL) from the
-    // authoritative ~/.codex/models_cache.json so the picker tracks codex's own catalogue instead of a
-    // hand-maintained list. Degrades to a minimal fallback (never throws) when the cache is absent.
+    // The selectable Codex models + PER-MODEL effort options: the pinned runtime's own `model/list`,
+    // else ~/.codex/models_cache.json, else a minimal fallback (codex-models.ts). Waits for the live read
+    // only before the first one has landed; after that a stale list is re-read behind the answer.
     codexModels: query({
       output: z.array(CodexModel),
-      handler: async () => readCodexModels(undefined, ctx.codexVersion),
+      handler: async () => {
+        await refreshCodexModels({ codexBin: ctx.codexBin, codexVersion: ctx.codexVersion })
+        return readCodexModels(undefined, ctx.codexVersion)
+      },
     }),
 
     // Frizz's release notes, from its GitHub releases (changelog.ts). Machine-wide: every project's router
