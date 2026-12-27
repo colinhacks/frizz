@@ -200,10 +200,13 @@ test("a real socket left unanswered is closed at the deadline, and the next dial
   // Node's own WebSocket, against a server that takes the TCP connection and never says a word.
   const identity = await generateClaimIdentity();
   const accepted: Socket[] = [];
+  /** Those a handshake arrived on. Some Node 22 and 24 releases open one more, empty, when a dial is given up. */
+  const dialed: Socket[] = [];
   const server = createTcpServer((socket) => {
-    socket.on("error", () => {});
-    socket.resume(); // unread input would hide the client hanging up
     accepted.push(socket);
+    socket.on("error", () => {});
+    socket.once("data", () => dialed.push(socket));
+    socket.resume(); // unread input would hide the client hanging up
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -226,13 +229,13 @@ test("a real socket left unanswered is closed at the deadline, and the next dial
     backoff: () => 1,
   });
   try {
-    await until("the first dial", () => accepted.length === 1);
+    await until("the first dial", () => dialed.length === 1);
     assert.deepEqual(armed.map(({ ms }) => ms), [RELAY_CONNECT_TIMEOUT_MS]);
     armed[0]!.fn();
-    await until("the unanswered socket ending", () => accepted[0]!.destroyed);
+    await until("the unanswered socket ending", () => dialed[0]!.destroyed);
     assert.equal(armed.length, 2, "one dropped dial schedules one retry");
     armed[1]!.fn();
-    await until("the second dial", () => accepted.length === 2);
+    await until("the second dial", () => dialed.length === 2);
   } finally {
     conn.stop();
     for (const socket of accepted) socket.destroy();
