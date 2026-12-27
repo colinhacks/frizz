@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { defaultAgentProfile, opencodeAgentProfile, type AcpAgent, type DefaultAgentProfile, type ClaudeModel, type CodexModel, type SetDispatchPreferenceInput } from "@frizz/shared"
+import { CODEX_MODELS_FALLBACK, defaultAgentProfile, opencodeAgentProfile, type AcpAgent, type DefaultAgentProfile, type ClaudeModel, type CodexModel, type SetDispatchPreferenceInput } from "@frizz/shared"
 import { rpc, rpcFor } from "../api/rpc.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { showToast } from "../store.ts"
@@ -17,10 +17,6 @@ import {
   resolveDispatchPreferences,
   type ResolvedDispatchPreferences,
 } from "../lib/dispatchPreferences.ts"
-
-// One array, not a new one per render: a prompt box on another provider is live while this list loads, and
-// its footer is rebuilt whenever the list's identity changes.
-const NO_CODEX_MODELS: readonly CodexModel[] = []
 
 // THE durable new-thread profile (backend + model + effort), shared by every surface that starts a
 // thread from the prompt box: the dispatch composer and the GitHub batch picker. Both read the same
@@ -59,9 +55,10 @@ export function useDispatchProfile(): {
   antigravity: Parameters<typeof antigravityProfileGroup>[0] & { installed: boolean; answered: boolean }
   // The ACP agents Frizz can run that are not on the server's PATH, which the model menu names at its foot.
   notInstalled: readonly NotInstalledAgent[]
-  // Asks the server again which agents are on its PATH, for a model menu that has just opened: both reads stay
-  // cached while the prompt box is mounted, so a CLI installed since would otherwise stay "Not installed".
-  recheckInstalled: () => void
+  // Asks the server again what the menu lists, for a model menu that has just opened: which agents are on its
+  // PATH, and the Codex models. These reads stay cached while the prompt box is mounted, which in a tab left
+  // open is for days, so a CLI installed since would stay "Not installed" and a new model would never show.
+  recheckMenu: () => void
   loadError: boolean
   saveProfile: (update: SetDispatchPreferenceInput) => void
 } {
@@ -70,7 +67,9 @@ export function useDispatchProfile(): {
   // The codex model catalogue + per-model effort options, from the authoritative ~/.codex cache (never a
   // hand-maintained list).
   const codexModels = useQuery({ queryKey: ["codexModels"], queryFn: () => rpc.codexModels() })
-  const codexList = codexModels.data ?? NO_CODEX_MODELS
+  // The built-in list while that one loads. A prompt box on another provider is live meanwhile, so its menu
+  // can be open when the answer lands, and an empty Codex group filling then moves every row above it.
+  const codexList = codexModels.data ?? CODEX_MODELS_FALLBACK
   // These two are answered by a PROJECT (its runtime, its PATH), so on the Console they are asked of the
   // project the prompt box is pointed at (lib/projectScope.tsx).
   const project = useProjectScope()
@@ -165,7 +164,8 @@ export function useDispatchProfile(): {
   )
 
   const notInstalled = useMemo(() => notInstalledAgents(acpList), [acpList])
-  const recheckInstalled = useCallback(() => {
+  const recheckMenu = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ["codexModels"] })
     void queryClient.invalidateQueries({ queryKey: scopedKey(["acpAgents"], project) })
     void queryClient.invalidateQueries({ queryKey: scopedKey(["antigravityInstalled"], project) })
   }, [queryClient, project])
@@ -183,7 +183,7 @@ export function useDispatchProfile(): {
     acp,
     antigravity,
     notInstalled,
-    recheckInstalled,
+    recheckMenu,
     loadError: preferences.isError || codexModels.isError,
     saveProfile: preference.mutate,
   }
