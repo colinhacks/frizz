@@ -1,25 +1,16 @@
 import { join } from "node:path"
 import { readFileSync } from "node:fs"
 import { CODEX_MODELS_FALLBACK, type CodexModel } from "@frizz/shared"
-import { defaultCodexHome } from "./codex.ts"
+import { codexEffort, defaultCodexHome } from "./codex.ts"
 
 export { CODEX_MODELS_FALLBACK } from "@frizz/shared"
 
-// The Codex model catalogue + PER-MODEL reasoning-effort options. Two live breakages proved a curated
+// Read the Codex model catalogue + PER-MODEL reasoning-effort options from the local
+// ~/.codex/models_cache.json written by Frizz's resolved runtime. Two live breakages proved a curated
 // primary list untenable: (1) a bare `gpt-5.6` id → Codex 400s (the real ids are
 // gpt-5.6-sol/terra/luna); (2) the effort set is PER-MODEL (sol/terra → low..ultra, luna → …max,
-// 5.5 → …xhigh). Two sources, best first:
-//
-//   1. LIVE — the pinned runtime's own `model/list`, asked of a short-lived app-server by
-//      codex-models-live.ts and handed here. This module starts nothing, because the agent host loads it.
-//      It is what that runtime would offer its own user: OpenAI's served catalogue for this account and
-//      this client version when Codex can reach it, else the list compiled into the binary.
-//   2. FILE — ~/.codex/models_cache.json, trusted only when the runtime Frizz launches wrote it, because
-//      every Codex install shares this one file. Measured 2026-12-11: the file had last been written a
-//      week earlier by a Codex 0.171.0 the operator ran outside Frizz, none of the pins Frizz had run since
-//      (0.174.0 to 0.177.1) had rewritten it, and the picker sat on CODEX_MODELS_FALLBACK — a new model
-//      reached it only with a Frizz release that re-mirrored that list. The file still supplies the
-//      context-window pair, which `model/list` does not carry.
+// 5.5 → …xhigh). `client_version` still has to match because every Codex install shares this one file;
+// codex-models-refresh.ts asks our runtime to write it again when another one has, or when it is old.
 //
 // Schema (codex-cli 0.144.1): { fetched_at, etag, client_version, models: Model[] }. Each Model:
 //   slug (the `-m` id) · display_name · visibility ("list"|"hide" — offer only "list") · priority (int,
@@ -43,7 +34,9 @@ function toCodexModel(raw: unknown): { model: CodexModel; priority: number } | u
   const levels = Array.isArray(m.supported_reasoning_levels) ? m.supported_reasoning_levels : []
   const efforts = levels
     .map((l) => (l && typeof l === "object" ? (l as Record<string, unknown>).effort : undefined))
-    .filter((e): e is string => typeof e === "string" && e.length > 0)
+    // Only a level Frizz passes on: codexEffort drops one it does not know, so offering it would run the
+    // model at its default instead of what was picked. gpt-6.3-astra brought one (`persistent`, 2026-12-12).
+    .filter((e): e is string => typeof e === "string" && codexEffort(e) !== undefined)
   if (efforts.length === 0) return undefined // a model with no reasoning levels can't be dispatched coherently
   const displayName = typeof m.display_name === "string" && m.display_name ? m.display_name : slug
   const def = typeof m.default_reasoning_level === "string" ? m.default_reasoning_level : ""
@@ -110,64 +103,59 @@ export function parseCodexModelsCache(
 // CODEX_HOMEs and clients never collide. TTL is short — the file is small and changes rarely, so a few
 // seconds of staleness is fine.
 const TTL_MS = 5_000
-const memo = new Map<string, { at: number; models: CodexModel[] }>()
+interface CatalogRead {
+  at: number
+  models: CodexModel[]
+  /** When the runtime Frizz launches fetched the file that is there now; undefined for anyone else's. */
+  fetchedAt?: number
+}
+const memo = new Map<string, CatalogRead>()
 const trusted = new Map<string, CodexModel[]>()
 
-// The list codex-models-live.ts last read from each runtime, keyed like the memo above.
-const live = new Map<string, CodexModel[]>()
-
-export function setLiveCodexModels(codexHome: string, clientVersion: string | undefined, models: CodexModel[]): void {
-  live.set(catalogueKey(codexHome, clientVersion), models)
-}
-
-/** Test seam: forget every live list and every memoised file read. */
-export function resetCodexModelsCache(): void {
-  live.clear()
-  memo.clear()
-  trusted.clear()
-}
-
-export function catalogueKey(codexHome: string, clientVersion: string | undefined): string {
+function catalogKey(codexHome: string, clientVersion: string | undefined): string {
   return `${cachePath(codexHome)}\0${clientVersion}`
 }
 
-// The selectable Codex models for the picker and for every check of a chosen model (RPC-facing, and
-// synchronous on purpose: dispatch validation, the board and the preferences all read it inline). The
-// pinned runtime's live list once refreshCodexModels has read one, else the cache file, else
-// CODEX_MODELS_FALLBACK. NEVER throws.
+// The selectable Codex models for the picker (RPC-facing). Reads the cache fresh (past TTL), degrades to
+// CODEX_MODELS_FALLBACK on any error, and NEVER throws.
 export function readCodexModels(
   codexHome = defaultCodexHome(),
   expectedClientVersion?: string,
   nowMs = Date.now(), // injectable clock: the live-reader retention contract is tested without a 5s sleep
 ): CodexModel[] {
-  const fromFile = readCachedCodexModels(codexHome, expectedClientVersion, nowMs)
-  const held = live.get(catalogueKey(codexHome, expectedClientVersion))
-  if (!held) return fromFile
-  return held.map((model) => {
-    const cached = fromFile.find((candidate) => candidate.slug === model.slug)
-    return {
-      ...model,
-      ...(cached?.contextWindow === undefined ? {} : { contextWindow: cached.contextWindow }),
-      ...(cached?.maxContextWindow === undefined ? {} : { maxContextWindow: cached.maxContextWindow }),
-    }
-  })
+  return readCatalog(codexHome, expectedClientVersion, nowMs).models
 }
 
-function readCachedCodexModels(codexHome: string, expectedClientVersion: string | undefined, nowMs: number): CodexModel[] {
-  const path = cachePath(codexHome)
-  const key = catalogueKey(codexHome, expectedClientVersion)
+/** For codex-models-refresh.ts: when our runtime last fetched the file (undefined when the file there is
+ *  not ours), and whether a list of ours is held at all, from this file or the one before it. */
+export function codexModelsState(codexHome: string, expectedClientVersion: string | undefined, nowMs: number): { fetchedAt?: number; held: boolean } {
+  const { fetchedAt } = readCatalog(codexHome, expectedClientVersion, nowMs)
+  return { fetchedAt, held: trusted.has(catalogKey(codexHome, expectedClientVersion)) }
+}
+
+/** Drop the memo, so the next read opens the file: our runtime has just written it. */
+export function forgetCodexModelsRead(codexHome: string, expectedClientVersion: string | undefined): void {
+  memo.delete(catalogKey(codexHome, expectedClientVersion))
+}
+
+function readCatalog(codexHome: string, expectedClientVersion: string | undefined, nowMs: number): CatalogRead {
+  const key = catalogKey(codexHome, expectedClientVersion)
   const hit = memo.get(key)
-  if (hit && nowMs - hit.at < TTL_MS) return hit.models
-  let models: CodexModel[]
+  if (hit && nowMs - hit.at < TTL_MS) return hit
+  const read: CatalogRead = { at: nowMs, models: CODEX_MODELS_FALLBACK }
   try {
-    const raw = readFileSync(path, "utf8")
-    models = parseCodexModelsCache(raw, expectedClientVersion, trusted.get(key))
-    let writer: unknown
-    try { writer = (JSON.parse(raw) as Record<string, unknown>).client_version } catch { /* parsed above */ }
-    if (writer === expectedClientVersion) trusted.set(key, models)
+    const raw = readFileSync(cachePath(codexHome), "utf8")
+    read.models = parseCodexModelsCache(raw, expectedClientVersion, trusted.get(key))
+    let doc: Record<string, unknown> = {}
+    try { doc = JSON.parse(raw) as Record<string, unknown> } catch { /* parsed above */ }
+    if (expectedClientVersion === undefined || doc.client_version === expectedClientVersion) {
+      trusted.set(key, read.models)
+      const fetchedAt = typeof doc.fetched_at === "string" ? Date.parse(doc.fetched_at) : NaN
+      if (Number.isFinite(fetchedAt)) read.fetchedAt = fetchedAt
+    }
   } catch {
-    models = trusted.get(key) ?? CODEX_MODELS_FALLBACK // absent / unreadable cache
+    read.models = trusted.get(key) ?? CODEX_MODELS_FALLBACK // absent / unreadable cache
   }
-  memo.set(key, { at: nowMs, models })
-  return models
+  memo.set(key, read)
+  return read
 }

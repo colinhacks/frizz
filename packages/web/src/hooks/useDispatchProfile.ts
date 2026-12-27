@@ -18,13 +18,17 @@ import {
   type ResolvedDispatchPreferences,
 } from "../lib/dispatchPreferences.ts"
 
+// One array, not a new one per render: a prompt box on another provider is live while this list loads, and
+// its footer is rebuilt whenever the list's identity changes.
+const NO_CODEX_MODELS: readonly CodexModel[] = []
+
 // THE durable new-thread profile (backend + model + effort), shared by every surface that starts a
 // thread from the prompt box: the dispatch composer and the GitHub batch picker. Both read the same
 // preference row and write it through the same scoped mutation, so a selection made in either is the
 // profile the other dispatches with — there is no second, surface-local copy to drift.
 export function useDispatchProfile(): {
-  // Undefined until BOTH durable intent and the Codex catalogue have landed. Rendering a profile
-  // before then can classify a saved Codex model as Claude merely because the catalogue is cold.
+  // Undefined until durable intent has landed and, for a saved Codex profile, the Codex catalog too:
+  // before then its model reads as unavailable merely because the catalog is cold.
   resolved: ResolvedDispatchPreferences | undefined
   codexList: readonly CodexModel[]
   // The Claude aliases with the edition the pinned runtime resolves each to ("Opus 5.5") — labels
@@ -66,7 +70,7 @@ export function useDispatchProfile(): {
   // The codex model catalogue + per-model effort options, from the authoritative ~/.codex cache (never a
   // hand-maintained list).
   const codexModels = useQuery({ queryKey: ["codexModels"], queryFn: () => rpc.codexModels() })
-  const codexList = codexModels.data ?? []
+  const codexList = codexModels.data ?? NO_CODEX_MODELS
   // These two are answered by a PROJECT (its runtime, its PATH), so on the Console they are asked of the
   // project the prompt box is pointed at (lib/projectScope.tsx).
   const project = useProjectScope()
@@ -113,10 +117,12 @@ export function useDispatchProfile(): {
   // unavailable merely because the list is cold, and an older server that lacks the RPC must not block
   // the composer forever.
   //
-  // A saved Antigravity profile waits the same way on whether `agy` is installed, and only that profile
-  // does: the answer changes nothing about any other.
+  // A saved Antigravity profile waits the same way on whether `agy` is installed, and a saved Codex one on
+  // the Codex models, which can wait on a Codex process. Only that profile does: the answer changes nothing
+  // about any other.
   const antigravityInstalled = useAntigravityInstalled(project)
-  const controlsReady = !!preferences.data && !!codexModels.data && (acpAgents.isSuccess || acpAgents.isError)
+  const controlsReady = !!preferences.data && (acpAgents.isSuccess || acpAgents.isError)
+    && (preferences.data.backend !== "codex" || !!codexModels.data)
     && (preferences.data.backend !== "antigravity" || antigravityInstalled.settled)
   const resolved = useMemo(
     () => controlsReady ? resolveDispatchPreferences(preferences.data!, codexList, acpList, antigravityInstalled.installed) : undefined,

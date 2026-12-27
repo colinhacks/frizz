@@ -3,8 +3,8 @@ import assert from "node:assert/strict"
 import { chmodSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { parseCodexModelsCache, readCodexModels, resetCodexModelsCache, CODEX_MODELS_FALLBACK } from "./codex-models.ts"
-import { parseCodexModelList, refreshCodexModels, resetCodexModelsReads } from "./codex-models-live.ts"
+import { parseCodexModelsCache, readCodexModels, CODEX_MODELS_FALLBACK } from "./codex-models.ts"
+import { refreshCodexModels, resetCodexModelsAsks } from "./codex-models-refresh.ts"
 import { CODEX_MODELS_FALLBACK_VERSION } from "@frizz/shared"
 import { CODEX_APP_SERVER_SUPPORTED_VERSION } from "./codex-app-server.ts"
 
@@ -307,158 +307,144 @@ test("the window pair rides each model when the cache carries it, and is simply 
   assert.ok(!("contextWindow" in by["junk"]!) && !("maxContextWindow" in by["junk"]!), "a string or a 0 is not a window")
 })
 
-// Two REAL `model/list` rows from codex-cli 0.177.1 (2026-12-11, the list compiled into the binary),
-// trimmed of descriptions and of the sidecar fields the parser ignores.
-const effortRows = (efforts: string[]) => efforts.map((reasoningEffort) => ({ reasoningEffort, description: "" }))
-const LIVE_SOL = {
-  id: "gpt-6.2-sol", model: "gpt-6.2-sol", upgrade: null, displayName: "GPT-6.2-Sol", hidden: false,
-  supportedReasoningEfforts: effortRows(["low", "medium", "high", "xhigh", "max", "ultra"]), defaultReasoningEffort: "low",
-  inputModalities: ["text", "image"], serviceTiers: [{ id: "priority", name: "Fast", description: "" }], isDefault: true,
-}
-const LIVE_LUNA = {
-  id: "gpt-6-luna", model: "gpt-6-luna", upgrade: null, displayName: "GPT-6-Luna", hidden: false,
-  supportedReasoningEfforts: effortRows(["low", "medium", "high", "xhigh", "max"]), defaultReasoningEffort: "medium", isDefault: false,
-}
-
-test("parseCodexModelList: the runtime's rows, default first, hidden and unusable rows dropped", () => {
-  const models = parseCodexModelList([
-    LIVE_LUNA,
-    LIVE_SOL,
-    { ...LIVE_LUNA, model: "codex-auto-review", id: "codex-auto-review", hidden: true },
-    { ...LIVE_LUNA, model: "no-efforts", id: "no-efforts", supportedReasoningEfforts: [] },
-    { ...LIVE_LUNA, model: "odd-default", id: "odd-default", defaultReasoningEffort: "ultra" },
-    { ...LIVE_LUNA, model: "new-level", id: "new-level", supportedReasoningEfforts: effortRows(["low", "level-frizz-does-not-know"]), defaultReasoningEffort: "level-frizz-does-not-know" },
-    "not a row",
+test("parseCodexModelsCache: an effort level Frizz would drop on the way to Codex is not offered", () => {
+  const entry = (slug: string, efforts: string[], def: string) => ({
+    slug, display_name: slug, visibility: "list", priority: 1, default_reasoning_level: def,
+    supported_reasoning_levels: efforts.map((effort) => ({ effort, description: "" })),
+  })
+  const models = parseCodexModelsCache(JSON.stringify({ models: [
+    entry("new-level", ["low", "high", "level-frizz-does-not-know"], "level-frizz-does-not-know"),
+    entry("only-new-levels", ["level-frizz-does-not-know"], "level-frizz-does-not-know"),
+  ] }))
+  assert.deepEqual(models.map(({ slug, defaultEffort, efforts }) => ({ slug, defaultEffort, efforts })), [
+    { slug: "new-level", defaultEffort: "low", efforts: ["low", "high"] },
   ])
-  assert.deepEqual(models, [
-    { slug: "gpt-6.2-sol", displayName: "GPT-6.2-Sol", defaultEffort: "low", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
-    { slug: "gpt-6-luna", displayName: "GPT-6-Luna", defaultEffort: "medium", efforts: ["low", "medium", "high", "xhigh", "max"] },
-    // A default the model does not take falls back to its first level, as in the file.
-    { slug: "odd-default", displayName: "GPT-6-Luna", defaultEffort: "low", efforts: ["low", "medium", "high", "xhigh", "max"] },
-    // A level Frizz would drop on the way to Codex is not offered.
-    { slug: "new-level", displayName: "GPT-6-Luna", defaultEffort: "low", efforts: ["low"] },
-  ])
-  assert.equal(parseCodexModelList([]), undefined)
-  assert.equal(parseCodexModelList([{ ...LIVE_SOL, hidden: true }]), undefined)
 })
 
-// A stand-in `codex` that speaks just enough app-server: it answers the handshake and serves `model/list`
-// in two pages, and appends a line to `runs` every time it starts.
-function standInCodex(dir: string, pages: unknown[][]): { bin: string; runs: () => number } {
-  const runs = join(dir, "runs")
-  const reply = (id: number, data: unknown[], nextCursor: string | null) => JSON.stringify({ id, result: { data, nextCursor } })
-  const bin = join(dir, "codex-stand-in")
-  writeFileSync(bin, `#!/bin/sh
-echo run >> '${runs}'
+// ---- the refresh: our runtime asked to write the file again ----
+
+const PIN = "9.9.9"
+const MINUTE = 60_000
+
+function catalogFile(version: string, fetchedAt: number, slugs: string[]): string {
+  return JSON.stringify({ client_version: version, fetched_at: new Date(fetchedAt).toISOString(), models: slugs.map((slug, i) => ({
+    slug, display_name: slug, visibility: "list", priority: i + 1, default_reasoning_level: "medium",
+    supported_reasoning_levels: [{ effort: "medium", description: "" }], context_window: 272_000, max_context_window: 872_000,
+  })) })
+}
+
+// A signed-in CODEX_HOME and a stand-in `codex` that does what 0.180.0 does with `model/list`: online, it
+// writes the served catalog to the file and then replies; offline (no `served` yet), it replies all the
+// same and leaves the file alone. Every start is counted.
+function standIn(options: { hang?: boolean } = {}) {
+  resetCodexModelsAsks()
+  const home = mkdtempSync(join(tmpdir(), "codex-models-refresh-"))
+  const at = (name: string) => join(home, name)
+  writeFileSync(at("auth.json"), JSON.stringify({ tokens: { access_token: "stand-in" } }))
+  writeFileSync(at("codex"), `#!/bin/sh
+echo run >> '${at("runs")}'
 while IFS= read -r line; do
   case "$line" in
     *'"method":"initialize"'*) printf '%s\\n' '{"id":1,"result":{}}' ;;
-    *'"cursor":"page-2"'*) printf '%s\\n' '${reply(3, pages[1] ?? [], null)}' ;;
-    *'"method":"model/list"'*) printf '%s\\n' '${reply(2, pages[0] ?? [], pages.length > 1 ? "page-2" : null)}' ;;
+    *'"method":"model/list"'*)
+      ${options.hang ? "continue" : ":"}
+      [ -f '${at("served")}' ] && cp '${at("served")}' '${at("models_cache.json")}'
+      printf '%s\\n' '{"id":2,"result":{"data":[{"model":"compiled-in"}],"nextCursor":null}}' ;;
   esac
 done
 `)
-  chmodSync(bin, 0o755)
-  return { bin, runs: () => { try { return readFileSync(runs, "utf8").split("\n").filter(Boolean).length } catch { return 0 } } }
-}
-
-function signedInHome(): string {
-  const home = mkdtempSync(join(tmpdir(), "frizz-codex-live-"))
-  writeFileSync(join(home, "auth.json"), JSON.stringify({ tokens: { access_token: "stand-in" } }))
-  return home
-}
-
-test("readCodexModels serves the pinned runtime's own list once read, with the file's windows for the models both name", { skip: process.platform === "win32" }, async () => {
-  resetCodexModelsCache()
-  resetCodexModelsReads()
-  const home = signedInHome()
-  try {
-    // The file is the pinned runtime's own and knows an older model the runtime no longer lists.
-    const cacheEntry = (slug: string, priority: number, extra: Record<string, unknown> = {}) => ({
-      slug, display_name: slug, visibility: "list", priority, default_reasoning_level: "medium",
-      supported_reasoning_levels: [{ effort: "medium", description: "" }], ...extra,
-    })
-    writeFileSync(join(home, "models_cache.json"), JSON.stringify({ client_version: "9.9.9", models: [
-      cacheEntry("gpt-6-luna", 1, { context_window: 272_000, max_context_window: 872_000 }),
-      cacheEntry("gpt-5.5", 2),
-    ] }))
-    assert.deepEqual(readCodexModels(home, "9.9.9").map((m) => m.slug), ["gpt-6-luna", "gpt-5.5"], "before the live read: the file")
-
-    const codex = standInCodex(home, [[LIVE_SOL], [LIVE_LUNA]])
-    await refreshCodexModels({ codexHome: home, codexBin: codex.bin, codexVersion: "9.9.9" })
-    const models = readCodexModels(home, "9.9.9")
-    assert.deepEqual(models.map((m) => m.slug), ["gpt-6.2-sol", "gpt-6-luna"], "both pages, in the runtime's order; the file-only model is gone")
-    assert.equal(models[0]!.displayName, "GPT-6.2-Sol")
-    assert.ok(!("contextWindow" in models[0]!), "the file does not know gpt-6.2-sol, so it carries no window")
-    assert.equal(models[1]!.contextWindow, 272_000)
-    assert.equal(models[1]!.maxContextWindow, 872_000)
-    // Another runtime version is another catalogue: the live list is not served under it.
-    assert.deepEqual(readCodexModels(home, "1.0.0"), CODEX_MODELS_FALLBACK)
-    assert.equal(codex.runs(), 1)
-  } finally {
-    rmSync(home, { recursive: true, force: true })
+  chmodSync(at("codex"), 0o755)
+  return {
+    home,
+    codexBin: at("codex"),
+    file: (contents: string) => writeFileSync(at("models_cache.json"), contents),
+    serve: (contents: string) => writeFileSync(at("served"), contents),
+    signOut: () => rmSync(at("auth.json")),
+    runs: () => { try { return readFileSync(at("runs"), "utf8").split("\n").filter(Boolean).length } catch { return 0 } },
+    remove: () => rmSync(home, { recursive: true, force: true }),
   }
-})
+}
 
-test("refreshCodexModels: a held list is served at once and re-read behind the answer once it is stale", { skip: process.platform === "win32" }, async () => {
-  resetCodexModelsCache()
-  resetCodexModelsReads()
-  const home = signedInHome()
+async function until(condition: () => boolean): Promise<void> {
+  const deadline = Date.now() + 5_000
+  while (!condition() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.ok(condition())
+}
+
+test("refreshCodexModels: a file another Codex wrote is written again by ours, and read at once", { skip: process.platform === "win32" }, async () => {
+  const codex = standIn()
   try {
-    let clock = 1_000_000
-    const now = () => clock
-    const codex = standInCodex(home, [[LIVE_SOL, LIVE_LUNA]])
-    const runtime = { codexHome: home, codexBin: codex.bin, codexVersion: "9.9.9", now }
-    await refreshCodexModels(runtime)
-    await refreshCodexModels(runtime)
-    assert.equal(codex.runs(), 1, "a fresh list is not re-read")
+    let clock = Date.parse("2026-12-27T00:00:00Z")
+    const options = { codexHome: codex.home, codexBin: codex.codexBin, codexVersion: PIN, now: () => clock }
+    const slugs = () => readCodexModels(codex.home, PIN, clock).map((model) => model.slug)
+    codex.file(catalogFile("1.0.0", clock, ["older"]))
+    codex.serve(catalogFile(PIN, clock, ["newest", "older"]))
+    assert.deepEqual(readCodexModels(codex.home, PIN, clock), CODEX_MODELS_FALLBACK, "a foreign file is not trusted")
 
-    clock += 16 * 60_000
-    // Stale: the call returns before the re-read has finished, and the held list is still the answer.
-    await refreshCodexModels(runtime)
-    assert.deepEqual(readCodexModels(home, "9.9.9").map((m) => m.slug), ["gpt-6.2-sol", "gpt-6-luna"])
-    const deadline = Date.now() + 5_000
-    while (codex.runs() < 2 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20))
-    assert.equal(codex.runs(), 2, "the stale list was re-read in the background")
+    // Every project's context asks at boot, together with the first picker: one process answers them all.
+    await Promise.all([refreshCodexModels(options), refreshCodexModels(options), refreshCodexModels(options)])
+    assert.deepEqual(slugs(), ["newest", "older"], "with the clock standing still, so not through the memo's TTL")
+    assert.equal(readCodexModels(codex.home, PIN, clock)[0]!.maxContextWindow, 872_000)
+    assert.equal(codex.runs(), 1)
+
+    clock += 14 * MINUTE
+    await refreshCodexModels(options)
+    assert.equal(codex.runs(), 1, "a fresh file of ours starts nothing")
+
+    // Old: the held list answers at once, and the file is written again behind it.
+    clock += 2 * MINUTE
+    codex.serve(catalogFile(PIN, clock, ["brand-new", "newest"]))
+    await refreshCodexModels(options)
+    assert.deepEqual(slugs(), ["newest", "older"])
+    await until(() => slugs()[0] === "brand-new")
+    assert.equal(codex.runs(), 2)
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    codex.remove()
   }
 })
 
 const SIGN_IN_KEYS = ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"] as const
 
-test("refreshCodexModels: a failed read keeps the file's answer and is not retried at once; a signed-out Codex is never started", { skip: process.platform === "win32" }, async () => {
-  resetCodexModelsCache()
-  resetCodexModelsReads()
+test("refreshCodexModels: a runtime that cannot reach OpenAI leaves the list alone and is asked again only after the backoff", { skip: process.platform === "win32" }, async () => {
+  const codex = standIn()
   const savedKeys = Object.fromEntries(SIGN_IN_KEYS.map((key) => [key, process.env[key]]))
-  const home = signedInHome()
   try {
-    let clock = 1_000_000
-    const now = () => clock
-    const broken = join(home, "codex-broken")
-    writeFileSync(broken, `#!/bin/sh\necho run >> '${join(home, "runs")}'\nexit 3\n`)
-    chmodSync(broken, 0o755)
-    const runs = () => readFileSync(join(home, "runs"), "utf8").split("\n").filter(Boolean).length
-    const runtime = { codexHome: home, codexBin: broken, codexVersion: "9.9.9", now }
-    await refreshCodexModels(runtime)
-    assert.deepEqual(readCodexModels(home, "9.9.9"), CODEX_MODELS_FALLBACK, "no file and no live list: the fallback")
-    await refreshCodexModels(runtime)
-    assert.equal(runs(), 1, "the failure is not retried inside the backoff")
-    clock += 6 * 60_000
-    await refreshCodexModels(runtime)
-    assert.equal(runs(), 2, "and is retried after it")
+    let clock = Date.parse("2026-12-27T00:00:00Z")
+    const options = { codexHome: codex.home, codexBin: codex.codexBin, codexVersion: PIN, now: () => clock }
+    await refreshCodexModels(options)
+    assert.deepEqual(readCodexModels(codex.home, PIN, clock), CODEX_MODELS_FALLBACK, "the reply's own rows, compiled into the binary, are not taken")
+    clock += 4 * MINUTE
+    await refreshCodexModels(options)
+    assert.equal(codex.runs(), 1)
+    clock += 2 * MINUTE
+    await refreshCodexModels(options)
+    await until(() => codex.runs() === 2)
 
     // Signed out means no auth.json AND none of the keys Codex also authenticates from.
     for (const key of SIGN_IN_KEYS) delete process.env[key]
-    rmSync(join(home, "auth.json"))
-    clock += 6 * 60_000
-    await refreshCodexModels(runtime)
-    assert.equal(runs(), 2, "signed out: nothing to ask, so nothing started")
+    codex.signOut()
+    clock += 6 * MINUTE
+    // The second ask was not waited for: let it end, or it would answer for the third.
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    await refreshCodexModels(options)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    assert.equal(codex.runs(), 2, "signed out: nothing to ask for, so nothing started")
   } finally {
     for (const key of SIGN_IN_KEYS) {
       if (savedKeys[key] === undefined) delete process.env[key]
       else process.env[key] = savedKeys[key]
     }
-    rmSync(home, { recursive: true, force: true })
+    codex.remove()
+  }
+})
+
+test("refreshCodexModels: a runtime that never answers holds the picker up only briefly", { skip: process.platform === "win32" }, async () => {
+  const codex = standIn({ hang: true })
+  try {
+    const started = Date.now()
+    await refreshCodexModels({ codexHome: codex.home, codexBin: codex.codexBin, codexVersion: PIN, firstWaitMs: 100, timeoutMs: 1_000 })
+    assert.ok(Date.now() - started < 900, "the wait ended before the ask did")
+  } finally {
+    codex.remove()
   }
 })

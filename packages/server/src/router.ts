@@ -383,7 +383,7 @@ import { createGithubHovercardService } from "./github-hovercard.ts"
 import { cancelGithubSignIn, clearGithubCredential, githubAppClientId, githubCredentialStatus, githubSignInState, startGithubSignIn } from "./github-credential.ts"
 import { resolveLegacyThreadFile, openScratchFile, type ScratchFileHandle, scratchDirRelPath, claudeResumeOptions, type DispatchOptions, forkOrientation, forkTitle, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
 import { readCodexModels } from "./backend/codex-models.ts"
-import { refreshCodexModels } from "./backend/codex-models-live.ts"
+import { refreshCodexModels } from "./backend/codex-models-refresh.ts"
 import { sharedChangelogReader } from "./changelog.ts"
 import { peekClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
 import { deliverableInputText } from "./backend/claude-agent-sdk-protocol.ts"
@@ -1245,6 +1245,14 @@ async function transcriptHitTitles(board: Pick<AppContext["board"], "snapshot">,
 
 /** An outside session as the palette is sent it. */
 const olderSessionView = (s: HistorySession) => ({ id: s.id, backend: s.backend, title: s.title, titleAuto: s.titleAuto, modifiedAt: new Date(s.modifiedMs).toISOString() })
+
+// What a Codex model menu lists, for the prompt box and for a running thread alike. The refresh has the
+// pinned runtime write the file again when it is old or another Codex wrote it, and holds the answer up only
+// while there is nothing but the fallback to give (codex-models-refresh.ts).
+async function currentCodexModels(ctx: AppContext) {
+  await refreshCodexModels({ codexBin: ctx.codexBin, codexVersion: ctx.codexVersion })
+  return readCodexModels(undefined, ctx.codexVersion)
+}
 
 export function createRouter(ctx: AppContext) {
   const frizzDir = projectFrizzDir(ctx.project.dir)
@@ -5700,7 +5708,7 @@ export function createRouter(ctx: AppContext) {
         const claudeModels = row.backend === "claude"
           ? await readClaudeModels({ claudeBin: ctx.claudeBin, cwd: ctx.project.dir })
           : undefined
-        return threadProfileOptions(row.backend, claudeModels, readCodexModels(undefined, ctx.codexVersion))
+        return threadProfileOptions(row.backend, claudeModels, row.backend === "codex" ? await currentCodexModels(ctx) : undefined)
       },
     }),
 
@@ -8011,15 +8019,12 @@ export function createRouter(ctx: AppContext) {
       },
     }),
 
-    // The selectable Codex models + PER-MODEL effort options: the pinned runtime's own `model/list`,
-    // else ~/.codex/models_cache.json, else a minimal fallback (codex-models.ts). Waits for the live read
-    // only before the first one has landed; after that a stale list is re-read behind the answer.
+    // The selectable Codex models + PER-MODEL effort options, read fresh (short TTL) from the
+    // authoritative ~/.codex/models_cache.json so the picker tracks codex's own catalog instead of a
+    // hand-maintained list. Degrades to a minimal fallback (never throws) when the cache is absent.
     codexModels: query({
       output: z.array(CodexModel),
-      handler: async () => {
-        await refreshCodexModels({ codexBin: ctx.codexBin, codexVersion: ctx.codexVersion })
-        return readCodexModels(undefined, ctx.codexVersion)
-      },
+      handler: () => currentCodexModels(ctx),
     }),
 
     // Frizz's release notes, from its GitHub releases (changelog.ts). Machine-wide: every project's router

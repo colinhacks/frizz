@@ -4,10 +4,10 @@ import { resolveCodexExecutable } from "./codex-executable.ts"
 import { CLIENT_INFO, CLIENT_CAPABILITIES } from "./codex-app-server.ts"
 
 // ONE SHORT-LIVED `codex app-server`, for a read that belongs to no thread: the quota chip's
-// `account/rateLimits/read` (codex-quota.ts) and the picker's `model/list` (codex-models-live.ts). Spawn,
-// initialize → initialized, the caller's requests, SIGKILL — ~0.7-0.9s measured end to end for the quota
-// read. Deliberately a fresh process rather than the project's dispatch daemon: that daemon is per-project
-// and only exists while threads run, whereas both readers are asked whether or not anything is dispatched.
+// `account/rateLimits/read` (codex-quota.ts) and the picker's `model/list` (codex-models-refresh.ts). Spawn,
+// initialize → initialized, the caller's requests, SIGKILL — under a second measured end to end for either.
+// Deliberately a fresh process rather than the project's dispatch daemon: that daemon is per-project and
+// only exists while threads run, whereas both are asked whether or not anything is dispatched.
 //
 // DELIBERATELY BARE — no codexAppServerArgv here. These are short-lived reads, not workers: mounting
 // frizz's MCP server would make every read fork a frizz-MCP process for tools nothing in this path can
