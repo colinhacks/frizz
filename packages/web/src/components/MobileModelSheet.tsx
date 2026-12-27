@@ -25,6 +25,7 @@ import { Fold } from "./ui/Fold.tsx"
 import { Z_POPOVER } from "../lib/layers.ts"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
 import { SHEET_EASE, SheetPresence, useSheetDrag, useSheetPhase, useSheetSlide } from "../lib/sheetMotion.tsx"
+import { useSteadyCodexRows } from "../hooks/useSteadyCodexRows.ts"
 import { useBackClosesLayer } from "../lib/backDismiss.ts"
 
 // THE PHONE'S MODEL AND EFFORT PICKER — a bottom sheet in place of the desktop's grid popover.
@@ -597,7 +598,7 @@ function GroupMarks({ group, permission }: { group: ProfileGridGroup; permission
  * props, so every surface that renders a ProfileGridSelector gets the phone picker from the same call.
  */
 export function PhoneProfileSelector({
-  groups,
+  groups: currentGroups,
   value,
   pending,
   onValueChange,
@@ -626,6 +627,7 @@ export function PhoneProfileSelector({
   claudePermission?: ClaudePermission
 }) {
   const [open, setOpenState] = useState(false)
+  const groups = useSteadyCodexRows(currentGroups, open)
   // Inside the thread bar's toolbar, keep the bar open while the sheet is up (PhoneBarHoldContext).
   const hold = useContext(PhoneBarHoldContext)
   const setOpen = (next: boolean) => {
