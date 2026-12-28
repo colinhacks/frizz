@@ -1,4 +1,5 @@
 import { contextDisplayPath } from "./composerContext.ts"
+import { diffLines } from "./diff/diff.ts"
 import { joinComposerValue, splitComposerValue } from "./imagePaths.ts"
 
 // INLINE COMMENTS ON THE TRANSCRIPT. Select a passage of something the agent said, leave a comment on
@@ -52,6 +53,18 @@ export interface TranscriptComment {
   diff?: DiffAnchor
   /** Set for a comment on an HTML page. Never beside `diff`. */
   page?: PageAnchor
+  /** Set for a suggested change to a diagram the message drew. Never beside `diff` or `page`. */
+  diagram?: DiagramAnchor
+}
+
+/** A diagram the human edited: the message keeps its own, and the send carries the difference. */
+export interface DiagramAnchor {
+  /** The source as the agent wrote it, which is also what finds the diagram on the page. */
+  source: string
+  /** The source as the human left it. */
+  edited: string
+  /** How many characters of the message's prose come before it (`inTranscriptOrder`). */
+  at?: number
 }
 
 /** Where on a page a comment is, in what the page's own script needs to find it again (server page-bridge.ts). */
@@ -116,8 +129,15 @@ function isComment(value: unknown): value is TranscriptComment {
     typeof c.id === "string" && typeof c.sourceId === "string" && typeof c.quote === "string" && typeof c.text === "string" &&
     Number.isInteger(c.start) && Number.isInteger(c.end) && (c.start as number) >= 0 && (c.end as number) > (c.start as number) &&
     (c.diff === undefined || isDiffAnchor(c.diff, (c.end as number) - (c.start as number))) &&
-    (c.page === undefined || (c.diff === undefined && isPageAnchor(c.page)))
+    (c.page === undefined || (c.diff === undefined && isPageAnchor(c.page))) &&
+    (c.diagram === undefined || (c.diff === undefined && c.page === undefined && isDiagramAnchor(c.diagram)))
   )
+}
+
+function isDiagramAnchor(value: unknown): value is DiagramAnchor {
+  if (!value || typeof value !== "object") return false
+  const d = value as Record<string, unknown>
+  return typeof d.source === "string" && typeof d.edited === "string" && (d.at === undefined || Number.isInteger(d.at))
 }
 
 function isPageAnchor(value: unknown): value is PageAnchor {
@@ -183,7 +203,9 @@ export function inTranscriptOrder(comments: readonly TranscriptComment[], messag
  */
 function withinMessage(a: TranscriptComment, b: TranscriptComment): number {
   const key = (c: TranscriptComment): [number, number, number, number] =>
-    c.diff ? [c.diff.at ?? Number.POSITIVE_INFINITY, 0, c.diff.order ?? 0, c.start] : [c.start, 1, 0, 0]
+    c.diff ? [c.diff.at ?? Number.POSITIVE_INFINITY, 0, c.diff.order ?? 0, c.start]
+      : c.diagram ? [c.diagram.at ?? Number.POSITIVE_INFINITY, 0, 0, 0]
+      : [c.start, 1, 0, 0]
   const x = key(a)
   const y = key(b)
   for (let i = 0; i < x.length; i++) {
@@ -211,7 +233,30 @@ function withinMessage(a: TranscriptComment, b: TranscriptComment): number {
 
 const HEADER_RE = /^Comments on your (?:earlier messages|earlier messages and pages|page) \((\d+)\), each under the passage it is about:$/
 /** The quote line of a comment on an edit's lines, as `diffLocationLabel` writes it plus the colon. */
-const DIFF_LOCATION_RE = /^Your edit to .+:$/
+const DIFF_LOCATION_RE = /^Your (?:edit to .+|.*diagram, with the change suggested):$/
+/** The location of a suggested change to a diagram, as `diagramLocationLabel` writes it. */
+export const isDiagramLocation = (quote: string): boolean => /^Your .*diagram, with the change suggested$/.test(quote)
+
+const DIAGRAM_NAMES: Record<string, string> = {
+  flowchart: "flowchart", graph: "flowchart", sequenceDiagram: "sequence", stateDiagram: "state", "stateDiagram-v2": "state",
+  classDiagram: "class", erDiagram: "entity relationship", gantt: "Gantt", pie: "pie",
+}
+/** The keyword a diagram's source opens with, past any front matter, directives and `%%` comments. */
+export function diagramKeyword(source: string): string {
+  const body = source.replace(/^\s*---\n[\s\S]*?\n---\s*\n/, "").split("\n").map((line) => line.trim()).find((line) => line && !line.startsWith("%%"))
+  return body?.split(/[\s;:]/, 1)[0] ?? ""
+}
+export function diagramLocationLabel(source: string): string {
+  const name = DIAGRAM_NAMES[diagramKeyword(source)]
+  return `Your ${name ? `${name} ` : ""}diagram, with the change suggested`
+}
+/** The whole source as one diff, so the agent has the new version complete and what changed in it. */
+export function diagramDiff({ source, edited }: Pick<DiagramAnchor, "source" | "edited">): Pick<DiffCommentLine, "sign" | "text">[] {
+  const rows = (text: string) => text.replace(/\n$/, "").split("\n")
+  const before = rows(source)
+  const after = rows(edited)
+  return diffLines(before, after).map((op) => op.type === "add" ? { sign: "+", text: after[op.b!] } : { sign: op.type === "del" ? "-" : " ", text: before[op.a!] })
+}
 
 /** The first quote line of a comment on a page, as `pageLocationLabel` writes it plus the colon. */
 const PAGE_LOCATION_RE = /^Your page (.+?)(?:, (?:under “(.+)”|at `(.+)`(?: under “(.+)”)?|feedback box “(.+)”))?:$/
@@ -264,10 +309,14 @@ export function diffFence(lines: readonly Pick<DiffCommentLine, "sign" | "text">
   return [`${ticks}diff`, ...body, ticks].join("\n")
 }
 
+/** What a suggested change says when the human added no words: the picture is the comment. */
+export const DIAGRAM_CHANGE_ONLY = "Change the diagram to match."
+
 /** The comments as the worker reads them, or "" with none. */
-export function commentsWireText(comments: readonly Pick<TranscriptComment, "quote" | "text" | "diff" | "page">[]): string {
+export function commentsWireText(comments: readonly Pick<TranscriptComment, "quote" | "text" | "diff" | "page" | "diagram">[]): string {
   if (!comments.length) return ""
   const blocks = comments.map((c) => {
+    if (c.diagram) return `> ${diagramLocationLabel(c.diagram.source)}:\n\n${diffFence(diagramDiff(c.diagram))}\n\n${c.text.trim() || DIAGRAM_CHANGE_ONLY}`
     if (c.diff) return `> ${normalizePassage(c.quote)}:\n\n${diffFence(c.diff.lines)}\n\n${c.text.trim()}`
     if (c.page) return `> ${pageLocationLabel(c.page)}:${c.page.kind !== "field" && normalizePassage(c.quote) ? `\n${quoted(c.quote)}` : ""}\n\n${c.text.trim()}`
     return `${quoted(c.quote)}\n\n${c.text.trim()}`
@@ -282,7 +331,7 @@ export function commentsWireText(comments: readonly Pick<TranscriptComment, "quo
  * lines, which other surfaces find by their trailing position (lib/imagePaths.ts). With no comments the
  * value comes back as it was; with no words, the comments are the whole message.
  */
-export function buildMessageWithComments(value: string, comments: readonly Pick<TranscriptComment, "quote" | "text" | "diff" | "page">[]): string {
+export function buildMessageWithComments(value: string, comments: readonly Pick<TranscriptComment, "quote" | "text" | "diff" | "page" | "diagram">[]): string {
   const wire = commentsWireText(comments)
   if (!wire) return value
   const { prose, attachments } = splitComposerValue(value)

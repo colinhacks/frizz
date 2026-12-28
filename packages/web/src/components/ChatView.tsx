@@ -173,7 +173,8 @@ import { markSmoothScroll, smoothScrollInFlight } from "../lib/smoothScroll.ts"
 import { buildVirtualTranscriptMessageRows, earlierLoadGate, initialTranscriptOffset, NO_READER_SCROLL, nextReaderScroll, nextTailFollow, readerMovement, TAIL_FOLLOW_PX, tailFollowBand, tailHold, type ReaderScroll, type VirtualTranscriptMessageRow } from "../lib/virtualTranscript.ts"
 import { withoutRedundantRestDividers } from "../lib/restDividers.ts"
 import { coalesceToolActivityMessages, editedFileCount, historicalToolActivityMessages, isPictureTool, isSettledAsk, isToolActivityException, liveRuntimeStartedAt, liveToolActivityRun, liveToolActivityTail, settledToolActivityLabel, thinkingToolActivityLabel, toolActivityLabel, type ListedLive, type ToolActivityMessage } from "../lib/toolActivity.ts"
-import { CodexDirectiveCard, MermaidDiagram } from "./CodexRichOutput.tsx"
+import { CodexDirectiveCard } from "./CodexRichOutput.tsx"
+import { TranscriptDiagram } from "./TranscriptDiagram.tsx"
 import { LightboxGallery } from "./Lightbox.tsx"
 import { lightboxEntryForPath } from "../lib/lightbox.ts"
 import { TranscriptSkeleton } from "./ThreadSkeleton.tsx"
@@ -5817,7 +5818,7 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
               : p.kind === "file" ? <BlockFile key={partKey} path={p.path} />
               : p.kind === "visualization" ? <InlineVisualization key={partKey} file={p.file} />
               : p.kind === "directive" ? <CodexDirectiveCard key={partKey} directive={p.directive} />
-              : p.kind === "mermaid" ? <MermaidDiagram key={partKey} source={p.source} />
+              : p.kind === "mermaid" ? <TranscriptDiagram key={partKey} source={p.source} />
               : p.kind === "lightbox" ? <LightboxGallery key={partKey} entries={p.entries} />
               : <ProseHtml key={partKey} md={p.text} />,
             )

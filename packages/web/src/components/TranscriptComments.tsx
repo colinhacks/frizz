@@ -27,7 +27,9 @@ import {
   diffRowsRange,
   diffSelection,
   findPassage,
+  diagramLocationLabel,
   inTranscriptOrder,
+  isDiagramLocation,
   isEditOf,
   messageEditKeys,
   messageEdits,
@@ -552,6 +554,8 @@ function CommentLayer({ root, controller, chord = true }: {
     const soft: Range[] = []
     const active: Range[] = []
     for (const comment of controller.comments) {
+      // A diagram shows its own (TranscriptDiagram): it has no passage to paint.
+      if (comment.diagram) continue
       const range = comment.diff ? resolveRows(root, comment, inCopy) : resolveIn(messageIn(root, comment.sourceId), comment)
       if (!range) continue
       next.set(comment.id, range)
@@ -757,6 +761,12 @@ function CommentLayer({ root, controller, chord = true }: {
   const reveal = controller?.reveal
   useEffect(() => {
     if (!reveal || !root) return
+    const diagram = "id" in reveal
+      ? root.querySelector(`[data-diagram-comment="${CSS.escape(reveal.id)}"]`)
+      : "lines" in reveal && isDiagramLocation(reveal.lines.quote)
+        ? [...root.querySelectorAll("[data-diagram]")].find((el) => el.getAttribute("data-diagram")!.trimEnd() === reveal.lines.lines.filter((row) => row.sign !== "+").map((row) => row.text).join("\n").trimEnd())
+        : null
+    if (diagram) return smoothScrollIntoView(diagram, { block: "center" })
     if ("lines" in reveal || ("id" in reveal && controller?.comments.find((c) => c.id === reveal.id)?.diff)) {
       let frame = 0
       let tries = 0
@@ -823,7 +833,7 @@ function CommentLayer({ root, controller, chord = true }: {
   }, [cardOpen])
 
   if (!controller || !root) return null
-  const open = focus.id && !draft ? controller.comments.find((c) => c.id === focus.id) : undefined
+  const open = focus.id && !draft ? controller.comments.find((c) => c.id === focus.id && !c.diagram) : undefined
   // ASK ASIDE ON A PASSAGE (2026-12-04, colinhacks/frizz#216): a new comment's words, with the passage
   // they are on, asked as a side question the thread never sees (lib/aside.ts) instead of left for the
   // next send. A Claude thread's only (offersFork). The card stays open until the server has taken the
@@ -1633,7 +1643,7 @@ export function SentCommentsList({ items, divided }: { items: readonly SentComme
               <>
                 <span data-sent-anchor="" className="block truncate">{item.quote}</span>
                 <span data-sent-lines="" className="mt-0.5 line-clamp-3 block whitespace-pre-wrap font-mono text-[11px] leading-[16px] [overflow-wrap:anywhere]">
-                  {item.lines.map((line) => `${line.sign}${line.text}`).join("\n")}
+                  {(isDiagramLocation(item.quote) ? item.lines.filter((line) => line.sign !== " ") : item.lines).map((line) => `${line.sign}${line.text}`).join("\n")}
                 </span>
               </>
             ) : item.quote}
@@ -1696,6 +1706,31 @@ export function EditsCommentScope({ edits, children }: {
     return { keys }
   }, [edits])
   return <DiffScopeContext.Provider value={value}>{children}</DiffScopeContext.Provider>
+}
+
+export interface DiagramSuggestion {
+  /** The change waiting on this diagram, if one is. */
+  pending: TranscriptComment | undefined
+  save(change: { edited: string; note: string; at?: number }): void
+  discard(): void
+}
+
+/** The suggested change to one diagram of an agent message, or null where it takes none. */
+export function useDiagramSuggestion(source: string): DiagramSuggestion | null {
+  const controller = useTranscriptComments()
+  const sourceId = useContext(DiffScopeContext)?.sourceId
+  return useMemo(() => {
+    if (!controller || !sourceId) return null
+    const pending = controller.comments.find((c) => c.sourceId === sourceId && c.diagram?.source === source)
+    return {
+      pending,
+      save: ({ edited, note, at }) => {
+        if (pending) controller.remove(pending.id)
+        controller.add({ sourceId, start: 0, end: 1, quote: diagramLocationLabel(source), text: note, diagram: { source, edited, ...(at === undefined ? {} : { at }) } })
+      },
+      discard: () => { if (pending) controller.remove(pending.id) },
+    }
+  }, [controller, sourceId, source])
 }
 
 /** An edit's scope: its own, or, for one its message's list does not hold, a key of its own in that message. */
