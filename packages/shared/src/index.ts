@@ -6440,7 +6440,7 @@ export const Memory = z.object({
 })
 export type Memory = z.infer<typeof Memory>
 
-// The machine running Frizz, for Settings' computer page and its Storage row. Read on demand, only while
+// The machine running Frizz, for Settings' readings of it on the phone and the desktop. Read on demand, only while
 // Settings is open: a statfs call, the kernel's own counters and, for the battery and the memory on macOS, a
 // command that answers in a few ms. Nothing is kept between reads but the last counters a rate is taken from.
 export const MachineStatus = z.object({
