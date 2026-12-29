@@ -52,7 +52,7 @@ test("win32: taskkill absent or refusing still ends the daemon itself", () => {
 // carries the option somewhere inside its argument list.
 test("every provider spawn and daemon fork is windowsHide", () => {
   const files = [
-    "codex-app-server-daemon.ts", "codex-app-server-native.ts", "codex-quota.ts",
+    "codex-app-server-daemon.ts", "codex-app-server-native.ts", "codex-app-server-once.ts",
     "agent-host.ts", "acp-daemon.ts", "codex-app-server-host.ts", "daemon-tree.ts",
   ]
   for (const file of files) {
