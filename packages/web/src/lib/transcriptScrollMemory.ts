@@ -77,6 +77,9 @@ interface StoredTranscriptScroll {
   openFolds: readonly string[]
   /** For a reader on the tail, the last message row they had: what arrives under it is what is new. */
   tailKey?: string
+  /** The `sourceId` of the message the place is at, or under when its row is not one (a fold, a question, a turn's
+   *  changed files): what a read has to reach back to for the place to be there (lib/recentTranscript). */
+  message?: string
 }
 
 const isPlace = (value: unknown): value is StoredTranscriptScroll => {
@@ -130,11 +133,17 @@ function current(slug: string, epoch: TranscriptLandingEpoch): StoredTranscriptS
 }
 
 function sameSteer(a: TranscriptLandingEpoch, b: TranscriptLandingEpoch): boolean {
-  return a.steerKey === b.steerKey && a.humanAt === b.humanAt
+  return a.humanAt === b.humanAt && sameUnlessUnloaded(a.steerKey, b.steerKey, a.humanAt)
 }
 
 function sameEpoch(a: TranscriptLandingEpoch, b: TranscriptLandingEpoch): boolean {
-  return sameSteer(a, b) && a.latestSignOffKey === b.latestSignOffKey && a.activityAt === b.activityAt
+  return sameSteer(a, b) && a.activityAt === b.activityAt && sameUnlessUnloaded(a.latestSignOffKey, b.latestSignOffKey, a.activityAt)
+}
+
+// A phone that has read back holds messages its next open does not load (lib/recentTranscript), so a key only one
+// of the two has says nothing. The board's stamp, equal by then, says none was written in between.
+function sameUnlessUnloaded(a: string | undefined, b: string | undefined, stamp: string | undefined): boolean {
+  return a === b || (stamp !== undefined && (a === undefined || b === undefined))
 }
 
 /** The human's latest message and the newest sign-off after it, which together identify the handoff the
@@ -167,6 +176,7 @@ export function rememberTranscriptScroll(
     anchor: TranscriptScrollAnchor | null
     openFolds: ReadonlySet<string>
     tailKey?: string
+    message?: string
   },
 ): void {
   const { tailKey, ...place } = state
@@ -184,11 +194,22 @@ export function rememberedTranscriptOpenFolds(slug: string, epoch: TranscriptLan
   return new Set(current(slug, epoch)?.openFolds)
 }
 
+/** The message the reader's place in `slug` hangs on, for a read that must reach back to it; none when the board's
+ *  `thread` says that place will not be restored. */
+export function rememberedTranscriptMessage(slug: string, thread: { lastActivityAt?: string; lastHumanAt?: string } | undefined): string | undefined {
+  const entry = byThread.get(threadKey(slug))
+  if (!entry) return undefined
+  const { epoch, followingTail } = entry
+  if (thread && (epoch.humanAt !== thread.lastHumanAt || (!followingTail && epoch.activityAt !== thread.lastActivityAt))) return undefined
+  return entry.message
+}
+
 /** Where `slug` should open on revisit, or `null` when it should use its cold-open landing. */
 export function resolveRememberedTranscriptScroll(
   slug: string,
   epoch: TranscriptLandingEpoch,
-  rows: readonly { key: string; kind?: string }[],
+  rows: readonly { key: string; kind?: string; messageIndex?: number }[],
+  messages: readonly { sourceId?: string }[] = [],
 ): RememberedTranscriptPlace | null {
   const entry = current(slug, epoch)
   if (!entry) return null
@@ -203,8 +224,22 @@ export function resolveRememberedTranscriptScroll(
   const anchor = entry.anchor
   if (!anchor) return null
   const index = rows.findIndex((row) => row.key === anchor.rowKey)
-  if (index < 0) return null
-  return { kind: "anchor", index, anchor }
+  if (index >= 0) return { kind: "anchor", index, anchor }
+  const holding = rowHolding(rows, entry.message === undefined ? -1 : messages.findIndex((message) => message.sourceId === entry.message))
+  return holding < 0 ? null : { kind: "anchor", index: holding, anchor: { rowKey: rows[holding]!.key, viewportTop: Math.max(0, anchor.viewportTop) } }
+}
+
+// A row the reader had on screen when its turn folded stayed drawn while they were there (ChatView, NOTHING FOLDS
+// UNDER THE READER'S EYE), and is behind the fold when they come back: the place is that fold.
+function rowHolding(rows: readonly { kind?: string; messageIndex?: number }[], message: number): number {
+  let at = -1
+  for (let i = 0; i < rows.length && message >= 0; i++) {
+    const { kind, messageIndex = -1 } = rows[i]!
+    if (kind === "message" && messageIndex > message) break
+    if (kind === "message" || (kind === "fold" && at >= 0)) at = i
+    if (kind === "message" && messageIndex === message) break
+  }
+  return at
 }
 
 /** How far below the pane's top a `since` place puts the first new row: the lead a landing gives a sign-off

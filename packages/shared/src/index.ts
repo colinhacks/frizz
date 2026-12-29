@@ -10740,6 +10740,22 @@ export type TranscriptPage = z.infer<typeof TranscriptPage>
 export const ThreadFiles = TranscriptPage.pick({ editedFiles: true, worktreeChanges: true, scratch: true })
 export type ThreadFiles = z.infer<typeof ThreadFiles>
 
+// A page on a slow connection (a phone) asks for a thread's RECENT window: its newest messages, back to the
+// human's newest turn, and the rest page by page (`threadTranscriptEarlier`). `true` when the page holds nothing
+// of the thread yet, or `through` when it is also to open on a message it was left at: the answer then reaches
+// back to that `sourceId`'s turn. Otherwise the `beforeCursor` of what the page holds, and the answer starts
+// where that does, so messages arriving never push one off the top of what is being read. It never reaches
+// further back than the latest window. Left out, the answer is the latest window.
+export const RecentTranscript = z.union([
+  z.literal(true),
+  TranscriptPageCursor,
+  z.object({ through: z.string().min(1).max(768) }).strict(),
+])
+export type RecentTranscript = z.infer<typeof RecentTranscript>
+
+export const TranscriptInput = z.object({ slug: ThreadSlug, recent: RecentTranscript.optional() }).strict()
+export type TranscriptInput = z.infer<typeof TranscriptInput>
+
 export const TranscriptEarlierInput = z.object({
   slug: ThreadSlug,
   cursor: TranscriptPageCursor,
@@ -10777,6 +10793,9 @@ const SocketTranscriptClientMsg = z.discriminatedUnion("t", [
     // with a `transcript-tail` against it — only what the client lacks, or nothing but the page when
     // it lacks nothing — instead of the whole window. Sent only to such a server.
     held: z.array(z.string().min(1).max(16)).max(SOCKET_HELD_MAX_MESSAGES).optional(),
+    // The pushes carry the RECENT window (RecentTranscript above), never the latest one whole. Sent only to
+    // a server that said `transcriptRecent` in its hello.
+    recent: RecentTranscript.optional(),
   }).strict(),
   z.object({ t: z.literal("unsub"), topic: z.literal("transcript"), slug: SocketTranscriptSlug }).strict(),
 ])
@@ -10839,10 +10858,10 @@ export type BoardResyncReason = "boot" | "expired" | "ahead" | "oversized"
 export type TranscriptPushPage = Omit<TranscriptPage, "messages" | "editedFiles" | "worktreeChanges" | "scratch">
 
 export type SocketServerMsg =
-  // `transcriptHeld` and `ping`: this server takes a `sub` that names the window held, and answers a
-  // `ping`. A server from before either leaves them out, and the client sends neither (a strict server
-  // closes the socket on a field or a message it does not know).
-  | { t: "hello"; bootId: string; seq: number; transcriptHeld?: true; ping?: true }
+  // `transcriptHeld`, `transcriptRecent` and `ping`: this server takes a `sub` that names the window held or
+  // asks for the recent one, and answers a `ping`. A server from before one leaves it out, and the client does
+  // not send it (a strict server closes the socket on a field or a message it does not know).
+  | { t: "hello"; bootId: string; seq: number; transcriptHeld?: true; transcriptRecent?: true; ping?: true }
   | { t: "board-resync"; reason: BoardResyncReason }
   | { t: "event"; event: ServerEvent }
   | { t: "transcript"; slug: ThreadSlug; messages: TranscriptMessage[]; page?: TranscriptPushPage }

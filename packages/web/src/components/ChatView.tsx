@@ -1669,7 +1669,7 @@ function VirtualizedThreadTranscript({
   // WHERE THE READER LEFT THIS THREAD, if they moved in it and it has not moved since (lib/transcriptScrollMemory).
   // Only a thread at rest opens there: one whose turn is in flight opens on its tail, where the live line or
   // the prompt waiting on the human is, wherever the reader was.
-  const rememberedPlace = () => (openAtRest && transcriptKey ? resolveRememberedTranscriptScroll(slug, epochRef.current, rows) : null)
+  const rememberedPlace = () => (openAtRest && transcriptKey ? resolveRememberedTranscriptScroll(slug, epochRef.current, rows, messages) : null)
   // A thread at rest is still being put where it opens (lib/openLanding, or the reader's remembered row):
   // from the first render until the initial-scroll effect below lets go. State, because the virtualizer
   // reads it as an option. A thread that goes back to its tail is not held.
@@ -2851,13 +2851,17 @@ function VirtualizedThreadTranscript({
     // is the landing's to find again.
     if (tailReadyRef.current && readerMovedRef.current) {
       const place = readerAnchorRef.current
+      const rows = rowsRef.current
+      const at = next.following ? rows.length : rows.findIndex((row) => row.key === place?.rowKey)
+      const message = rows.findLast((row, i) => i <= at && row.kind === "message") as Extract<VirtualThreadRow, { kind: "message" }> | undefined
       rememberTranscriptScroll(slug, {
         epoch: epochRef.current,
         followingTail: next.following,
         anchor: next.following || !place ? null : { rowKey: place.rowKey, viewportTop: place.viewportTop },
         openFolds: openFoldsRef.current,
         // The last message the reader has under them: what arrives below it while they are away is new.
-        tailKey: next.following ? rowsRef.current.findLast((row) => row.kind === "message")?.key : undefined,
+        tailKey: next.following ? message?.key : undefined,
+        message: message?.message.sourceId,
       })
     }
   }, [captureReaderAnchor, signOffElement, slug, transcriptRef, virtualizer])
