@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { plusPlacement, type Box } from "./plusOffLabels.ts"
+import { plusPlacement, type Box } from "./visimerCanvas.ts"
 
 const plusAt = (middle: number): Box => ({ left: 91, right: 109, top: middle - 9, bottom: middle + 9 })
 const words = (top: number, over: Partial<Box> = {}): Box => ({ left: 60, right: 140, top, bottom: top + 16, ...over })

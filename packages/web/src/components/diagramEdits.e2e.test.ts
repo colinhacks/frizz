@@ -78,6 +78,14 @@ test("diagrams changed with a mouse and by touch wait as pending edits, and the 
       await page.keyboard.type(to)
       await page.keyboard.press("Enter")
       await page.waitForSelector("[data-diagram-diff]", { timeout: 5000 })
+      // Read before the next drawing lands: the words once stood 30px above their shape until it did.
+      const inShape = await page.evaluate((canvas, find) => {
+        const text = [...document.querySelectorAll(`${canvas} svg .node text`)].find((el) => el.textContent?.includes(find))!
+        const r = text.getBoundingClientRect()
+        const shape = text.closest(".node")!.querySelector("rect")!.getBoundingClientRect()
+        return r.top >= shape.top && r.bottom <= shape.bottom
+      }, CANVAS, to)
+      assert.ok(inShape, "the new words stand in their shape")
     }
 
     // 1. THE MOUSE. The button is over no shape or label of the drawing it belongs to.

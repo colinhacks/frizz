@@ -4,8 +4,8 @@ import { Plus, Redo2, Spline, Undo2 } from "lucide-react"
 import { diagramDiff, diagramKeyword } from "../lib/transcriptComments.ts"
 import { useVisibleHeight } from "../lib/keyboardInset.ts"
 import { useIsMobile } from "../lib/mobile.ts"
-import { keepPlusOffLabels } from "../lib/plusOffLabels.ts"
 import { useTouchPrimary } from "../lib/touch.ts"
+import { correctCanvas } from "../lib/visimerCanvas.ts"
 import { sandboxedMermaid } from "./CodexRichOutput.tsx"
 import { IconLabel } from "./TranscriptDiagram.tsx"
 import { Dialog, PHONE_FROM_TOP } from "./ui/Dialog.tsx"
@@ -86,7 +86,7 @@ export default function DiagramEditor({ source, edited, note, onSave, onClose }:
       }
     >
       <div className="flex flex-col gap-3 px-4 py-4 phone:min-h-full phone:px-3 phone:py-3">
-        <div ref={keepPlusOffLabels} data-diagram-canvas="" style={CHROME} className="relative h-[46vh] shrink-0 overflow-hidden rounded-lg border border-border bg-panel-2/75 phone:h-auto phone:min-h-[220px] phone:flex-1">
+        <div ref={correctCanvas} data-diagram-canvas="" style={CHROME} className="relative h-[46vh] shrink-0 overflow-hidden rounded-lg border border-border bg-panel-2/75 phone:h-auto phone:min-h-[220px] phone:flex-1">
           <MermaidWysiwyg
             code={code}
             onCodeChange={setCode}

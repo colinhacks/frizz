@@ -1,8 +1,13 @@
-// A lifeline's "+" (add a message here) stands halfway between two arrows, which in Visimer 1.2.1 is over the
-// words of a message that crosses the lifeline. A press on those words went to the "+", so the message selected
-// before stayed selected, and Delete took that one instead. Here each "+" that covers words moves into the gap
-// above them and shrinks to fit it, or goes where there is no gap to stand in. Visimer 2 places them that way
-// itself, so this file goes when the pin moves past it.
+// Two things Frizz corrects in what Visimer 1.2.1 draws. Visimer 2 does neither, so this file goes when the pin
+// moves past it.
+//
+// THE "+" ON A LIFELINE (add a message here) stands halfway between two arrows, which is over the words of a
+// message that crosses the lifeline. A press on those words went to the "+", so the message selected before
+// stayed selected, and Delete took that one instead. Here each "+" that covers words moves into the gap above
+// them and shrinks to fit it, or goes where there is no gap to stand in.
+//
+// A LABEL JUST RETYPED is written over its `<tspan>`s as bare text until the next drawing lands, 0.2s on. The
+// tspans are what place the words, so they jumped 30px up, out of their shape, and back.
 
 const PLUS = ".mw-lifeline-plus"
 /** What a "+" may not stand on: every arrow, note and participant, and all of their words. */
@@ -29,11 +34,23 @@ export function plusPlacement(plus: Box, words: readonly Box[], drawn: readonly 
   return { middle: floor - (size * HOVER_SCALE) / 2, size }
 }
 
-/** The canvas's ref: keeps every "+" drawn in it off the words under it, from before it is first painted. A ref
- *  and not an effect of the editor's, because a dialog mounts what is in it after its owner's effects have run. */
-export function keepPlusOffLabels(canvas: HTMLElement | null): (() => void) | undefined {
+/** Put a label's bare text back in the tspans it replaced: all of it in the first, and the others go. */
+function restoreRow({ target, addedNodes, removedNodes }: MutationRecord): void {
+  const row = removedNodes[0]
+  if (!(target instanceof SVGTextElement) || !(row instanceof SVGTSpanElement) || addedNodes.length !== 1 || addedNodes[0].nodeType !== Node.TEXT_NODE) return
+  const words = row.querySelector("tspan") ?? row
+  const text = addedNodes[0].nodeValue
+  row.replaceChildren(...(words === row ? [] : [words]))
+  words.textContent = text
+  target.replaceChildren(row)
+}
+
+/** The canvas's ref: both corrections, each made before what it corrects is painted. A ref and not an effect of
+ *  the editor's, because a dialog mounts what is in it after its owner's effects have run. */
+export function correctCanvas(canvas: HTMLElement | null): (() => void) | undefined {
   if (!canvas) return
   const observer = new MutationObserver((changes) => {
+    changes.forEach(restoreRow)
     const added = changes.flatMap((change) => [...change.addedNodes]).filter((node): node is HTMLElement => node instanceof HTMLElement && node.matches(PLUS))
     if (!added.length) return
     const drawn = [...canvas.querySelectorAll(DRAWN)]
