@@ -65,6 +65,8 @@ export interface DiagramAnchor {
   edited: string
   /** How many characters of the message's prose come before it (`inTranscriptOrder`). */
   at?: number
+  /** Which one it is among the message's diagrams with this very source, from 0. Absent for the first. */
+  copy?: number
 }
 
 /** Where on a page a comment is, in what the page's own script needs to find it again (server page-bridge.ts). */
@@ -137,7 +139,7 @@ function isComment(value: unknown): value is TranscriptComment {
 function isDiagramAnchor(value: unknown): value is DiagramAnchor {
   if (!value || typeof value !== "object") return false
   const d = value as Record<string, unknown>
-  return typeof d.source === "string" && typeof d.edited === "string" && (d.at === undefined || Number.isInteger(d.at))
+  return typeof d.source === "string" && typeof d.edited === "string" && [d.at, d.copy].every((n) => n === undefined || Number.isInteger(n))
 }
 
 function isPageAnchor(value: unknown): value is PageAnchor {
@@ -232,23 +234,27 @@ function withinMessage(a: TranscriptComment, b: TranscriptComment): number {
 // value is the comment. A send holding one says so in its header, and no other message's header changes.
 
 const HEADER_RE = /^Comments on your (?:earlier messages|earlier messages and pages|page) \((\d+)\), each under the passage it is about:$/
-/** The quote line of a comment on an edit's lines, as `diffLocationLabel` writes it plus the colon. */
-const DIFF_LOCATION_RE = /^Your (?:edit to .+|.*diagram, with the change suggested):$/
 /** The location of a suggested change to a diagram, as `diagramLocationLabel` writes it. */
-export const isDiagramLocation = (quote: string): boolean => /^Your .*diagram, with the change suggested$/.test(quote)
+const DIAGRAM_LOCATION_RE = /^Your (?:.+ )?diagram(?:, copy (\d+))?, with the change suggested$/
+export const isDiagramLocation = (quote: string): boolean => DIAGRAM_LOCATION_RE.test(quote)
+/** Which of the message's identical diagrams a location names, from 0. */
+export const diagramCopyOf = (quote: string): number => Number(DIAGRAM_LOCATION_RE.exec(quote)?.[1] ?? 1) - 1
+/** The quote line of a comment carrying a diff: on an edit's lines, as `diffLocationLabel` writes it plus the
+ *  colon, or on a diagram. */
+const isDiffLocation = (line: string): boolean => /^Your edit to .+:$/.test(line) || (line.endsWith(":") && isDiagramLocation(line.slice(0, -1)))
 
-const DIAGRAM_NAMES: Record<string, string> = {
-  flowchart: "flowchart", graph: "flowchart", sequenceDiagram: "sequence", stateDiagram: "state", "stateDiagram-v2": "state",
-  classDiagram: "class", erDiagram: "entity relationship", gantt: "Gantt", pie: "pie",
-}
+/** The diagrams a change can be suggested on, by the keyword each opens with, and what its comment calls it.
+ *  Visimer edits more; these are the two an agent draws most. */
+const EDITABLE_DIAGRAMS = new Map([["flowchart", "flowchart"], ["graph", "flowchart"], ["sequenceDiagram", "sequence"]])
+export const isEditableDiagram = (source: string): boolean => EDITABLE_DIAGRAMS.has(diagramKeyword(source))
 /** The keyword a diagram's source opens with, past any front matter, directives and `%%` comments. */
 export function diagramKeyword(source: string): string {
   const body = source.replace(/^\s*---\n[\s\S]*?\n---\s*\n/, "").split("\n").map((line) => line.trim()).find((line) => line && !line.startsWith("%%"))
   return body?.split(/[\s;:]/, 1)[0] ?? ""
 }
-export function diagramLocationLabel(source: string): string {
-  const name = DIAGRAM_NAMES[diagramKeyword(source)]
-  return `Your ${name ? `${name} ` : ""}diagram, with the change suggested`
+export function diagramLocationLabel({ source, copy }: Pick<DiagramAnchor, "source" | "copy">): string {
+  const name = EDITABLE_DIAGRAMS.get(diagramKeyword(source))
+  return `Your ${name ? `${name} ` : ""}diagram${copy ? `, copy ${copy + 1}` : ""}, with the change suggested`
 }
 /** The whole source as one diff, so the agent has the new version complete and what changed in it. */
 export function diagramDiff({ source, edited }: Pick<DiagramAnchor, "source" | "edited">): Pick<DiffCommentLine, "sign" | "text">[] {
@@ -316,7 +322,7 @@ export const DIAGRAM_CHANGE_ONLY = "Change the diagram to match."
 export function commentsWireText(comments: readonly Pick<TranscriptComment, "quote" | "text" | "diff" | "page" | "diagram">[]): string {
   if (!comments.length) return ""
   const blocks = comments.map((c) => {
-    if (c.diagram) return `> ${diagramLocationLabel(c.diagram.source)}:\n\n${diffFence(diagramDiff(c.diagram))}\n\n${c.text.trim() || DIAGRAM_CHANGE_ONLY}`
+    if (c.diagram) return `> ${diagramLocationLabel(c.diagram)}:\n\n${diffFence(diagramDiff(c.diagram))}\n\n${c.text.trim() || DIAGRAM_CHANGE_ONLY}`
     if (c.diff) return `> ${normalizePassage(c.quote)}:\n\n${diffFence(c.diff.lines)}\n\n${c.text.trim()}`
     if (c.page) return `> ${pageLocationLabel(c.page)}:${c.page.kind !== "field" && normalizePassage(c.quote) ? `\n${quoted(c.quote)}` : ""}\n\n${c.text.trim()}`
     return `${quoted(c.quote)}\n\n${c.text.trim()}`
@@ -384,7 +390,7 @@ export function parseSentComments(text: string): { note: string; items: SentComm
     // A comment on an edit's lines: its location, then the rows in a fence. No row opens with `>` or is
     // empty (each starts with its sign), so the split above never cuts one.
     const location = quote.join(" ").trim()
-    const fence = DIFF_LOCATION_RE.test(location) ? /^(`{3,})diff$/.exec(blockLines[i + 1] ?? "") : null
+    const fence = isDiffLocation(location) ? /^(`{3,})diff$/.exec(blockLines[i + 1] ?? "") : null
     if (fence) {
       const close = blockLines.indexOf(fence[1], i + 2)
       if (close < 0 || blockLines[close + 1] !== "") return null

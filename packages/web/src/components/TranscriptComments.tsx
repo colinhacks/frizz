@@ -27,6 +27,7 @@ import {
   diffRowsRange,
   diffSelection,
   findPassage,
+  diagramCopyOf,
   diagramLocationLabel,
   inTranscriptOrder,
   isDiagramLocation,
@@ -763,9 +764,7 @@ function CommentLayer({ root, controller, chord = true }: {
     if (!reveal || !root) return
     const diagram = "id" in reveal
       ? root.querySelector(`[data-diagram-comment="${CSS.escape(reveal.id)}"]`)
-      : "lines" in reveal && isDiagramLocation(reveal.lines.quote)
-        ? [...root.querySelectorAll("[data-diagram]")].find((el) => el.getAttribute("data-diagram")!.trimEnd() === reveal.lines.lines.filter((row) => row.sign !== "+").map((row) => row.text).join("\n").trimEnd())
-        : null
+      : "lines" in reveal && isDiagramLocation(reveal.lines.quote) ? sentDiagram(root, reveal.lines) : null
     if (diagram) return smoothScrollIntoView(diagram, { block: "center" })
     if ("lines" in reveal || ("id" in reveal && controller?.comments.find((c) => c.id === reveal.id)?.diff)) {
       let frame = 0
@@ -1708,6 +1707,13 @@ export function EditsCommentScope({ edits, children }: {
   return <DiffScopeContext.Provider value={value}>{children}</DiffScopeContext.Provider>
 }
 
+/** The diagram a sent change was made on: the one still drawn from the source its diff started at. */
+function sentDiagram(root: HTMLElement, { quote, lines }: SentLines): Element | undefined {
+  const source = lines.filter((row) => row.sign !== "+").map((row) => row.text).join("\n").trimEnd()
+  const same = [...root.querySelectorAll("[data-diagram]")].filter((el) => el.getAttribute("data-diagram")!.trimEnd() === source)
+  return same[diagramCopyOf(quote)] ?? same[0]
+}
+
 export interface DiagramSuggestion {
   /** The change waiting on this diagram, if one is. */
   pending: TranscriptComment | undefined
@@ -1715,22 +1721,24 @@ export interface DiagramSuggestion {
   discard(): void
 }
 
-/** The suggested change to one diagram of an agent message, or null where it takes none. */
-export function useDiagramSuggestion(source: string): DiagramSuggestion | null {
+/** The suggested change to one diagram of an agent message, or null where it takes none. `copy` tells apart
+ *  the diagrams a message draws from the same source, from 0. */
+export function useDiagramSuggestion(source: string, copy: number): DiagramSuggestion | null {
   const controller = useTranscriptComments()
   const sourceId = useContext(DiffScopeContext)?.sourceId
   return useMemo(() => {
     if (!controller || !sourceId) return null
-    const pending = controller.comments.find((c) => c.sourceId === sourceId && c.diagram?.source === source)
+    const pending = controller.comments.find((c) => c.sourceId === sourceId && c.diagram?.source === source && (c.diagram.copy ?? 0) === copy)
     return {
       pending,
       save: ({ edited, note, at }) => {
         if (pending) controller.remove(pending.id)
-        controller.add({ sourceId, start: 0, end: 1, quote: diagramLocationLabel(source), text: note, diagram: { source, edited, ...(at === undefined ? {} : { at }) } })
+        const diagram = { source, edited, ...(at === undefined ? {} : { at }), ...(copy ? { copy } : {}) }
+        controller.add({ sourceId, start: 0, end: 1, quote: diagramLocationLabel(diagram), text: note, diagram })
       },
       discard: () => { if (pending) controller.remove(pending.id) },
     }
-  }, [controller, sourceId, source])
+  }, [controller, sourceId, source, copy])
 }
 
 /** An edit's scope: its own, or, for one its message's list does not hold, a key of its own in that message. */

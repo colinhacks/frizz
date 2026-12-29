@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { buildMessageWithComments, DIAGRAM_CHANGE_ONLY, inTranscriptOrder, parseSentComments, parseStoredComments, serializeStoredComments, type TranscriptComment } from "./transcriptComments.ts"
+import { buildMessageWithComments, DIAGRAM_CHANGE_ONLY, diagramCopyOf, inTranscriptOrder, isDiagramLocation, parseSentComments, parseStoredComments, serializeStoredComments, type TranscriptComment } from "./transcriptComments.ts"
 
 const SOURCE = "flowchart LR\n    A[Cart] --> B{Paid?}\n    B -->|No| C[Cancel]"
 const EDITED = "flowchart LR\n    A[Cart] --> B{Paid?}\n    B -->|No| C[Ask again]\n    C --> A"
@@ -25,4 +25,11 @@ test("a pending change survives the draft store, and stands where its diagram do
   const stored = parseStoredComments(serializeStoredComments([passage("after", 60), change(), passage("before", 10)]))
   assert.deepEqual(stored[1].diagram, { source: SOURCE, edited: EDITED, at: 40 })
   assert.deepEqual(inTranscriptOrder(stored, [{ sourceId: "m1" }]).map((c) => c.id), ["before", "d1", "after"])
+})
+
+test("two diagrams drawn from one source keep a change each, through the draft store and the send", () => {
+  const second = change({ id: "d2", diagram: { source: SOURCE, edited: EDITED, at: 90, copy: 1 } })
+  assert.deepEqual(parseStoredComments(serializeStoredComments([change(), second])).map((c) => c.diagram?.copy), [undefined, 1])
+  const items = parseSentComments(buildMessageWithComments("", [change(), second]))?.items ?? []
+  assert.deepEqual(items.map((item) => [isDiagramLocation(item.quote), diagramCopyOf(item.quote), item.lines?.length]), [[true, 0, 5], [true, 1, 5]])
 })
