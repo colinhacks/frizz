@@ -19,7 +19,7 @@ import { compress, compressMax, etagMatches, negotiateEncoding, shouldCompress, 
 import { STABLE_UPDATE_STABILIZE_MS } from "./dev-supervisor.ts"
 import { accountLogins } from "./backend/account-login.ts"
 import { createAppSocketServer, makeTranscriptReader } from "./app-socket.ts"
-import { catchUpTranscriptFold } from "./transcript.ts"
+import { catchUpTranscriptFold, warmTranscriptFold } from "./transcript.ts"
 import {
   createRetryableCleanup,
   createShutdownBarrier,
@@ -75,6 +75,7 @@ import { createTenantMap } from "./tenants.ts"
 import { Emitter } from "./bus.ts"
 import { openFrizzDatabase, type FrizzDatabase, type OpenFrizzDatabaseOptions } from "./frizz-db.ts"
 import { startTenantPrime, type TenantPrimeRun } from "./tenant-prime.ts"
+import { startTranscriptWarm, type TranscriptWarm } from "./transcript-warm.ts"
 import { findProjectBySegment, listProjects, registryPath } from "./project-registry.ts"
 import { announceProjectListChanges } from "./projects-changed.ts"
 import { backfillRegistry, ensureHomeProject } from "./project-registry.ts"
@@ -874,6 +875,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
   // their queue badges and their schedulers exist without the operator clicking into each square.
   // Started at the very end of boot; stopped and awaited by the "other projects" shutdown phase.
   let tenantPrime: TenantPrimeRun | undefined
+  let transcriptWarm: TranscriptWarm | undefined
   // The standing announcement that tells every open tab the project list changed
   // (projects-changed.ts). Armed at the end of boot; disarmed by the "other projects" shutdown phase.
   let stopProjectAnnouncements: (() => void) | undefined
@@ -1141,6 +1143,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
     // Settle the background priming pass FIRST (tenant-prime.ts). A project it opened after this drain
     // would be a SQLite handle and a tailer nothing ever stops; stopping it cuts the wait between
     // projects short, so this costs a boot-time shutdown nothing.
+    transcriptWarm?.stop()
     tenantPrime?.stop()
     await tenantPrime?.done
     stopProjectAnnouncements?.()
@@ -1798,6 +1801,13 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
         servedElsewhere: (candidate) => projectServedElsewhere(candidate.stateDir, candidate.id),
       })
     }
+    transcriptWarm = startTranscriptWarm({
+      after: tenantPrime?.done,
+      open: () => tenants.active().map(({ project: open, ctx: { board, storage, backendFor } }) => ({
+        board,
+        warm: (slug) => warmTranscriptFold(open, storage, slug, backendFor),
+      })),
+    })
 
     return { httpServer, ctx, port, close: beginClose, shutdownFence }
   } catch (startupError) {
