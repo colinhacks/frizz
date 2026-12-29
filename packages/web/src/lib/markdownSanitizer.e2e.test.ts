@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { highlightToHtml } from "./syntaxHighlight.ts"
 
 const baseUrl = process.env.FRIZZ_MARKDOWN_SANITIZER_E2E_URL
 
@@ -54,6 +55,7 @@ test("the markdown sanitizer keeps authored meaning and blocks every scripted es
         genericText: document.querySelector("[data-case=generic]")?.textContent?.trim(),
         placeholderText: document.querySelector("[data-case=placeholder]")?.textContent?.trim(),
         detailsText: document.querySelector("[data-case=details]")?.textContent?.replace(/\s+/g, " ").trim(),
+        highlightClasses: Array.from(document.querySelectorAll("[data-case=highlight-classes] code span[class^=hljs-]")).map((n) => n.className),
         // what the walk mints, and what an author may not write
         localLink: Array.from(document.querySelectorAll("[data-case=local-link] .local-file-action")).map((n) => ({
           className: n.className,
@@ -124,6 +126,10 @@ test("the markdown sanitizer keeps authored meaning and blocks every scripted es
       assert.doesNotMatch(classes, /(?:^|\s)(?:fixed|absolute|inset-0|z-50|opacity-0)(?:\s|$)/, "an author-written class must not survive")
     assert.deepEqual(seen.overlayPositions, [], "nothing an author wrote may leave the flow")
     assert.equal(seen.xss["x-class-overlay"].text, "xparalink", "the overlay's elements stay, as plain content")
+    // the palette keys on the second of two classes, and a Read card, which no sanitizer reads, keeps both
+    const written = [...highlightToHtml("class A extends B { run() { console.log(this.x) } }", "typescript").matchAll(/<span class="([^"]*)"/g)].map((m) => m[1])
+    assert.ok(written.some((name) => name.endsWith("language_")) && written.some((name) => name.endsWith("__")))
+    assert.deepEqual(seen.highlightClasses, written, "a fence keeps every class highlight.js wrote")
     // only a listed scheme is a link (@frizz/shared link-schemes.ts)
     assert.deepEqual(seen.linkProtocols, ["http:", "https:", "mailto:", "x-apple.systempreferences:"], "every surviving link's scheme is a listed one")
     for (const renderer of ["", "inline-"]) {

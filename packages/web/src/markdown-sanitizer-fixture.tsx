@@ -21,6 +21,8 @@ export const SHAPE: [string, string][] = [
   ["generic", "The handler returns Promise<void> and then logs the slug."],
   ["placeholder", "Write to <cwdSlug>/<sessionId>.jsonl and restart the tailer."],
   ["details", "<details><summary>Full trace</summary>\n\nThe stack was 40 frames deep.\n\n</details>"],
+  // Every kind of second class highlight.js writes: `language_`, `class_ inherited__` and `function_`.
+  ["highlight-classes", "```ts\nclass A extends B { run() { console.log(this.x) } }\n```"],
   // What the walk MINTS has to survive the rules that refuse the same things from an author: the
   // button a local link becomes, the frame and proxy URL of a local picture, and an ordinary link.
   ["local-link", "[the notes](/tmp/frizz-fixture.txt)"],

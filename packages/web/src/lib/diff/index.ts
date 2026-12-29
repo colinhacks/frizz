@@ -3,12 +3,11 @@
 // for the tokenizer rationale. The return is DATA, not HTML: the client owns the markup + theme, so
 // there's nothing to sanitize and the shape is trivially unit-testable.
 
-import { detectLang } from "./lang.ts"
+import { resolveFileLanguage, type FenceLanguage } from "../codeLanguage.ts"
 import { highlightLines, type DiffToken, type TokenKind } from "./highlight.ts"
 import { diffLines } from "./diff.ts"
 
 export type { DiffToken, TokenKind } from "./highlight.ts"
-export { detectLang } from "./lang.ts"
 
 export type DiffLineType = "add" | "del" | "context"
 
@@ -27,7 +26,7 @@ export interface DiffHunk {
 
 export interface RenderedDiff {
   file: string
-  lang: string
+  lang: FenceLanguage
   status: "added" | "deleted" | "modified"
   hunks: DiffHunk[]
   collapsedAfter: number // unchanged lines collapsed after the final hunk
@@ -77,7 +76,7 @@ function toHunks(lines: DiffLine[]): { hunks: DiffHunk[]; collapsedAfter: number
 }
 
 export function renderDiff(old: string, next: string, file: string): RenderedDiff {
-  const lang = detectLang(file)
+  const lang = resolveFileLanguage(file)
   const before = highlightLines(old, lang)
   const after = highlightLines(next, lang)
   const beforeLines = linesOf(old)

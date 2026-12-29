@@ -4,8 +4,14 @@
 // classifying each run into a coarse token kind. Not grammar-accurate, but O(n) over the text with
 // no async, no bundle weight, and good-enough color for a diff preview.
 //
+// Which languages there are, and which file is in which, is lib/codeLanguage.ts's table, shared with every
+// other code surface.
+//
 // It returns one token array PER LINE (aligned 1:1 with text.split("\n")), because the diff aligner
 // needs to pull the tokens for a specific old/new line number.
+
+import { BLOOD_CONTEXTUAL, BLOOD_RESERVED, BLOOD_SCALARS } from "../bloodGrammar.ts"
+import type { FenceLanguage, SupportedFenceLanguage } from "../codeLanguage.ts"
 
 // Colour buckets, not grammar categories. `key` is the newest and exists to MATCH highlight.js: hljs
 // classes a yaml key, a toml key and an html attribute alike as `hljs-attr`, and reusing `type` here
@@ -55,12 +61,38 @@ const C_FAMILY_TYPES = set(`
   int8 int16 int32 int64 uint float32 float64 error rune
 `)
 
-const LANGS: Record<string, LangConfig> = {
+const SQL_KW = `
+  select from where and or not null is in as on using join left right inner outer full cross group by order
+  having limit offset union all distinct insert into values update set delete create table view index drop
+  alter add column primary key foreign references unique check default constraint case when then else end
+  with recursive returning exists between like begin commit rollback true false
+`
+
+// `null` is a language this scanner leaves plain on purpose, and says why. A language missing from the
+// record does not compile.
+const LANGS: Record<SupportedFenceLanguage, LangConfig | null> = {
   typescript: { line: "//", block: ["/*", "*/"], quotes: ['"', "'", "`"], keywords: C_FAMILY_KW, types: C_FAMILY_TYPES },
   javascript: { line: "//", block: ["/*", "*/"], quotes: ['"', "'", "`"], keywords: C_FAMILY_KW, types: C_FAMILY_TYPES },
   go: { line: "//", block: ["/*", "*/"], quotes: ['"', "'", "`"], keywords: C_FAMILY_KW, types: C_FAMILY_TYPES },
   rust: { line: "//", block: ["/*", "*/"], quotes: ['"', "'"], keywords: C_FAMILY_KW, types: C_FAMILY_TYPES },
   java: { line: "//", block: ["/*", "*/"], quotes: ['"', "'"], keywords: C_FAMILY_KW, types: C_FAMILY_TYPES },
+  // Its contextual words are colored wherever they stand: a line scan cannot see the position that decides.
+  blood: {
+    line: "//", block: null, quotes: ['"', "'"],
+    keywords: new Set([...BLOOD_RESERVED, ...BLOOD_CONTEXTUAL, "true", "false", "self", "Self"]),
+    types: new Set(BLOOD_SCALARS),
+  },
+  csharp: {
+    line: "//", block: ["/*", "*/"], quotes: ['"', "'"],
+    keywords: set(`
+      abstract add and as async await base break case catch checked class const continue default delegate do
+      else enum event explicit extern false finally fixed for foreach from get global goto group if implicit
+      in init interface internal is join let lock nameof namespace new not null on operator or orderby out
+      override params partial private protected public readonly record ref remove required return scoped sealed
+      select set sizeof stackalloc static struct switch this throw true try typeof unchecked unsafe using
+      value var virtual volatile when where while with yield`),
+    types: set("bool byte char decimal delegate double dynamic enum float int long nint nuint object sbyte short string uint ulong ushort void"),
+  },
   c: { line: "//", block: ["/*", "*/"], quotes: ['"', "'"], keywords: C_FAMILY_KW, types: C_FAMILY_TYPES },
   cpp: { line: "//", block: ["/*", "*/"], quotes: ['"', "'"], keywords: C_FAMILY_KW, types: C_FAMILY_TYPES },
   css: { line: null, block: ["/*", "*/"], quotes: ['"', "'"], keywords: set("important media supports keyframes import from to"), types: new Set() },
@@ -73,15 +105,21 @@ const LANGS: Record<string, LangConfig> = {
       False self lambda`),
     types: set("int float str bool list dict set tuple bytes object"),
   },
-  shell: {
+  bash: {
     line: "#", block: null, quotes: ['"', "'"],
     keywords: set("if then else elif fi for while do done case esac in function return export local echo cd exit set unset source"),
     types: new Set(),
   },
-  // The DATA formats below exist because lang.ts was mapping .yaml / .toml / .html to language ids
-  // this table had no entry for. `highlightLines` falls through to one plain token per line for an
-  // unknown id, so every yaml, toml and html diff in the app rendered completely uncoloured — and
-  // silently, since nothing distinguishes "no grammar" from "nothing to colour".
+  sql: {
+    line: "--", block: ["/*", "*/"], quotes: ['"', "'"],
+    keywords: set(SQL_KW + SQL_KW.toUpperCase()),
+    types: new Set(),
+  },
+  // Its structure is line-oriented and nests (headings, fences, emphasis), which a character scan cannot
+  // follow, and a half-right markdown mode reads worse than none.
+  markdown: null,
+  // An edited patch file. Its own +/- lines colored inside a diff's +/- rows would read as the edit.
+  diff: null,
   yaml: {
     line: "#", block: null, quotes: ['"', "'"],
     keywords: set("true false null yes no on off ~"),
@@ -102,7 +140,7 @@ const LANGS: Record<string, LangConfig> = {
     // colour rather than being scanned as brackets around identifiers.
     lineStart: [{ re: /^([ \t]*)(\[\[?[^\]\n]*\]\]?)/, kinds: ["plain", "fn"] }],
   },
-  html: {
+  xml: {
     line: null, block: ["<!--", "-->"], quotes: ['"', "'"],
     keywords: new Set(),
     types: new Set(),
@@ -125,11 +163,6 @@ const nextNonSpace = (text: string, j: number) => {
   while (k < text.length && (text[k] === " " || text[k] === "\t")) k++
   return text[k] ?? ""
 }
-
-// The language ids this tokenizer can actually colour. lang.ts checks its filename map against this
-// rather than trusting it, so a map entry for a grammar that was never written degrades to "text"
-// (visibly unhighlighted) instead of silently reaching `highlightLines` and falling out as plain.
-export const HIGHLIGHTED_LANGUAGES: ReadonlySet<string> = new Set(Object.keys(LANGS))
 
 const isIdentStart = (c: string) => /[A-Za-z_$]/.test(c)
 const isIdent = (c: string) => /[A-Za-z0-9_$]/.test(c)
@@ -276,10 +309,10 @@ function splitLines(toks: DiffToken[]): DiffToken[][] {
 }
 
 // Public: one DiffToken[] per line of `text`, length === text.split("\n").length. Empty text → [].
-// Unknown language → each line is a single "plain" token (no highlighting, still line-aligned).
-export function highlightLines(text: string, lang: string): DiffToken[][] {
+// No language, or one left plain → each line is a single "plain" token (still line-aligned).
+export function highlightLines(text: string, lang: FenceLanguage): DiffToken[][] {
   if (text === "") return []
-  const cfg = LANGS[lang]
+  const cfg = lang === "plaintext" || lang === "ansi" ? null : LANGS[lang]
   if (!cfg) return text.split("\n").map((l) => (l ? [{ text: l, kind: "plain" as const }] : []))
   return splitLines(scan(text, cfg))
 }
