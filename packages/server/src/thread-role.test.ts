@@ -13,7 +13,7 @@ import { humanStepId } from "./human-todos.ts"
 import type { Project } from "./project.ts"
 import { parentTimeline, syncQuestionFences } from "./question-fences.ts"
 import { createRouter } from "./router.ts"
-import { createScheduler } from "./scheduler.ts"
+import { createScheduler, type HeldThreadMessage } from "./scheduler.ts"
 import { createStorage, type SessionRow } from "./storage.ts"
 import { applyEvent, newTailState, type SessionTelemetry, type Tailer } from "./tailer.ts"
 import { createWakeDeliveryStore } from "./wake-store.ts"
@@ -38,7 +38,9 @@ function world(t: { after: (fn: () => void) => void }, childThreads = true) {
     forget: () => {}, start: () => {}, stop: () => {}, tick: () => {},
   } as unknown as Tailer
   const bus = new Bus()
-  const board = createBoard(project, storage, bus, tailer, "boot")
+  let clockOffsetMs = 0
+  const nowMs = () => Date.now() + clockOffsetMs
+  const board = createBoard(project, storage, bus, tailer, "boot", { now: nowMs, claudeBrokerDaemonAlive: () => true })
   const told: { slug: string; text: string }[] = []
   let refuseDelivery = false
   const enders: (() => void)[] = []
@@ -46,7 +48,12 @@ function world(t: { after: (fn: () => void) => void }, childThreads = true) {
     project, storage, board, tailer, bus, interactions: storage.interactions, transcriptChange: new Emitter<string[]>(),
     endWithContext: (fn: () => void) => void enders.push(fn),
     getSettings: () => ({ permissionMode: "bypassPermissions", childThreads }),
-    scheduler: { kick: () => {}, handOffChildRest: (slug: string) => scheduler.handOffChildRest!(slug) }, audit: { append: () => {} }, activeTenants: () => [],
+    scheduler: {
+      kick: () => {},
+      handOffChildRest: (slug: string) => scheduler.handOffChildRest!(slug),
+      holdThreadMessage: (msg: HeldThreadMessage) => scheduler.holdThreadMessage!(msg),
+    },
+    audit: { append: () => {} }, activeTenants: () => [],
     codexAppServer: {
       binding: (slug: string) => ({ state: "active", currentTurnId: tails.get(slug)?.turn === "in-flight" ? "turn-1" : null }), turnLiveness: () => undefined, resumeOwnedSession: async () => {},
       followUp: async (input: { threadSlug: string; text?: string; message?: string; prompt?: string }) => {
@@ -67,7 +74,7 @@ function world(t: { after: (fn: () => void) => void }, childThreads = true) {
   const woken: { slug: string; message: string }[] = []
   let handoffsFail = false
   const scheduler = createScheduler({
-    storage, tailer, resume: (slug, message) => void woken.push({ slug, message }), log: () => {}, wakeQuietWindowMs: 0, wakeRuntimeState: () => "alive",
+    storage, tailer, now: nowMs, resume: (slug, message) => void woken.push({ slug, message }), log: () => {}, wakeQuietWindowMs: 0, wakeRuntimeState: () => "alive",
     boardThreads: async () => (await board.rebuild()).threads,
     lastAssistantText: () => "The resolver is fixed.",
     deliverToThread: async (sent) => {
@@ -95,10 +102,12 @@ function world(t: { after: (fn: () => void) => void }, childThreads = true) {
   /** The worker read what Frizz sent it and came to rest again. */
   const restAgain = (slug: string, over: Partial<SessionTelemetry> = {}) => {
     storage.setDeliveryLedger(slug, null)
-    tails.set(slug, { ...tails.get(slug)!, lastUserAt: new Date(Date.now() - 1000).toISOString(), lastAssistantAt: new Date().toISOString(), ...over })
+    tails.set(slug, { ...tails.get(slug)!, lastUserAt: new Date(nowMs() - 1000).toISOString(), lastAssistantAt: new Date(nowMs()).toISOString(), ...over })
   }
   return {
     storage, tails, scheduler, router, told, handed, woken, thread, view, restAgain,
+    advance: (ms: number) => { clockOffsetMs += ms },
+    nowMs,
     adopt: (from: string, target: string, humanAsked?: true) => router.adoptChildThread.handler(input(from, target, humanAsked)),
     promote: (from: string, target: string, humanAsked?: true) => router.promoteChildThread.handler(input(from, target, humanAsked)),
     refuseDelivery: () => { refuseDelivery = true },
@@ -553,4 +562,97 @@ test("the fold remembers the newest rest that said something, past the rests on 
   assert.equal(turn(5, `The draft is ready to read.\n\n${alone}`), at(5))
   assert.equal(turn(10, alone), at(5))
   assert.equal(turn(15, "The second draft is ready."), at(15))
+})
+
+test("a parent steering its snoozed child clears the snooze so the child's handoff reaches it; a sibling or adoption does not", async (t) => {
+  const w = world(t)
+  w.thread("lead", { turn: "in-flight" })
+  w.thread("sibling")
+  w.thread("docs")
+  w.thread("stray")
+  w.storage.setParentSlug("sibling", "lead")
+  w.storage.setParentSlug("docs", "lead")
+
+  const until = new Date(Date.now() + 30 * 86_400_000).toISOString()
+  w.storage.setSnooze("docs", { kind: "until", until, prompt: "Check back later." })
+  w.storage.setSnooze("stray", { kind: "until", until })
+
+  // A sibling's note leaves the snooze alone, as any colleague's message does.
+  await w.router.steerThread.handler({ input: { from: "sibling", to: "docs", message: "FYI the PR landed." } })
+  assert.equal(w.storage.getSession("docs")?.snoozed_until, until, "sibling steer leaves snooze intact")
+  assert.equal(w.storage.getSession("docs")?.snooze_prompt, "Check back later.")
+
+  // Adopting a snoozed thread (roleChange: true) preserves its standing snooze until the parent sends work.
+  await w.adopt("lead", "stray")
+  assert.equal(w.storage.getSession("stray")?.snoozed_until, until, "adoption does not clear a standing snooze")
+
+  // Parent steers its snoozed child with work: the snooze clears without handing off the old snoozed rest.
+  w.storage.setDeliveryLedger("docs", null)
+  await w.router.steerThread.handler({ input: { from: "lead", to: "docs", message: "Update the guide for the new flag." } })
+  assert.equal(w.storage.getSession("docs")?.snoozed_until, null, "parent steer clears dated snooze")
+  assert.equal(w.storage.getSession("docs")?.snooze_prompt, null, "parent steer clears scheduled snooze prompt")
+  assert.equal(w.handed.length, 0, "old snoozed rest is not handed off")
+  assert.equal((await w.view("docs")).handoffToParent, undefined, "delivery in flight suppresses handoff until child rests")
+
+  // Child finishes the parent's task and signs off with status: needs_input -> handoff reaches parent.
+  w.restAgain("docs", { peerTurn: true, lastFence: awaiting("needs_input") })
+  await w.scheduler.tick()
+  assert.deepEqual(w.handed.map((h) => [h.from.slug, h.to]), [["docs", "lead"]])
+
+  // Same for an "until activity" snooze, and a plain-prose acknowledgement after a parent steer stays quiet.
+  w.storage.setSnooze("docs", { kind: "activity", since: new Date(w.nowMs()).toISOString(), crashed: false, byAgent: false })
+  await w.router.steerThread.handler({ input: { from: "lead", to: "docs", message: "Noted, thanks." } })
+  assert.equal(w.storage.getSession("docs")?.indefinite_snooze_at, null, "parent steer clears until-activity snooze")
+  w.advance(2_000)
+  w.restAgain("docs", { peerTurn: true, lastFence: undefined })
+  await w.scheduler.tick()
+  assert.equal(w.handed.length, 1, "plain-prose reply still stays quiet under peerReplyRest")
+})
+
+test("a parent steer held behind a usage limit clears the child's snooze when it delivers, not while held", async (t) => {
+  const w = world(t)
+  w.thread("lead", { turn: "in-flight" })
+  w.thread("sibling", { turn: "in-flight" })
+  const limitFault = () => ({ window: "session" as const, at: new Date(w.nowMs() - 60_000).toISOString(), resetAt: new Date(w.nowMs() + 3_600_000).toISOString() })
+  w.thread("docs", { turn: "idle", limitFault: limitFault() })
+  w.storage.setBackend("docs", "claude")
+  w.storage.setClaudeRuntime("docs", "broker")
+  w.storage.setParentSlug("sibling", "lead")
+  w.storage.setParentSlug("docs", "lead")
+
+  const until = new Date(w.nowMs() + 30 * 86_400_000).toISOString()
+  w.storage.setSnooze("docs", { kind: "until", until })
+
+  // Start the scheduler so holdThreadMessage is active, then hold the parent's steer behind the usage limit.
+  w.scheduler.start()
+  const parentReceipt = await w.router.steerThread.handler({ input: { from: "lead", to: "docs", message: "Write the migration guide." } })
+  assert.equal(parentReceipt.delivery, "held")
+  assert.equal(w.storage.getSession("docs")?.snoozed_until, until, "snooze stays put while the steer is still held")
+  await w.scheduler.tick()
+  assert.equal(w.woken.length, 0)
+  assert.equal(w.handed.length, 0, "old snoozed rest does not leak while held")
+
+  // Once the usage limit resets, the held parent steer rides the recovery frame and clears the child's snooze.
+  w.advance(3_600_000 + 70_000)
+  await w.scheduler.tick()
+  assert.deepEqual(w.woken.map((x) => x.slug), ["docs"])
+  assert.match(w.woken[0]!.message, /Write the migration guide\./)
+  assert.equal(w.storage.getSession("docs")?.snoozed_until, null, "delivering the held parent steer clears the snooze")
+
+  w.advance(2_000)
+  w.restAgain("docs", { peerTurn: true, limitFault: undefined, lastFence: awaiting("needs_input") })
+  await w.scheduler.tick()
+  assert.deepEqual(w.handed.map((h) => [h.from.slug, h.to]), [["docs", "lead"]])
+
+  // Negative control: a sibling steer held behind a usage limit does NOT clear the child's snooze on delivery.
+  const until2 = new Date(w.nowMs() + 30 * 86_400_000).toISOString()
+  w.storage.setSnooze("docs", { kind: "until", until: until2 })
+  w.tails.set("docs", tele({ turn: "idle", limitFault: limitFault() }))
+  const sibReceipt = await w.router.steerThread.handler({ input: { from: "sibling", to: "docs", message: "Quick heads-up." } })
+  assert.equal(sibReceipt.delivery, "held")
+  w.tails.set("docs", tele({ turn: "idle" }))
+  w.advance(70_000)
+  await w.scheduler.tick()
+  assert.equal(w.woken.length, 2)
+  assert.equal(w.storage.getSession("docs")?.snoozed_until, until2, "sibling steer never clears the snooze")
 })

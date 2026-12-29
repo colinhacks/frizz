@@ -1187,6 +1187,7 @@ function isShellFenceId(fenceId: string): boolean {
 
 // A MESSAGE FROM ANOTHER THREAD that a usage limit held (holdThreadMessage), keyed by its inbox id.
 const THREAD_MESSAGE_FENCE_PREFIX = "threadmsg"
+const THREAD_MESSAGE_PARENT_HINT = `${THREAD_MESSAGE_FENCE_PREFIX}:parent`
 function threadMessageFenceId(inboxId: string): string {
   return `${THREAD_MESSAGE_FENCE_PREFIX}:${inboxId}`
 }
@@ -1912,6 +1913,8 @@ export interface HeldThreadMessage {
   message: string
   /** The sending thread, `project/slug` when it is on another project. */
   sender: string
+  /** This child's parent sending it work (not a role change): clears any snooze on delivery. */
+  fromParent?: boolean
 }
 
 /** What registration learned in its window (Scheduler.startMonitor). */
@@ -2912,7 +2915,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       slug: input.slug,
       sessionId: input.sessionId,
       fenceId,
-      hintKey: `${THREAD_MESSAGE_FENCE_PREFIX}:`,
+      hintKey: input.fromParent ? THREAD_MESSAGE_PARENT_HINT : `${THREAD_MESSAGE_FENCE_PREFIX}:`,
       message: input.message,
       reason: `a message from another thread (${input.sender})`,
     }, now()).delivery
@@ -6655,6 +6658,16 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     deps.storage.clearClockSnooze(item.slug)
   }
 
+  // A parent's steer held behind a usage limit un-parks its child when it actually delivers (mirroring
+  // router.ts deliverFollowUp for direct parent steers), not while it is still held behind the wall.
+  function clearParentMessageSnooze(item: WakeDelivery): void {
+    if (item.hintKey !== THREAD_MESSAGE_PARENT_HINT) return
+    const row = deps.storage.getSession(item.slug)
+    if (!row || row.session_id !== item.sessionId || !row.parent_slug) return
+    if (row.snoozed_until || row.snooze_prompt) deps.storage.clearClockSnooze(row.slug)
+    if (row.indefinite_snooze_at) deps.storage.endActivitySnooze(row.slug, row.indefinite_snooze_at)
+  }
+
   function reconcileOutbox(nowMs: number): void {
     for (const item of outbox.listOpen()) {
       const context = deliveryContext(item)
@@ -7000,6 +7013,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         log(`waker: delivery FAILED for ${item.slug} (attempt ${item.attempts} of ${maxDeliveryAttempts}): ${message}`)
         continue
       }
+
+      for (const d of frame) clearParentMessageSnooze(d)
 
       // SENT IS NOT DELIVERED, when the runtime can tell us which. Reproduced 2026-08-25
       // (scripts/verify-prwatch-wake-cold-resume.mjs) against a real daemon: a thread parked on a PR
