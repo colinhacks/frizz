@@ -158,21 +158,21 @@ test("parseCodexModelsCache: lists visible models priority-ASC with EXACT per-mo
   assert.deepEqual(bySlug["gpt-6-astra"]!.efforts, ["low", "medium", "high", "xhigh", "max", "ultra"])
   // Astra's catalogue default is `low`, and the parser mirrors it rather than assuming `medium`.
   assert.equal(bySlug["gpt-6-astra"]!.defaultEffort, "low")
-  assert.equal(bySlug["gpt-6-astra"]!.displayName, "GPT-6-Astra")
+  assert.equal(bySlug["gpt-6-astra"]!.displayName, "GPT-6 Astra")
   assert.deepEqual(bySlug["gpt-5.6-sol"]!.efforts, ["low", "medium", "high", "xhigh", "max", "ultra"])
   assert.deepEqual(bySlug["gpt-5.6-luna"]!.efforts, ["low", "medium", "high", "xhigh", "max"])
   assert.deepEqual(bySlug["gpt-5.5"]!.efforts, ["low", "medium", "high", "xhigh"])
-  assert.equal(bySlug["gpt-5.6-sol"]!.displayName, "GPT-5.6-Sol")
+  assert.equal(bySlug["gpt-5.6-sol"]!.displayName, "GPT-5.6 Sol")
   assert.equal(bySlug["gpt-5.6-sol"]!.defaultEffort, "medium")
   // GPT-6 Sol: the same ultra-capable effort set as Astra, its own `medium` default, and the sidecars
   // the generation added (availability_nux / model_messages / upgrade) ignored rather than tripped on.
   assert.deepEqual(bySlug["gpt-6-sol"]!.efforts, ["low", "medium", "high", "xhigh", "max", "ultra"])
   assert.equal(bySlug["gpt-6-sol"]!.defaultEffort, "medium")
-  assert.equal(bySlug["gpt-6-sol"]!.displayName, "GPT-6-Sol")
+  assert.equal(bySlug["gpt-6-sol"]!.displayName, "GPT-6 Sol")
   assert.equal(bySlug["gpt-6-sol"]!.contextWindow, 272_000)
   assert.equal(bySlug["gpt-6-sol"]!.maxContextWindow, 872_000)
   // An api=false model is TUI-selectable (frizz spawns the TUI) — kept, not filtered.
-  assert.ok(bySlug["gpt-5.3-codex-spark"])
+  assert.equal(bySlug["gpt-5.3-codex-spark"]?.displayName, "GPT-5.3 Codex Spark")
 })
 
 test("parseCodexModelsCache: default effort falls back to the first supported level when absent/unsupported", () => {

@@ -22,6 +22,13 @@ function cachePath(codexHome: string): string {
   return join(codexHome, "models_cache.json")
 }
 
+// Codex hyphenates its own names, but not all of them: "GPT-6.2-Sol" was served beside "GPT-6.1 Terra", so
+// the menu listed both spellings. Every version is set off from its line by a space here, as the built-in
+// list spells them (codex-catalogue.mjs compares the two at each pin bump).
+function codexDisplayName(name: string): string {
+  return name.replace(/^(GPT-\d+(?:\.\d+)*)-(.+)$/, (_, version: string, line: string) => `${version} ${line.replaceAll("-", " ")}`)
+}
+
 // Map one raw cache entry → CodexModel, or undefined to SKIP it (hidden, or missing the fields a
 // selectable model needs). Defensive against every field being the wrong type — a malformed entry is
 // dropped, never allowed to throw.
@@ -38,7 +45,7 @@ function toCodexModel(raw: unknown): { model: CodexModel; priority: number } | u
     // model at its default instead of what was picked. gpt-6.3-astra brought one (`persistent`, 2026-12-12).
     .filter((e): e is string => typeof e === "string" && codexEffort(e) !== undefined)
   if (efforts.length === 0) return undefined // a model with no reasoning levels can't be dispatched coherently
-  const displayName = typeof m.display_name === "string" && m.display_name ? m.display_name : slug
+  const displayName = typeof m.display_name === "string" && m.display_name ? codexDisplayName(m.display_name) : slug
   const def = typeof m.default_reasoning_level === "string" ? m.default_reasoning_level : ""
   // The default effort MUST be one the model actually supports (so the dropdown can select it); fall
   // back to the first supported level when the cache's default is absent/unsupported.
