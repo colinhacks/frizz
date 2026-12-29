@@ -13,9 +13,6 @@ import type { RemoteSetupConfig } from "../remote-setup-protocol.ts"
 
 export type CloudConfig = RemoteSetupConfig
 
-/** The zone Frizz's own registrar hands names out in. */
-export const CLAIM_ZONE = "frizz.sh"
-
 /** A config Frizz serves by knowing the origin alone — nothing to start, nothing to renew. */
 export function isExternalConfig(config: CloudConfig): boolean {
   return config.serve === "external"

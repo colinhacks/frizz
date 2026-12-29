@@ -98,7 +98,10 @@ export interface AccessStoreOptions {
 
 export type RedeemResult =
   | { ok: true; session: string; expiresAt: number; id: string }
-  | { ok: false; reason: "unknown" | "expired" | "already-used" }
+  | { ok: false; reason: AccessRefusal }
+
+/** Why a sign-in link opened nothing. */
+export type AccessRefusal = "unknown" | "expired" | "already-used"
 
 /** One device that redeemed a link. `label` is for the human reading `frizz --sessions`. */
 export interface SessionRecord {
