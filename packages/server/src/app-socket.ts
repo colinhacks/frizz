@@ -1,7 +1,7 @@
 import type { IncomingMessage } from "node:http"
 import type { Duplex } from "node:stream"
 import { WebSocketServer, type WebSocket } from "ws"
-import type { BoardDelta, BoardResyncReason, ServerEvent, SocketServerMsg, ThreadView, TranscriptMessage, TranscriptPushPage } from "@frizz/shared"
+import type { BoardDelta, BoardResyncReason, RecentTranscript, ServerEvent, SocketServerMsg, ThreadView, TranscriptMessage, TranscriptPage, TranscriptPushPage } from "@frizz/shared"
 import { heldWindowSplice, windowSplice, type WindowSplice } from "@frizz/shared"
 import { patchedBoardDelta } from "./board-window.ts"
 import { projectTranscriptSessionPeers, type SessionPeerThread } from "./session-peer.ts"
@@ -143,6 +143,8 @@ export class SubscriptionRegistry<C> {
 export interface TranscriptPush {
   messages: TranscriptMessage[]
   page?: TranscriptPushPage
+  /** The same read cut to the recent window, for a subscriber that asked for one (shared RecentTranscript). */
+  recent?: (recent: RecentTranscript) => TranscriptPush
   /** The transcript size the window was read at, when the reader knows it (the push verifier's reference point). */
   bytes?: number
 }
@@ -268,30 +270,33 @@ export function makeTranscriptReader(
     // its last HTTP read delivered.
     const read = readLatestThreadTranscriptPageRead(project, storage, slug, backendFor, { memo, coldAt })
     if (!read) return undefined
-    const { page } = read
-    const named = peerNameFor ? projectTranscriptPeerNames(page.messages, (taskId) => peerNameFor(slug, taskId)) : page.messages
-    const sent = sessionPeerThread ? projectTranscriptSessionPeers(named, sessionPeerThread) : named
-    const projected = lifecycleFor ? projectTranscriptAgentLifecycles(sent, (id) => lifecycleFor(slug, id)) : sent
-    // The operator's × has to reach THIS producer too, and it is the one that matters most: the live UI
-    // renders from the /ws push, so projecting only the RPC left the killed shell's card reading
-    // "RUNNING · 1 MIN 34 SEC" on screen while the RPC returned "cancelled". A dead OWNER retires the
-    // same cards for a stronger reason and reaches the same two producers.
-    const retired = projectRetiredBackgroundOps(projected, retiredOpsFor(storage, slug), ownerGone?.(slug) ?? false)
-    // The same picture sizes the paged RPC ships, or a gallery the push delivers would tile at a guess.
-    const messages = projectTranscriptImageSizes(retired, { dir: project.dir, home: homedir() })
-    return {
-      messages,
-      page: {
-        beforeCursor: page.beforeCursor,
-        hasEarlier: page.hasEarlier,
-        reachedTurnBoundary: page.reachedTurnBoundary,
-        transcriptKey: page.transcriptKey,
-        // The push replaces the page envelope the HTTP read delivered, so a deleted history has to ride
-        // it too or the first push would put "No conversation yet." back.
-        ...(page.expired ? { expired: page.expired } : {}),
-      },
-      bytes: read.bytes,
+    const pushOf = (page: TranscriptPage): TranscriptPush => {
+      const named = peerNameFor ? projectTranscriptPeerNames(page.messages, (taskId) => peerNameFor(slug, taskId)) : page.messages
+      const sent = sessionPeerThread ? projectTranscriptSessionPeers(named, sessionPeerThread) : named
+      const projected = lifecycleFor ? projectTranscriptAgentLifecycles(sent, (id) => lifecycleFor(slug, id)) : sent
+      // The operator's × has to reach THIS producer too, and it is the one that matters most: the live UI
+      // renders from the /ws push, so projecting only the RPC left the killed shell's card reading
+      // "RUNNING · 1 MIN 34 SEC" on screen while the RPC returned "cancelled". A dead OWNER retires the
+      // same cards for a stronger reason and reaches the same two producers.
+      const retired = projectRetiredBackgroundOps(projected, retiredOpsFor(storage, slug), ownerGone?.(slug) ?? false)
+      // The same picture sizes the paged RPC ships, or a gallery the push delivers would tile at a guess.
+      const messages = projectTranscriptImageSizes(retired, { dir: project.dir, home: homedir() })
+      return {
+        messages,
+        page: {
+          beforeCursor: page.beforeCursor,
+          hasEarlier: page.hasEarlier,
+          reachedTurnBoundary: page.reachedTurnBoundary,
+          transcriptKey: page.transcriptKey,
+          // The push replaces the page envelope the HTTP read delivered, so a deleted history has to ride
+          // it too or the first push would put "No conversation yet." back.
+          ...(page.expired ? { expired: page.expired } : {}),
+        },
+        bytes: read.bytes,
+      }
     }
+    const { recentPage } = read
+    return { ...pushOf(read.page), ...(recentPage ? { recent: (recent) => pushOf(recentPage(recent)) } : {}) }
   }
 }
 
@@ -770,10 +775,14 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
     frame: EncodedMessage
     parts: string[]
     pageJson: string | undefined
+    beforeCursor: string | null | undefined
     weight: number
     // The `transcript-tail` frame from an earlier snapshot's parts to this one, by that array, so every
     // connection holding the same earlier window shares one splice and one encoding.
     tails?: Map<string[], EncodedMessage | null>
+    // This read's recent windows (`recentSnapshot`), by what each asks for, so two sends of one are the same parts.
+    recent?: TranscriptPush["recent"]
+    recents?: Map<RecentTranscript, TranscriptSnapshot>
   }
   const transcriptCache = new Map<string, TranscriptSnapshot>()
   let transcriptCacheBytes = 0
@@ -825,7 +834,7 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
     // V8 strings may occupy two bytes/code-unit; take the larger of UTF-8 wire bytes and that
     // conservative in-memory estimate. Small Map/object overhead is bounded by the separate entry cap.
     const weight = Math.max(bytes, units * 2)
-    return { frame, parts, pageJson, weight }
+    return { frame, parts, pageJson, beforeCursor: read.page?.beforeCursor, weight, ...(read.recent ? { recent: read.recent } : {}) }
   }
 
   // ── what each patch-taking connection holds ───────────────────────────────────────────────────────
@@ -910,6 +919,38 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
     forgetClaim(ws, slug)
   }
 
+  // ── a subscriber that asked for the recent window ─────────────────────────────────────────────────
+  // What each such connection's next push is cut from: what its `sub` asked, then the cursor of the window it
+  // was last sent, so the window keeps its head while messages arrive and grows into the latest one. Once a
+  // window reaches the thread's start there is nothing left to cut, and the entry goes.
+  const recentTranscripts = new WeakMap<WebSocket, Map<string, RecentTranscript>>()
+
+  function recentSnapshot(ws: WebSocket, slug: string, shared: TranscriptSnapshot): TranscriptSnapshot {
+    const recent = recentTranscripts.get(ws)?.get(slug)
+    if (recent === undefined || !shared.recent) return shared
+    const known = shared.recents?.get(recent)
+    if (known) return known
+    let cut: TranscriptSnapshot | null = null
+    try {
+      cut = encodeTranscript(slug, shared.recent(recent), jsonMemoFor(slug))
+    } catch {
+      // The transcript was replaced since this read: the whole window still says what it held.
+    }
+    ;(shared.recents ??= new Map()).set(recent, cut ?? shared)
+    return cut ?? shared
+  }
+
+  function noteRecentSent(ws: WebSocket, slug: string, shared: TranscriptSnapshot, sent: TranscriptSnapshot): void {
+    const asked = recentTranscripts.get(ws)
+    if (!asked?.has(slug)) return
+    if (!sent.beforeCursor) {
+      asked.delete(slug)
+      return
+    }
+    asked.set(slug, sent.beforeCursor)
+    shared.recents?.set(sent.beforeCursor, sent)
+  }
+
   // A READ-AND-ANSWER socket is sent the window with each picture's size cut to the files it may open
   // (image-size.ts), as /local-image serves them; a size says the file exists. The window is encoded once
   // for every reader, so the confined copy is derived from it, once per snapshot, re-encoding only the
@@ -937,6 +978,7 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
         frame: { get text() { return head + parts.join(",") + end }, bytes },
         parts,
         pageJson: snapshot.pageJson,
+        beforeCursor: snapshot.beforeCursor,
         weight: Math.max(bytes, units * 2),
       }
     }
@@ -946,11 +988,15 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
 
   // Send one snapshot of a slug to one subscriber, whole or as a tail. Nothing to send counts as sent.
   function sendTranscript(ws: WebSocket, slug: string, shared: TranscriptSnapshot): SendResult {
-    const snapshot = remoteSockets.get(ws)?.access === "read-and-answer" ? confinedSnapshot(slug, shared) : shared
+    const cut = recentSnapshot(ws, slug, shared)
+    const snapshot = remoteSockets.get(ws)?.access === "read-and-answer" ? confinedSnapshot(slug, cut) : cut
     const frame = transcriptFrameFor(ws, slug, snapshot)
     if (!frame) return ws.readyState === ws.OPEN ? { kind: "sent" } : { kind: "unavailable" }
     const result = sendEncoded(ws, frame, true, "skip")
-    if (result.kind === "sent") noteTranscriptSent(ws, slug, snapshot)
+    if (result.kind === "sent") {
+      noteTranscriptSent(ws, slug, snapshot)
+      noteRecentSent(ws, slug, shared, cut)
+    }
     return result
   }
 
@@ -1078,6 +1124,7 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
 
   function dropSubscription(ws: WebSocket, slug: string): void {
     forgetTranscriptSent(ws, slug)
+    recentTranscripts.get(ws)?.delete(slug)
     registry.unsubscribe(ws, slug)
     if (!registry.hasSubscribers(slug)) {
       forgetSlugWindow(slug)
@@ -1429,7 +1476,7 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
     }
     // The first frame: which server this is and where its board stands. It is also what tells the
     // client the protocol is live, so it can replay its subscriptions.
-    sendMsg(ws, { t: "hello", bootId: deps.bootId, seq: deps.currentSeq(), transcriptHeld: true, ping: true })
+    sendMsg(ws, { t: "hello", bootId: deps.bootId, seq: deps.currentSeq(), transcriptHeld: true, transcriptRecent: true, ping: true })
 
     const heartbeat = setInterval(() => sendMsg(ws, { t: "hb" }), HEARTBEAT_MS)
     heartbeat.unref?.()
@@ -1501,6 +1548,11 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
           let claims = claimedTranscripts.get(ws)
           if (!claims) claimedTranscripts.set(ws, (claims = new Map()))
           claims.set(msg.slug, msg.held)
+        }
+        if (msg.recent !== undefined) {
+          let recents = recentTranscripts.get(ws)
+          if (!recents) recentTranscripts.set(ws, (recents = new Map()))
+          recents.set(msg.slug, msg.recent)
         }
         enqueueSubscriptionPush(ws, msg.slug)
       } else if (msg.t === "unsub") {

@@ -112,6 +112,23 @@ export function humanCameIn(m: TranscriptMessage): boolean {
   return !m.wake || m.text.trimStart().startsWith(BURIED_ANSWERS_HEADER)
 }
 
+/** The human's newest turn, or -1: the message a thread opens on. The same rule as web lib/messagePresentation
+ *  lastHumanTurnIndex, which picks it out of whatever window the server sends (transcript-live-page.test.ts holds the
+ *  two together). A Snooze or Mark as done counts once something came after it, and not while it is the thread's end. */
+export function lastHumanTurn(messages: readonly TranscriptMessage[]): number {
+  let since = false
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]
+    if (m.kind === "event" && m.boundary === "human") {
+      if (since) return i
+      continue
+    }
+    if (humanCameIn(m)) return i
+    if (!m.queued) since = true
+  }
+  return -1
+}
+
 /** What the message a turn ended on says, read off its own text. Undefined when it is not prose. */
 export function readRestMessage(m: Pick<TranscriptMessage, "text"> | undefined): RestReading | undefined {
   if (!m || !m.text.trim()) return undefined

@@ -182,6 +182,7 @@ import {
   TranscriptPage,
   ThreadFiles,
   TranscriptEarlierInput,
+  TranscriptInput,
   ClaudeModel,
   ChangelogResult,
   CodexModel,
@@ -4236,13 +4237,13 @@ export function createRouter(ctx: AppContext) {
     // The full conversation, parsed mechanically from the session JSONL. Chat-first UI renders
     // this by default; the raw terminal is the power-user toggle.
     threadTranscript: query({
-      input: SlugInput,
+      input: TranscriptInput,
       output: TranscriptPage,
       handler: async ({ input }) => {
         // Registry row → its session's transcript; foreign slug (a session id) → resolved directly; else [].
         // backendFor routes a codex thread through the codex rollout reader (else it renders empty).
         await transcriptFoldCaughtUp(ctx.project, ctx.storage, input.slug, ctx.backendFor)
-        const page = await readLatestThreadTranscriptPageWithFiles(ctx.project, ctx.storage, input.slug, ctx.backendFor)
+        const page = await readLatestThreadTranscriptPageWithFiles(ctx.project, ctx.storage, input.slug, ctx.backendFor, input.recent)
         return retireOpsInPage(input.slug, projectTranscriptPageAgentLifecycles(page, (id) => ctx.tailer.subAgent(input.slug, id), (taskId) => ctx.tailer.subAgentByTaskId?.(input.slug, taskId), ctx.sessionPeerThread))
       },
     }),

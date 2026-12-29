@@ -170,6 +170,7 @@ test("socket transport bounds oversized frames, only resets reconnect backoff af
   const boardSent = (sock: FakeWebSocket) => sock.sent.map((raw) => JSON.parse(raw)).filter((m) => m.t === "board")
   const cache = new Map<string, unknown>()
   const queryClient = {
+    getQueryData: () => undefined,
     setQueryData(key: readonly unknown[], update: unknown) {
       const cacheKey = JSON.stringify(key)
       const previous = cache.get(cacheKey)

@@ -12,7 +12,7 @@ import { noteServerBootId } from "./boot.ts"
 import { rpc, rpcFor } from "./rpc.ts"
 import { connectSSE, rebindSSEProject, suspendSSE } from "./sse.ts"
 import { writeTranscriptPush } from "./transcript-push.ts"
-import { cachedMessages, TranscriptTails, WS_PATCH_QUERY } from "./wirePatch.ts"
+import { cachedMessages, serverTakes, TranscriptTails, WS_PATCH_QUERY, type ServerTakes } from "./wirePatch.ts"
 import { invalidateInteractionQueries } from "./interaction-cache.ts"
 import { FRIZZ_ROUTE_PREFIX } from "@frizz/shared"
 import { apiBase, isConsolePath, projectSlug } from "../lib/base-path.ts"
@@ -161,17 +161,13 @@ function wsUrl(): string {
 // the window it names as held (`transcriptSub`), or from a whole window.
 const tails = new TranscriptTails()
 
-// What the server said it takes in its hello: a `sub` naming the window held, and a `ping`. A server from
-// before either would close the socket on the field or the message, so neither is sent to one.
-let serverTakesHeld = false
+// What the server said it takes in its hello: the fields of a transcript `sub`, and a `ping`. A server from
+// before any of them would close the socket on the field or the message, so none is sent to one.
+let subTakes: ServerTakes = { held: false, recent: false }
 let serverTakesPing = false
 
-// A transcript subscription, naming the window the cache already holds when the server takes that — an
-// HTTP read as the thread opened, or what the last socket left before the page slept — so the server
-// answers with only the tail it lacks (app-socket.ts `claimedTranscripts`).
-function transcriptSub(slug: string): SocketClientMsg {
-  const held = serverTakesHeld ? tails.claim(slug, cachedMessages(qc, slug)) : undefined
-  return held ? { t: "sub", topic: "transcript", slug, held } : { t: "sub", topic: "transcript", slug }
+function transcriptSub(slug: string, takes = subTakes): SocketClientMsg {
+  return tails.sub(slug, qc, slug, takes)
 }
 
 // WHICH PROJECT THE LIVE FEED IS ON — one copy of that fact, kept by the module that actually holds the
@@ -471,7 +467,7 @@ function handle(msg: SocketServerMsg): boolean {
       noteServerBootId(msg.bootId)
       // A (re)connect may have missed draft pushes: settle the shared drafts (lib/sharedDrafts.ts).
       void sharedDraftSync.reconcile()
-      serverTakesHeld = msg.transcriptHeld === true
+      subTakes = serverTakes(msg)
       serverTakesPing = msg.ping === true
       return true
     case "board-resync":
@@ -496,7 +492,7 @@ function handle(msg: SocketServerMsg): boolean {
         // Not made against the window held (never expected): ask for the window whole again.
         if (subs.has(msg.slug)) {
           send({ t: "unsub", topic: "transcript", slug: msg.slug })
-          send({ t: "sub", topic: "transcript", slug: msg.slug })
+          send(transcriptSub(msg.slug, { ...subTakes, held: false }))
         }
         return true
       }

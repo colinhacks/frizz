@@ -129,8 +129,8 @@ test("readLatestThreadTranscriptPage and readEarlierThreadTranscriptPage splice 
     assert.equal(afterSnooze.messages.filter((m) => m.signOff).length, 2, "the post-snooze rest signs off its own stretch")
 
     // Earlier pagination respects the human interaction boundary and keeps the cursor stable.
-    const paged = pageProjectedTranscript(afterSnooze.messages, afterSnooze.messages.length - 1)
-    assert.equal(paged.messages[0]?.sourceId, `human-interaction:${saved.id}`, "earlier page stops at the Snoozed boundary")
+    const paged = pageProjectedTranscript(afterSnooze.messages, afterSnooze.messages.length - 1, { maxItems: afterSnooze.messages.length - 1 - idx + 1 })
+    assert.equal(paged.messages[0]?.sourceId, `human-interaction:${saved.id}`, "an earlier page with no room for the turn before stops at the Snoozed boundary")
     assert.equal(paged.reachedTurnBoundary, true)
 
     // latestWindowStart also stops at a human interaction when reaching back past MAX_MESSAGES.
