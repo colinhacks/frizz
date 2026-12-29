@@ -107,7 +107,7 @@ export interface SettledAskView {
   /** The options the recorded answer names (empty when it named none). */
   chosenIdxs: number[]
   /** The recorded answer when it is NOT one of the options — free text, or a label the parse could not
-   *  match. Undefined for an unanswered ask, which the card renders as "Not answered". */
+   *  match. Undefined for an unanswered ask, which the card folds to its question. */
   text?: string
 }
 

@@ -1509,8 +1509,7 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
   const carried = thread !== undefined && fence === undefined && steps.length === 0 && carriesOwedSteps(thread)
   // A SETTLED STEPS CARD WITH NO INTERACTIVE CONTROLS LEFT stops claiming "Awaiting human". Completed
   // steps take Check + "Completed" (as an answered question takes Check + "Answered"); retired or
-  // moved-below unchecked steps step back to the same `opacity-60` ClosedQuestionCard wears, with
-  // dashed unfilled boxes.
+  // moved-below unchecked steps step back to `opacity-60`, with dashed unfilled boxes.
   const stepsState = steps.length === 0 || stepsLive || carried ? "live" : settledSteps.status
   const stepsHead = steps.length > 0 || carried ? stepsCardHead(stepsState) : undefined
   const stepsDimmed = stepsHead?.dimmed === true

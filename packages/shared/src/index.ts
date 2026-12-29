@@ -10411,7 +10411,7 @@ export const TranscriptToolCall = z.object({
   ask: z.array(AskQuestion).optional(),
   // The human's answers, parallel to `ask` (null = that question got no answer), parsed from the
   // call's structured tool result. Absent entirely when the call settled unanswered — the withdrawn /
-  // denied case — which the client renders as "Not answered".
+  // denied case — which the client folds to its question.
   askAnswers: z.array(z.string().nullable()).optional(),
 })
 export type TranscriptToolCall = z.infer<typeof TranscriptToolCall>

@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from "react"
+import type { ButtonHTMLAttributes, HTMLAttributes, MouseEvent, ReactNode } from "react"
 
 // ONE ANSWER-OPTION ROW, FOR EVERY SURFACE THAT DRAWS ONE: the desktop question card (QuestionBlockCard's
 // OptionRow) and the phone's answer sheet (RegisteredAnswerSheet's OptionRow). Each surface lays its row out
@@ -25,6 +25,12 @@ import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from "react"
 // small, and a tap that just misses one picked the option.
 const LIVE = "a, button, summary, img[data-local-path], [data-lightbox-strip], .local-file-action, .local-file-code"
 
+/** Is this click already something else's: a link's or another live thing's in the text, or the end of a
+ *  drag that selected some? For any block of worker-written text whose whole face is a control. */
+export function clickIsSpokenFor(e: MouseEvent): boolean {
+  return (e.target as Element).closest(LIVE) !== null || Boolean(window.getSelection()?.toString())
+}
+
 export function OptionHitRow({ button, disabled = false, onPick, className = "", children, ...row }: Omit<HTMLAttributes<HTMLDivElement>, "onClick"> & {
   /** The stretched button's own attributes: its role or `aria-pressed`, its name, its focus style. */
   button: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onClick" | "disabled" | "type">
@@ -38,9 +44,7 @@ export function OptionHitRow({ button, disabled = false, onPick, className = "",
       {...row}
       data-option-row
       onClick={(e) => {
-        if (disabled) return
-        if ((e.target as Element).closest(LIVE)) return
-        if (window.getSelection()?.toString()) return
+        if (disabled || clickIsSpokenFor(e)) return
         onPick(e.detail)
       }}
       className={`relative ${className}`}
