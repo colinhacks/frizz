@@ -1,8 +1,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
+import { frizzAddressPage } from "@frizz/shared/relay-protocol"
+import type { AccessRefusal } from "./access-codes.ts"
 import { DOCUMENT_ISOLATION_HEADERS, isDocumentNavigation, safeSameOriginTarget } from "./local-origin.ts"
 
 // The pages the DURABLE launcher draws itself, with no disposable child behind it: the recovery page a
-// restart puts up, and the two refusals an exposed board answers with.
+// restart puts up, and the refusals an exposed board answers with.
 //
 // EVERYTHING THEY NEED IS INLINE — tokens, layout, the one script — and that is a constraint rather
 // than a style choice. While one of these is on screen the launcher is answering *every* request with
@@ -554,6 +556,12 @@ export function shareGonePage(): string {
   })
 }
 
+const REFUSED_LINK: Record<AccessRefusal, string> = {
+  unknown: "That link is not valid.",
+  expired: "That link expired.",
+  "already-used": "That link has already been used.",
+}
+
 /**
  * Deliberately says nothing about what this product is or whose machine this is — which is why it takes
  * the bare shell, with no recovery stylesheet and no font script. An unauthenticated visitor should not
@@ -561,15 +569,90 @@ export function shareGonePage(): string {
  * "expired" send the operator to very different next actions, and neither discloses anything to
  * somebody who did not already hold a link.
  */
-export function unauthorizedPage(reason?: "unknown" | "expired" | "already-used"): string {
-  const detail = reason === "already-used"
-    ? "That link has already been used. Generate a fresh one."
-    : reason === "expired"
-      ? "That link expired. Generate a fresh one."
-      : "This address needs a current access link."
+export function unauthorizedPage(reason?: AccessRefusal): string {
+  const detail = reason && reason !== "unknown"
+    ? `${REFUSED_LINK[reason]} Generate a fresh one.`
+    : "This address needs a current access link."
   return documentShell({
     title: "Unauthorized",
     body: `<h1>Unauthorized</h1><p class="detail">${detail}</p>`,
+  })
+}
+
+// THE SIGNED-OUT PAGE is drawn in the relay's frame (frizzAddressPage), not in this file's card: both answer on
+// the same address, and a phone waiting on the relay's "Offline" page reloads into this one when the computer
+// wakes. These rules follow that frame's stylesheet and use its tokens.
+//
+// The local address is hidden on a touch screen: a phone is never the computer Frizz runs on.
+//
+// The 1px under each line of code puts its capitals on the icon's center: they sat 0.83px high without it. The
+// check's own ink rides higher than the copy icon's, so it drops 0.45px (canvas and SVG ink, 2026-12-25).
+const SIGNED_OUT_STYLE = `
+:root{--ok:#6ad58b}
+@media(prefers-color-scheme:light){:root{--ok:#1a7f37}}
+.dot{background:var(--ok)}
+section{align-self:stretch;margin-top:28px}
+h2{margin:0 0 2px;font-size:15px;font-weight:600;line-height:1.5}
+.copy{margin-top:10px;display:flex;align-items:center;gap:8px;border-radius:8px;background:var(--code);padding:6px 5px 6px 12px}
+.copy code{position:relative;top:1px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;user-select:all;-webkit-user-select:all}
+.copy button{flex:none;display:flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:none;color:var(--muted)}
+.copy button:hover{background:color-mix(in srgb,var(--fg) 9%,transparent);color:var(--fg)}
+.copy svg{display:block;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.copy .done{display:none;color:var(--ok);translate:0 .45px}
+.copy [data-copied] .done{display:block}
+.copy [data-copied] .idle{display:none}
+@media(pointer:coarse){
+  .local{display:none}
+  .copy{padding:0 0 0 12px}
+  .copy button{width:44px;height:44px;margin-right:-2px}
+  .copy svg{width:17px;height:17px}
+}
+`.trim()
+
+// lucide's Copy and Check, as the board's own copy buttons.
+const COPY_ICONS = `<svg class="idle" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`
+  + `<svg class="done" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>`
+
+// The `#…` of the address never reaches the server, so the page adds it to the local one itself.
+// A browser that refuses the clipboard gets the text selected instead, ready for the keyboard's own copy.
+const SIGNED_OUT_SCRIPT = `
+document.querySelector(".local code").append(location.hash)
+document.addEventListener("click",function(e){
+  var button=e.target.closest(".copy button")
+  if(!button)return
+  var code=button.previousElementSibling
+  function select(){getSelection().selectAllChildren(code)}
+  if(!navigator.clipboard)return select()
+  navigator.clipboard.writeText(code.textContent).then(function(){
+    button.setAttribute("data-copied","")
+    setTimeout(function(){button.removeAttribute("data-copied")},1500)
+  },select)
+})
+`.trim()
+
+function copyRow(value: string, label: string): string {
+  return `<div class="copy"><code>${escapeHtml(value)}</code><button type="button" aria-label="${label}">${COPY_ICONS}</button></div>`
+}
+
+/**
+ * The 401 on a frizz.sh address, for a tab. It names Frizz, unlike unauthorizedPage, because the address and
+ * the relay's own pages on it already have; every other public origin keeps that page. It says the two ways in:
+ * the same page on this machine's own address, which asks for no sign-in, and the command that prints a
+ * sign-in link.
+ *
+ * The address is text to copy, never a link: the origin gate refuses a file another site's page links to
+ * (local-origin.ts visitorOpenedDocument), and an address the visitor pastes is one it allows.
+ */
+export function signedOutPage(options: { host: string; localUrl: string; command: string; reason?: AccessRefusal }): string {
+  return frizzAddressPage({
+    host: options.host,
+    title: "Signed out",
+    style: SIGNED_OUT_STYLE,
+    body: `<h1>This browser isn't signed in</h1>`
+      + (options.reason ? `<p>${REFUSED_LINK[options.reason]}</p>` : "")
+      + `<section class="local"><h2>On the computer running Frizz</h2><p>Open this address instead. It needs no sign-in.</p>${copyRow(options.localUrl, "Copy address")}</section>`
+      + `<section><h2>To sign in on this device</h2><p>Run this on the computer running Frizz, then scan the code or open the link it prints.</p>${copyRow(`${options.command} link`, "Copy command")}</section>`,
+    script: SIGNED_OUT_SCRIPT,
   })
 }
 

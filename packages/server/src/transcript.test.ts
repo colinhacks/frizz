@@ -2381,7 +2381,7 @@ const projected = (role: "user" | "assistant", sourceId: string, text = sourceId
   ...(kind ? { kind } : {}),
 })
 
-test("pagination: an assistant anchor and a user anchor both step to the immediately previous user boundary", () => {
+test("pagination: a page is as many whole turns as its limits hold, from an assistant anchor and a user one", () => {
   const messages = [
     projected("user", "u0"),
     projected("assistant", "a0"),
@@ -2389,14 +2389,17 @@ test("pagination: an assistant anchor and a user anchor both step to the immedia
     projected("user", "u1"),
     projected("assistant", "a1"),
   ]
-  assert.deepEqual(pageProjectedTranscript(messages, 4).messages.map((m) => m.sourceId), ["u1"])
-  assert.deepEqual(pageProjectedTranscript(messages, 3).messages.map((m) => m.sourceId), ["u0", "a0", "tool-event"])
+  const ids = (anchor: number, limits?: { maxItems?: number; maxBytes?: number }) => pageProjectedTranscript(messages, anchor, limits).messages.map((m) => m.sourceId)
+  assert.deepEqual(ids(5), ["u0", "a0", "tool-event", "u1", "a1"])
+  assert.deepEqual(ids(5, { maxItems: 4 }), ["u1", "a1"], "a turn that does not fit whole is the next page's")
+  assert.deepEqual(ids(4, { maxItems: 3 }), ["u1"])
+  assert.deepEqual(ids(3, { maxItems: 3 }), ["u0", "a0", "tool-event"])
 })
 
-test("pagination: consecutive user messages remain distinct one-click turn boundaries", () => {
+test("pagination: consecutive user messages remain distinct turn boundaries", () => {
   const messages = [projected("user", "u0"), projected("user", "u1"), projected("assistant", "a1")]
-  assert.deepEqual(pageProjectedTranscript(messages, 2).messages.map((m) => m.sourceId), ["u1"])
-  assert.deepEqual(pageProjectedTranscript(messages, 1).messages.map((m) => m.sourceId), ["u0"])
+  assert.deepEqual(pageProjectedTranscript(messages, 2, { maxItems: 1 }).messages.map((m) => m.sourceId), ["u1"])
+  assert.deepEqual(pageProjectedTranscript(messages, 1, { maxItems: 1 }).messages.map((m) => m.sourceId), ["u0"])
 })
 
 test("pagination: tool/event-only spans stay attached to their opening user turn", () => {
@@ -2471,16 +2474,23 @@ test("pagination: a message past the byte limit is a page of its own, and the wa
   assert.equal(third.reachedTurnBoundary, true)
 })
 
-test("pagination: repeated clicks walk exactly one user turn backward", () => {
-  const messages = [
-    projected("user", "u0"), projected("assistant", "a0"),
-    projected("user", "u1"), projected("assistant", "a1"),
-    projected("user", "u2"), projected("assistant", "a2"),
-  ]
-  const first = pageProjectedTranscript(messages, messages.length)
-  const second = pageProjectedTranscript(messages, first.start)
-  assert.deepEqual(first.messages.map((m) => m.sourceId), ["u2", "a2"])
-  assert.deepEqual(second.messages.map((m) => m.sourceId), ["u1", "a1"])
+// A phone opens a thread on its newest messages alone, so scrolling back is on these pages almost at once: at one
+// short exchange a page, a thousand messages were 254 requests.
+test("pagination: repeated pages walk back over every message once, a page of short turns at a time", () => {
+  const messages = Array.from({ length: 500 }, (_, i) => projected(i % 4 === 0 ? "user" : "assistant", `m${i}`))
+  const walked: TranscriptMessage[] = []
+  let anchor = messages.length
+  let pages = 0
+  while (anchor > 0) {
+    const page = pageProjectedTranscript(messages, anchor)
+    assert.equal(page.messages[0].role, "user", "each page opens on a human's turn")
+    assert.equal(page.reachedTurnBoundary, true)
+    walked.unshift(...page.messages)
+    anchor = page.start
+    pages++
+  }
+  assert.deepEqual(walked, messages)
+  assert.equal(pages, 5)
 })
 
 // A renamed checkout strands every pre-rename transcript in the bucket for its ORIGINAL cwd (see
@@ -2641,12 +2651,12 @@ test("paged reader: a FAILED send on a codex thread whose rollout has not materi
   }
 })
 
-test("an earlier page through a message reaches back to the start of its turn in one step, and refuses one it does not hold", () => {
+test("an earlier page through a message reaches back to its turn in one step, and refuses one it does not hold", () => {
   const h = txHarness()
   try {
     h.store.upsertSession(txRow({}))
     const lines: string[] = []
-    for (let i = 0; i < 155; i++) {
+    for (let i = 0; i < 355; i++) {
       lines.push(USER_LINE(`user-${i}`))
       lines.push(JSON.stringify({ type: "assistant", timestamp: "2026-07-10T18:00:01.000Z", message: { id: `a-${i}`, content: [{ type: "text", text: `assistant-${i}` }] } }))
     }
@@ -2661,13 +2671,13 @@ test("an earlier page through a message reaches back to the start of its turn in
     }
     const idOf = (text: string) => all.find((m) => m.text === text)!.sourceId!
     const plain = readEarlierThreadTranscriptPage(h.project, h.store, "t", latest.beforeCursor!)
-    assert.equal(plain.messages.length, 2, "an ordinary page here is one turn")
+    assert.equal(plain.messages.some((m) => m.text === "assistant-60"), false, "further back than an ordinary page")
 
-    const through = readEarlierThreadTranscriptPage(h.project, h.store, "t", latest.beforeCursor!, undefined, idOf("assistant-1"))
-    assert.equal(through.messages[0].text, "user-1", "it starts at the turn holding the message")
-    assert.equal(through.messages.at(-1)!.sourceId, plain.messages.at(-1)!.sourceId, "and ends where an ordinary page would")
-    assert.equal(through.messages.length, all.findIndex((m) => m.sourceId === latest.messages[0].sourceId) - 2)
-    assert.ok(through.hasEarlier && through.beforeCursor, "with the turn before it still a page away")
+    const through = readEarlierThreadTranscriptPage(h.project, h.store, "t", latest.beforeCursor!, undefined, idOf("assistant-60"))
+    const from = all.findIndex((m) => m.sourceId === through.messages[0].sourceId)
+    assert.deepEqual(through.messages.map((m) => m.text), all.slice(from, all.findIndex((m) => m.sourceId === latest.messages[0].sourceId)).map((m) => m.text), "it ends where an ordinary page would, with nothing left out")
+    assert.ok(from <= all.findIndex((m) => m.text === "user-60") && through.messages[0].role === "user", "and starts on a turn, no later than the one holding the message")
+    assert.ok(through.hasEarlier && through.beforeCursor, "with the turns before it still a page away")
 
     assert.throws(() => readEarlierThreadTranscriptPage(h.project, h.store, "t", latest.beforeCursor!, undefined, latest.messages.at(-1)!.sourceId!), /no such message/, "a message after the cursor")
     assert.throws(() => readEarlierThreadTranscriptPage(h.project, h.store, "t", latest.beforeCursor!, undefined, "claude:nowhere"), /no such message/)
