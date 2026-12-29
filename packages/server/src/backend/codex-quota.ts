@@ -1,14 +1,11 @@
 import { join } from "node:path"
 import { readdirSync, statSync, openSync, readSync, fstatSync, closeSync } from "node:fs"
-import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import type { ProviderQuota, QuotaWindow } from "@frizz/shared"
 import { defaultCodexHome } from "./codex.ts"
-import { resolveCodexExecutable } from "./codex-executable.ts"
 import { readCodexAccountEmail, readCodexAccountId, readCodexAuthState } from "./auth-status.ts"
 import { isRuntimeDeferred } from "../runtime-deferral.ts"
-// The SAME handshake identity the dispatch path uses, so the app-server sees one consistent client.
-import { CLIENT_INFO, CLIENT_CAPABILITIES } from "./codex-app-server.ts"
+import { withCodexAppServer } from "./codex-app-server-once.ts"
 
 // The Codex subscription quota (5-hour + weekly rate-limit windows) has TWO sources, in this order:
 //
@@ -242,121 +239,32 @@ export function parseCodexQuotaFromRateLimits(result: unknown, observedAt = Date
   } }
 }
 
-// One short-lived `codex app-server` (~0.7-0.9s measured end to end): initialize → initialized →
-// account/rateLimits/read → SIGKILL. Deliberately a fresh process rather than the project's dispatch
-// daemon: that daemon is per-project and only exists while threads run, whereas the sidebar chip polls
-// whether or not anything is dispatched. Bounded by `timeoutMs` and total — resolves undefined on a
-// missing binary, a signed-out account, a protocol change, or a hang, and the caller degrades to the
-// rollout tail.
-export function queryCodexRateLimits(
+// One short-lived `codex app-server` (codex-app-server-once.ts) asked `account/rateLimits/read`. Bounded
+// by `timeoutMs` and total — resolves undefined on a missing binary, a signed-out account, a protocol
+// change, or a hang, and the caller degrades to the rollout tail.
+export async function queryCodexRateLimits(
   codexHome = defaultCodexHome(),
   codexBin = "codex",
   timeoutMs = 12_000,
 ): Promise<ProviderQuota | undefined> {
-  return new Promise((resolve) => {
-    const observedAt = Date.now()
-    const accountId = readCodexAccountId(codexHome)
-    let child: ReturnType<typeof spawn>
-    try {
-      // DELIBERATELY BARE — no codexAppServerArgv here. This is a short-lived read of the quota
-      // endpoint, not a worker: mounting frizz's MCP server would make every quota poll fork a
-      // frizz-MCP process for tools nothing in this path can call, and drag in whatever servers the
-      // operator's own codex config mounts alongside it.
-      //
-      // Resolved inside the try: on Windows a bare `codex` never reaches an npm-installed CLI (see
-      // codex-executable.ts), and this poll read the quota as unavailable for an installed Codex
-      // whenever the runtime pin had fallen back to PATH (Windows audit 2026-09-11, finding 8). A
-      // miss throws, which lands in the catch below exactly as a spawn failure always has.
-      const codex = resolveCodexExecutable(codexBin)
-      child = spawn(codex.file, [...codex.args, "app-server"], {
-        stdio: ["pipe", "pipe", "ignore"],
-        env: { ...process.env, CODEX_HOME: codexHome },
-        // No console window for codex.exe (Windows audit 2026-09-11, finding 4).
-        windowsHide: true,
-      })
-    } catch {
-      resolve(undefined)
-      return
+  const observedAt = Date.now()
+  const accountId = readCodexAccountId(codexHome)
+  const result = await withCodexAppServer({ codexHome, codexBin, timeoutMs }, (request) => request("account/rateLimits/read", {}))
+  const quota = parseCodexQuotaFromRateLimits(result, observedAt)
+  if (quota) {
+    // auth.json can change while the subprocess is answering. Its quota remains useful for display, but
+    // is not recovery evidence for the account the next turn would load.
+    const reported = result && typeof result === "object" ? (result as Record<string, unknown>).accountId : undefined
+    if (readCodexAccountId(codexHome) !== accountId || (accountId && typeof reported === "string" && reported !== accountId)) delete quota.codexRecovery
+    else if (accountId) {
+      quota.codexRecovery!.accountKey = createHash("sha256").update(accountId).digest("hex")
+      // The same account across the whole read, so the reading says whose it is (quota.ts).
+      const email = readCodexAccountEmail(codexHome)
+      if (email) quota.account = email
+      quota.readAt = observedAt
     }
-
-    let settled = false
-    const finish = (quota: ProviderQuota | undefined) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      try {
-        child.kill("SIGKILL")
-      } catch {
-        /* already gone */
-      }
-      resolve(quota)
-    }
-    const timer = setTimeout(() => finish(undefined), timeoutMs)
-
-    const send = (msg: object) => {
-      try {
-        child.stdin?.write(JSON.stringify(msg) + "\n")
-      } catch {
-        finish(undefined)
-      }
-    }
-
-    child.on("error", () => finish(undefined))
-    child.on("exit", () => finish(undefined))
-    // A write into a child that has stopped reading fails on the STREAM, a tick after `write` returned:
-    // the `try` in `send` never sees the EPIPE, and an 'error' nobody listens for is an uncaught
-    // exception, which exits the server (2026-10-11, a disposable stack taken down mid-run).
-    child.stdin?.on("error", () => finish(undefined))
-
-    // Line-framed JSON-RPC on stdout. Ignore every notification; we only care about our two replies.
-    let buf = ""
-    child.stdout?.on("data", (chunk: Buffer) => {
-      buf += chunk.toString("utf8")
-      // A stuck/garbage stream must not grow without bound.
-      if (buf.length > 4 * 1024 * 1024) buf = buf.slice(-64 * 1024)
-      let nl: number
-      while ((nl = buf.indexOf("\n")) >= 0) {
-        const line = buf.slice(0, nl)
-        buf = buf.slice(nl + 1)
-        if (!line.trim()) continue
-        let msg: Record<string, unknown>
-        try {
-          msg = JSON.parse(line) as Record<string, unknown>
-        } catch {
-          continue
-        }
-        if (msg.id === 1) {
-          // Handshake done: the app-server requires the `initialized` notification before it will
-          // serve account methods.
-          send({ jsonrpc: "2.0", method: "initialized" })
-          send({ jsonrpc: "2.0", id: 2, method: "account/rateLimits/read", params: {} })
-        } else if (msg.id === 2) {
-          const quota = parseCodexQuotaFromRateLimits(msg.result, observedAt)
-          if (quota) {
-            // auth.json can change while the subprocess is answering. Its quota remains useful for
-            // display, but is not recovery evidence for the account the next turn would load.
-            const reported = msg.result && typeof msg.result === "object" ? (msg.result as Record<string, unknown>).accountId : undefined
-            if (readCodexAccountId(codexHome) !== accountId || (accountId && typeof reported === "string" && reported !== accountId)) delete quota.codexRecovery
-            else if (accountId) {
-              quota.codexRecovery!.accountKey = createHash("sha256").update(accountId).digest("hex")
-              // The same account across the whole read, so the reading says whose it is (quota.ts).
-              const email = readCodexAccountEmail(codexHome)
-              if (email) quota.account = email
-              quota.readAt = observedAt
-            }
-          }
-          finish(quota)
-        }
-      }
-    })
-
-    send({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: { clientInfo: CLIENT_INFO, capabilities: CLIENT_CAPABILITIES },
-    })
-  })
+  }
+  return quota
 }
 
 // HOW OFTEN THAT PROCESS MAY START. Every live read is a whole `codex app-server`, and the read is
