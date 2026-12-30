@@ -1,12 +1,12 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { QueryClientContext } from "@tanstack/react-query"
-import type { ClaudeModel, CodexModel, ThreadView } from "@frizz/shared"
+import { displayTitle, type ClaudeModel, type CodexModel, type ThreadView } from "@frizz/shared"
 import { useProjectDir, useThreadSnapshot } from "../hooks.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { OVERLAY_Z_CLASS } from "../lib/overlaySurface.ts"
 import { useProjectsList } from "../lib/projectsQueries.ts"
 import { scopedKey } from "../lib/projectScope.tsx"
-import { buildSidebarHoverCardData, headedForCard, placeSidebarHoverCard, type HoverCardPlacement, type Rect } from "../lib/sidebarHoverCard.ts"
+import { buildSidebarHoverCardData, headedForCard, placeSidebarHoverCard, type HoverCardPlacement, type HoverCardRow, type Rect } from "../lib/sidebarHoverCard.ts"
 import { keyProject } from "../lib/threadKey.ts"
 import { useLabelsEnabled } from "../lib/threadLabels.ts"
 import { ExpandThreadLink } from "./ExpandThreadLink.tsx"
@@ -18,6 +18,11 @@ import { TopLayer } from "./ui/TopLayer.tsx"
 
 // ONE DELEGATED HOVER POPOVER FOR EVERY SIDEBAR THREAD ROW (mounted once in PageHosts.tsx, matching
 // GithubHovercards.tsx).
+//
+// A ROW GETS THE CARD BY WEARING `data-hover-card-thread`, whichever component drew it, with
+// `data-hover-card-mark` on its status mark and, where its title is cut to one line, `data-hover-card-title` on
+// that. Until 2026-12-29 the card looked for ThreadRow's own `data-sidebar-item`, so a child thread, drawn
+// under its parent by ChildOpRow, had none.
 //
 // WHY DELEGATED AND NOT PER-ROW. A sidebar draws dozens of memoized ThreadRows that deliberately skip
 // high-frequency running deltas (`liveTool`, `lastAssistant`, `lastAssistantLine`, `lastActivityAt` —
@@ -35,12 +40,19 @@ import { TopLayer } from "./ui/TopLayer.tsx"
 //
 // A mouse's alone, like the card: a phone opens a thread as the whole screen already.
 
-const ROW_SELECTOR = "[data-sidebar-item]"
+const ROW_SELECTOR = "[data-hover-card-thread]"
 const RAIL_SELECTOR = "[data-sidebar-rail]"
 const CARD_SELECTOR = "[data-sidebar-hover-card]"
 
-/** How long a pointer must rest on a row before opening cold; prevents flashing while crossing the rail. */
-const OPEN_DELAY_MS = 220
+/** WHEN THE POINTER HAS STOPPED ON A ROW, which opens a card cold: it moved no further than this between two
+ *  looks this far apart, and the list under it is not scrolling. Until 2026-12-29 the card waited 220ms from the
+ *  moment the pointer came onto the row, however long ago it had stopped: the whole of what a reader waited, the
+ *  card itself being drawn in 8ms. A shorter clock alone would flash a card at a pointer only crossing the
+ *  sidebar, which spends 100ms and more on one row. */
+const STOPPED_LOOK_MS = 50
+const STOPPED_PX = 12
+/** A list has stopped scrolling this long after its last scroll event. */
+const SCROLL_REST_MS = 120
 /** Crossing between adjacent rows within this window switches the card immediately with zero flicker. */
 const SKIP_DELAY_MS = 300
 /** The grace after the pointer leaves the row or the card: time to cross the gap between them, as a GitHub card's (GithubHovercards.tsx). */
@@ -51,7 +63,9 @@ const PAUSE_ON_ROW_MS = 160
 interface HoveredRow {
   slug: string
   legacy: boolean
-  rowRect: Rect
+  rowRect: HoverCardRow
+  /** The row cuts its title short, so the card carries it whole. */
+  titleCut: boolean
   railRect: Rect | null
   anchor: HTMLElement
 }
@@ -67,13 +81,23 @@ function rowIsSuppressed(el: HTMLElement): boolean {
 function measureRow(el: HTMLElement): HoveredRow {
   const rail = el.closest<HTMLElement>(RAIL_SELECTOR)
   const aside = rail?.closest<HTMLElement>("aside") ?? rail
+  const row = toRect(el.getBoundingClientRect())
+  const mark = el.querySelector("[data-hover-card-mark]")?.getBoundingClientRect() ?? row
+  const title = el.querySelector("[data-hover-card-title]")
   return {
-    slug: el.getAttribute("data-sidebar-item") ?? "",
+    slug: el.getAttribute("data-hover-card-thread") ?? "",
     legacy: el.hasAttribute("data-sidebar-legacy"),
-    rowRect: toRect(el.getBoundingClientRect()),
+    rowRect: { ...row, mark: { x: mark.left + mark.width / 2, y: mark.top + mark.height / 2 } },
+    titleCut: title !== null && title.scrollWidth > title.clientWidth,
     railRect: aside ? toRect(aside.getBoundingClientRect()) : null,
     anchor: el,
   }
+}
+
+/** Does this scroll move the row? The rail's or the page's does; an unrelated list's does not. */
+function scrollMoves(event: Event, row: HTMLElement): boolean {
+  const scroller = event.target
+  return scroller === document || scroller === window || (scroller instanceof Node && scroller.contains(row))
 }
 
 export function SidebarRowHovercards() {
@@ -85,6 +109,10 @@ export function SidebarRowHovercards() {
   const closedAt = useRef(0)
   // Where the pointer last stood on the open card's own row, which the way to the card is measured from.
   const leftRowAt = useRef<{ x: number; y: number } | null>(null)
+  const pointerAt = useRef({ x: 0, y: 0 })
+  // The row whose card opens once the pointer has stopped on it, and when the list under it last scrolled.
+  const waitingOn = useRef<HTMLElement | null>(null)
+  const scrolledAt = useRef(0)
 
   const clearTimers = useCallback(() => {
     clearTimeout(openTimer.current)
@@ -103,9 +131,19 @@ export function SidebarRowHovercards() {
 
   useEffect(() => {
     const openOn = (el: HTMLElement) => {
+      openTimer.current = undefined
       if (!el.isConnected || rowIsSuppressed(el)) return
       leftRowAt.current = null
       setTarget(measureRow(el))
+    }
+    const openOnceStopped = (el: HTMLElement) => {
+      const from = pointerAt.current
+      waitingOn.current = el
+      openTimer.current = setTimeout(() => {
+        const moved = Math.hypot(pointerAt.current.x - from.x, pointerAt.current.y - from.y)
+        if (moved > STOPPED_PX || Date.now() - scrolledAt.current < SCROLL_REST_MS) openOnceStopped(el)
+        else openOn(el)
+      }, STOPPED_LOOK_MS)
     }
     const onItsWay = (event: PointerEvent) => {
       const card = document.querySelector(CARD_SELECTOR)
@@ -116,12 +154,12 @@ export function SidebarRowHovercards() {
     const onPointerOver = (event: PointerEvent) => {
       // Mouse only — touch taps fire pointerover before click and must never pop a hover card.
       if (event.pointerType !== "mouse") return
+      pointerAt.current = { x: event.clientX, y: event.clientY }
       const over = event.target as Element | null
       // On the card itself: it stays, and a row crossed on the way in does not take it over.
       if (over?.closest?.(CARD_SELECTOR)) return clearTimers()
       const el = over?.closest?.<HTMLElement>(ROW_SELECTOR) ?? null
       if (!el || rowIsSuppressed(el)) return
-      if (!el.getAttribute("data-sidebar-item")) return
       clearTimeout(closeTimer.current)
       closeTimer.current = undefined
       // Moving across children inside the same row does not restart the hover timer.
@@ -134,15 +172,17 @@ export function SidebarRowHovercards() {
       } else if (targetRef.current !== null || Date.now() - closedAt.current < SKIP_DELAY_MS) {
         openOn(el)
       } else {
-        openTimer.current = setTimeout(() => openOn(el), OPEN_DELAY_MS)
+        openOnceStopped(el)
       }
     }
 
     // While a card is up: where the pointer was on its row, and whether one crossing other rows is still headed
     // for the card. Each move that is puts the row under it off again; one that is not takes that row at once.
     const onPointerMove = (event: PointerEvent) => {
+      if (event.pointerType !== "mouse") return
+      pointerAt.current = { x: event.clientX, y: event.clientY }
       const open = targetRef.current
-      if (event.pointerType !== "mouse" || !open) return
+      if (!open) return
       const el = (event.target as Element | null)?.closest?.<HTMLElement>(ROW_SELECTOR) ?? null
       if (!el) return
       if (el === open.anchor) {
@@ -173,11 +213,24 @@ export function SidebarRowHovercards() {
       closeNow()
     }
 
+    // A list scrolled under a still pointer hands it row after row: none opens until the list rests, and a card
+    // that was up goes for good, not for the next row to take over at once.
+    const onScroll = (event: Event) => {
+      const row = targetRef.current?.anchor ?? waitingOn.current
+      if (!row || !scrollMoves(event, row)) return
+      scrolledAt.current = Date.now()
+      if (targetRef.current === null) return
+      closeNow()
+      closedAt.current = 0
+    }
+
+    window.addEventListener("scroll", onScroll, true)
     document.addEventListener("pointerover", onPointerOver)
     document.addEventListener("pointermove", onPointerMove)
     document.addEventListener("pointerout", onPointerOut)
     document.addEventListener("pointerdown", onPointerDown, true)
     return () => {
+      window.removeEventListener("scroll", onScroll, true)
       document.removeEventListener("pointerover", onPointerOver)
       document.removeEventListener("pointermove", onPointerMove)
       document.removeEventListener("pointerout", onPointerOut)
@@ -194,17 +247,9 @@ export function SidebarRowHovercards() {
         closeNow()
       }
     }
-    const onScroll = (event: Event) => {
-      // Close when the rail or page containing the hovered row scrolls, not an unrelated scroll container.
-      const scroller = event.target
-      if (scroller === document || scroller === window || (scroller instanceof Node && scroller.contains(target.anchor))) {
-        closeNow()
-      }
-    }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") closeNow()
     }
-    window.addEventListener("scroll", onScroll, true)
     window.addEventListener("resize", closeIfMoved)
     window.addEventListener("blur", closeNow)
     window.addEventListener("keydown", onKeyDown)
@@ -214,7 +259,6 @@ export function SidebarRowHovercards() {
       else closeIfMoved()
     }, 150)
     return () => {
-      window.removeEventListener("scroll", onScroll, true)
       window.removeEventListener("resize", closeIfMoved)
       window.removeEventListener("blur", closeNow)
       window.removeEventListener("keydown", onKeyDown)
@@ -283,13 +327,13 @@ function SidebarRowHoverPortal({ target, onClose }: { target: HoveredRow; onClos
             style={{ [place.side === "right" ? "top" : "left"]: place.arrow - 6 }}
           />
         ) : null}
-        <HoverCardBody thread={thread} legacy={target.legacy} onClose={onClose} />
+        <HoverCardBody thread={thread} legacy={target.legacy} titleCut={target.titleCut} onClose={onClose} />
       </div>
     </TopLayer>
   )
 }
 
-function HoverCardBody({ thread, legacy, onClose }: { thread: ThreadView; legacy: boolean; onClose: () => void }) {
+function HoverCardBody({ thread, legacy, titleCut, onClose }: { thread: ThreadView; legacy: boolean; titleCut: boolean; onClose: () => void }) {
   const nowMs = useNowMs()
   const projectDir = useProjectDir()
   const queryClient = useContext(QueryClientContext)
@@ -331,6 +375,12 @@ function HoverCardBody({ thread, legacy, onClose }: { thread: ThreadView; legacy
           className="icon-focus-outline -my-1 -ml-0.5 -mr-[7px] flex size-6 shrink-0 items-center justify-center rounded-md text-muted outline-none transition-colors hover:bg-hover-strong hover:text-fg"
         />
       </div>
+
+      {titleCut ? (
+        <p data-hover-card-full-title className="mt-1 break-words pl-[23px] text-[12px] leading-4 text-fg/90">
+          {displayTitle(thread)}
+        </p>
+      ) : null}
 
       {data.subHeadlines.map((line, i) => (
         <p key={i} className="mt-1 pl-[23px] text-[11.5px] leading-4 text-muted-85">

@@ -45,6 +45,8 @@ export function ChildThreadRows({ parent, childThreads, density }: { parent: str
             href={threadLinkHref(child.id)}
             onOpen={heldCallback(heldKey("open-thread", child.id), () => openThread(child.id, { drillIn: true }))}
             title={`Open child thread: ${title}`}
+            // The sidebar's rows open the thread's hover card, as its parent's does (SidebarRowHovercards.tsx).
+            cardThread={density === "rail" ? child.id : undefined}
           />
         )
       })}
