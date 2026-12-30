@@ -895,7 +895,7 @@ function LimitModelSwitchDivider({ capped, to, sourceId, at }: { capped: string;
 // pause card right above the line already says in full.
 function LimitAccountSwitchDivider({ window, sourceId, at }: { window: LimitWindow; sourceId?: string; at?: string }) {
   const named = window === "weekly" ? "Weekly" : window === "session" ? "Session" : window === "model" ? "Model" : null
-  const why = window === "plan" ? "Plan ended" : named ? `${named} usage limit` : "Usage limit"
+  const why = window === "plan" ? "No active plan" : named ? `${named} usage limit` : "Usage limit"
   const label = `${why} — switched account`
   return (
     <WakeDivider icon={Hourglass} sourceId={sourceId} marker="limit-account-switch" ariaLabel={label} at={at}>

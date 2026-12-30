@@ -2840,9 +2840,10 @@ export function limitAccountSwitchSteer(window: LimitWindow): string {
   return `⏳ The ${which} that interrupted you is still closed on that account — Frizz switched to another account. Continue exactly where you left off.`
 }
 
-// A plan that ended is no usage limit: nothing about it closes or resets, so its two wakes say what happened.
+// An account with no active plan is no usage limit: nothing about it closes or resets, so its two wakes say what
+// happened.
 const PLAN_RESUME = "⏳ The account that refused your last request is accepted again. Continue exactly where you left off."
-const PLAN_ACCOUNT_SWITCH = "⏳ The plan of the account you were running on has ended, so Frizz switched to another account. Continue exactly where you left off."
+const PLAN_ACCOUNT_SWITCH = "⏳ The account you were running on has no active plan, so Frizz switched to another account. Continue exactly where you left off."
 
 const LIMIT_ACCOUNT_SWITCH = /^⏳ The (weekly usage limit|session usage limit|model usage limit|usage limit) that interrupted you is still closed on that account — Frizz switched to another account\. Continue exactly where you left off\.$/
 

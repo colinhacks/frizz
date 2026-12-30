@@ -14,7 +14,7 @@ import { firstTextLine } from "./tailer.ts"
 import type { LimitFault } from "./backend/types.ts"
 import { AntigravitySwitchBlocked, LEGACY_SWITCH_REFUSAL } from "./backend/antigravity-switch.ts"
 import { codexLimitRecovery } from "./backend/codex-usage-limit.ts"
-import { BOARD_WATCH_DEFAULT_EVENTS, BOARD_WATCH_URGENT_SETTLE_DEFAULT_MS, THREAD_WATCH_DEFAULT_EVENTS, displayTitle, storedWatchEvents, threadWatchExpiredWakeMessage, threadWatchGoneWakeMessage, threadWatchWakeMessage, type BoardChange, type ProviderError, type ThreadMessageSender, type ThreadView } from "@frizz/shared"
+import { BOARD_WATCH_DEFAULT_EVENTS, LIMIT_STOP_NAME, BOARD_WATCH_URGENT_SETTLE_DEFAULT_MS, THREAD_WATCH_DEFAULT_EVENTS, displayTitle, storedWatchEvents, threadWatchExpiredWakeMessage, threadWatchGoneWakeMessage, threadWatchWakeMessage, type BoardChange, type ProviderError, type ThreadMessageSender, type ThreadView } from "@frizz/shared"
 import { NETWORK_PROBE_INTERVAL_MS, networkBlockAutoResumes, networkContinueNotBefore } from "./backend/network-block.ts"
 import { faultResetInstant, limitFaultIsStale, limitFaultResetKey, limitStopName, mayHaveLiveBackgroundWork, quotaWindowKeyFor, quotaWindowRecovered, resolveLimitAutoResume, scopedQuotaWindow, scopedQuotaWindowRecovered } from "./backend/usage-limit.ts"
 import { claudeFallbackModel, claudeModelFromLimitName, claudeProfile, normalizeObservedThreadModel } from "./backend/thread-profiles.ts"
@@ -2821,7 +2821,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           ? limitAccountSwitchSteer(c.fault.window)
           : fallback ? limitModelSwitchSteer(fallback.capped, fallback.label) : limitResumeSteer(c.fault.window),
         reason: c.fault.window === "plan"
-          ? `the account's plan ended — ${switched ? "the account helper switched accounts" : "an account is accepted again"} (interrupted ${c.fault.at})`
+          ? `${LIMIT_STOP_NAME.plan} — ${switched ? "the account helper switched accounts" : "an account is accepted again"} (interrupted ${c.fault.at})`
           : switched
           ? `${c.fault.window} limit — the account helper switched accounts (interrupted ${c.fault.at})`
           : fallback
