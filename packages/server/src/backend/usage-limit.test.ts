@@ -14,6 +14,7 @@ import {
   scopedQuotaWindowRecovered,
   textResetInstant,
 } from "./usage-limit.ts"
+import { isNetworkBlockRecord } from "./network-block.ts"
 
 // Every literal in this file is copied from a REAL record in ~/.claude/projects (claude-code 2.1.216)
 // — the shapes and phrasings below are observed, not invented.
@@ -37,6 +38,19 @@ test("classify: the 2.1.312 '5-hour limit' record → session window + its reset
   const resetClock = { hour: 17, minute: 50, timeZone: "America/Los_Angeles" }
   assert.deepEqual(classifyLimitRecord(record, "You've hit your 5-hour limit · resets 5:50pm (America/Los_Angeles)"), { window: "session", resetClock })
   assert.deepEqual(classifyLimitRecord(record, "You've hit your 5-hour limit · resets 5:50pm (America/Los_Angeles) · progress saved"), { window: "session", resetClock })
+})
+
+// Claude Code 2.1.358, on an account whose plan had ended.
+const PLAN_ENDED = "Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due · Pay or renew at https://claude.ai/settings/billing (if you just paid, try again shortly)"
+
+test("classify: an account the provider refuses → the plan, by the category and never the words", () => {
+  const record = { isApiErrorMessage: true, error: "oauth_org_not_allowed", apiErrorStatus: 403 }
+  assert.deepEqual(classifyLimitRecord(record, PLAN_ENDED), { window: "plan" })
+  assert.deepEqual(classifyLimitRecord(record, undefined), { window: "plan" })
+  assert.equal(classifyLimitRecord({ ...record, isApiErrorMessage: undefined }, PLAN_ENDED), undefined, "an agent quoting it is not it")
+  assert.equal(classifyLimitRecord({ ...record, error: "server_error" }, PLAN_ENDED), undefined)
+  assert.equal(isNetworkBlockRecord(record, PLAN_ENDED), false, "a 403 that is not the network's")
+  assert.equal(limitResumeNeedsFreshProcess({ window: "plan", at: "2026-01-02T00:00:00.000Z" }, Date.parse("2026-01-03T00:00:00.000Z")), true)
 })
 
 test("classify: the real weekly-limit record → weekly window", () => {

@@ -207,3 +207,68 @@ test("account countdowns fit side by side on desktop and beside two aligned mete
     await browser.close()
   }
 })
+
+test("a row opens onto its account, and switching to it redraws the list and the gauge", {
+  skip: !baseUrl,
+  timeout: 90_000,
+}, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  try {
+    let page: Awaited<ReturnType<typeof browser.newPage>>
+    const errors: string[] = []
+    const fixture = `${baseUrl}/status-row-fixture.html?state=accounts&usems=300`
+    const row = (id: string) => `[data-helper-account="${id}"]`
+    const button = (id: string) => `${row(id)} [data-use-account]`
+    const visible = (selector: string) => page.$$eval(selector, (els) => els.some((el) => el.getClientRects().length > 0))
+    const enabled = (selector: string) => page.$eval(selector, (el) => !(el as HTMLButtonElement).disabled && el.getAttribute("aria-disabled") !== "true")
+
+    const still = () => page.waitForFunction((sel) => {
+      const card = document.querySelector(sel)!
+      return card.getAnimations({ subtree: true }).every((a) => a.playState !== "running")
+    }, {}, "[data-helper-accounts]")
+
+    for (const phone of [false, true]) {
+      // A context each: the page keeps its last reading across loads, and the fixture's helper starts over.
+      page = await (await browser.createBrowserContext()).newPage()
+      page.on("pageerror", (error) => errors.push(String(error)))
+      if (phone) {
+        await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+        await page.goto(`${fixture}&view=settings&width=358`)
+      } else {
+        await page.setViewport({ width: 1200, height: 800 })
+        await page.goto(fixture)
+        await page.waitForSelector("[data-quota-gauge]")
+        await page.hover("[data-quota-gauge]")
+      }
+      await page.waitForSelector(`${row("b")}[aria-current="true"]`)
+      assert.equal(await visible(button("a")), false, "closed")
+
+      await page.click(`${row("b")} [aria-expanded]`)
+      await page.waitForSelector(button("b"), { visible: true })
+      assert.equal(await enabled(button("b")), false, "the account in use cannot be picked")
+
+      await page.click(`${row("i")} [aria-expanded]`)
+      await page.waitForSelector(button("i"), { visible: true })
+      await page.waitForFunction((sel) => !document.querySelector(sel)?.getClientRects().length, {}, button("b"))
+      await still()
+      await page.click(button("i"))
+      await page.waitForSelector(`${row("i")} [data-use-account-failure]`)
+      assert.equal(await page.$eval(row("b"), (el) => el.getAttribute("aria-current")), "true", "a refusal changes nothing")
+
+      // From the keyboard, as a button would.
+      await page.focus(`${row("a")} [aria-expanded]`)
+      await page.keyboard.press("Enter")
+      await page.waitForSelector(button("a"), { visible: true })
+      await still()
+      await page.click(button("a"))
+      await page.waitForSelector(`${row("a")}[aria-current="true"]`)
+      assert.equal(await page.$eval(row("b"), (el) => el.getAttribute("aria-current")), null)
+      assert.equal(await visible(button("a")), true, "the button stays where it was pressed")
+      assert.equal(await enabled(button("a")), false)
+    }
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})

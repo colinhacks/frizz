@@ -1,6 +1,6 @@
 # Account helper
 
-Frizz can call an account helper to list Claude or Codex accounts beside the quota gauge and switch accounts at a usage limit. Frizz holds no credentials; the helper signs the CLI in through the Keychain, `~/.claude/.credentials.json`, or `~/.codex/auth.json`.
+Frizz can call an account helper to list Claude or Codex accounts beside the quota gauge, switch accounts at a usage limit or when an account's plan has ended, and switch to an account you pick. Frizz holds no credentials; the helper signs the CLI in through the Keychain, `~/.claude/.credentials.json`, or `~/.codex/auth.json`.
 
 ## Configuration
 
@@ -36,9 +36,12 @@ Return the helper name, providers, and operations:
   "protocol": 1,
   "name": "my-accounts",
   "providers": ["claude", "codex"],
-  "ops": ["accounts", "handover"]
+  "ops": ["accounts", "handover", "use"],
+  "handoverReasons": ["limit", "plan"]
 }
 ```
+
+`use` is optional: without it, Frizz offers no "Use this account". `handoverReasons` lists the kinds of reason your `handover` understands. Leave it out and Frizz sends `limit` alone.
 
 ### `accounts`
 
@@ -72,6 +75,8 @@ Valid `state` values are `ok`, `spent`, `reserved`, `needs-login`, and `error`. 
 
 An account whose plan has no cap on a window can say so with the optional `unlimited` field, a list of window spans (`5h`, `weekly`), and leave that window out of `windows`: `"unlimited": ["5h"]` for a Claude plan with no five-hour limit. Without it, a missing window reads as one the helper could not read.
 
+An `error` account whose plan has ended, or whose payment is past due, can say so with `"problem": "no-plan"`. Its row then reads "No active plan", and while it is the active account the gauge shows no reading instead of the last one Frizz took. Frizz ignores a `problem` it does not know.
+
 ### `handover`
 
 When a thread hits a usage limit, Frizz asks the helper to switch accounts:
@@ -89,7 +94,9 @@ When a thread hits a usage limit, Frizz asks the helper to switch accounts:
 }
 ```
 
-The `window` field is `session`, `weekly`, `model` (with a `model` field naming it), or `unknown`. When the helper switches accounts, return `switched`:
+When Claude refuses the account itself because its plan has ended or a payment is past due, and `handoverReasons` lists `plan`, the reason is `{"kind": "plan", "at": "2026-12-02T10:00:00.000Z"}`.
+
+For a `limit`, the `window` field is `session`, `weekly`, `model` (with a `model` field naming it), or `unknown`. When the helper switches accounts, return `switched`:
 
 ```json
 {
@@ -109,20 +116,36 @@ When no account can take over, return `none` with refusal reasons:
 }
 ```
 
+### `use`
+
+When someone picks "Use this account", Frizz sends that account's id from `accounts`:
+
+```json
+{"op": "use", "protocol": 1, "provider": "claude", "id": "personal"}
+```
+
+Make it the active account and return `switched`, as for `handover`. When you can't, return `none` with a sentence saying why, which Frizz shows under the button as you wrote it:
+
+```json
+{"outcome": "none", "reason": "personal@example.com needs a sign-in"}
+```
+
 ## Behavior
 
 Frizz uses the helper in the quota gauge and on usage limits:
 
 - **Quota gauge.** The gauge's hover panel and the phone's Settings › Usage list every account with its `5h` and `weekly` windows side by side, mark the active one, and cache the list for one minute. A dash means that account's answer has no reading for that window, and `No limit` means the account lists that window's span in `unlimited` and carries no window for it (a window it does carry wins). A column no account reports, with a reading or as unlimited, is left out. A per-model cap such as `weekly-opus` counts as weekly only while that model is selected.
 - **Usage limits.** Frizz requests a handover in the background. On `switched`, it restarts the thread in a fresh process under the new account, the thread picks up where it left off, and the transcript shows a "Weekly usage limit — switched account" line.
+- **Ended plans.** A thread Claude refuses because the account's plan has ended is handed over the same way, at once. Without a helper that can take over, the thread says that the plan has ended, and continues by itself once Frizz can read the account's usage again: the plan was renewed, or another account signed in.
+- **Use this account.** With `use`, each account in the gauge's panel and in the phone's Settings › Usage opens to a "Use this account" button. A switch shows in the gauge at once, and threads the old account stopped continue on the new one.
 - **Model caps and resets.** A capped model requests a handover before Frizz steps the thread down to the next model. A limit whose window has already reset skips handover.
 
 ## Bounds and errors
 
 One helper serves the whole Frizz server, so a shared limit triggers a single request across all projects:
 
-- **Backoff.** After `none` or a failure, Frizz waits 5 minutes before asking again.
-- **Rate cap.** At most 4 switches per provider per hour.
-- **Post-switch grace.** A thread that hits the same limit after a switch (the same window and reset time, or within 10 minutes when the provider named no reset time) is treated as still on the old account and resumed without switching again.
+- **Backoff.** After `none` or a failure, Frizz waits 5 minutes before asking again. Limits and ended plans wait separately.
+- **Rate cap.** At most 4 switches per provider per hour. An account someone picks is not counted, and is never held back by this or by the wait above.
+- **Post-switch grace.** A thread that hits the same limit after a switch (the same window and reset time, or within 10 minutes when the provider named no reset time) is treated as still on the old account and resumed without switching again. After an account someone picked, that covers any limit or ended plan within 10 minutes.
 - **Isolation.** The helper runs in its own process group with your environment minus Frizz's `FRIZZ_` variables. Frizz kills that group on timeout.
 - **Fallback.** A non-zero exit, timeout, output over 1 MB, invalid JSON, or a malformed response is treated as no helper.

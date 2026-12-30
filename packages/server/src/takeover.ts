@@ -12,6 +12,7 @@ export function limitStopLine(fault: LimitFault | undefined): string | undefined
   if (!fault) return undefined
   const which = fault.window === "session" ? "its five-hour usage limit"
     : fault.window === "weekly" ? "its weekly usage limit"
+    : fault.window === "plan" ? "an account whose plan has ended"
     : fault.window === "model" ? `its ${fault.model ?? "model"} usage limit`
     : "a usage limit"
   const at = Number.isFinite(Date.parse(fault.at)) ? ` at ${new Date(fault.at).toISOString().slice(0, 16).replace("T", " ")}Z` : ""

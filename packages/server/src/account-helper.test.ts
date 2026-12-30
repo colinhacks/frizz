@@ -23,7 +23,7 @@ process.stdin.on("end", () => {
   const request = JSON.parse(input)
   fs.appendFileSync(logPath, JSON.stringify(request) + "\\n")
   const answers = JSON.parse(fs.readFileSync(answersPath, "utf8"))
-  const key = request.op === "accounts" || request.op === "handover" ? request.op + ":" + request.provider : request.op
+  const key = request.op === "accounts" || request.op === "handover" || request.op === "use" ? request.op + ":" + request.provider : request.op
   const answer = answers[key]
   if (answer === "hang") return setTimeout(() => {}, 60_000)
   if (answer === "fail") { process.stderr.write("broken helper\\n"); process.exit(3) }
@@ -234,6 +234,26 @@ test("an account's unlimited spans ride through the helper's parse and the merge
   assert.deepEqual(card.list.accounts.map((a) => a.unlimited), [["5h"], ["5h"]])
 })
 
+// Claude's reader goes on serving its last good reading for a day (claude-quota.ts), and a refused account
+// answers no new one, so the gauge would show the room an account had before its plan ended.
+test("an account whose plan has ended draws no room, however recent the reading held for it", async () => {
+  const ended = { id: "a", label: "a@example.com", state: "error", problem: "no-plan", detail: "The plan has ended", windows: [] }
+  const inUse = await cardFor(gaugeOf("a@example.com", 12, NOW_MS + 30_000), { active: "a", accounts: [ended, TWO_ACCOUNTS.accounts[1]!] })
+  assert.equal(inUse.snapshot.claude.status, "unavailable")
+  assert.deepEqual(inUse.snapshot.claude.windows, [])
+  assert.equal(inUse.snapshot.claude.detail, "The plan has ended")
+  assert.equal(inUse.row("a"), undefined)
+  const left = await cardFor(gaugeOf("a@example.com", 12, NOW_MS + 30_000), { active: "b", accounts: [ended, TWO_ACCOUNTS.accounts[1]!] })
+  assert.equal(left.row("a"), undefined)
+  assert.equal(left.list.accounts[0]!.problem, "no-plan")
+  assert.equal(left.gaugeRead(), 10)
+})
+
+test("a problem this build does not know leaves the account on the list", async () => {
+  const card = await cardFor(gaugeOf(undefined, 12, NOW_MS), { active: "b", accounts: [{ id: "a", label: "a", state: "error", problem: "on-fire", windows: [] }, TWO_ACCOUNTS.accounts[1]!] })
+  assert.deepEqual(card.list.accounts.map((a) => [a.id, a.problem]), [["a", undefined], ["b", undefined]])
+})
+
 test("a reading that names no account changes no row, and the sign-in that moved last says which account is in use", async () => {
   const untagged = await cardFor(gaugeOf(undefined, 100, NOW_MS), TWO_ACCOUNTS)
   assert.equal(untagged.row("a"), 86)
@@ -324,6 +344,95 @@ test("a refusal holds off asking for five minutes, and the switches per hour are
       clock += 60_000
     }
     assert.equal(f.requests().filter((r) => r.op === "handover").length, 1 + 4, "four switches an hour, then threads wait out their windows")
+  } finally {
+    f.done()
+  }
+})
+
+// AN ACCOUNT WHOSE PLAN HAS ENDED. Its own reason kind, sent only to a helper that lists it: one written
+// before it would read the request as a limit, or fail it.
+const PLAN_FAULT = { window: "plan" as const, at: FAULT.at }
+const PLAN_DESCRIBE = { ...DESCRIBE, ops: ["accounts", "handover", "use"], handoverReasons: ["limit", "plan"] }
+
+test("an ended plan is handed over with its own reason, and only to a helper that lists it", async () => {
+  const switched = { "handover:claude": { outcome: "switched", active: { id: "b", label: "b@example.com" } } }
+  const f = fixture({ describe: PLAN_DESCRIBE, ...switched })
+  const old = fixture({ describe: DESCRIBE, ...switched })
+  try {
+    const helper = createAccountHelper({ readConfig: () => f.config, now: () => AFTER_FAULT, log: () => {} })
+    assert.equal(helper.requestHandover("claude", PLAN_FAULT), true)
+    await helper.idle()
+    assert.deepEqual(f.requests().filter((r) => r.op === "handover").map((r) => r.reason), [{ kind: "plan", at: FAULT.at }])
+    assert.equal(helper.switchedSince("claude", PLAN_FAULT)?.active.id, "b")
+    assert.equal(helper.switchedSince("claude", { ...FAULT, at: new Date(AFTER_FAULT + 5_000).toISOString() }), undefined, "a limit after it is the new account's own")
+
+    const older = createAccountHelper({ readConfig: () => old.config, now: () => AFTER_FAULT, log: () => {} })
+    older.requestHandover("claude", PLAN_FAULT)
+    await older.idle()
+    assert.deepEqual(old.requests().filter((r) => r.op === "handover"), [])
+    assert.equal(older.switchedSince("claude", PLAN_FAULT), undefined)
+    older.requestHandover("claude", FAULT)
+    await older.idle()
+    assert.equal(older.switchedSince("claude", FAULT)?.active.id, "b", "and its limits are handed over as before")
+  } finally {
+    f.done()
+    old.done()
+  }
+})
+
+test("the account a person picks is used: every stop before it is answered, and nothing holds it back", async () => {
+  const f = fixture({
+    describe: PLAN_DESCRIBE,
+    "accounts:claude": ACCOUNTS,
+    "handover:claude": { outcome: "none", refusals: [] },
+    "use:claude": { outcome: "switched", active: { id: "b", label: "b@example.com" } },
+  })
+  let clock = AFTER_FAULT
+  const heard: string[] = []
+  try {
+    const helper = createAccountHelper({ readConfig: () => f.config, now: () => clock, log: () => {}, onSwitch: (p, c) => heard.push(`${p}:${c.active.id}`) })
+    const before = await helper.accounts("claude")
+    assert.equal(before?.canUse, true)
+    helper.requestHandover("claude", FAULT)
+    await helper.idle()
+    assert.equal(helper.requestHandover("claude", FAULT), false, "the helper has just refused")
+
+    f.set({ describe: PLAN_DESCRIBE, "accounts:claude": { ...ACCOUNTS, active: "b" }, "handover:claude": { outcome: "none", refusals: [] }, "use:claude": { outcome: "switched", active: { id: "b", label: "b@example.com" } } })
+    assert.deepEqual(await helper.use("claude", "b"), { outcome: "switched", label: "b@example.com" })
+    assert.deepEqual(f.requests().filter((r) => r.op === "use"), [{ op: "use", provider: "claude", id: "b", protocol: 1 }])
+    assert.deepEqual(heard, ["claude:b"])
+    assert.equal((await helper.accounts("claude"))?.active, "b", "the list read before the switch is gone")
+    for (const fault of [FAULT, PLAN_FAULT]) {
+      assert.equal(helper.switchedSince("claude", fault)?.active.id, "b")
+      assert.equal(helper.switchedSince("claude", { ...fault, at: new Date(clock + 5_000).toISOString() })?.active.id, "b", "a request still on the old account fails just after")
+    }
+    assert.equal(helper.switchedSince("claude", { ...FAULT, at: new Date(clock + 15 * 60_000).toISOString() }), undefined)
+    clock += 15 * 60_000
+    assert.equal(helper.requestHandover("claude", { ...FAULT, at: new Date(clock - 1).toISOString() }), true, "the old refusal holds nothing back on the new account")
+    await helper.idle()
+  } finally {
+    f.done()
+  }
+})
+
+test("a pick the helper refuses, fails or does not offer says why and changes nothing", async () => {
+  const f = fixture({ describe: PLAN_DESCRIBE, "accounts:claude": ACCOUNTS, "use:claude": { outcome: "none", reason: "b@example.com needs a sign-in" } })
+  const heard: string[] = []
+  try {
+    const make = () => createAccountHelper({ readConfig: () => f.config, now: () => AFTER_FAULT, log: () => {}, onSwitch: () => heard.push("switched") })
+    const helper = make()
+    assert.deepEqual(await helper.use("claude", "b"), { outcome: "none", reason: "b@example.com needs a sign-in" })
+    f.set({ describe: PLAN_DESCRIBE, "accounts:claude": ACCOUNTS, "use:claude": "fail" })
+    const failed = await helper.use("claude", "b")
+    assert.ok(failed.outcome === "none" && failed.reason.includes("broken helper"), JSON.stringify(failed))
+    assert.equal(helper.switchedSince("claude", FAULT), undefined)
+
+    f.set({ describe: DESCRIBE, "accounts:claude": ACCOUNTS })
+    const old = make()
+    assert.equal((await old.accounts("claude"))?.canUse, undefined, "no row offers it")
+    assert.equal((await old.use("claude", "b")).outcome, "none")
+    assert.equal(f.requests().filter((r) => r.op === "use").length, 2, "and the helper is not asked for what it does not list")
+    assert.deepEqual(heard, [])
   } finally {
     f.done()
   }

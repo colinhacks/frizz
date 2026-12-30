@@ -554,6 +554,9 @@ function isLimitFenceId(fenceId: string): boolean {
 // has answered and whose stated reset has not passed, AND the usage reading of the account a fresh process
 // would sign in as still shows that window full and not rolled. All of it, so it fails open: no reading, a
 // switch since, or any room on the window, and the wake goes as before.
+//
+// A PLAN THAT ENDED holds the thread it stopped the same way, until a usage reading succeeds, and no other:
+// it has no window for a reading to confirm, so one stopped thread would hold every thread on the account.
 export const LIMIT_WALL_HOLD = "held behind a usage limit until it comes down; not a delivery attempt"
 const LIMIT_WALL_RECHECK_MS = 60_000
 
@@ -1646,6 +1649,8 @@ export function childLimitStop(
     ? "its Codex workspace credit limit"
     : fault.codex
     ? "its Codex usage limit"
+    : fault.window === "plan"
+    ? "an account whose plan has ended or has a payment past due"
     : fault.window === "session"
     ? `its ${provider ? `${provider} ` : ""}5-hour usage limit`
     : fault.window === "weekly"
@@ -1662,6 +1667,8 @@ export function childLimitStop(
     ? `Frizz auto-resume is armed for ${formatUtcMinute(resume.resumesAtMs)}`
     : fault.codex
     ? "Frizz auto-resume is armed once Codex capacity recovers"
+    : fault.window === "plan"
+    ? "Frizz auto-resume is armed once the plan is renewed or another account is in use"
     : "Frizz auto-resume is armed once the window resets"
   return { outcome: `it stopped on ${which}; ${auto}`, autoResume: resume.autoResume }
 }
@@ -2438,6 +2445,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (!fault && spent && !tele?.apiFault && Date.parse(tele?.lastAssistantAt ?? "") > spent.at) {
         spentCodexResume.delete(row.slug) // real successful output, not just a retry request
       }
+      // An answer since: a plan that ends again later is a new stop, with a resume of its own.
+      if (!fault && !tele?.apiFault && tele?.turn === "idle" && spentEarlyResume.get(row.slug) === PLAN_WALL) spentEarlyResume.delete(row.slug)
       if (!fault || tele?.turn !== "idle") continue
       // The boot guard, and the same age policy the board renders — so a card never promises a wake
       // the waker has already written off. A Codex fault names no window, but Codex meters a weekly
@@ -2469,7 +2478,15 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   // In memory on purpose: a frizz restart costs one extra attempt per thread, and a durable table for a
   // guard this cheap would be a migration in exchange for nothing.
   const spentEarlyResume = new Map<string, string>()
+  // The one wall every plan stop names, since it states no reset.
+  const PLAN_WALL = limitFaultResetKey({ window: "plan", at: "" })
   const spentCodexResume = new Map<string, { key: string; at: number }>()
+
+  // Has Claude's usage endpoint answered for the signed-in account since this fault?
+  function servedSince(fault: LimitFault, quota: QuotaSnapshot | undefined): boolean {
+    const claude = quota?.claude
+    return claude?.status === "ok" && typeof claude.readAt === "number" && claude.readAt > Date.parse(fault.at)
+  }
 
   // Has this fault's window come back? Two independent triggers, whichever fires first:
   //   (1) the ORIGINAL window RESET — its own reset clock (5-hour session: exact, local, free) or, for a
@@ -2505,6 +2522,17 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }
       if (!recovery || spentCodexResume.get(c.slug)?.key === recovery.key) return undefined
       spentCodexResume.set(c.slug, { key: recovery.key, at: nowMs })
+      return true
+    }
+
+    // A PLAN THAT ENDED has no window and no clock. The usage endpoint refuses such an account too, so a
+    // reading taken since the stop is the account being served again: renewed, or another one signed in by
+    // hand. One resume, as below: Claude may still refuse the request where it answered the reading.
+    if (c.fault.window === "plan") {
+      if (nowMs - faultAtMs < LIMIT_HEADROOM_MIN_FAULT_AGE_MS || !servedSince(c.fault, quota)) return undefined
+      const wall = limitFaultResetKey(c.fault)
+      if (spentEarlyResume.get(c.slug) === wall) return undefined
+      spentEarlyResume.set(c.slug, wall)
       return true
     }
 
@@ -2807,7 +2835,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         message: switched
           ? limitAccountSwitchSteer(c.fault.window)
           : fallback ? limitModelSwitchSteer(fallback.capped, fallback.label) : limitResumeSteer(c.fault.window),
-        reason: switched
+        reason: c.fault.window === "plan"
+          ? `the account's plan ended — ${switched ? "the account helper switched accounts" : "an account is accepted again"} (interrupted ${c.fault.at})`
+          : switched
           ? `${c.fault.window} limit — the account helper switched accounts (interrupted ${c.fault.at})`
           : fallback
           ? `${fallback.capped} limit — restarting on ${fallback.label} (interrupted ${c.fault.at})`
@@ -2841,6 +2871,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   function wallStands(backend: string, fault: LimitFault, nowMs: number): boolean {
     const stated = faultResetInstant(fault)
     if (stated !== undefined && nowMs < stated + LIMIT_RESUME_GRACE_MS) return true
+    if (fault.window === "plan") return !servedSince(fault, wallQuota)
     if (backend === "claude") return claudeWindowFull(fault, nowMs)
     if (backend === "codex") return codexLimitRecovery(fault, wallQuota?.codex, nowMs) === "blocked"
     return false
@@ -2886,6 +2917,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   function wallHoldFor(row: SessionRow | undefined, nowMs: number): string | undefined {
     if (!row || row.state === "archived" || row.archived === 1) return undefined
     const own = ownWall(row, nowMs)
+    if (own?.window === "plan") return `its account's plan has ended (refused ${own.at})`
     if (own) return `its ${own.window} usage limit (hit ${own.at}) has not come down`
     const shared = accountWall(row, nowMs)
     if (shared) return `its account's ${shared.fault.window} usage limit is still full (${shared.slug} hit it ${shared.fault.at})`

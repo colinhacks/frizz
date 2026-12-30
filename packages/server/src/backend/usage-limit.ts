@@ -159,6 +159,11 @@ function isValidTimeZone(tz: string): boolean {
 // usage-limit stop — including other API errors riding the same synthetic-record channel.
 export function classifyLimitRecord(rec: LimitRecordLike, text: string | undefined): LimitClassification | undefined {
   if (rec.isApiErrorMessage !== true) return undefined
+  // THE ACCOUNT ITSELF IS REFUSED: its plan ended, or a payment is past due. Claude Code 2.1.358 files the
+  // API's 403 under this category, and says a retry or a new sign-in to the same account does not clear it.
+  // It has no window and no reset, but what answers it is what answers a limit: another account, or this one
+  // working again.
+  if (rec.error === "oauth_org_not_allowed") return { window: "plan" }
   // Structural first. The 429 is corroborating, not required: the field is absent on some error
   // records, and `error:"rate_limit"` alone has never appeared on anything but a limit stop.
   if (rec.error !== "rate_limit") return undefined
@@ -380,6 +385,8 @@ const MAX_CLOSED_MS: Record<LimitWindow, number> = {
   session: 5 * 60 * 60_000,
   weekly: 7 * 24 * 60 * 60_000,
   model: 7 * 24 * 60 * 60_000,
+  // A lapsed plan has no reset to measure from. A week is how long Frizz still means to continue it by itself.
+  plan: 7 * 24 * 60 * 60_000,
   unknown: 5 * 60 * 60_000,
 }
 

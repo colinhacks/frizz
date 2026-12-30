@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process"
 import { z } from "zod"
-import { AccountList, HelperAccount } from "@frizz/shared"
+import { AccountList, HelperAccount, type UseAccountResult } from "@frizz/shared"
 import { readMachineConfig } from "./machine-config.ts"
 import { inheritWorkerEnvironment } from "./backend/worker-env.ts"
 import type { LimitFault } from "./backend/types.ts"
@@ -24,12 +24,20 @@ import { forgetCodexQuota } from "./backend/codex-quota.ts"
 // missing, slow, failing or answering in the wrong shape leaves Frizz exactly where it is without one.
 //
 //   → {"op":"describe","protocol":1}
-//   ← {"protocol":1,"name":"…","providers":["claude","codex"],"ops":["accounts","handover"]}
+//   ← {"protocol":1,"name":"…","providers":["claude","codex"],"ops":["accounts","handover","use"],
+//      "handoverReasons":["limit","plan"]}
 //   → {"op":"accounts","protocol":1,"provider":"claude"}
 //   ← {"active":"<id>","accounts":[{"id":"<id>","label":"…","email":"…","state":"ok","windows":[…]}]}
 //   → {"op":"handover","protocol":1,"provider":"claude","reason":{"kind":"limit","window":"weekly","at":"…"}}
 //   ← {"outcome":"switched","active":{"id":"<id>","label":"…"}}
 //    | {"outcome":"none","refusals":[{"id":"<id>","label":"…","reason":"…"}]}
+//   → {"op":"use","protocol":1,"provider":"claude","id":"<id>"}
+//   ← {"outcome":"switched","active":{"id":"<id>","label":"…"}} | {"outcome":"none","reason":"…"}
+//
+// `use` is the human's own pick, "Use this account" on the usage card, offered only by a helper whose `ops`
+// lists it. A handover's reason is {"kind":"plan","at":"…"} when the provider refused the account because
+// its plan ended, sent only to a helper that lists "plan" in `handoverReasons`: an older one knows limits
+// alone, and may read a kind it does not know as a limit that will reset.
 //
 // An account's `email` is optional and is the one thing Frizz matches on: it is how Frizz's own reading of
 // the provider, taken for whichever account the CLI was signed in as, finds that account's row
@@ -60,6 +68,7 @@ const Describe = z.object({
   name: z.string().min(1),
   providers: z.array(z.string()),
   ops: z.array(z.string()),
+  handoverReasons: z.array(z.string()).optional(), // absent is limits alone, from before there were others
 })
 type Describe = z.infer<typeof Describe>
 
@@ -73,6 +82,11 @@ const HandoverAnswer = z.discriminatedUnion("outcome", [
   }),
 ])
 export type HandoverAnswer = z.infer<typeof HandoverAnswer>
+
+const UseAnswer = z.discriminatedUnion("outcome", [
+  z.object({ outcome: z.literal("switched"), active: z.object({ id: z.string().min(1), label: z.string() }) }),
+  z.object({ outcome: z.literal("none"), reason: z.string().min(1) }),
+])
 
 // A helper may read quota over the network for every account it knows, so its list is held for a minute,
 // which is also the cadence the gauge polls at. `describe` changes only when the helper does.
@@ -156,8 +170,9 @@ export const runHelperCommand: RunHelper = (command, request, timeoutMs) =>
 export interface AccountSwitch {
   atMs: number
   active: { id: string; label: string }
-  /** The wall this switch answered: its window and model, and the reset clock when the provider named one. */
-  wall: string
+  /** The wall this switch answered: its window and model, and the reset clock when the provider named one.
+   *  Absent when the human picked the account, which answers whatever wall the threads were stopped on. */
+  wall?: string
   reset?: string
 }
 
@@ -200,6 +215,9 @@ export interface AccountHelper {
    * or another did); false when nothing is asked: no helper, a recent refusal, or the hourly bound.
    */
   requestHandover(provider: HelperProvider, fault: HandoverFault): boolean
+  /** Make the account the human picked active. Waits for the helper, and for a handover already under way.
+   *  Neither the hourly bound nor a recent refusal applies: those bound Frizz asking by itself. Never throws. */
+  use(provider: HelperProvider, id: string): Promise<UseAccountResult>
   /** Settles once any background handover has finished. Tests and the end-to-end harness wait on it. */
   idle(): Promise<void>
 }
@@ -230,6 +248,8 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
   let describing: Promise<Describe | undefined> | undefined
   const lists = new Map<HelperProvider, { key: string; atMs: number; value: AccountList | undefined }>()
   const listing = new Map<HelperProvider, Promise<AccountList | undefined>>()
+  // Bumped by every switch, so a list that was being read across one is not kept: it may name the old account.
+  const listEpochs = new Map<HelperProvider, number>()
   const switches = new Map<HelperProvider, AccountSwitch>()
   const switchTimes = new Map<HelperProvider, number[]>()
   const refused = new Map<string, number>()
@@ -282,25 +302,40 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
     // cold first read ever waits on the helper.
     const pending = listing.get(provider)
     if (pending) return current ? current.value : pending
+    const epoch = listEpochs.get(provider) ?? 0
     const next = (async () => {
       let value: AccountList | undefined
       try {
         const serves = await serving(provider, "accounts")
         if (serves) {
           const parsed = AccountsAnswer.safeParse(await call(serves.config, { op: "accounts", provider }))
-          if (parsed.success) value = AccountList.parse({ helper: serves.info.name, ...parsed.data, readAt: now() })
+          if (parsed.success) value = AccountList.parse({ helper: serves.info.name, ...parsed.data, readAt: now(), ...(serves.info.ops.includes("use") ? { canUse: true } : {}) })
           else log(`accounts ${provider}: the answer does not match the protocol`)
         }
       } catch (error) {
         log(`accounts ${provider}: ${message(error)}`)
       }
+      if ((listEpochs.get(provider) ?? 0) !== epoch) return accounts(provider)
       lists.set(provider, { key, atMs: now(), value })
       return value
     })().finally(() => {
-      listing.delete(provider)
+      if (listing.get(provider) === next) listing.delete(provider)
     })
     listing.set(provider, next)
     return current ? current.value : next
+  }
+
+  function forgetList(provider: HelperProvider): void {
+    listEpochs.set(provider, (listEpochs.get(provider) ?? 0) + 1)
+    lists.delete(provider)
+    listing.delete(provider)
+  }
+
+  // WHAT A REFUSAL HOLDS BACK. One for the selected Antigravity profile must not delay an older profile's
+  // waiting threads, and a helper that cannot answer a plan stop must still be asked about a limit.
+  function askKey(provider: HelperProvider, fault: HandoverFault): string {
+    if (provider === "antigravity" && fault.antigravityProfile) return `${provider}:${fault.antigravityProfile}`
+    return fault.window === "plan" ? `${provider}:plan` : provider
   }
 
   function switchedSince(provider: HelperProvider, fault: FaultWall): AccountSwitch | undefined {
@@ -310,7 +345,7 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
     if (provider === "antigravity" && fault.antigravityProfile === last.active.id) return undefined
     if (last.atMs > faultAtMs) return last
     if (provider === "antigravity") return undefined
-    if (wallOf(fault) !== last.wall) return undefined
+    if (last.wall !== undefined && wallOf(fault) !== last.wall) return undefined
     const reset = resetOf(fault)
     if (reset !== undefined && last.reset !== undefined) return reset === last.reset ? last : undefined
     return faultAtMs - last.atMs <= SWITCH_GRACE_MS ? last : undefined
@@ -320,8 +355,7 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
     if (!Number.isFinite(Date.parse(fault.at))) return false
     if (inflight.has(provider)) return true
     const t = now()
-    // A refusal for the selected profile must not delay an older profile's waiting threads.
-    const key = provider === "antigravity" && fault.antigravityProfile ? `${provider}:${fault.antigravityProfile}` : provider
+    const key = askKey(provider, fault)
     const refusedAt = refused.get(key)
     if (refusedAt !== undefined && t - refusedAt < NONE_COOLDOWN_MS) return false
     const recent = (switchTimes.get(provider) ?? []).filter((at) => t - at < 3600_000)
@@ -330,12 +364,14 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
     if (!readConfig()) return false
     const work = (async () => {
       const serves = await serving(provider, "handover")
-      if (!serves) {
+      if (!serves || (fault.window === "plan" && !serves.info.handoverReasons?.includes("plan"))) {
         // Nothing to ask, which is an answer: hold off like a refusal, so the scheduler stops waiting on it.
         refused.set(key, now())
         return
       }
-      const reason = { kind: "limit", window: fault.window, at: fault.at, ...(fault.model ? { model: fault.model } : {}) }
+      const reason = fault.window === "plan"
+        ? { kind: "plan", at: fault.at }
+        : { kind: "limit", window: fault.window, at: fault.at, ...(fault.model ? { model: fault.model } : {}) }
       // An old agy process can hit its limit AFTER the operator selected another profile.
       // Compare the actual profiles, not the order of those two timestamps. A standby with
       // room is never enough: both the launch selection and the active pool entry must agree.
@@ -368,8 +404,8 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
       switches.set(provider, change)
       switchTimes.set(provider, [...(switchTimes.get(provider) ?? []), change.atMs])
       refused.delete(key)
-      lists.delete(provider)
-      log(`handover ${provider}: switched to ${change.active.label} after a ${fault.window} limit at ${fault.at}`)
+      forgetList(provider)
+      log(`handover ${provider}: switched to ${change.active.label} after ${fault.window === "plan" ? "its plan was refused" : `a ${fault.window} limit`} at ${fault.at}`)
       await deps.onSwitch?.(provider, change)
     })()
       .catch((error) => {
@@ -383,7 +419,46 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
     return true
   }
 
+  async function use(provider: HelperProvider, id: string): Promise<UseAccountResult> {
+    // Another switch under way decides which account is active first; this pick then has the last word.
+    while (inflight.has(provider)) await inflight.get(provider)
+    let result: UseAccountResult = { outcome: "none", reason: "No account helper can switch this provider" }
+    const work = (async () => {
+      const serves = await serving(provider, "use")
+      if (!serves) return
+      try {
+        const parsed = UseAnswer.safeParse(await call(serves.config, { op: "use", provider, id }))
+        if (!parsed.success) {
+          log(`use ${provider}: the answer does not match the protocol`)
+          result = { outcome: "none", reason: `${serves.info.name} gave an answer Frizz could not read` }
+        } else if (parsed.data.outcome === "none") {
+          log(`use ${provider}: ${parsed.data.reason}`)
+          result = parsed.data
+        } else {
+          const change: AccountSwitch = { atMs: now(), active: parsed.data.active }
+          switches.set(provider, change)
+          for (const key of [...refused.keys()]) if (key === provider || key.startsWith(`${provider}:`)) refused.delete(key)
+          log(`use ${provider}: switched to ${change.active.label}, picked by hand`)
+          forgetList(provider)
+          await deps.onSwitch?.(provider, change)
+          result = { outcome: "switched", label: change.active.label }
+        }
+      } catch (error) {
+        log(`use ${provider}: ${message(error)}`)
+        result = { outcome: "none", reason: `${serves.info.name} failed: ${message(error)}` }
+      }
+      // Refused or not, the helper has just looked at this account, so its next list says what it found.
+      forgetList(provider)
+    })().finally(() => {
+      inflight.delete(provider)
+    })
+    inflight.set(provider, work)
+    await work
+    return result
+  }
+
   return {
+    use,
     async antigravityProfile(previous) {
       const serves = await serving("antigravity", "profile")
       if (!serves) return undefined

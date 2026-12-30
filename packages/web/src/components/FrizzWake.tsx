@@ -808,6 +808,16 @@ function InterruptEndedDivider({ agents, sourceId, at }: { agents: InterruptEnde
 // like every other trailer here: it is an instruction to the worker, and the human has nothing to
 // continue.
 function LimitResumeDivider({ window, sourceId, at }: { window: LimitWindow; sourceId?: string; at?: string }) {
+  // An ended plan has no window to reset: the account was renewed, or the refusal was a passing one.
+  if (window === "plan") {
+    return (
+      <WakeDivider icon={Hourglass} sourceId={sourceId} marker="limit-resume" ariaLabel="Account accepted again — resuming" at={at}>
+        <span className="min-w-0 truncate">
+          Account accepted<span className={WAKE_DIVIDER_WIDE_ONLY}> again — resuming</span>
+        </span>
+      </WakeDivider>
+    )
+  }
   const which = window === "weekly" ? "Weekly usage limit" : window === "session" ? "Session usage limit" : "Usage limit"
   const label = `${which} reset — resuming`
   // Narrow: `Weekly limit reset`. Which window is the news; that it is a USAGE limit, and that the
@@ -884,11 +894,12 @@ function LimitModelSwitchDivider({ capped, to, sourceId, at }: { capped: string;
 // pause card right above the line already says in full.
 function LimitAccountSwitchDivider({ window, sourceId, at }: { window: LimitWindow; sourceId?: string; at?: string }) {
   const named = window === "weekly" ? "Weekly" : window === "session" ? "Session" : window === "model" ? "Model" : null
-  const label = `${named ? `${named} usage limit` : "Usage limit"} — switched account`
+  const why = window === "plan" ? "Plan ended" : named ? `${named} usage limit` : "Usage limit"
+  const label = `${why} — switched account`
   return (
     <WakeDivider icon={Hourglass} sourceId={sourceId} marker="limit-account-switch" ariaLabel={label} at={at}>
       <span className="min-w-0 truncate">
-        <span className={WAKE_DIVIDER_WIDE_ONLY}>{named ? `${named} usage limit` : "Usage limit"} — switched account</span>
+        <span className={WAKE_DIVIDER_WIDE_ONLY}>{label}</span>
         <span className={WAKE_DIVIDER_NARROW_ONLY}>Switched account</span>
       </span>
     </WakeDivider>

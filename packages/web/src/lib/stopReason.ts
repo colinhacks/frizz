@@ -15,10 +15,12 @@ const WINDOW_NAME: Record<LimitWindow, string> = {
   session: "5-hour limit",
   weekly: "weekly limit",
   model: "usage limit",
+  plan: "plan has ended",
   unknown: "usage limit",
 }
 
-/** "5-hour limit", "weekly limit", else "usage limit", lowercase for the middle of a sentence. */
+/** "5-hour limit", "weekly limit", else "usage limit", lowercase for the middle of a sentence. An account whose
+ *  plan ended is no window: it reads "plan has ended", which follows a provider's name (limitPauseLabel). */
 export function limitWindowName(window: LimitWindow | undefined): string {
   return window ? WINDOW_NAME[window] : "usage limit"
 }
@@ -35,19 +37,23 @@ const LIMIT_PROVIDER: Record<Backend, string> = {
   acp: "agent's",
 }
 
-/** "Paused by the OpenCode weekly limit": the pause's one sentence, the card's label and the tooltip's lead. */
+/** "Paused by the OpenCode weekly limit", "Claude plan has ended": the pause's one sentence, the card's label and
+ *  the tooltip's lead. */
 export function limitPauseLabel(p: Pick<LimitPause, "backend" | "window"> | undefined): string {
+  if (p?.window === "plan") return `${LIMIT_PROVIDER[p.backend]} ${WINDOW_NAME.plan}`
   return `Paused by the ${p ? LIMIT_PROVIDER[p.backend] : "provider's"} ${limitWindowName(p?.window)}`
 }
 
 /**
  * When Frizz continues a limit-killed thread by itself: "at 9:11 PM" (the user's locale wall clock,
- * limitResumeClock), "once the window resets" when it will but no clock is known, and null when it
+ * limitResumeClock), "once the window resets" when it will but no clock is known, what an ended plan waits
+ * on instead (nothing about it resets), and null when it
  * will not, which is the server's word (resolveLimitPause keeps `autoResume` truthful) and means Retry
  * is the way back.
  */
-export function limitResumeWhen(p: Pick<LimitPause, "autoResume" | "resumesAt"> | undefined): string | null {
+export function limitResumeWhen(p: Pick<LimitPause, "autoResume" | "resumesAt" | "window"> | undefined): string | null {
   if (!p?.autoResume) return null
+  if (p.window === "plan") return "once another account takes over or the plan is renewed"
   return p.resumesAt ? `at ${limitResumeClock(p.resumesAt)}` : "once the window resets"
 }
 

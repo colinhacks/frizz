@@ -2688,6 +2688,7 @@ const plural = (/** @type {number} */ n, /** @type {string} */ one, many = `${on
 function limitReading(t) {
   if (t.unconfirmedLimitResume) return "task notification after a usage limit; resume unconfirmed"
   const pause = t.limitPause
+  if (pause?.window === "plan") return `stopped on an account whose plan has ended (${pause.backend}; ${pause.autoResume ? "auto-resume armed" : "no auto-resume"})`
   if (pause) {
     const scope = pause.window === "unknown" ? "" : ` ${pause.window}`
     const reset = pause.resumesAt ? `; resets ${new Date(pause.resumesAt * 1000).toISOString()}` : ""

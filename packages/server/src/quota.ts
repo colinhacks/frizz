@@ -156,6 +156,11 @@ export function oneReadingPerAccount(quota: ProviderQuota, list: AccountList, si
     active = bySignIn.id
   }
 
+  // THE ACCOUNT IN USE HAS NO PLAN. The reader goes on serving its last good reading for a day, which is right
+  // for an endpoint that is briefly down and wrong here: nothing on that account can run, whatever it had left.
+  const refused = list.accounts.find((a) => a.id === active && a.problem === "no-plan")
+  if (refused) return { status: "unavailable", windows: [], ...(refused.detail ? { detail: refused.detail } : {}), helperAccounts: { ...list, active } }
+
   const owner = quota.status === "ok" && quota.account ? find(quota.account) : undefined
   if (!owner) return { ...quota, helperAccounts: { ...list, active } }
 
@@ -173,7 +178,8 @@ export function oneReadingPerAccount(quota: ProviderQuota, list: AccountList, si
   // since reset would draw its old number (a spent 5h as a red 0%) beside the live weekly.
   const readable = owner.state === "error" && quota.windows.some(current)
   const { detail: _unread, ...known } = owner
-  const row: HelperAccount = readable ? { ...known, state: "ok", windows: merged.filter(current) } : { ...owner, windows: merged }
+  // An account without a plan was read, and refused. Frizz's older reading of it is not one that succeeded since.
+  const row: HelperAccount = owner.problem === "no-plan" ? owner : readable ? { ...known, state: "ok", windows: merged.filter(current) } : { ...owner, windows: merged }
   const accounts = list.accounts.map((a) => (a.id === owner.id ? row : a))
   const helperAccounts = { ...list, active, accounts }
   if (owner.id === active) return { ...quota, windows: quota.windows.map((w) => showing(w, merged.find((m) => m.key === w.key) ?? w)), helperAccounts }
