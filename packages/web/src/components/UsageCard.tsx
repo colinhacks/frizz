@@ -458,7 +458,7 @@ function AccountsBlock({ provider, list, family, scale }: { provider: UseAccount
               </span>
               {list.canUse && (
                 <div className="contents [&>*]:col-span-full">
-                  <Fold open={shown} id={`${foldId}${i}`}>
+                  <Fold open={shown} id={`${foldId}${i}`} timing={ROW_FOLD}>
                     <AccountChoice account={account} active={active} pick={pick} scale={scale} />
                   </Fold>
                 </div>
@@ -470,6 +470,9 @@ function AccountsBlock({ provider, list, family, scale }: { provider: UseAccount
     </div>
   )
 }
+
+/** One row closes as another opens, so both run on one clock (ui/Fold.tsx § TWO FOLDS). */
+const ROW_FOLD = { duration: 240, easing: "cubic-bezier(0.2, 0, 0, 1)" }
 
 type AccountPick = ReturnType<typeof useAccountPick>
 

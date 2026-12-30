@@ -249,6 +249,21 @@ test("an account whose plan has ended draws no room, however recent the reading 
   assert.equal(left.gaugeRead(), 10)
 })
 
+// Frizz drops its reading at a switch, and the endpoint may not answer for the next account yet.
+test("with no reading of Frizz's own, the gauge shows the account in use as its row does", async () => {
+  const blank: ProviderQuota = { status: "unavailable", windows: [], detail: "Not read yet" }
+  const known = await cardFor(blank, { ...TWO_ACCOUNTS, active: "b" })
+  assert.equal(known.snapshot.claude.status, "ok")
+  assert.equal(known.gaugeRead(), 10)
+  assert.equal(known.row("b"), 10)
+  // A window that has since reset, or a row the helper could not read, is no reading to show.
+  const over = { ...TWO_ACCOUNTS.accounts[1]!, windows: [{ key: "5h", label: "5h", usedPercent: 100, resetsAt: NOW_S - 60 }] }
+  for (const row of [over, { ...TWO_ACCOUNTS.accounts[1]!, state: "error" }]) {
+    const none = await cardFor(blank, { active: "b", accounts: [TWO_ACCOUNTS.accounts[0]!, row] })
+    assert.deepEqual([none.snapshot.claude.status, none.snapshot.claude.windows], ["unavailable", []])
+  }
+})
+
 test("a problem this build does not know leaves the account on the list", async () => {
   const card = await cardFor(gaugeOf(undefined, 12, NOW_MS), { active: "b", accounts: [{ id: "a", label: "a", state: "error", problem: "on-fire", windows: [] }, TWO_ACCOUNTS.accounts[1]!] })
   assert.deepEqual(card.list.accounts.map((a) => [a.id, a.problem]), [["a", undefined], ["b", undefined]])
@@ -358,6 +373,7 @@ test("an ended plan is handed over with its own reason, and only to a helper tha
   const switched = { "handover:claude": { outcome: "switched", active: { id: "b", label: "b@example.com" } } }
   const f = fixture({ describe: PLAN_DESCRIBE, ...switched })
   const old = fixture({ describe: DESCRIBE, ...switched })
+  const only = fixture({ describe: { ...PLAN_DESCRIBE, handoverReasons: ["plan"] }, ...switched })
   try {
     const helper = createAccountHelper({ readConfig: () => f.config, now: () => AFTER_FAULT, log: () => {} })
     assert.equal(helper.requestHandover("claude", PLAN_FAULT), true)
@@ -374,9 +390,15 @@ test("an ended plan is handed over with its own reason, and only to a helper tha
     older.requestHandover("claude", FAULT)
     await older.idle()
     assert.equal(older.switchedSince("claude", FAULT)?.active.id, "b", "and its limits are handed over as before")
+
+    const plansOnly = createAccountHelper({ readConfig: () => only.config, now: () => AFTER_FAULT, log: () => {} })
+    plansOnly.requestHandover("claude", FAULT)
+    await plansOnly.idle()
+    assert.deepEqual(only.requests().filter((r) => r.op === "handover"), [], "a list without limits is not asked about one")
   } finally {
     f.done()
     old.done()
+    only.done()
   }
 })
 

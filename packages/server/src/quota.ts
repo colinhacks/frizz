@@ -162,9 +162,16 @@ export function oneReadingPerAccount(quota: ProviderQuota, list: AccountList, si
   if (refused) return { status: "unavailable", windows: [], ...(refused.detail ? { detail: refused.detail } : {}), helperAccounts: { ...list, active } }
 
   const owner = quota.status === "ok" && quota.account ? find(quota.account) : undefined
-  if (!owner) return { ...quota, helperAccounts: { ...list, active } }
-
   const current = (w: QuotaWindow) => w.resetsAt === undefined || w.resetsAt * 1000 > now
+  if (!owner) {
+    // Frizz has no reading of its own, as in the moment after a switch: the gauge shows the row's, not a blank
+    // beside a list that has one.
+    const row = quota.windows.length === 0 ? list.accounts.find((a) => a.id === active && a.state !== "error") : undefined
+    const windows = row?.windows.filter(current) ?? []
+    if (windows.length > 0) return { status: "ok", windows, helperAccounts: { ...list, active } }
+    return { ...quota, helperAccounts: { ...list, active } }
+  }
+
   // Numbers on an account the helper says it could not read are left from some earlier time it does not give, so
   // they only fill in for a window Frizz has no current reading of, and only while that window is still running.
   const rows = owner.state === "error"

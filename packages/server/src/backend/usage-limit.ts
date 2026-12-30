@@ -1,4 +1,4 @@
-import type { LimitWindow } from "@frizz/shared"
+import { LIMIT_STOP_NAME, type LimitWindow } from "@frizz/shared"
 // Type-only, so this never becomes a runtime cycle (types.ts reaches back here through tailer.ts).
 import type { LimitFault } from "./types.ts"
 
@@ -407,6 +407,20 @@ export function limitFaultIsStale(fault: Pick<LimitFault, "window" | "at" | "res
     return !Number.isFinite(resetAt) || nowMs - resetAt > LIMIT_RESUME_GRACE_AFTER_RESET_MS
   }
   return limitPauseIsStale(fault.codex ? "weekly" : fault.window, Date.parse(fault.at), nowMs)
+}
+
+/** What a thread stopped on, in the lines another worker reads: a child's handoff to its parent
+ *  (scheduler.ts childLimitStop) and a takeover's digest (takeover.ts limitStopLine). */
+export function limitStopName(fault: Pick<LimitFault, "window" | "model" | "codex">, provider?: string): string {
+  if (fault.codex) return fault.codex === "credits" ? "its Codex workspace credit limit" : "its Codex usage limit"
+  const its = provider ? `its ${provider}` : "its"
+  switch (fault.window) {
+    case "session": return `${its} 5-hour usage limit`
+    case "weekly": return `${its} weekly usage limit`
+    case "model": return `${its} ${fault.model ?? "model"} usage limit`
+    case "plan": return LIMIT_STOP_NAME.plan
+    case "unknown": return provider ? `${its} usage limit` : LIMIT_STOP_NAME.unknown
+  }
 }
 
 export interface LimitAutoResume {

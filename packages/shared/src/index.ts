@@ -4820,6 +4820,17 @@ export type ThreadFence = z.infer<typeof ThreadFence>
 export const LimitWindow = z.enum(["session", "weekly", "model", "plan", "unknown"])
 export type LimitWindow = z.infer<typeof LimitWindow>
 
+/** What a thread stopped on, as a watch's wake says it: board-watch.ts writes it, and the transcript's hairline
+ *  reads it back (FrizzWake.tsx watchNews). A Record, so a new window has its words before either compiles.
+ *  Claude's refusal also covers a payment past due and a seat without Claude Code, so it never says "ended". */
+export const LIMIT_STOP_NAME: Record<LimitWindow, string> = {
+  session: "a usage limit",
+  weekly: "a usage limit",
+  model: "a usage limit",
+  plan: "an account with no active plan",
+  unknown: "a usage limit",
+}
+
 // A thread whose turn was cut off mid-work by an exhausted subscription window, plus what frizz will
 // do about it. `resumesAt` is a unix-seconds instant resolved from the provider's own reset clock (or
 // its usage endpoint) — absent for a recovery that waits on capacity rather than a clock.

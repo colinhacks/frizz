@@ -101,6 +101,21 @@ test("hovering the fuel gauge opens its breakdown at once, and only a click rech
     await page.keyboard.press("Tab")
     await page.waitForFunction((sel) => document.querySelector(sel) === null, { timeout: 2_000 }, panel)
 
+    // Enter steps into it, whether focus had opened it or Escape has shut it since; Escape steps back out to the
+    // gauge and leaves it shut.
+    const focusIn = (sel: string) => page.waitForFunction((s) => document.querySelector(s)?.contains(document.activeElement), { timeout: 2_000 }, sel)
+    await page.focus(gauge)
+    await page.waitForSelector(panel)
+    for (const round of ["opened by focus", "shut by Escape"]) {
+      await page.keyboard.press("Enter")
+      await focusIn(panel).catch(() => assert.fail(`${round}: Enter left the panel out of reach`))
+      await page.keyboard.press("Escape")
+      await page.waitForFunction((sel) => document.querySelector(sel) === null, { timeout: 2_000 }, panel)
+      await focusIn(gauge)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      assert.equal(await panelOpen(), false, `${round}: focus coming back does not open it again`)
+    }
+
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
@@ -256,12 +271,27 @@ test("a row opens onto its account, and switching to it redraws the list and the
       await page.waitForSelector(`${row("i")} [data-use-account-failure]`)
       assert.equal(await page.$eval(row("b"), (el) => el.getAttribute("aria-current")), "true", "a refusal changes nothing")
 
-      // From the keyboard, as a button would.
-      await page.focus(`${row("a")} [aria-expanded]`)
+      // From the keyboard, as a button would. The desktop's hands start on the gauge.
+      const onto = async (selector: string) => {
+        for (let i = 0; i < 20; i++) {
+          if (await page.evaluate((sel) => document.activeElement?.matches(sel) ?? false, selector)) return
+          await page.keyboard.press("Tab")
+        }
+        assert.fail(`Tab never reached ${selector}`)
+      }
+      if (phone) await page.focus(`${row("b")} [aria-expanded]`)
+      else {
+        await page.mouse.move(10, 780)
+        await page.waitForFunction(() => document.querySelector("[data-quota-panel]") === null)
+        await page.focus("[data-quota-gauge]")
+        await page.keyboard.press("Enter")
+      }
+      await onto(`${row("a")} [aria-expanded]`)
       await page.keyboard.press("Enter")
       await page.waitForSelector(button("a"), { visible: true })
       await still()
-      await page.click(button("a"))
+      await onto(button("a"))
+      await page.keyboard.press("Enter")
       await page.waitForSelector(`${row("a")}[aria-current="true"]`)
       assert.equal(await page.$eval(row("b"), (el) => el.getAttribute("aria-current")), null)
       assert.equal(await visible(button("a")), true, "the button stays where it was pressed")

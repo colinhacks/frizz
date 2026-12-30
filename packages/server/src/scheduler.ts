@@ -16,7 +16,7 @@ import { AntigravitySwitchBlocked, LEGACY_SWITCH_REFUSAL } from "./backend/antig
 import { codexLimitRecovery } from "./backend/codex-usage-limit.ts"
 import { BOARD_WATCH_DEFAULT_EVENTS, BOARD_WATCH_URGENT_SETTLE_DEFAULT_MS, THREAD_WATCH_DEFAULT_EVENTS, displayTitle, storedWatchEvents, threadWatchExpiredWakeMessage, threadWatchGoneWakeMessage, threadWatchWakeMessage, type BoardChange, type ProviderError, type ThreadMessageSender, type ThreadView } from "@frizz/shared"
 import { NETWORK_PROBE_INTERVAL_MS, networkBlockAutoResumes, networkContinueNotBefore } from "./backend/network-block.ts"
-import { faultResetInstant, limitFaultIsStale, limitFaultResetKey, mayHaveLiveBackgroundWork, quotaWindowKeyFor, quotaWindowRecovered, resolveLimitAutoResume, scopedQuotaWindow, scopedQuotaWindowRecovered } from "./backend/usage-limit.ts"
+import { faultResetInstant, limitFaultIsStale, limitFaultResetKey, limitStopName, mayHaveLiveBackgroundWork, quotaWindowKeyFor, quotaWindowRecovered, resolveLimitAutoResume, scopedQuotaWindow, scopedQuotaWindowRecovered } from "./backend/usage-limit.ts"
 import { claudeFallbackModel, claudeModelFromLimitName, claudeProfile, normalizeObservedThreadModel } from "./backend/thread-profiles.ts"
 import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS, type WakeDelivery } from "./wake-store.ts"
 import { afterWait, parseSignOffRest, signOffDoneBody, signOffFence } from "./sign-off-files.ts"
@@ -1644,22 +1644,7 @@ export function childLimitStop(
   nowMs: number,
   stopped = false,
 ): { outcome: string; autoResume: boolean } {
-  const provider = LIMIT_PROVIDER_LABEL[backend ?? "claude"]
-  const which = fault.codex === "credits"
-    ? "its Codex workspace credit limit"
-    : fault.codex
-    ? "its Codex usage limit"
-    : fault.window === "plan"
-    ? "an account whose plan has ended or has a payment past due"
-    : fault.window === "session"
-    ? `its ${provider ? `${provider} ` : ""}5-hour usage limit`
-    : fault.window === "weekly"
-    ? `its ${provider ? `${provider} ` : ""}weekly usage limit`
-    : fault.window === "model"
-    ? `its ${provider ? `${provider} ` : ""}${fault.model ? `${fault.model} ` : "model "}usage limit`
-    : provider
-    ? `its ${provider} usage limit`
-    : "a usage limit"
+  const which = limitStopName(fault, LIMIT_PROVIDER_LABEL[backend ?? "claude"])
   const resume = resolveLimitAutoResume(backend, fault, nowMs, { stopped })
   const auto = !resume.autoResume
     ? "Frizz auto-resume is not armed"
@@ -2917,7 +2902,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   function wallHoldFor(row: SessionRow | undefined, nowMs: number): string | undefined {
     if (!row || row.state === "archived" || row.archived === 1) return undefined
     const own = ownWall(row, nowMs)
-    if (own?.window === "plan") return `its account's plan has ended (refused ${own.at})`
+    if (own?.window === "plan") return `its account has no active plan (refused ${own.at})`
     if (own) return `its ${own.window} usage limit (hit ${own.at}) has not come down`
     const shared = accountWall(row, nowMs)
     if (shared) return `its account's ${shared.fault.window} usage limit is still full (${shared.slug} hit it ${shared.fault.at})`

@@ -364,14 +364,15 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
     if (!readConfig()) return false
     const work = (async () => {
       const serves = await serving(provider, "handover")
-      if (!serves || (fault.window === "plan" && !serves.info.handoverReasons?.includes("plan"))) {
+      const kind = fault.window === "plan" ? "plan" : "limit"
+      if (!serves || !(serves.info.handoverReasons ?? ["limit"]).includes(kind)) {
         // Nothing to ask, which is an answer: hold off like a refusal, so the scheduler stops waiting on it.
         refused.set(key, now())
         return
       }
-      const reason = fault.window === "plan"
-        ? { kind: "plan", at: fault.at }
-        : { kind: "limit", window: fault.window, at: fault.at, ...(fault.model ? { model: fault.model } : {}) }
+      const reason = kind === "plan"
+        ? { kind, at: fault.at }
+        : { kind, window: fault.window, at: fault.at, ...(fault.model ? { model: fault.model } : {}) }
       // An old agy process can hit its limit AFTER the operator selected another profile.
       // Compare the actual profiles, not the order of those two timestamps. A standby with
       // room is never enough: both the launch selection and the active pool entry must agree.

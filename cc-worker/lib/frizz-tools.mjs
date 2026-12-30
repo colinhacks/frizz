@@ -2327,8 +2327,8 @@ function arrival(delivery) {
   if (delivery === "reopened") return "It had been marked done; this reopened it and started a turn."
   // The server's wall hold (scheduler.ts THE WALL HOLD): queued, not sent.
   if (delivery === "held") {
-    return "A usage limit has stopped it, so this was queued instead of restarting it into another refusal. " +
-      "It arrives with the turn that resumes it once the limit comes down."
+    return "Its account is refusing requests (a usage limit, or no active plan), so this was queued instead of restarting it into another refusal. " +
+      "It arrives with the turn that resumes it."
   }
   return "It was resting; this woke it and started a turn."
 }
@@ -2688,7 +2688,7 @@ const plural = (/** @type {number} */ n, /** @type {string} */ one, many = `${on
 function limitReading(t) {
   if (t.unconfirmedLimitResume) return "task notification after a usage limit; resume unconfirmed"
   const pause = t.limitPause
-  if (pause?.window === "plan") return `stopped on an account whose plan has ended (${pause.backend}; ${pause.autoResume ? "auto-resume armed" : "no auto-resume"})`
+  if (pause?.window === "plan") return `stopped on an account with no active plan (${pause.backend}; ${pause.autoResume ? "auto-resume armed" : "no auto-resume"})`
   if (pause) {
     const scope = pause.window === "unknown" ? "" : ` ${pause.window}`
     const reset = pause.resumesAt ? `; resets ${new Date(pause.resumesAt * 1000).toISOString()}` : ""
