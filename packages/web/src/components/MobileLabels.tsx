@@ -89,7 +89,7 @@ export function ThreadLabelsPage({ thread, back }: { thread: ThreadView; back: (
           </span>
           <span className="flex min-w-0 flex-1 items-center gap-1.5">
             <span className="shrink-0">Create</span>
-            <span className="label-pill inline-flex h-[22px] max-w-full min-w-0 translate-y-[0.5px] items-center rounded-full px-2.5 text-[13px] font-medium leading-none" style={labelStyle(typed)}>
+            <span className="label-pill inline-flex h-[22px] max-w-full min-w-0 translate-y-[0.5px] items-center rounded-full px-2.5 text-[13px] font-medium leading-[22px]" style={labelStyle(typed)}>
               <span className="truncate">{typed}</span>
             </span>
           </span>

@@ -13,7 +13,7 @@ import { ExpandThreadLink } from "./ExpandThreadLink.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
 import { ProviderMark } from "./ProviderMark.tsx"
 import { threadIndicatorFor } from "./Sidebar.tsx"
-import { LabelPill, useShownLabels } from "./ThreadLabels.tsx"
+import { editThreadLabel, LabelPill, useShownLabels } from "./ThreadLabels.tsx"
 import { TopLayer } from "./ui/TopLayer.tsx"
 
 // ONE DELEGATED HOVER POPOVER FOR EVERY SIDEBAR THREAD ROW (mounted once in PageHosts.tsx, matching
@@ -35,8 +35,9 @@ import { TopLayer } from "./ui/TopLayer.tsx"
 // a real link, so ⌘-click opens it in a tab of its own. Until then the card was click-through and went the
 // moment the pointer left its row. Now it stays while the pointer is on it, a pointer crossing other rows on
 // its way there does not hand the card to them (lib/sidebarHoverCard.ts headedForCard), and its row keeps its
-// wash meanwhile, so the arrow always points at a lit row. A press anywhere but on the door still closes it,
-// which is the way past a card that covers something.
+// wash meanwhile, so the arrow always points at a lit row. Its label pills each carry a × that takes the label
+// off the thread, with the card left up for the next one. A press anywhere but on the door or a pill still closes
+// it, which is the way past a card that covers something.
 //
 // A mouse's alone, like the card: a phone opens a thread as the whole screen already.
 
@@ -207,9 +208,10 @@ export function SidebarRowHovercards() {
       closeTimer.current = setTimeout(closeNow, CLOSE_DELAY_MS)
     }
 
-    // A press closes the card, but for one on the card's own link, which needs the card there for its click.
+    // A press closes the card, but for one on the card's own link or a label's ×, which need the card there for
+    // their click, and one that misses the × by a pixel or two and lands on its pill.
     const onPointerDown = (event: PointerEvent) => {
-      if ((event.target as Element | null)?.closest?.(`${CARD_SELECTOR} a`)) return
+      if ((event.target as Element | null)?.closest?.(`${CARD_SELECTOR} :is(a, [data-label-pill])`)) return
       closeNow()
     }
 
@@ -283,6 +285,7 @@ const ARROW_SIDE_CLASS: Record<HoverCardPlacement["side"], string> = {
 
 function SidebarRowHoverPortal({ target, onClose }: { target: HoveredRow; onClose: () => void }) {
   const thread = useThreadSnapshot(target.slug)
+  const labels = useShownLabels(thread)
   const cardRef = useRef<HTMLDivElement>(null)
   const [place, setPlace] = useState<HoverCardPlacement | null>(null)
 
@@ -294,7 +297,8 @@ function SidebarRowHoverPortal({ target, onClose }: { target: HoveredRow; onClos
     }
     const box = node.getBoundingClientRect()
     setPlace(placeSidebarHoverCard(target.rowRect, target.railRect, { width: box.width, height: box.height }, { width: window.innerWidth, height: window.innerHeight }))
-  }, [target, thread])
+    // A label taken off on the card can close its line, before the board carries that back in `thread`.
+  }, [target, thread, labels.length])
 
   // The row stays lit while its card is up, the pointer on the card included (Sidebar.tsx ThreadRow reads it).
   const { anchor } = target
@@ -327,13 +331,13 @@ function SidebarRowHoverPortal({ target, onClose }: { target: HoveredRow; onClos
             style={{ [place.side === "right" ? "top" : "left"]: place.arrow - 6 }}
           />
         ) : null}
-        <HoverCardBody thread={thread} legacy={target.legacy} titleCut={target.titleCut} onClose={onClose} />
+        <HoverCardBody thread={thread} labels={labels} legacy={target.legacy} titleCut={target.titleCut} onClose={onClose} />
       </div>
     </TopLayer>
   )
 }
 
-function HoverCardBody({ thread, legacy, titleCut, onClose }: { thread: ThreadView; legacy: boolean; titleCut: boolean; onClose: () => void }) {
+function HoverCardBody({ thread, labels, legacy, titleCut, onClose }: { thread: ThreadView; labels: readonly string[]; legacy: boolean; titleCut: boolean; onClose: () => void }) {
   const nowMs = useNowMs()
   const projectDir = useProjectDir()
   const queryClient = useContext(QueryClientContext)
@@ -395,7 +399,7 @@ function HoverCardBody({ thread, legacy, titleCut, onClose }: { thread: ThreadVi
         </p>
       ) : null}
 
-      {!legacy && queryClient ? <HoverCardLabels thread={thread} /> : null}
+      {!legacy && queryClient ? <HoverCardLabels thread={thread} labels={labels} /> : null}
 
       {showFooter ? (
         <div className="mt-2.5 flex items-center justify-between gap-2.5 border-t border-border pt-2 text-[11px] leading-[15px] text-muted-70">
@@ -419,13 +423,12 @@ function HoverCardBody({ thread, legacy, titleCut, onClose }: { thread: ThreadVi
   )
 }
 
-function HoverCardLabels({ thread }: { thread: ThreadView }) {
+function HoverCardLabels({ thread, labels }: { thread: ThreadView; labels: readonly string[] }) {
   const enabled = useLabelsEnabled()
-  const labels = useShownLabels(thread)
   if (!enabled || labels.length === 0) return null
   return (
     <div data-hover-card-labels className="mt-2 flex flex-wrap items-center gap-1">
-      {labels.map((name) => <LabelPill key={name} name={name} />)}
+      {labels.map((name) => <LabelPill key={name} name={name} onRemove={() => void editThreadLabel(thread, name, false)} />)}
     </div>
   )
 }

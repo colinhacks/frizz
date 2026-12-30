@@ -1,6 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react"
 import { QueryClientContext } from "@tanstack/react-query"
-import { Plus, Tag } from "lucide-react"
+import { Plus, Tag, X } from "lucide-react"
 import { normalizeThreadLabel, sortThreadLabels, threadLabelProblem, type ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useBoardLabels } from "../hooks.ts"
@@ -17,16 +17,36 @@ import { Popover, PopoverContent, PopoverTrigger } from "./ui/Popover.tsx"
 // opens the picker. The picker is GitHub's: type to narrow the board's labels, click one to put it on or
 // take it off, and Enter on a name nobody has used yet creates it on this thread.
 
-/** One label as a pill: its name on a wash of its color. */
-export function LabelPill({ name, className = "" }: { name: string; className?: string }) {
+/**
+ * One label as a pill: its name on a wash of its color, and with `onRemove` a × after the name that takes it off.
+ *
+ * The name's line is the pill's height, not `leading-none`: `truncate` clips at the line box, and on an 11px one it
+ * cut the tail off every g and p.
+ */
+export function LabelPill({ name, className = "", onRemove }: { name: string; className?: string; onRemove?: () => void }) {
   const labelStyle = useLabelStyle()
   return (
     <span
       data-label-pill={name}
-      className={`label-pill inline-flex h-[17px] max-w-full shrink-0 items-center rounded-full px-[7px] text-[11px] font-medium leading-none ${className}`}
+      className={`label-pill inline-flex h-[17px] max-w-full shrink-0 items-center rounded-full pl-[7px] text-[11px] font-medium leading-[17px] ${onRemove ? "" : "pr-[7px]"} ${className}`}
       style={labelStyle(name)}
     >
       <span className="truncate">{name}</span>
+      {onRemove ? (
+        <button
+          type="button"
+          aria-label={`Remove ${name}`}
+          data-label-remove={name}
+          // Never takes the focus: the prompt box keeps its caret.
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={onRemove}
+          // Its target runs 2px past the pill above, below and after it, half the gap to the next pill.
+          className="icon-focus-outline relative flex h-full w-[18px] shrink-0 items-center justify-center rounded-full opacity-60 outline-none transition-opacity before:absolute before:-inset-y-0.5 before:left-0 before:-right-0.5 hover:opacity-100 focus-visible:opacity-100"
+        >
+          {/* Measured at dsf 8, sans: half a pixel down puts its ink 0.1px off the name's cap band, and 6.6px after the name. */}
+          <X aria-hidden size={10} strokeWidth={2.5} className="translate-y-[0.5px]" />
+        </button>
+      ) : null}
     </span>
   )
 }
@@ -159,13 +179,13 @@ function noteOptimistic(slug: string, name: string, on: boolean | null): void {
 const readVersion = () => version
 
 /** The thread's labels with this page's own clicks folded in, until the board catches up with each. */
-export function useShownLabels(thread: ThreadView): string[] {
+export function useShownLabels(thread: ThreadView | undefined): string[] {
   useSyncExternalStore(changes.subscribe, readVersion, readVersion)
-  const board = thread.labels ?? []
-  const pending = optimistic.get(thread.id)
+  const board = thread?.labels ?? []
+  const pending = thread && optimistic.get(thread.id)
   // A pending click the board now agrees with is settled: drop it, so a later change from elsewhere shows.
   useEffect(() => {
-    if (!pending) return
+    if (!thread || !pending) return
     for (const [name, on] of pending) if (board.includes(name) === on) noteOptimistic(thread.id, name, null)
   })
   if (!pending) return board

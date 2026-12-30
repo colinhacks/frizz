@@ -115,3 +115,90 @@ test("a child thread's row opens its card as an ordinary row does, and a passing
     await browser.close()
   }
 })
+
+test("a label's × on the card takes the label off and leaves the card up, and a refusal puts it back", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  try {
+    const page = await browser.newPage()
+    // Short enough that the labeled row's card has no room to hang from the row.
+    await page.setViewport({ width: 1100, height: 620, deviceScaleFactor: 1 })
+    const errors: string[] = []
+    page.on("pageerror", (e) => errors.push(String(e)))
+    // The server's answer to each edit. The fixture's board never carries one back, so what the card shows after a
+    // click is what the click drew.
+    const edits: unknown[] = []
+    let refuse = false
+    await page.setRequestInterception(true)
+    page.on("request", (request) => {
+      if (!request.url().endsWith("/rpc/editThreadLabels")) return void request.continue()
+      edits.push(JSON.parse(request.postData() ?? "null"))
+      void request.respond({
+        status: refuse ? 400 : 200,
+        contentType: "application/json",
+        body: JSON.stringify(refuse ? { error: { message: "refused" } } : { result: { slug: "labeled", labels: [] } }),
+      })
+    })
+    await page.goto(`${baseUrl}/sidebar-hover-card-fixture.html`, { waitUntil: "networkidle0" })
+    const row = `[data-hover-card-thread="labeled"]`
+    await page.waitForSelector(row)
+
+    const center = (selector: string) => page.$eval(selector, (el) => {
+      const r = el.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    })
+    const open = async () => {
+      const at = await center(row)
+      await page.mouse.move(at.x, at.y)
+      await page.waitForSelector(`${CARD} [data-hover-card-arrow]`, { timeout: 5000 })
+    }
+    const names = () => page.$$eval(`${CARD} [data-label-pill]`, (pills) => pills.map((p) => (p as HTMLElement).dataset.labelPill))
+    const cardUp = () => page.$(CARD).then((card) => card !== null)
+    const footGap = () => page.$eval(CARD, (card) => window.innerHeight - card.getBoundingClientRect().bottom)
+    const press = async (selector: string) => {
+      const at = await center(selector)
+      await page.mouse.move(at.x, at.y, { steps: 8 })
+      await page.mouse.down()
+      await page.mouse.up()
+    }
+
+    await open()
+    assert.deepEqual(await names(), ["bug", "performance", "release blocker"])
+    assert.equal(await footGap(), 8, "the card is lifted to stand on the window's foot")
+    // A press that misses the × and lands on its pill changes nothing, and the card is still there for the next.
+    await press(`${CARD} [data-label-pill="bug"] > span`)
+    assert.ok(await cardUp(), "a press on a pill keeps the card")
+    assert.deepEqual(edits, [])
+
+    await press(`${CARD} [data-label-remove="performance"]`)
+    assert.deepEqual(await names(), ["bug", "release blocker"], "off at the click")
+    assert.deepEqual(edits, [{ slug: "labeled", remove: ["performance"] }])
+
+    refuse = true
+    await press(`${CARD} [data-label-remove="bug"]`)
+    await page.waitForSelector("[data-toast]", { timeout: 5000 })
+    assert.deepEqual(await names(), ["bug", "release blocker"], "a label the server kept is back")
+    refuse = false
+
+    // The last label takes its line with it, and the shorter card is still on the window's foot.
+    await press(`${CARD} [data-label-remove="bug"]`)
+    await press(`${CARD} [data-label-remove="release blocker"]`)
+    assert.equal(await page.$(`${CARD} [data-hover-card-labels]`), null)
+    assert.equal(await footGap(), 8)
+    // Past the moment a pointer that had left the card would have closed it in.
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    assert.ok(await cardUp(), "the card outlives its labels")
+
+    const corner = await page.$eval(CARD, (card) => {
+      const r = card.getBoundingClientRect()
+      return { x: r.left + 4, y: r.bottom - 6 }
+    })
+    await page.mouse.move(corner.x, corner.y, { steps: 4 })
+    await page.mouse.down()
+    await page.waitForFunction((card) => document.querySelector(card) === null, { timeout: 5000 }, CARD)
+    await page.mouse.up()
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})

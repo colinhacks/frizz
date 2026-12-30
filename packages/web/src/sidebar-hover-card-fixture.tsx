@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router"
 import type { BoardSnapshot, ThreadView } from "@frizz/shared"
 import { SubAgentRows, ThreadRow } from "./components/Sidebar.tsx"
 import { SidebarRowHovercards } from "./components/SidebarRowHovercards.tsx"
+import { Toaster } from "./components/Toaster.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
 import { store } from "./store.ts"
 import "./styles.css"
@@ -68,12 +69,20 @@ const others = [
   thread({ id: "second", title: "Fix the cache collision in the resolver", needsYou: true }),
   thread({ id: "third", title: "Rename the export flag", needsYou: true }),
 ]
+/** Below the list, near the window's foot, so its card is lifted to stay on screen. */
+const labeled = thread({ id: "labeled", title: "Cache the board's labels", needsYou: true, labels: ["bug", "performance", "release blocker"] })
 /** Enough that the list scrolls. */
 const more = Array.from({ length: 12 }, (_, i) => thread({ id: `more-${i}`, title: `Port the driver, part ${i + 1}`, runtime: "running" }))
 
-store.board = { projectDir: "/fixture", threads: [parent, ...children, ...others, ...more] } as unknown as BoardSnapshot
+store.board = {
+  projectDir: "/fixture",
+  threads: [parent, ...children, ...others, ...more, labeled],
+  labels: labeled.labels!.map((name) => ({ name, count: 1 })),
+} as unknown as BoardSnapshot
 
-const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+// Labels are an experiment, off until the machine's settings switch them on.
+queryClient.setQueryData(["settingsGet"], { threadLabels: true })
 
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={queryClient}>
@@ -87,10 +96,14 @@ createRoot(document.getElementById("root")!).render(
               <SubAgentRows parent={parent.id} subAgents={parent.subAgents} />
               {more.map((t) => <ThreadRow key={t.id} t={t} />)}
             </div>
+            <div data-sidebar-rail className="mt-24">
+              <ThreadRow t={labeled} restedAge />
+            </div>
           </aside>
         </main>
       </MemoryRouter>
       <SidebarRowHovercards />
+      <Toaster />
     </TooltipProvider>
   </QueryClientProvider>,
 )
