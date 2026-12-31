@@ -118,6 +118,8 @@ export interface OriginlessRequest {
   vouched: boolean
   /** The board's own RPC_CALL_HEADER rode with it. */
   rpcCall: boolean
+  /** The address holds the key Frizz put in it (page-key.ts pageKeyHolds). */
+  pageKey: boolean
 }
 
 /**
@@ -127,8 +129,8 @@ export interface OriginlessRequest {
  * 2026-12-03, and none of the three knew a history load (colinhacks/frizz#195).
  *
  * The launcher's join probe and its control calls; a request the browser says a page of this origin
- * made, or one the launcher vouched for (sameOriginVouchHolds); and a tab the visitor loaded themselves
- * (visitorOpenedDocument). A missing Origin is no more than that: a non-browser client can send any
+ * made, or one the launcher vouched for (sameOriginVouchHolds); and a tab the visitor loaded themselves,
+ * or whose address holds Frizz's own key (documentOpened). A missing Origin is no more than that: a non-browser client can send any
  * Fetch Metadata it likes, so this rule stops other PAGES and nothing else. Who may reach the board at
  * all is the launcher's session gate, judged before any of this (restart-supervisor.ts handle).
  */
@@ -136,11 +138,11 @@ export function missingOriginAllowed(request: OriginlessRequest): boolean {
   if (request.method === "GET" && request.path === `${FRIZZ_ROUTE_PREFIX}/health`) return true
   if (request.method === "POST" && ORIGINLESS_POSTS.has(request.path)) return true
   if (request.fetchSite === "same-origin") return sameOriginVouchHolds(request)
-  return visitorOpenedDocument(request)
+  return documentOpened(request)
 }
 
 /**
- * Did the visitor themselves load one of the routes a tab of its own shows, with no page asking?
+ * Is this a tab loading one of the routes a tab of its own shows, with no other site's page asking?
  *
  * The board opens a picture, a PDF or an HTML page in a new tab, which says `Sec-Fetch-Site:
  * same-origin` the first time. Going back to that tab, forward onto it, or iOS reviving a tab it
@@ -150,14 +152,16 @@ export function missingOriginAllowed(request: OriginlessRequest): boolean {
  *
  * `none` is the browser's own word that no page started the load: a reload, a history step, the address
  * bar, a bookmark, a link opened from another app. No other site can make a browser say it, so it is no
- * weaker than `same-origin` against the one thing this gate stops (another page loading a board URL). A
- * sandboxed HTML page Frizz serves navigates as `cross-site` (local-file.ts HTML_PAGE_CSP), so that way
- * out stays shut. Only a GET or HEAD of these two read-only routes, and only into a TAB: a frame's own
+ * weaker than `same-origin` against the one thing this gate stops (another page loading a board URL).
+ *
+ * A sandboxed HTML page Frizz serves navigates as `cross-site` (local-file.ts HTML_PAGE_CSP), its own
+ * reload included, so it is refused everywhere but at the one address it holds the key to: its own
+ * (page-key.ts). Only a GET or HEAD of these two read-only routes, and only into a TAB: a frame's own
  * history step can say `none` in WebKit too, and a frame is some other page's.
  */
-function visitorOpenedDocument(request: OriginlessRequest): boolean {
+function documentOpened(request: OriginlessRequest): boolean {
   return (request.method === "GET" || request.method === "HEAD")
-    && request.fetchSite === "none"
+    && (request.fetchSite === "none" || request.pageKey)
     && request.fetchMode === "navigate"
     && request.fetchDest === "document"
     && DOCUMENT_ROUTE.test(request.path)

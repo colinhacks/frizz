@@ -676,6 +676,44 @@ test("/_frizz/local-file serves a PDF inline, an HTML page as a sandboxed docume
   assert.equal((await get(join(dir, "report (final).pdf"), { headers: { host: `127.0.0.1:${port}`, origin: "https://evil.example" } })).status, 403)
 })
 
+test("an HTML page opened in a tab gets the key to its own address, and nobody else's address opens with it", async () => {
+  const port = 49_239
+  const data = mkdtempSync(join(tmpdir(), "frizz-page-key-"))
+  const stateDir = join(data, "projects", "p1")
+  mkdirSync(stateDir, { recursive: true })
+  const app = originTestApp(port, undefined, {}, stateDir, { storage: { registeredCheckoutPaths: () => [] } as unknown as AppContext["storage"] })
+  writeFileSync(join(data, "a&b.html"), "<button onclick='location.reload()'>Start over</button>")
+  writeFileSync(join(data, "other.html"), "<p>Another page</p>")
+  writeFileSync(join(data, "report.pdf"), "%PDF-1.7\n")
+  const at = (name: string) => `?path=${encodeURIComponent(join(data, name))}`
+  const load = (search: string, site: string, extra: Record<string, string> = {}) => app.request(`http://127.0.0.1:${port}/_frizz/local-file${search}`, {
+    headers: { host: `127.0.0.1:${port}`, "sec-fetch-site": site, "sec-fetch-mode": "navigate", "sec-fetch-dest": "document", ...extra },
+  })
+
+  const opened = await load(`${at("a&b.html")}&step=2`, "same-origin")
+  assert.equal(opened.status, 302)
+  const keyed = opened.headers.get("location")!
+  assert.ok(keyed.startsWith(`${at("a&b.html")}&step=2&page-key=`), "the page's own query is left as it was")
+  const page = await load(keyed, "same-origin")
+  assert.equal(page.status, 200)
+  assert.equal((await load(keyed, "same-origin", { "if-none-match": page.headers.get("etag")! })).status, 304)
+
+  // What `location.reload()` in the sandbox, and the browser's own reload, send.
+  assert.equal((await load(keyed, "cross-site")).status, 200)
+  assert.equal((await load(at("a&b.html"), "cross-site")).status, 403, "another site's link")
+  const key = keyed.slice(keyed.indexOf("&page-key="))
+  assert.equal((await load(at("other.html") + key, "cross-site")).status, 403, "one page's key opens no other")
+  assert.equal((await load(`${at("a&b.html")}&page-key=`, "cross-site")).status, 403)
+  assert.equal((await load(`${keyed}x`, "cross-site")).status, 403)
+  // A key from another machine, or an old one, is replaced rather than sent round again.
+  assert.equal((await load(`${at("a&b.html")}&page-key=stale`, "same-origin")).headers.get("location"), at("a&b.html") + key)
+
+  // Only a page can reload itself as another site, and only in a tab: the board's own reads go nowhere.
+  assert.equal((await load(at("report.pdf"), "same-origin")).status, 200)
+  assert.equal((await load(at("a&b.html"), "same-origin", { "sec-fetch-dest": "iframe" })).status, 200)
+  assert.equal((await load(at("gone.html"), "same-origin")).status, 404)
+})
+
 test("/_frizz/local-file revalidates: an unchanged file is a bodiless 304, a rewritten one is new, and a page goes out compressed", async () => {
   const port = 49_238
   const app = originTestApp(port, undefined, {}, undefined, { storage: { registeredCheckoutPaths: () => [] } as unknown as AppContext["storage"] })

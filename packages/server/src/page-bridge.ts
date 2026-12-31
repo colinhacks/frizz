@@ -18,6 +18,7 @@ import { createHash } from "node:crypto"
 const BRIDGE = String.raw`(() => {
   "use strict"
   if (window.parent === window) return
+  const began = performance.now()
   const CONTEXT = 32
   const SKIP = "script, style, noscript, template, textarea, select, option, [hidden]"
   const HEADINGS = "h1, h2, h3, h4, h5, h6"
@@ -505,6 +506,11 @@ const BRIDGE = String.raw`(() => {
       if (at && isField(at)) at.scrollIntoView({ block: "nearest" })
     })
     addEventListener("load", repaint)
+    // A page that reloads itself ("Start over") asks as another site and is refused, so the board loads it afresh. One
+    // that leaves the moment it has loaded would do so again on every load, so it is let go.
+    addEventListener("pagehide", (event) => {
+      if (!event.persisted && (navigator.userActivation?.hasBeenActive || performance.now() - began > 1000)) post({ type: "leaving" })
+    })
     new MutationObserver((records) => {
       if (records.every((r) => host.contains(r.target))) return
       if (records.some((r) => r.type !== "attributes" || r.attributeName === "hidden")) {

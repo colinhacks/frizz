@@ -403,6 +403,15 @@ function usePageFrames(path: string, comments: readonly Page[], onMessage: (mess
           ready.current = { key, title: message.title, asks: message.asks }
           return typing.current ? undefined : takeOver.current()
         }
+        if (message.type === "leaving") {
+          // Its caret went with it, and what was selected.
+          if (key === shown.current) {
+            typing.current = false
+            handle.current({ type: "selection", anchor: null, rect: null })
+          }
+          if (ready.current?.key === key) ready.current = null
+          return setFrames((list) => list.some((frame) => frame.key === key) ? [...list.filter((frame) => frame.key < key), { key: list.at(-1)!.key + 1, src }] : list)
+        }
         // The frame loading behind the one being read says nothing yet but that it is ready, and what it asks for.
         if (message.type === "asks" && ready.current?.key === key) ready.current.asks = true
         if (key !== shown.current) return
@@ -416,7 +425,7 @@ function usePageFrames(path: string, comments: readonly Page[], onMessage: (mess
     }
     window.addEventListener("message", onHello)
     return () => window.removeEventListener("message", onHello)
-  }, [])
+  }, [src])
 
   const post = useCallback((message: ToPage) => {
     if (current !== null) ports.current.get(current)?.postMessage(message)
