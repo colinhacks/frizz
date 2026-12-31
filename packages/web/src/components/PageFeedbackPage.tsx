@@ -184,7 +184,8 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
   const onDirty = useCallback((next: boolean) => { dirty.current = next }, [])
 
   // A phone's keyboard covers the bottom of the page rather than shrinking it: the bar rises onto it. Under a sheet
-  // the bar is out of sight and the page stays as it is, so nothing in it moves for a keyboard it never sees.
+  // the bar is out of sight and the page stays as it is, so nothing in it moves for a keyboard it never sees. The
+  // keyboard covers the home bar too, so on it the bar keeps 8px and not the home bar's inset.
   const rootRef = useRef<HTMLDivElement>(null)
   const keyboard = useKeyboardInset(rootRef, coarse)
   useUndoKeyboardPan(rootRef, coarse, "textarea, input, iframe")
@@ -201,7 +202,7 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
 
   return (
     <div className="fixed inset-0">
-      <div ref={rootRef} data-page-feedback={path} className="flex h-full flex-col bg-bg" style={keyboard && !sheet ? { paddingBottom: keyboard } : undefined}>
+      <div ref={rootRef} data-page-feedback={path} className="flex h-full flex-col bg-bg" style={keyboard && !sheet ? { paddingBottom: `calc(${keyboard}px + 8px - ${BAR_FOOT})` } : undefined}>
         <div className="relative min-h-0 flex-1">
           {failed ? (
             <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-[13px] text-muted">This page was moved or deleted.</p>
@@ -301,16 +302,20 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
   )
 }
 
+/** What the bar keeps under its controls with no keyboard up: 8px, or a phone's home bar. */
+const BAR_FOOT = "max(8px, env(safe-area-inset-bottom))"
+
 /** iOS zooms the whole page into a field whose type is under 16px, which a page's own boxes often are, and leaves it
  *  zoomed with the bar off the screen. A cap on the scale stops that, and iOS alone still lets a pinch past one, so
- *  no other browser is given it. */
+ *  no other browser is given it. It adds and takes back only its own word of the tag, which index.html also writes
+ *  as a phone turns. */
 function useSteadyZoom(enabled: boolean): void {
   useEffect(() => {
     const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]')
     if (!enabled || !viewport || !CSS.supports("-webkit-touch-callout", "none")) return
-    const was = viewport.content
-    viewport.content = `${was}, maximum-scale=1`
-    return () => { viewport.content = was }
+    const cap = ", maximum-scale=1"
+    viewport.content += cap
+    return () => { viewport.content = viewport.content.replace(cap, "") }
   }, [enabled])
 }
 
@@ -531,7 +536,7 @@ function PageBar({ slug, path, takes, comments, picking, selected, onComment, on
     </button>
   )
   return (
-    <div data-page-bar className="flex shrink-0 items-end gap-1.5 border-t border-border bg-panel px-2 py-2 pb-[max(8px,env(safe-area-inset-bottom))]">
+    <div data-page-bar className="flex shrink-0 items-end gap-1.5 border-t border-border bg-panel px-2 pt-2" style={{ paddingBottom: BAR_FOOT }}>
       <a
         href={standaloneThreadHref(slug)}
         title={thread?.title}

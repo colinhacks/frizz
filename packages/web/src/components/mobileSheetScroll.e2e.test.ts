@@ -57,6 +57,18 @@ test("a .md reader stacked over a thread scrolls by touch and by wheel on a phon
 
     // The page behind stays locked while the reader is up — the reader took the lock, nobody dropped it.
     assert.notEqual(await page.evaluate(() => document.body.getAttribute("data-scroll-locked")), null)
+
+    // The home indicator's inset is kept once under each sheet, by whatever ends it: the reader's page, and the
+    // thread's bar. The panel kept it as well, so a bar stood twice as high (colinhacks/frizz#359).
+    const cdp = await page.createCDPSession()
+    const setInset = (bottom: number) => cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom, bottomMax: bottom } })
+    const feet = () => page.evaluate(() => {
+      const under = (selector: string) => innerHeight - document.querySelector(selector)!.getBoundingClientRect().bottom
+      return { reader: under("[data-test-reader-scroller]"), bar: under("[data-composer-skeleton] > *") }
+    })
+    assert.deepEqual(await feet(), { reader: 0, bar: 10 }, "with no home indicator")
+    await setInset(34)
+    assert.deepEqual(await feet(), { reader: 34, bar: 34 }, "with one")
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
