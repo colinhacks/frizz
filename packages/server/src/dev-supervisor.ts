@@ -57,6 +57,9 @@ const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".mjs", ".cjs", ".json"
 const CONFIG_NAMES = new Set(["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc"])
 const CHILD_RUNTIME_PACKAGES = new Set(["server", "shared", "rpc", "claude-agent-sdk-runtime"])
 const CHILD_PACKAGE_METADATA = new Set(["claude-agent-sdk-runtime"])
+/** How long a drain waits for the file watcher to let go. */
+const UNWATCH_TIMEOUT_MS = 2_000
+
 const GENERATED_DIRS = new Set([
   "node_modules",
   "dist",
@@ -245,6 +248,11 @@ export interface DevSupervisorOptions {
    * success (normally it calls execve).
    */
   durableReexec?: () => Promise<void> | void
+  /**
+   * Replace this launcher with a fresh copy of the build it already runs, keeping its pid, and never
+   * return on success. See DevSupervisor.reloadInPlace. Absent where the platform cannot.
+   */
+  replaceSelf?: () => Promise<void> | void
   /** Deterministic test seam. Production subscribes through @parcel/watcher. */
   watchSubscribe?: (root: string, callback: SubscribeCallback, options: WatchOptions) => Promise<AsyncSubscription>
   /** Test seam. Production uses process.execve so the launcher keeps its pid, cwd and stdio. */
@@ -281,6 +289,12 @@ export interface UpdatePrepareProgress {
 
 export interface DevSupervisor {
   readonly port: number
+  /**
+   * Drain the control plane and replace this launcher in place, for a process that cannot recover by
+   * itself (src/thread-pool.ts). Never resolves when it works. False when a restart, a handoff or a stop
+   * is under way, or when the replacement failed and this launcher took the board back.
+   */
+  reloadInPlace(reason: string): Promise<boolean>
   /** Mint a single-use access link for the public origin, or null when none is declared. */
   issueAccessLink(): { code: string; url: string; expiresAt: number } | null
   /** Declare (or clear) the public origin on the running board; the gate follows at once. */
@@ -697,6 +711,7 @@ class Supervisor implements DevSupervisor {
   /** An undo of a committed update in flight (undoUpdate). An update asked for meanwhile waits for it. */
   private undoing: Promise<void> | null = null
   private readonly durableReexec?: () => Promise<void> | void
+  private readonly replaceSelf?: () => Promise<void> | void
   /** Environment of the generation that actually reached ready, never merely the latest pointer. */
   private activeChildEnvironment: NodeJS.ProcessEnv = {}
   private lastRestartFailure: string | undefined
@@ -777,6 +792,7 @@ class Supervisor implements DevSupervisor {
       : null
     this.probationStopped = opts.probationStopped
     this.durableReexec = opts.durableReexec
+    this.replaceSelf = opts.replaceSelf
     this.publicOrigin = opts.publicOrigin
     this.publicProxy = new RestartSupervisorProxy({
       port: opts.port,
@@ -1466,7 +1482,34 @@ class Supervisor implements DevSupervisor {
     if (!ready) throw new Error("the recovered control plane did not become ready")
   }
 
-  private async prepareDurableReexec(): Promise<void> {
+  async reloadInPlace(reason: string): Promise<boolean> {
+    if (!this.replaceSelf || this.closed || this.handoffDraining || this.restartRunning) return false
+    this.errorLine(`[frizz] ${reason}; reloading this launcher in place (pid ${process.pid})`)
+    try {
+      await this.prepareDurableReexec(reason)
+      await this.replaceSelf()
+      throw new Error("the replacement returned")
+    } catch (error) {
+      this.errorLine(`[frizz] this launcher could not be reloaded in place: ${error instanceof Error ? error.message : error}`)
+      await this.restoreAfterFailedDurableUpdate().catch((failure: unknown) => {
+        this.errorLine(`[frizz] supervisor recovery failed: ${failure instanceof Error ? failure.message : failure}`)
+      })
+      return false
+    } finally {
+      this.handoffDraining = false
+    }
+  }
+
+  /** Bounded, because the watcher ends its subscriptions on the thread pool, and a stop must not wait on a frozen one. */
+  private async unwatch(): Promise<void> {
+    const ended = Promise.allSettled(this.subscriptions.map((sub) => sub.unsubscribe()))
+    this.subscriptions = []
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([ended, new Promise((resolveWait) => { timer = setTimeout(resolveWait, UNWATCH_TIMEOUT_MS) })])
+    clearTimeout(timer)
+  }
+
+  private async prepareDurableReexec(reason = "immutable artifact promoted; re-executing durable supervisor"): Promise<void> {
     // The drain starts HERE, not when the update was accepted: everything before this line left the
     // old child serving, and the status delegate reported it so.
     this.handoffDraining = true
@@ -1474,13 +1517,12 @@ class Supervisor implements DevSupervisor {
     this.clearCrashStability()
     if (this.debounce) clearTimeout(this.debounce)
     this.debounce = null
-    await Promise.allSettled(this.subscriptions.map((sub) => sub.unsubscribe()))
-    this.subscriptions = []
+    await this.unwatch()
     await this.stopChild()
     // Do not release the tokenized project lease or delete the owner status.  exec replaces this
     // PID; the successor proves and adopts that exact lease before it opens a replacement proxy.
     await this.publicProxy.close()
-    this.writeStatus("restarting", "immutable artifact promoted; re-executing durable supervisor", null)
+    this.writeStatus("restarting", reason, null)
   }
 
   private async spawnChild(options: { updateCandidate?: boolean; readinessTimeoutMs?: number; hardTimeoutMs?: number } = {}): Promise<boolean> {
@@ -1776,8 +1818,7 @@ class Supervisor implements DevSupervisor {
     this.closed = true
     if (this.debounce) clearTimeout(this.debounce)
     this.debounce = null
-    await Promise.allSettled(this.subscriptions.map((sub) => sub.unsubscribe()))
-    this.subscriptions = []
+    await this.unwatch()
     await this.stopChild()
     // Keep the same-PID launch owner across execve. This replaceable status is only observability;
     // the tokenized owner remains authoritative while the new executable validates and republishes.
@@ -1886,8 +1927,7 @@ class Supervisor implements DevSupervisor {
     this.clearCrashStability()
     if (this.debounce) clearTimeout(this.debounce)
     this.debounce = null
-    await Promise.allSettled(this.subscriptions.map((sub) => sub.unsubscribe()))
-    this.subscriptions = []
+    await this.unwatch()
     await this.stopChild()
     await this.publicProxy.close()
     this.removeStatus()

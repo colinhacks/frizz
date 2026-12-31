@@ -550,6 +550,53 @@ test("a launcher-source edit reloads the launcher with the command line its call
   }
 })
 
+test("a reload in place drains the control plane first, and takes the board back when it fails", { timeout: 15_000 }, async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "frizz-reload-in-place-"))
+  const stateDir = join(workspace, ".state")
+  mkdirSync(stateDir, { recursive: true })
+  const childEntry = join(workspace, "child.mjs")
+  writeFileSync(childEntry, `
+    import { projectLaunchOwnerTokenFromEnvironment, projectLaunchTargetFromEnvironment, registerProjectLaunchDelegate } from ${JSON.stringify(new URL("./project-launch.ts", import.meta.url).href)}
+    const lease = registerProjectLaunchDelegate(projectLaunchTargetFromEnvironment(process.env), projectLaunchOwnerTokenFromEnvironment(process.env))
+    process.send({ type: "frizz-ready", pid: process.pid, processStart: lease.processStart, port: Number(process.env.FRIZZ_DEV_PORT), bootId: String(process.pid) })
+    process.on("disconnect", () => { lease.release(); process.exit(0) })
+    setInterval(() => {}, 1000)
+  `)
+  const launchTarget = { projectId: randomUUID(), projectDir: workspace, stateDir }
+  const owner = acquireProjectLaunchOwner(launchTarget, "supervisor")
+  const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
+  let supervisor: DevSupervisor | undefined
+  let first: { pid: number } | undefined
+  const drained: boolean[] = []
+  try {
+    supervisor = await startDevSupervisor({
+      port: await freeSupervisorPort(),
+      cwd: workspace,
+      stateDir,
+      launchTarget,
+      launchOwnerToken: owner.token,
+      watchRoots: [workspace],
+      childEntry,
+      // A watcher that never lets go, as one on a frozen thread pool does not.
+      watchSubscribe: async () => ({ unsubscribe: () => new Promise<void>(() => {}) }),
+      replaceSelf: () => { drained.push(!alive(first!.pid)) },
+      log: () => {},
+      error: () => {},
+    })
+    first = await supervisor.firstBoot
+    await new Promise((resolve) => setImmediate(resolve)) // the restart that made this boot ends a tick after it
+    const reloads = [supervisor.reloadInPlace("the thread pool is frozen"), supervisor.reloadInPlace("the thread pool is frozen")]
+    assert.deepEqual(await Promise.all(reloads), [false, false])
+    assert.deepEqual(drained, [true], "one reload at a time, with the old control plane gone before it")
+    const recovered = await nextBoot(supervisor, first.pid)
+    assert.ok(alive(recovered.pid))
+  } finally {
+    await supervisor?.close()
+    owner.release()
+    rmSync(workspace, { recursive: true, force: true })
+  }
+})
+
 interface SupervisorStatus {
   pid: number
   childPid?: number

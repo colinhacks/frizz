@@ -35,6 +35,7 @@ import {
 } from "@frizz/server/logging";
 import {
   acquireGlobalLaunchLock,
+  adoptSandbox,
   allocatePort,
   boardAddress,
   expectedOwnerHealth,
@@ -71,6 +72,7 @@ import {
   tryAcquireProjectLaunchOwner,
 } from "@frizz/server/project-launch";
 import { createSupervisorShutdownHandler, startDevSupervisor, UPDATE_PROBATION_MS, type UpdatePrepareProgress } from "@frizz/server/dev-supervisor";
+import { canReplaceProcess, exitLauncher, takeThreadPoolReload, threadPoolReloadEnv, watchThreadPool } from "./thread-pool.ts";
 import { planRegistryUpdate, PRODUCTION_PRINT_LAUNCHER_FLAG, PRODUCTION_REEXEC_FLAG, reexecArgv } from "./production-update.ts";
 import { describeGenerationSweep, npmServerPackageInstaller, prepareGenerationRuntimes, resumeProbation, serverGenerationLaunch, serverReleaseMinimum, serverReleaseSpec, ServerReleaseStore, type ServerGeneration } from "./server-release.ts";
 import { acquireStableServerOwner, publishStableServerAddress, readStableServerOwner, releaseStableServerOwner, type ServerOwnerLease } from "./server-owner.ts";
@@ -187,8 +189,11 @@ if (options.service) {
 
 // Before ANYTHING reads the home directory: the sandbox swaps $HOME for a throwaway, so every piece
 // of state after this line — registry, lock, logs, session key, cloud.json — is a disposable copy.
-const sandbox = options.sandbox ? prepareSandbox() : null;
+// A reload in place keeps the sandbox this process already made, whatever its argv says (adoptSandbox).
+const sandbox = adoptSandbox() ?? (options.sandbox ? prepareSandbox() : null);
 if (sandbox) process.on("exit", () => cleanupSandbox(sandbox.home));
+/** This launcher took over from one whose thread pool froze. */
+const replacedFrozen = takeThreadPoolReload();
 
 /** How this board is reached from outside — the saved setup, the transport, the origin. Built once the supervisor listens. */
 let remote: RemoteController | null = null;
@@ -796,6 +801,21 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
     watch: false,
     childLaunchProvider: () => serverGenerationLaunch(pending ?? active),
     updateMode: "child",
+    ...(canReplaceProcess
+      ? {
+          replaceSelf: () => {
+            paneHost?.dispose();
+            remote?.stop();
+            // The successor has this pid, so it would read the machine-wide record as another live launcher's.
+            if (serverOwner) releaseStableServerOwner(serverOwner);
+            process.execve!(
+              process.execPath,
+              [process.execPath, fileURLToPath(import.meta.url), PRODUCTION_REEXEC_FLAG, "--port", String(port)],
+              { ...env, ...threadPoolReloadEnv },
+            );
+          },
+        }
+      : {}),
     ...(resumed && saved ? { resumedProbation: { until: resumed.until, version: active.version, exits: saved.exits } } : {}),
     // A committed update is always the active release, so its count is saved under that generation.
     probationStopped: (exits) => store.saveProbationStops(active.id, exits),
@@ -969,6 +989,11 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
     onClose: () => activityReadout?.release(),
   });
 
+  watchThreadPool({
+    ...(canReplaceProcess ? { reload: (reason) => supervisor.reloadInPlace(reason) } : {}),
+    warn: (message) => logger.warn("launcher", message),
+    reloaded: replacedFrozen,
+  });
   const stop = createSupervisorShutdownHandler({
     close: () => supervisor.close(),
     force: () => supervisor.forceStop(),
@@ -985,7 +1010,7 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
       // Down with the board: a surviving cloudflared keeps the hostname resolving to a 530.
       remote?.stop();
       process.stdout.write(farewell({ code, restart, command: launcherCommand, ...(logger.file ? { log: tildePath(logger.file, homedir()) } : {}) }));
-      process.exit(code);
+      exitLauncher(code);
     },
     error: (line) => logger.error("supervisor", line.startsWith("[frizz] ") ? line.slice(10) : line),
   });
@@ -1015,7 +1040,7 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
   if (reexec) {
     activityReadout?.notice(
       "done",
-      "Updated",
+      replacedFrozen ? "Restarted" : "Updated",
       `Frizz ${active.version} is serving on port ${port} · ctrl-c to stop${globalInstall ? ` · ${keepUpdateHint(PACKAGE_NAME, PACKAGE_VERSION)}` : ""}`,
     );
   }

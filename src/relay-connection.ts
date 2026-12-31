@@ -363,16 +363,30 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
 
   const open = async (): Promise<void> => {
     if (stopped) return;
+    // Armed before the signature, not after it: with the process's thread pool frozen (thread-pool.ts) the
+    // signature never settles, and the board stopped dialing without a word in the log.
+    let abandoned = false;
+    let expired = () => {
+      abandoned = true;
+      scheduleRetry(`the relay handshake was not signed within ${RELAY_CONNECT_TIMEOUT_MS / 1000}s`);
+    };
+    clearConnectDeadline();
+    connectHandle = setTimer(() => {
+      connectHandle = undefined;
+      if (!stopped) expired();
+    }, RELAY_CONNECT_TIMEOUT_MS);
     let handshake: RelayHandshake;
     try {
       handshake = await signRelayHandshake(options.name, options.identity, now());
     } catch (error) {
-      if (stopped) return;
+      if (stopped || abandoned) return;
+      clearConnectDeadline();
       scheduleRetry(`could not sign the relay handshake: ${error instanceof Error ? error.message : error}`);
       return;
     }
     // `stop()` may have run while the async Ed25519 sign was in flight; never open an orphaned socket.
-    if (stopped) return;
+    // Nor for a signature that came after its deadline, whose retry is already scheduled.
+    if (stopped || abandoned) return;
     // The handshake rides in the URL so the relay can judge it before upgrading — an unproven socket
     // then never occupies the name's Durable Object at all.
     const encoded = b64url(new TextEncoder().encode(JSON.stringify(handshake)).buffer as ArrayBuffer);
@@ -447,11 +461,10 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
       keepaliveHandle = setTimer(beat, RELAY_KEEPALIVE_INTERVAL_MS);
     };
 
-    connectHandle = setTimer(() => {
-      connectHandle = undefined;
-      if (stopped || socket !== next || dial.state === "opened") return;
+    expired = () => {
+      if (socket !== next || dial.state === "opened") return;
       dead(`the Frizz relay did not answer within ${RELAY_CONNECT_TIMEOUT_MS / 1000}s`);
-    }, RELAY_CONNECT_TIMEOUT_MS);
+    };
 
     next.addEventListener("open", () => {
       dial.opened();
