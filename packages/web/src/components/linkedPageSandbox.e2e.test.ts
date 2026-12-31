@@ -102,8 +102,18 @@ test("a linked page that reads its storage draws in a tab, on a phone and in the
       assert.equal(await root(await frame()), DRAWN, `reloaded ${time} in the comments frame`)
       assert.equal(await (await frame()).evaluate(() => location.hash), `#${time}`, "where it was in itself")
     }
+    // A screen reached with no "hashchange", and then the worker rewrites the file.
+    const read = await framed.$("[data-page-feedback] iframe")
+    await (await frame()).evaluate(async () => {
+      history.replaceState(null, "", "#edited")
+      document.body.append("Another screen")
+      await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 100)))
+    })
+    writeFileSync(file, `${pageHtml()}<!-- rewritten -->`)
+    await framed.waitForFunction((was) => !was!.isConnected, { timeout: 30_000 }, read)
+    assert.equal(await (await frame()).evaluate(() => location.hash), "#edited", "where it was, once its file is rewritten")
     assert.equal(await framed.$$eval("[data-page-feedback] iframe", (all) => all.length), 1)
-    assert.deepEqual(errors, Array(4).fill(`late is not defined at ${line}`))
+    assert.deepEqual(errors, Array(5).fill(`late is not defined at ${line}`))
   } finally {
     await api.mutate("settingsSet", settings)
     await browser.close()
