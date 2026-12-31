@@ -2127,13 +2127,14 @@ test("the default subscriber loads the real watcher and reports a change in the 
   try {
     // The operating system reports a new directory's first change late: 0.6s to 8.3s here on a busy
     // machine, the same with the watcher imported statically. So the file is written until one write
-    // is reported.
+    // is reported; the directory's own creation can be reported before it.
+    const reported = () => seen.some((path) => path.endsWith("touched.ts"))
     const deadline = Date.now() + 90_000
-    for (let write = 0; seen.length === 0 && Date.now() < deadline; write++) {
+    for (let write = 0; !reported() && Date.now() < deadline; write++) {
       writeFileSync(join(root, "touched.ts"), `// ${write}\n`)
       await delay(50)
     }
-    assert.ok(seen.some((path) => path.endsWith("touched.ts")), `no change was reported; saw ${JSON.stringify(seen)}`)
+    assert.ok(reported(), `no change was reported; saw ${JSON.stringify(seen)}`)
   } finally {
     await subscription.unsubscribe()
     rmSync(root, { recursive: true, force: true })
