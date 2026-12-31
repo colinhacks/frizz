@@ -162,6 +162,20 @@
         }, true)
       })()
     </script>
+    <!-- Opened from an iPhone's Home Screen and held upright, the page reaches under the home bar, and iOS
+         says how tall that bar is only to a page that asks for the whole screen (measured on iOS 27.3:
+         env(safe-area-inset-bottom) is 0 without this and 34px with it). Not sideways, where the whole
+         screen would put the page under the camera too. -->
+    <script>
+      if (navigator.standalone) {
+        const viewport = document.querySelector("meta[name=viewport]")
+        const plain = viewport.content
+        const upright = matchMedia("(orientation: portrait)")
+        const fit = () => { viewport.content = upright.matches ? plain + ", viewport-fit=cover" : plain }
+        upright.addEventListener("change", fit)
+        fit()
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>
