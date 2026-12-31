@@ -506,10 +506,15 @@ const BRIDGE = String.raw`(() => {
       if (at && isField(at)) at.scrollIntoView({ block: "nearest" })
     })
     addEventListener("load", repaint)
+    const tellHash = () => post({ type: "hash", hash: location.hash })
+    addEventListener("hashchange", tellHash)
     // A page that reloads itself ("Start over") asks as another site and is refused, so the board loads it afresh. One
     // that leaves the moment it has loaded would do so again on every load, so it is let go.
     addEventListener("pagehide", (event) => {
-      if (!event.persisted && (navigator.userActivation?.hasBeenActive || performance.now() - began > 1000)) post({ type: "leaving" })
+      if (event.persisted || !(navigator.userActivation?.hasBeenActive || performance.now() - began > 1000)) return
+      // A hash set on the way out has not been heard of yet.
+      tellHash()
+      post({ type: "leaving" })
     })
     new MutationObserver((records) => {
       if (records.every((r) => host.contains(r.target))) return

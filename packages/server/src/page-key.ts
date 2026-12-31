@@ -1,6 +1,6 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
-import { readFileSync, writeFileSync } from "node:fs"
+import { createHmac, randomBytes } from "node:crypto"
 import { dirname, join } from "node:path"
+import { loadOrCreateKeyFile, secretsMatch } from "./access-codes.ts"
 
 // THE KEY IN AN HTML PAGE'S OWN ADDRESS, which is what lets that page load itself again.
 //
@@ -24,16 +24,12 @@ function pageSecret(stateDir: string): Buffer {
   const path = join(dirname(dirname(stateDir)), "page-key")
   const known = secrets.get(path)
   if (known) return known
-  let secret = randomBytes(32)
+  let secret: Buffer
   try {
-    writeFileSync(path, secret, { mode: 0o600, flag: "wx" })
+    secret = loadOrCreateKeyFile(path)
   } catch {
-    try {
-      const kept = readFileSync(path)
-      if (kept.byteLength === secret.byteLength) secret = kept
-    } catch {
-      // Neither written nor read: a key for this process, whose tabs reload until it ends.
-    }
+    // Neither read nor written: a key for this process, whose tabs reload until it ends.
+    secret = randomBytes(32)
   }
   secrets.set(path, secret)
   return secret
@@ -48,15 +44,13 @@ export function pageKeyHolds(stateDir: string, search: string): boolean {
   const query = new URLSearchParams(search)
   const given = query.get(PAGE_KEY_PARAM)
   const path = query.get("path")
-  if (!given || !path) return false
-  const expected = Buffer.from(pageKey(stateDir, path))
-  const actual = Buffer.from(given)
-  return actual.byteLength === expected.byteLength && timingSafeEqual(actual, expected)
+  return Boolean(given && path) && secretsMatch(given!, pageKey(stateDir, path!))
 }
 
-/** The same query with the key in it, every other parameter as it was sent: the page may read its own. */
+/** The same query with the key in it and any other key out, however it was spelled, or the redirect would go round
+ *  for good. Every other parameter is as it was sent: the page may read its own. */
 export function withPageKey(stateDir: string, search: string): string {
   const path = new URLSearchParams(search).get("path") ?? ""
-  const kept = search.replace(/^\?/u, "").split("&").filter((part) => part && !part.startsWith(`${PAGE_KEY_PARAM}=`))
+  const kept = search.replace(/^\?/u, "").split("&").filter((part) => part && !new URLSearchParams(part).has(PAGE_KEY_PARAM))
   return `?${[...kept, `${PAGE_KEY_PARAM}=${pageKey(stateDir, path)}`].join("&")}`
 }

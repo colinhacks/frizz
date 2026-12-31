@@ -130,9 +130,10 @@ export interface OriginlessRequest {
  *
  * The launcher's join probe and its control calls; a request the browser says a page of this origin
  * made, or one the launcher vouched for (sameOriginVouchHolds); and a tab the visitor loaded themselves,
- * or whose address holds Frizz's own key (documentOpened). A missing Origin is no more than that: a non-browser client can send any
- * Fetch Metadata it likes, so this rule stops other PAGES and nothing else. Who may reach the board at
- * all is the launcher's session gate, judged before any of this (restart-supervisor.ts handle).
+ * or whose address holds Frizz's own key (documentOpened). A missing Origin is no more than that: a
+ * non-browser client can send any Fetch Metadata it likes, so this rule stops other PAGES and nothing
+ * else. Who may reach the board at all is the launcher's session gate, judged before any of this
+ * (restart-supervisor.ts handle).
  */
 export function missingOriginAllowed(request: OriginlessRequest): boolean {
   if (request.method === "GET" && request.path === `${FRIZZ_ROUTE_PREFIX}/health`) return true

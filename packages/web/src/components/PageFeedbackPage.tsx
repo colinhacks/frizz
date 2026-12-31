@@ -350,8 +350,10 @@ function usePageFrames(path: string, comments: readonly Page[], onMessage: (mess
   const live = useLiveLocalFile(path)
   const html = isLocalHtmlFile(path)
   const file = useQuery({ ...localFileQuery(path), enabled: html, refetchInterval: live ? false : LOCAL_FILE_POLL_MS })
-  const [src] = useState(() => `${localFileUrl(path)}&feedback=1${location.hash}`)
-  const [frames, setFrames] = useState<Frame[]>([{ key: 0, src }])
+  // Every frame after the first opens where the one before it was in the page.
+  const hash = useRef(location.hash)
+  const frameOf = useCallback((key: number): Frame => ({ key, src: `${localFileUrl(path)}&feedback=1${hash.current}` }), [path])
+  const [frames, setFrames] = useState<Frame[]>(() => [frameOf(0)])
   const revision = file.data?.modifiedAt
   const seen = useRef<number | undefined>(undefined)
   useEffect(() => {
@@ -359,8 +361,8 @@ function usePageFrames(path: string, comments: readonly Page[], onMessage: (mess
     const first = seen.current === undefined
     seen.current = revision
     // The first read only says which version the frame already loading is.
-    if (!first) setFrames((list) => [list[0], { key: (list.at(-1)?.key ?? 0) + 1, src }])
-  }, [revision, src])
+    if (!first) setFrames((list) => [list[0], frameOf((list.at(-1)?.key ?? 0) + 1)])
+  }, [revision, frameOf])
 
   const elements = useRef(new Map<number, HTMLIFrameElement>())
   const ports = useRef(new Map<number, MessagePort>())
@@ -410,12 +412,13 @@ function usePageFrames(path: string, comments: readonly Page[], onMessage: (mess
             handle.current({ type: "selection", anchor: null, rect: null })
           }
           if (ready.current?.key === key) ready.current = null
-          return setFrames((list) => list.some((frame) => frame.key === key) ? [...list.filter((frame) => frame.key < key), { key: list.at(-1)!.key + 1, src }] : list)
+          return setFrames((list) => list.some((frame) => frame.key === key) ? [...list.filter((frame) => frame.key < key), frameOf(list.at(-1)!.key + 1)] : list)
         }
         // The frame loading behind the one being read says nothing yet but that it is ready, and what it asks for.
         if (message.type === "asks" && ready.current?.key === key) ready.current.asks = true
         if (key !== shown.current) return
         if (message.type === "scroll") scroll.current = { x: message.x, y: message.y }
+        else if (message.type === "hash") hash.current = message.hash
         else if (message.type === "typing") {
           typing.current = message.on
           if (!message.on && ready.current) takeOver.current()
@@ -425,7 +428,7 @@ function usePageFrames(path: string, comments: readonly Page[], onMessage: (mess
     }
     window.addEventListener("message", onHello)
     return () => window.removeEventListener("message", onHello)
-  }, [src])
+  }, [frameOf])
 
   const post = useCallback((message: ToPage) => {
     if (current !== null) ports.current.get(current)?.postMessage(message)

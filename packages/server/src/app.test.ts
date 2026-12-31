@@ -705,8 +705,10 @@ test("an HTML page opened in a tab gets the key to its own address, and nobody e
   assert.equal((await load(at("other.html") + key, "cross-site")).status, 403, "one page's key opens no other")
   assert.equal((await load(`${at("a&b.html")}&page-key=`, "cross-site")).status, 403)
   assert.equal((await load(`${keyed}x`, "cross-site")).status, 403)
-  // A key from another machine, or an old one, is replaced rather than sent round again.
-  assert.equal((await load(`${at("a&b.html")}&page-key=stale`, "same-origin")).headers.get("location"), at("a&b.html") + key)
+  // A key from another machine, or an old one, is replaced rather than sent round again, however it is spelled.
+  for (const stale of ["page-key=stale", "page-key", "page%2Dkey=stale"]) {
+    assert.equal((await load(`${at("a&b.html")}&${stale}`, "same-origin")).headers.get("location"), at("a&b.html") + key, stale)
+  }
 
   // Only a page can reload itself as another site, and only in a tab: the board's own reads go nowhere.
   assert.equal((await load(at("report.pdf"), "same-origin")).status, 200)
