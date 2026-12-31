@@ -273,7 +273,8 @@ try {
     if (!req.url?.startsWith("/terminal")) { socket.destroy(); return; }
     handshake = req.headers;
     wss.handleUpgrade(req, socket, head, (ws) => {
-      ws.on("message", (raw) => {
+      ws.on("message", (raw, isBinary) => {
+        if (isBinary) { ws.send(raw); return; }
         const text = String(raw);
         // A board's own frames go to 4 MiB, four times what one relay message may carry. Answering a
         // request for one is how this harness proves a big snapshot is chunked rather than dropped.
@@ -448,6 +449,16 @@ try {
     handshake.origin === `http://ada.localhost:${DEV_PORT}` && handshake.cookie === "__Host-frizz_session=probe-value",
     `origin=${handshake.origin} cookie=${handshake.cookie}`,
   );
+  const sent = Buffer.from(Uint8Array.from({ length: 300_000 }, (_, at) => (at * 7) % 256));
+  const bytes = await new Promise((resolve) => {
+    const visitor = new WsClient(`ws://ada.localhost:${DEV_PORT}/terminal?id=bytes`, { headers: { origin: `http://ada.localhost:${DEV_PORT}` } });
+    const timer = setTimeout(() => { visitor.terminate(); resolve({ error: "no answer" }); }, 10_000);
+    const done = (answer) => { clearTimeout(timer); visitor.close(); resolve(answer); };
+    visitor.on("open", () => visitor.send(sent));
+    visitor.on("message", (raw, isBinary) => done({ raw, isBinary }));
+    visitor.on("error", () => done({ error: "the upgrade was refused" }));
+  });
+  check("bytes cross the relay both ways as bytes", bytes.isBinary === true && sent.equals(bytes.raw), bytes.error ?? `binary=${bytes.isBinary}, ${bytes.raw.length} of ${sent.length}`);
   check("and the board is addressed by its PUBLIC host, which is what arms the access gate", handshake.host === `ada.localhost:${DEV_PORT}`, `host=${handshake.host}`);
   typed.close?.();
 

@@ -1,10 +1,11 @@
 import {
-  chunkWsMessage,
   decodeBody,
   encodeBody,
+  joinedWsMessage,
   parseFrame,
   relayReplacedReason,
   serializeFrame,
+  splitWsMessage,
   stripHopByHop,
   WsMessageAssembler,
   type RelayDownFrame,
@@ -28,6 +29,11 @@ export interface SocketLike {
   close(code?: number, reason?: string): void
 }
 
+/** A visitor's socket also takes bytes. A board's never does: everything to it is a frame. */
+export interface VisitorSocket extends Omit<SocketLike, "send"> {
+  send(data: string | Uint8Array<ArrayBuffer>): void
+}
+
 /**
  * Tell a board's socket that a newer connection of its key took its place, and close it. `by` is that
  * connection's handshake, for a board that asked to be told (RELAY_REPLACED_BY_PARAM).
@@ -49,7 +55,7 @@ export function closeReplaced(socket: SocketLike, by?: number): void {
 interface NestedSocket {
   /** The id of its current opening. One opened again after a reconnect gets a new one. */
   id: string
-  visitor: SocketLike
+  visitor: VisitorSocket
   /** Resolves once the board says whether it could open its end. */
   settle?: (ok: boolean) => void
   /** The end of the wait for that answer. Armed once: opening it again does not restart it. */
@@ -547,7 +553,7 @@ export class BoardSocket {
    */
   async openWebSocket(
     input: { url: string; headers: Array<[string, string]> },
-    visitor: SocketLike
+    visitor: VisitorSocket
   ): Promise<string | null> {
     if (!this.socket) return null
     if (this.nested.size + this.reopening.size >= MAX_NESTED_SOCKETS) return null
@@ -610,17 +616,8 @@ export class BoardSocket {
   }
 
   /** The visitor sent something. Forward it down to the board, in pieces if it is large. */
-  sendWebSocketMessage(id: string, data: string, binary = false): void {
-    const parts = chunkWsMessage(data)
-    parts.forEach((part, index) =>
-      this.send({
-        t: "ws-msg",
-        id,
-        data: part,
-        ...(binary ? { binary: true } : {}),
-        ...(index < parts.length - 1 ? { more: true } : {}),
-      })
-    )
+  sendWebSocketMessage(id: string, message: string | Uint8Array): void {
+    for (const part of splitWsMessage(message)) this.send({ t: "ws-msg", id, ...part })
   }
 
   /** The visitor's side closed. Tell the board so it can close its local end too. */
@@ -734,9 +731,10 @@ export class BoardSocket {
           return
         }
         const whole = this.inbound.push(frame.id, frame.data, frame.more)
-        if (whole === null) return
+        const message = whole === null ? null : joinedWsMessage(whole, frame.binary)
+        if (message === null) return
         try {
-          session.visitor.send(whole)
+          session.visitor.send(message)
         } catch {
           this.nested.delete(frame.id)
         }

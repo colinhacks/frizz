@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { encodeBody, parseFrame, serializeFrame } from "@frizz/shared"
-import { BoardSocket, type SocketLike } from "./board-socket.ts"
+import { BoardSocket, type SocketLike, type VisitorSocket } from "./board-socket.ts"
 
 /** A socket that records what the relay sent, so a fake board can answer it. */
 function fakeSocket() {
@@ -195,12 +195,12 @@ test("a late or unknown frame is ignored rather than throwing", () => {
 
 /** A visitor's end of a terminal, recording what the relay pushed at it. */
 function fakeVisitor() {
-  const received: string[] = []
+  const received: Array<string | Uint8Array> = []
   let closed: number | undefined
   return {
     received,
     get closed() { return closed },
-    socket: { send: (d: string) => void received.push(d), close: (code?: number) => { closed = code } } as SocketLike,
+    socket: { send: (d: string | Uint8Array) => void received.push(d), close: (code?: number) => { closed = code } } as VisitorSocket,
   }
 }
 
@@ -254,6 +254,30 @@ test("the board's output reaches the visitor, and the visitor's input reaches th
   const up = parseFrame(board.sent[board.sent.length - 1]!) as { t: string; data: string }
   assert.equal(up.t, "ws-msg")
   assert.equal(up.data, "ls -la")
+})
+
+test("bytes cross in both directions as bytes, however many frames they take", async () => {
+  const board = fakeSocket()
+  const relay = new BoardSocket()
+  relay.attach(board.socket)
+  const visitor = fakeVisitor()
+  const opening = relay.openWebSocket({ url: "https://ada.frizz.sh/socket", headers: [] }, visitor.socket)
+  const id = board.lastId()
+  relay.handleFrame(serializeFrame({ t: "ws-ack", id, ok: true }))
+  await opening
+
+  const bytes = Uint8Array.from({ length: 200_000 }, (_, at) => (at * 7) % 256)
+  const before = board.sent.length
+  relay.sendWebSocketMessage(id, bytes)
+  const down = board.sent.slice(before)
+  assert.ok(down.length > 1)
+
+  for (const frame of down) relay.handleFrame(frame)
+  assert.deepEqual(visitor.received, [bytes])
+
+  relay.handleFrame(serializeFrame({ t: "ws-msg", id, data: "not base64!", binary: true }))
+  relay.handleFrame(serializeFrame({ t: "ws-msg", id, data: "still open" }))
+  assert.deepEqual(visitor.received.slice(1), ["still open"])
 })
 
 test("a terminal that ends on the board closes the visitor's pane", async () => {

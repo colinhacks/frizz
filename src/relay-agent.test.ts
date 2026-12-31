@@ -259,6 +259,24 @@ test("what the visitor types reaches the local terminal, and its output comes ba
   } finally { session.close(); await t.close(); }
 });
 
+test("bytes reach the local socket as bytes, and its bytes come back marked", async () => {
+  const { WebSocketServer } = await import("ws");
+  const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+  wss.on("connection", (ws) => ws.on("message", (raw, isBinary) => ws.send(raw, { binary: isBinary })));
+  await once(wss, "listening");
+  const out = collect();
+  const session = serveRelayWebSocket(
+    { t: "ws-open", id: "w1", url: "https://ada.frizz.sh/socket", headers: [] },
+    { origin: `http://127.0.0.1:${(wss.address() as { port: number }).port}`, publicOrigin: "https://ada.frizz.sh", send: out.send },
+  );
+  try {
+    await until(out.frames, (f) => f.t === "ws-ack", "the ack");
+    const data = Buffer.from([0, 255, 128, 10]).toString("base64");
+    session.message(data, false, true);
+    assert.deepEqual(await until(out.frames, (f) => f.t === "ws-msg", "the echo"), { t: "ws-msg", id: "w1", data, binary: true });
+  } finally { session.close(); wss.close(); }
+});
+
 test("a URL for the public host is dialled on LOOPBACK — the visitor's hostname is not a route to anywhere", async () => {
   // The frame carries the visitor's own URL. Connecting to it verbatim would leave the board trying to
   // reach frizz.sh, which either fails or, far worse, loops back through the relay.

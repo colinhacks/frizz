@@ -2,7 +2,7 @@ import { request as httpRequest } from "node:http";
 // The WHATWG `WebSocket` global cannot set request headers, and the visitor's Host, Origin and session
 // cookie are exactly what the board's upgrade gate reads. `ws` is already in the published bundle.
 import { WebSocket as WsWebSocket } from "ws";
-import { chunkWsMessage, decodeBody, encodeBody, isNavigation, RELAY_MAX_FRAME_BODY, relayUnavailableHeaders, relayUnavailablePage, serializeFrame, stripHopByHop, WsMessageAssembler, type RelayDownFrame, type RelayUpFrame } from "@frizz/shared/relay-protocol";
+import { decodeBody, encodeBody, isNavigation, joinedWsMessage, RELAY_MAX_FRAME_BODY, relayUnavailableHeaders, relayUnavailablePage, serializeFrame, splitWsMessage, stripHopByHop, WsMessageAssembler, type RelayDownFrame, type RelayUpFrame } from "@frizz/shared/relay-protocol";
 
 /**
  * The board's half of the relay: it answers requests that arrive down the socket.
@@ -370,13 +370,11 @@ export function serveRelayWebSocket(
     options.send({ t: "ws-ack", id: frame.id, ok: true });
   });
   socket.addEventListener("message", (event: { data: unknown }) => {
-    if (ended || typeof event.data !== "string") return;
+    const { data } = event;
+    if (ended || (typeof data !== "string" && !(data instanceof Uint8Array))) return;
     // CHUNKED, because a board frame may be four times what one relay message may carry. Sending it
     // whole would have it dropped in transit and the visitor's board would quietly stop updating.
-    const parts = chunkWsMessage(event.data);
-    parts.forEach((data, index) =>
-      options.send({ t: "ws-msg", id: frame.id, data, ...(index < parts.length - 1 ? { more: true } : {}) }),
-    );
+    for (const part of splitWsMessage(data)) options.send({ t: "ws-msg", id: frame.id, ...part });
   });
   const gone = () => {
     if (ended) return;
@@ -395,11 +393,12 @@ export function serveRelayWebSocket(
 
   const inbound = new WsMessageAssembler();
   return {
-    message: (data: string, more?: boolean) => {
+    message: (data, more, binary) => {
       const whole = inbound.push(frame.id, data, more);
-      if (whole === null) return;
+      const message = whole === null ? null : joinedWsMessage(whole, binary);
+      if (message === null) return;
       try {
-        socket.send(whole);
+        socket.send(message);
       } catch {
         // The local terminal went away between frames; its close event will tell the relay.
       }
@@ -416,14 +415,14 @@ export function serveRelayWebSocket(
 
 /** The bits of a WebSocket the agent uses. Node's global satisfies it. */
 export interface WebSocketLike {
-  send(data: string): void;
+  send(data: string | Uint8Array): void;
   close(code?: number, reason?: string): void;
   addEventListener(type: string, listener: (event: never) => void): void;
 }
 
 export interface NestedSession {
   /** `more` marks a continuation; the session reassembles before writing to the local socket. */
-  message: (data: string, more?: boolean) => void;
+  message: (data: string, more?: boolean, binary?: boolean) => void;
   close: () => void;
   failed?: string;
 }

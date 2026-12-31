@@ -63,7 +63,7 @@ interface WorkerWebSocket extends EventTarget {
    * its far end answers the close, which a dead connection never does, so a listed socket can be CLOSING.
    */
   readonly readyState: number
-  send(data: string | ArrayBuffer): void
+  send(data: string | ArrayBuffer | Uint8Array<ArrayBuffer>): void
   close(code?: number, reason?: string): void
   addEventListener(type: "message", listener: (event: WorkerMessageEvent) => void): void
   addEventListener(type: "close" | "error", listener: (event: Event) => void): void

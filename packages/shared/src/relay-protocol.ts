@@ -169,6 +169,23 @@ export function chunkWsMessage(data: string, limit = RELAY_MAX_WS_CHUNK): string
   return parts
 }
 
+/** One WebSocket message as the `ws-msg` fields that carry it. Bytes travel as base64, marked `binary`. */
+export function splitWsMessage(message: string | Uint8Array): Array<{ data: string; binary?: true; more?: true }> {
+  const binary = typeof message !== "string"
+  const parts = chunkWsMessage(binary ? encodeBody(message) : message)
+  return parts.map((data, index) => ({ data, ...(binary ? { binary } : {}), ...(index < parts.length - 1 ? { more: true } : {}) }))
+}
+
+/** The message a reassembled run stood for, or null when it says it is bytes and is not base64. */
+export function joinedWsMessage(whole: string, binary?: boolean): string | Uint8Array<ArrayBuffer> | null {
+  if (!binary) return whole
+  try {
+    return decodeBody(whole)
+  } catch {
+    return null
+  }
+}
+
 /**
  * Reassembles chunked WebSocket messages, one buffer per session.
  *

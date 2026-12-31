@@ -343,7 +343,7 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
       return;
     }
     if (frame.t === "ws-msg") {
-      nested.get(frame.id)?.message(frame.data, frame.more);
+      nested.get(frame.id)?.message(frame.data, frame.more, frame.binary);
       return;
     }
     if (frame.t === "ws-close") {

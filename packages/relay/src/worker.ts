@@ -287,7 +287,7 @@ export class Board {
     const existing = this.adapters.get(ws)
     if (existing) return existing
     const adapter = {
-      send: (data: string) => ws.send(data),
+      send: (data: string | Uint8Array<ArrayBuffer>) => ws.send(data),
       close: (code?: number, reason?: string) => ws.close(code, reason),
     }
     this.adapters.set(ws, adapter)
@@ -356,11 +356,10 @@ export class Board {
   /** A frame from a socket this instance may never have seen accepted. */
   webSocketMessage(ws: WorkerWebSocket, message: string | ArrayBuffer): void {
     this.restore()
-    if (typeof message !== "string") return
     const role = this.roleOf(ws)
     // Heard only from the board attached now: see BoardSocket.handleFrame.
-    if (role?.role === "board") this.relay.handleFrame(message, this.adapterFor(ws))
-    else if (role?.role === "visitor" && role.id) this.relay.sendWebSocketMessage(role.id, message)
+    if (role?.role === "board" && typeof message === "string") this.relay.handleFrame(message, this.adapterFor(ws))
+    else if (role?.role === "visitor" && role.id) this.relay.sendWebSocketMessage(role.id, typeof message === "string" ? message : new Uint8Array(message))
   }
 
   async webSocketClose(ws: WorkerWebSocket, code?: number, reason?: string): Promise<void> {
