@@ -363,8 +363,8 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
 
   const open = async (): Promise<void> => {
     if (stopped) return;
-    // Armed before the signature, not after it: with the process's thread pool frozen (thread-pool.ts) the
-    // signature never settles, and the board stopped dialing without a word in the log.
+    // Armed before the signature, not after it: with the process's thread pool frozen (the server's
+    // thread-pool.ts) the signature never settles, and the board stopped dialing without a word in the log.
     let abandoned = false;
     let expired = () => {
       abandoned = true;

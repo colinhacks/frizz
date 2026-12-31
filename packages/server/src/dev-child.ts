@@ -18,6 +18,7 @@ import { log as frizzLog } from "./logging.ts"
 import { sessionEpochLogLine } from "./access-codes.ts"
 import { signOutOlderSessionEpoch } from "./session-epoch-child.ts"
 import { receiveLauncherMessage } from "./share-origin.ts"
+import { keepThreadPoolAwake } from "./thread-pool.ts"
 
 // A control-plane child that dies must leave its reason in the run log, not only on a terminal the
 // launcher may have already repainted past. Its stdio is still inherited, so an uncaught stack would
@@ -130,6 +131,7 @@ try {
     ...(machineOwnerToken ? { machineOwnerToken } : {}),
     requestOwnerStop: (restart) => notifySupervisor({ type: "frizz-stop-owner", token: launchOwnerToken, ...(restart ? { restart } : {}) }),
   })
+  keepThreadPoolAwake({ warn: (message) => frizzLog.warn("dev-child", message) })
   notifySupervisor({
     type: "frizz-ready",
     ...currentProcessGeneration(),

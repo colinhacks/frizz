@@ -40,7 +40,6 @@ import {
   type FrizzArtifact,
 } from "./artifacts.ts";
 import { createSourceUpdateProbe, observeSource, type SourceUpdateProbe } from "./source-update.ts";
-import { canReplaceProcess, exitLauncher, takeThreadPoolReload, threadPoolReloadEnv, watchThreadPool } from "./thread-pool.ts";
 import type { UpdatePrepareProgress } from "@frizz/server/dev-supervisor";
 import { assertLaunchPrerequisites, assertRequiredExecutables } from "./preflight.ts";
 import { DEFAULT_DEV_PORT, fallbackPort } from "@frizz/shared";
@@ -98,6 +97,8 @@ import {
   type ProjectLaunchLease,
   type ProjectLaunchTarget,
 } from "@frizz/server/project-launch";
+import { exitWithCode } from "@frizz/server/stop-budget";
+import { keepThreadPoolAwake } from "@frizz/server/thread-pool";
 import { frizzPaths } from "@frizz/server/frizz-paths";
 import { findById, registerProject } from "@frizz/server/project-registry";
 import { ProjectServedElsewhereError, servingRecordElsewhere } from "@frizz/server/project-serving";
@@ -163,8 +164,6 @@ if (options.service) await runServiceCommand(options.service, () => sourceServic
 // A re-exec of this same launcher keeps the sandbox it already made, whatever its argv says (adoptSandbox).
 const sandbox = adoptSandbox() ?? (options.sandbox ? prepareSandbox() : null);
 if (sandbox) process.on("exit", () => cleanupSandbox(sandbox.home));
-/** This launcher took over from one whose thread pool froze. */
-const replacedFrozen = takeThreadPoolReload();
 
 const internalLaunch =
   process.env.FRIZZ_DIRECT_SUPERVISOR === "1" ||
@@ -353,6 +352,7 @@ async function runSupervisor(
   // Keep build/promote/status/stop usable for repair on a partially provisioned machine, but never
   // let a control-plane server start when its mandatory local tools are unavailable.
   assertLaunchPrerequisites();
+  keepThreadPoolAwake({ warn: (message) => logger.warn("launcher", message) });
   const target = workspaceLaunchTarget(workspace);
   const token =
     inheritedToken ?? projectLaunchOwnerTokenFromEnvironment(process.env);
@@ -372,15 +372,12 @@ async function runSupervisor(
         defaultArtifactRoot()
       );
   if (selectedArtifact) assertArtifactHostCompatible(selectedArtifact);
-  const { createSupervisorShutdownHandler, devReexecEnv, startDevSupervisor } = await import(
+  const { createSupervisorShutdownHandler, startDevSupervisor } = await import(
     "@frizz/server/dev-supervisor"
   );
   let supervisor: Awaited<ReturnType<typeof startDevSupervisor>>;
   /** Compares the checkout with the running build; only the artifact route has one. */
   let sourceUpdate: SourceUpdateProbe | undefined;
-  /** The build a reload in place comes back on: the one being served, never a newer promoted one. */
-  let servingArtifact = selectedArtifact;
-  const sourceReloadArgv = [process.execPath, ...durableReexecArgs({ entry: process.argv[1], port, dev: true })];
   const stableOptions = selectedArtifact
     ? (() => {
         let updateRollbackArtifact: typeof selectedArtifact | undefined;
@@ -417,7 +414,6 @@ async function runSupervisor(
             );
           assertArtifactHostCompatible(artifact);
           runningArtifact = artifact;
-          servingArtifact = artifact;
           return {
             entry: join(artifact.runtimeDir, "src", "index.js"),
             environment: {
@@ -541,7 +537,7 @@ async function runSupervisor(
         watch: true,
         // A launcher-source edit reloads this launcher in place, as an internal launch like an
         // update's (durableReexecArgs), never with the command line it was started with.
-        reloadArgv: sourceReloadArgv,
+        reloadArgv: [process.execPath, ...durableReexecArgs({ entry: process.argv[1], port, dev: true })],
       };
   // Persisted beside the project's other state so a restart does not sign every device out.
   // Always, not only when public: the origin can be switched on later (press R), and a phone signed
@@ -572,17 +568,6 @@ async function runSupervisor(
       launchTarget: target,
       launchOwnerToken: launchOwner.token,
       ...stableOptions,
-      ...(canReplaceProcess
-        ? {
-            replaceSelf: () => {
-              paneHost?.dispose();
-              remote?.stop();
-              const base = { ...supervisorEnv, ...threadPoolReloadEnv };
-              if (servingArtifact) execArtifactSupervisor(servingArtifact, port, target, launchOwner.token, base);
-              process.execve!(process.execPath, sourceReloadArgv, devReexecEnv(base));
-            },
-          }
-        : {}),
       // This file IS frizz-dev: it only ever runs from a source checkout, and the published bin is
       // src/production.ts (scripts/build-package.mjs maps "frizz.js" to it). So reaching here means
       // a development build, on BOTH routes — the artifact one as much as `--dev`. The web client
@@ -635,11 +620,6 @@ async function runSupervisor(
     launchOwner.release();
     throw error;
   }
-  watchThreadPool({
-    ...(canReplaceProcess ? { reload: (reason) => supervisor.reloadInPlace(reason) } : {}),
-    warn: (message) => logger.warn("launcher", message),
-    reloaded: replacedFrozen,
-  });
   const stop = createSupervisorShutdownHandler({
     close: () => supervisor.close(),
     force: () => supervisor.forceStop(),
@@ -662,7 +642,7 @@ async function runSupervisor(
       // Down with the board: leaving cloudflared running would keep the hostname resolving to a 530.
       remote?.stop();
       process.stdout.write(farewell({ code, restart, command: sourceCommand, ...(logger.file ? { log: tildePath(logger.file, homedir()) } : {}) }));
-      exitLauncher(code);
+      exitWithCode(code);
     },
     error: (line) =>
       logger.error("supervisor", line.startsWith("[frizz] ") ? line.slice(10) : line),
@@ -695,7 +675,7 @@ async function runSupervisor(
   // launcher whenever its own source changes, where there is no artifact and nothing was updated.
   if (process.env.FRIZZ_DEV_REEXEC === "1") {
     const digest = process.env.FRIZZ_STABLE_ARTIFACT;
-    if (digest && !replacedFrozen) {
+    if (digest) {
       // The commit is the name a person knows the build by; the digest stays for matching it to the cache.
       const commit = sourceUpdate?.version();
       const named = commit ? `${commit} · ` : "";
