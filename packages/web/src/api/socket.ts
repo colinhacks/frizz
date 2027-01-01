@@ -751,11 +751,13 @@ export function rebindProject(): void {
   // written for this and never wired up: it sat exported with no caller in the repo, so on any server
   // without `/ws` a project switch left the board fed by the project you just left. Same bug as
   // `0fb8574`, second instance, found while auditing the first.
+  const restored = restoreSavedBoard()
+  // The stream opens with the whole board, which answers for a restored one.
   if (fellBack) rebindSSEProject()
   else {
     // Asked for now rather than when the new project's socket says hello: the board is the long pole. One the
     // page already has needs only what changed since.
-    if (restoreSavedBoard()) resume.catchUp()
+    if (restored) resume.catchUp()
     else resume.prefetch()
     connect()
   }

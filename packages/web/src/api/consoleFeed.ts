@@ -15,7 +15,7 @@ import { rpcFor } from "./rpc.ts"
 import { writeTranscriptPush } from "./transcript-push.ts"
 import { cachedMessages, expandBoardDelta, serverTakes, TranscriptTails, WS_PATCH_QUERY, type ServerTakes } from "./wirePatch.ts"
 import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, readParentsOf, setDoneSource } from "../lib/doneHistory.ts"
-import { boardInPage, boardIsSaved, clearBoardSaved, keepBoard, letGoOfBoards, markBoardSaved, readSavedBoard, sameProject, stopKeepingBoard } from "../lib/savedBoards.ts"
+import { boardInPage, boardIsSaved, clearBoardSaved, keepBoard, letGoOfBoards, markBoardSaved, readSavedBoard, stopKeepingBoard } from "../lib/savedBoards.ts"
 import { setSessionSource } from "../lib/sessionHistory.ts"
 import { setMessageSource } from "../lib/messageSearch.ts"
 
@@ -319,7 +319,7 @@ class ProjectFeed {
   /** The server vouched for this project's threads on the merged board (api/board-stream.ts `live`). */
   private live(): void {
     if (this.resume.behind()) return
-    clearBoardSaved(this.project)
+    clearBoardSaved(this.project, this.head?.projectId)
     keepBoard(this.project, () => {
       const union = store.board ?? staged
       if (!union || !this.head || this.boot === null || this.seq < 0 || !active) return null
@@ -711,7 +711,7 @@ class ProjectFeed {
     noteServerBootId(state.bootId)
     if (this.closed) return false
     if (state.board.projectSlug && state.board.projectSlug !== this.project) return false
-    if (this.boot !== state.bootId || this.seq < state.seq || !sameProject(this.head?.projectId, state.board.projectId)) {
+    if (this.boot !== state.bootId || this.seq < state.seq) {
       if (!this.adoptKeyframe(state.board)) return false
       this.seq = state.seq
       this.boot = state.bootId
@@ -725,7 +725,7 @@ class ProjectFeed {
     if (!consoleShown() || !active) return false
     mergeKeyframe(store.board ?? (staged ??= emptyUnion()), this.project, board)
     this.head = { ...board, threads: [] }
-    if (savedAt !== undefined) markBoardSaved(this.project, savedAt)
+    if (savedAt !== undefined) markBoardSaved(this.project, savedAt, board.projectId)
     noteBoardKeyframe(this.project, board, savedAt !== undefined)
     // The repo this project's `#123` and commit hashes link to. The merged board carries no project's
     // repo, so this board — the project's own — is the one place that knows it (lib/githubAutolink.ts).

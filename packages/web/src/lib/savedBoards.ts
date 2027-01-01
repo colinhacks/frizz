@@ -42,18 +42,25 @@ const entryFor = (project: string) => `https://saved.invalid/${encodeURIComponen
 /** A scope is one project's board, as lib/doneHistory.ts has it: "" on a project's page, the slug on the Console. */
 const marks = proxy({ savedAt: {} as Record<string, number> })
 const waiting = new Map<string, Set<(answered: boolean) => void>>()
+/** Whose board each mark is on (its project's id). */
+const owners = new Map<string, string | undefined>()
 
-export function markBoardSaved(scope: string, savedAt: number): void {
+export function markBoardSaved(scope: string, savedAt: number, projectId: string | undefined): void {
   marks.savedAt[scope] = savedAt
+  owners.set(scope, projectId)
 }
 
-/** The live board answered for this scope: the writes that waited for it go out. */
-export function clearBoardSaved(scope: string): void {
-  endSaved(scope, true)
+/**
+ * The live board answered for this scope, and the writes that waited for it go out. They are handed back when the
+ * address turned out to be another project's by now: a write names a thread by its slug alone.
+ */
+export function clearBoardSaved(scope: string, projectId: string | undefined): void {
+  endSaved(scope, sameProject(owners.get(scope), projectId))
 }
 
 function endSaved(scope: string, answered: boolean): void {
   delete marks.savedAt[scope]
+  owners.delete(scope)
   const held = waiting.get(scope)
   waiting.delete(scope)
   for (const settle of held ?? []) settle(answered)
@@ -185,11 +192,8 @@ const fresh = (entry: Response) => Date.now() - Number(entry.headers.get(SAVED_A
 
 // ── reading one back ───────────────────────────────────────────────────────────────────────────────
 
-/**
- * A slug can pass to another project (one renamed, then another given its name), and a board is its project's. Its seq
- * is too, counted from the same boot as every other project's, so two projects' seqs say nothing of which is newer.
- */
-export const sameProject = (one: string | undefined, other: string | undefined) => one === undefined || other === undefined || one === other
+/** A slug can pass to another project (one renamed, then another given its name), and a board is its project's. */
+const sameProject = (one: string | undefined, other: string | undefined) => one === undefined || other === undefined || one === other
 
 const stillOf = (project: string, board: BoardSnapshot) => sameProject(board.projectId, keptProjectCard(project)?.id)
 

@@ -523,19 +523,21 @@ test("a kept board whose address now names another project is not drawn", async 
   phone = true
 })
 
-test("a kept board gives way to the project that took its address, however far its own had counted", async () => {
-  const { open, ids, consoleFeed, saved } = await app()
+test("a write made on a kept board is handed back when its address is another project's by now", async () => {
+  const { open, ids, consoleFeed, rpc, rpcFor } = await app()
   for (const path of ["/project/acme", "/console"]) {
     keep("acme", ["a"], { seq: 20 })
     await open(path)
     if (path === "/console") consoleFeed.setConsoleProjects(["acme"])
     await settle()
-    const shown = path === "/console" ? ["acme~a", "acme~b"] : ["a", "b"]
-    assert.deepEqual(ids(), shown.slice(0, 1), path)
-    const [read] = inFlight("boardState", "acme")
-    read!.resolve(new Response(JSON.stringify({ result: { board: { ...boardOf("acme", ["b"]), projectId: "another" }, seq: 5, bootId: "boot" } })))
+    let handedBack = false
+    const api = path === "/console" ? rpcFor("acme") : rpc
+    void (api.followUp({ slug: "a" } as never) as Promise<unknown>).catch(() => (handedBack = true))
     await settle()
-    assert.deepEqual([ids(), saved.boardIsSaved(path === "/console" ? "acme" : "")], [shown.slice(1), false], path)
+    const [read] = inFlight("boardState", "acme")
+    read!.resolve(new Response(JSON.stringify({ result: { board: { ...boardOf("acme", ["a", "b"]), projectId: "another" }, seq: 5, bootId: "another-boot" } })))
+    await settle()
+    assert.deepEqual([ids()?.length, handedBack, inFlight("followUp", "acme").length], [2, true, 0], path)
   }
 })
 

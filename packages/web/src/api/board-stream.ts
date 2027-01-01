@@ -3,7 +3,7 @@ import type { BoardState, ServerEvent } from "@frizz/shared"
 import { deltaAction } from "@frizz/shared"
 import { store, setBoard, applyDelta, openThread } from "../store.ts"
 import { noteServerBootId } from "./boot.ts"
-import { clearBoardSaved, keepBoard, markBoardSaved, sameProject } from "../lib/savedBoards.ts"
+import { clearBoardSaved, keepBoard, markBoardSaved } from "../lib/savedBoards.ts"
 import { isConsolePath, projectSlug } from "../lib/base-path.ts"
 import { boardThreadHref } from "../lib/router.ts"
 import { expandBoardDelta } from "./wirePatch.ts"
@@ -70,7 +70,7 @@ export class BoardStream {
    */
   adopt(state: BoardState): boolean {
     noteServerBootId(state.bootId)
-    if (this.boot !== state.bootId || this.currentSeq < state.seq || !sameProject(store.board?.projectId, state.board.projectId)) {
+    if (this.boot !== state.bootId || this.currentSeq < state.seq) {
       if (!setBoard(state.board)) return false
       this.boot = state.bootId
       this.currentSeq = state.seq
@@ -88,13 +88,13 @@ export class BoardStream {
     if (store.board !== null || !setBoard(state.board, true)) return
     this.boot = state.bootId
     this.currentSeq = state.seq
-    markBoardSaved("", savedAt)
+    markBoardSaved("", savedAt, state.board.projectId)
   }
 
   /** The server vouched for the board on the page: nothing waits on it any more, and it is kept for next time. */
   live(): void {
     if (isConsolePath() || this.behind()) return
-    clearBoardSaved("")
+    clearBoardSaved("", store.board?.projectId)
     const named = store.board?.projectSlug
     const project = named ?? projectSlug()
     if (!project) return
