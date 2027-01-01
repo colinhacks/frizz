@@ -501,7 +501,7 @@ const NAME_FLOOR = "min-w-1/2 flex-1"
  *  overlay as a sibling rather than nesting inside it, which is invalid and would swallow its own click. */
 const STRETCH = "outline-none after:absolute after:inset-0 after:rounded-sm focus-visible:after:ring-1 focus-visible:after:ring-fg/60"
 
-function Chevron({ expanded }: { expanded?: boolean }) {
+function Chevron({ expanded, pending }: { expanded?: boolean; pending?: boolean }) {
   // A CHEVRON IS MOSTLY EMPTY BOX — lucide's paints ~4.3 of its 13 box px, ~4.9 of dead space on each
   // side — so both of its distances have to be set in INK, not in box. Measured on this row at dsf 6
   // (the probe reads an SVG child's getBoundingClientRect, which IS its ink box):
@@ -524,10 +524,10 @@ function Chevron({ expanded }: { expanded?: boolean }) {
   // (measured 2026-11-19 on a phone, where the right end of a row is where a thumb goes).
   //
   // An open/close row turns it down while open, as a group heading's chevron does (GroupHeading).
-  return <ChevronRight size={13} aria-hidden className={`${ON_CAP} pointer-events-none ml-[3px] -mr-[4px] text-muted-35 transition-[color,rotate] group-hover:text-muted-70 ${expanded ? "rotate-90" : ""}`} />
+  return <ChevronRight size={13} aria-hidden className={`${ON_CAP} pointer-events-none ml-[3px] -mr-[4px] text-muted-35 transition-[color,rotate] ${pending ? "" : "group-hover:text-muted-70"} ${expanded ? "rotate-90" : ""}`} />
 }
 
-export function WaitRow({ mark, name, status, onOpen, expanded, onPrewarm, href, ghRef, title, testKind, testId, indent, dismiss, oneLine, dragPath }: {
+export function WaitRow({ mark, name, status, onOpen, expanded, onPrewarm, href, ghRef, title, testKind, testId, indent, dismiss, oneLine, pending, dragPath }: {
   mark: ReactNode
   name: ReactNode
   status: ReactNode
@@ -541,6 +541,8 @@ export function WaitRow({ mark, name, status, onOpen, expanded, onPrewarm, href,
   dismiss?: { onDismiss: () => void; title: string; label: string }
   /** Truncate the name to one line instead of wrapping it (a timer's prompt — see NAME). */
   oneLine?: boolean
+  /** What the row opens is still being read: its chevron stands where it will be, and nothing is pressable. */
+  pending?: boolean
   /** Left inset in px for a row in a TREE (the rail's edited files), added to the row's own 8px. A tree
    *  row's name truncates rather than wraps (see NAME). */
   indent?: number
@@ -641,7 +643,7 @@ export function WaitRow({ mark, name, status, onOpen, expanded, onPrewarm, href,
       <span data-wait-status className={STATUS}>{status}</span>
       {/* A row with nothing to open keeps the chevron's footprint (13px box, +3px, −4px = 12px), so its
           status still ends on the one right edge every other status ends on. */}
-      {interactive ? <Chevron expanded={expanded} /> : <span aria-hidden className="w-3 shrink-0" />}
+      {interactive || pending ? <Chevron expanded={expanded} pending={pending} /> : <span aria-hidden className="w-3 shrink-0" />}
     </div>
   )
 }
@@ -1085,9 +1087,10 @@ export function childThreadRowView(child: ThreadView) {
   }
 }
 
-/** A child the page knows is there, at rest, and has not read yet (hooks.ts useMissingChildThreads). */
+/** A child the page knows is there, at rest, and has not read yet (hooks.ts useMissingChildThreads). Two lines,
+ *  which is what four names in five wrap to on the rail (337 child threads, 2027-01-01: median 47 characters). */
 export function MissingChildThreadRow({ index }: { index: number }) {
-  return <WaitRow testKind="thread" testId={`missing-${index}`} mark={<RestedMark />} name={<LineBone label={CHILD_THREAD_LOADER_LABEL} index={index} />} status="rested" />
+  return <WaitRow testKind="thread" testId={`missing-${index}`} mark={<RestedMark />} name={<LineBone label={CHILD_THREAD_LOADER_LABEL} index={index} wrapped />} status="rested" pending />
 }
 
 function RestedMark({ dot = CHILD_RESTED_DOT_CLASS }: { dot?: string }) {

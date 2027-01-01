@@ -26,7 +26,7 @@ const words = (seed, n) => Array.from({ length: n }, (_, i) => WORDS[(seed * 791
 const threads = [{ slug: "lead", title: "Plan the next release", min: 30 }, { slug: "kid-lead", parent: "lead", title: "Draft the release notes", min: 25 }]
 for (let d = 0; d < Number(doneArg); d++) {
   threads.push({ slug: `done-${d}`, title: `Finished plan ${d}`, min: 200 + d * 20, done: true })
-  for (let k = 0; k < Number(kidsArg); k++) threads.push({ slug: `kid-${d}-${k}`, parent: `done-${d}`, title: `Helper ${d}.${k}`, min: 190 + d * 20 + k })
+  for (let k = 0; k < Number(kidsArg); k++) threads.push({ slug: `kid-${d}-${k}`, parent: `done-${d}`, title: `Helper ${d}.${k}: ${words(d * 10 + k, k ? 5 : 1)}`, min: 190 + d * 20 + k })
 }
 
 const sql = ["BEGIN;"]
