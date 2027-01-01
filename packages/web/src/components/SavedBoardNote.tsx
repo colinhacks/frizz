@@ -1,4 +1,4 @@
-import { useRef } from "react"
+import { memo, useRef } from "react"
 import { useSnapshot } from "valtio"
 import { compactAge } from "../lib/activityTime.ts"
 import { Z_CHROME } from "../lib/layers.ts"
@@ -22,13 +22,14 @@ import { SkeletonExit } from "./Skeleton.tsx"
  */
 const AFTER_MS = 1_000
 
-export function SavedBoardNote() {
+/** Memoized: it stays mounted once the live board answers, and the board drawing it re-renders on every delta. */
+export const SavedBoardNote = memo(function SavedBoardNote() {
   const savedAt = useSavedBoardAt()
   // What it says while it fades out, with no saved board left to speak of.
   const said = useRef(savedAt)
   if (savedAt !== null) said.current = savedAt
   return <SkeletonExit show={savedAt !== null}>{said.current !== null && <Note savedAt={said.current} />}</SkeletonExit>
-}
+})
 
 function Note({ savedAt }: { savedAt: number }) {
   const { connection } = useSnapshot(store)
