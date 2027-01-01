@@ -54,10 +54,10 @@ const inFlight = (name: string, project: string) => requests.filter((r) => r.nam
 const settle = async () => {
   for (let i = 0; i < 12; i++) await new Promise((resolve) => setImmediate(resolve))
 }
-const answerBoard = async (project: string, ids: string[], seq: number, bootId = "boot") => {
+const answerBoard = async (project: string, ids: string[], seq: number, threads = ids.map(thread)) => {
   const at = requests.findLastIndex((r) => r.name === "boardState" && r.project === project)
   const [read] = requests.splice(at, 1)
-  read!.resolve(new Response(JSON.stringify({ result: { board: boardOf(project, ids), seq, bootId } })))
+  read!.resolve(new Response(JSON.stringify({ result: { board: { ...boardOf(project, []), threads }, seq, bootId: "boot" } })))
   await settle()
 }
 
@@ -233,6 +233,28 @@ test("a write still waiting when the page leaves its board is never sent", async
   consoleFeed.setConsoleProjects([])
   await fromConsole
   assert.equal(inFlight("followUp", "acme").length, 0)
+})
+
+test("a Done goes out only if its thread is still at the rest the kept row showed", async () => {
+  const { go, rpc, rpcFor, consoleFeed } = await app()
+  const at = (id: string, minute: string) => ({ ...thread(id), lastAssistantAt: `2026-01-01T00:${minute}:00Z` }) as ThreadView
+  const handedBack: string[] = []
+  const done = (api: typeof rpc, slug: string) => void api.completeThread({ slug, sessionId: "s", terminateLive: false }).catch(() => handedBack.push(slug))
+  for (const path of ["/console", "/project/acme"]) {
+    const board = { ...boardOf("acme", []), threads: [at("same", "01"), at("moved", "01")] }
+    disk.set(entry("acme"), new Response(JSON.stringify({ board, seq: 5, bootId: "boot" }), { headers: { "x-frizz-build": "/assets/one.js", "x-frizz-saved-at": String(Date.now()) } }))
+    await go(path)
+    if (path === "/console") consoleFeed.setConsoleProjects(["acme"])
+    await settle()
+    const api = path === "/console" ? rpcFor("acme") : rpc
+    done(api, "same")
+    done(api, "moved")
+    void api.followUp({ slug: "moved" } as never)
+    await settle()
+    await answerBoard("acme", [], 9, [at("same", "01"), at("moved", "02")])
+    assert.deepEqual(handedBack.splice(0), ["moved"], path)
+    assert.deepEqual([inFlight("completeThread", "acme").length, inFlight("followUp", "acme").length], [1, 1], path)
+  }
 })
 
 test("the Console is disconnected, not connecting, once the server's list of projects can't be read", async () => {

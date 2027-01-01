@@ -1,6 +1,6 @@
 import { noteServerBootId } from "./boot.ts"
 import { evictExpiredRemoteSession } from "./signOut.ts"
-import { store } from "../store.ts"
+import { store, threadBySlug } from "../store.ts"
 import { PROCEDURES, type Api, type ProcType, type RpcCallOpts } from "./contract.ts"
 import { FRIZZ_ROUTE_PREFIX, RELAY_UNSENT_TEXTS, RPC_CALL_HEADER } from "@frizz/shared"
 import { apiBase, isConsolePath, projectApiBase, projectSlug } from "../lib/base-path.ts"
@@ -51,6 +51,9 @@ export const LOST_ANSWER_MESSAGE = "Lost connection before Frizz answered, so th
 
 /** A write the relay refused before forwarding it (shared RELAY_UNSENT_TEXTS): it provably did not happen. */
 export const UNSENT_MESSAGE = "Couldn't reach Frizz, so this didn't go through."
+
+/** A Done or a snooze from a saved board's row, held back because the thread has moved on since (`heldFor`). */
+const MOVED_ON_MESSAGE = "This thread has new activity, so it was left open."
 
 /**
  * What answered instead of the board, when it said so in one short plain-text line: the relay's `The board did
@@ -278,6 +281,25 @@ function shownBoardOf(routed: RoutedCall): string | null {
   return routed.project === undefined || routed.project === projectSlug() ? "" : null
 }
 
+/**
+ * The writes that put a thread away on the strength of what its row shows. Sent off a saved board's row they
+ * would put away whatever the thread has said or asked since, unread. Every other write says its own piece
+ * (a message, an answer to one question by its id), and the server judges it as it always has.
+ */
+const PUTS_AWAY: ReadonlySet<string> = new Set(["completeThread", "snoozeAwaitingBackground", "setThreadSnooze"])
+
+/** Waits for the live board in place of the saved one on screen, and throws when the write is not to be sent after all. */
+async function heldFor(scope: string, name: string, { input, project }: RoutedCall): Promise<void> {
+  const slug = (input as { slug?: string } | undefined)?.slug ?? null
+  const row = slug !== null && isConsolePath() ? threadKey(project!, slug) : slug
+  const rest = () => threadBySlug(store.board, row)?.lastAssistantAt
+  const shown = rest()
+  // Final, and not marked retryable: the composer would wait here all over again, and send long after the
+  // reader gave up on it.
+  if (!(await boardAnswered(scope))) throw new Error(UNSENT_MESSAGE)
+  if (PUTS_AWAY.has(name) && rest() !== shown) throw new Error(MOVED_ON_MESSAGE)
+}
+
 let writing = 0
 
 /** Writes sent and not yet answered, which a reload would cut off (lib/parking.ts). */
@@ -309,9 +331,7 @@ async function call(name: string, type: ProcType, rawInput?: unknown, opts?: Rpc
   const send = async () => {
     // The board on screen is the one this phone kept: nothing goes out until the server has answered for it.
     if (board !== null && boardIsSaved(board)) {
-      // Final, and not marked retryable: the composer would wait here all over again, and send long after the
-      // reader gave up on it.
-      if (!(await boardAnswered(board))) throw new Error(UNSENT_MESSAGE)
+      await heldFor(board, name, routed)
       opts?.signal?.throwIfAborted()
       assertMutationAllowedDuringControlPlaneTransition(type)
     }

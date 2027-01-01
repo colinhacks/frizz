@@ -17,7 +17,14 @@ import { isLoopbackUrl } from "./mobileThread.ts"
 
 /** The project registry: the rail's squares, the grid, the phone's Projects list, every crumb. */
 export function useProjectsList({ enabled = true }: { enabled?: boolean } = {}) {
-  return useQuery({ queryKey: ["projectsList"], queryFn: readProjectsList, enabled })
+  return useQuery({
+    queryKey: ["projectsList"],
+    queryFn: readProjectsList,
+    // Once its retries are spent nothing else asks again until the page is left and come back to, and a phone on
+    // the boards it kept (lib/savedBoards.ts) would stay on them though the server had long answered its counts.
+    refetchInterval: ({ state }) => (state.status === "error" && state.data === undefined ? 15_000 : false),
+    enabled,
+  })
 }
 
 async function readProjectsList() {

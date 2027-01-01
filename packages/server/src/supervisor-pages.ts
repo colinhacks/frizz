@@ -562,6 +562,12 @@ const REFUSED_LINK: Record<AccessRefusal, string> = {
   "already-used": "That link has already been used.",
 }
 
+// WHAT A SIGNED-OUT BROWSER STILL HOLDS. A phone keeps the last boards it showed in its Cache Storage
+// (packages/web/src/lib/savedBoards.ts). Signing out there deletes them, but a device signed out from the computer,
+// or whose session ran out while the app was shut, opens on one of these two pages and runs none of the app. So
+// both empty that storage, every entry of it, which names nothing.
+const FORGET_SCRIPT = `try{caches.keys().then(function(names){names.forEach(function(name){caches.delete(name)})},function(){})}catch(e){}`
+
 /**
  * Deliberately says nothing about what this product is or whose machine this is — which is why it takes
  * the bare shell, with no recovery stylesheet and no font script. An unauthenticated visitor should not
@@ -576,6 +582,7 @@ export function unauthorizedPage(reason?: AccessRefusal): string {
   return documentShell({
     title: "Unauthorized",
     body: `<h1>Unauthorized</h1><p class="detail">${detail}</p>`,
+    script: FORGET_SCRIPT,
   })
 }
 
@@ -652,7 +659,7 @@ export function signedOutPage(options: { host: string; localUrl: string; command
       + (options.reason ? `<p>${REFUSED_LINK[options.reason]}</p>` : "")
       + `<section class="local"><h2>On the computer running Frizz</h2><p>Open this address instead. It needs no sign-in.</p>${copyRow(options.localUrl, "Copy address")}</section>`
       + `<section><h2>To sign in on this device</h2><p>Run this on the computer running Frizz, then scan the code or open the link it prints.</p>${copyRow(`${options.command} link`, "Copy command")}</section>`,
-    script: SIGNED_OUT_SCRIPT,
+    script: `${FORGET_SCRIPT}\n${SIGNED_OUT_SCRIPT}`,
   })
 }
 

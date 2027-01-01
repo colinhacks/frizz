@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { recoveryPage, retryTarget, unauthorizedPage, unlistedHostPage } from "./supervisor-pages.ts"
+import { runInNewContext } from "node:vm"
+import { recoveryPage, retryTarget, signedOutPage, unauthorizedPage, unlistedHostPage } from "./supervisor-pages.ts"
 
 // The property two HTTP-level tests in restart-supervisor.test.ts already assert, pinned here as well
 // so it fails at the unit that owns it. A shared document shell is exactly the shape that leaks this
@@ -16,6 +17,19 @@ test("the unauthorized page discloses nothing about the product, in every reason
   }
   assert.match(unauthorizedPage("already-used"), /already been used/)
   assert.match(unauthorizedPage("expired"), /expired/)
+})
+
+test("a signed-out browser's page empties the storage a phone keeps its boards in", async () => {
+  for (const page of [unauthorizedPage(), signedOutPage({ host: "maple.frizz.sh", localUrl: "http://127.0.0.1:1/", command: "frizz" })]) {
+    const kept = new Set(["frizz-boards", "another"])
+    const caches = { keys: async () => [...kept], delete: async (name: string) => kept.delete(name) }
+    const script = /<script>([\s\S]*?)<\/script>/.exec(page)![1]!
+    // The signed-out page's script goes on to its copy buttons, which need a page.
+    const document = { querySelector: () => ({ append() {} }), addEventListener() {} }
+    runInNewContext(script, { caches, document, location: { hash: "" } })
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.deepEqual([...kept], [])
+  }
 })
 
 test("a request target that is not a same-origin path can never become the retry link", () => {

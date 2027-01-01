@@ -12,12 +12,14 @@ import { runningEntry } from "./staleBundle.ts"
 //
 // UNTIL ONE OF THOSE LANDS THE BOARD IS MARKED SAVED. The phone's board says so (SavedBoardNote.tsx), and a
 // write to that project waits for the answer (api/rpc.ts), so nothing is sent off a board nobody vouched for.
+// A Done or a snooze is then sent only if the thread is still at the rest its row showed.
 //
 // A PHONE'S ALONE. On a computer the board is milliseconds away, and its pane opens the top of the queue by
 // itself: off a saved board that is a thread already dealt with, left open once the live board lands.
 //
 // A board names threads and quotes their last words, so signing out forgets every one (api/signOut.ts). One
-// saved by another build is never read, because its shape is that build's.
+// saved by another build is never read, because its shape is that build's. A phone signed out from the computer
+// runs none of this the next time it opens: the signed-out page empties the cache itself (server/supervisor-pages.ts).
 
 const CACHE = "frizz-boards"
 const KEEP_FOR_MS = 14 * 24 * 60 * 60_000
