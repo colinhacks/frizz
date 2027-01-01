@@ -1,5 +1,8 @@
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { dirname } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 import { query } from "@frizz/claude-agent-sdk-runtime"
-import { claudeFamilyLabel, parseClaudeWireId, type ClaudeModel, type ClaudeModelFamily } from "@frizz/shared"
+import { ClaudeModel, claudeFamilyLabel, parseClaudeWireId, type ClaudeModelFamily } from "@frizz/shared"
 import { sanitizeProviderChildEnvironment } from "./claude-agent-sdk.ts"
 import { resolveClaudeExecutableAbsolute } from "./claude-broker-host.ts"
 import { isRuntimeDeferred } from "../runtime-deferral.ts"
@@ -92,9 +95,11 @@ const failedAt = new Map<string, number>()
 // The last catalogue a probe actually resolved, for the SYNCHRONOUS readers — the board's
 // `modelUpgrade` and the follow-up's upgrade-at-compaction check — which cannot await a probe. One
 // server runs one pinned runtime, so one slot is the whole answer; `undefined` until the first probe
-// lands, and every reader treats that as "no upgrade known", never as "behind".
-let lastResolved: ClaudeModel[] | undefined
-// Told when a probe resolves, so a board built before it can re-derive every thread's `modelUpgrade`.
+// EVER lands (keepClaudeModels), and every reader treats that as "no upgrade known", never as "behind".
+let lastResolved: readonly ClaudeModel[] | undefined
+let keptAt: string | undefined
+// Told when a probe resolves to another catalogue, so a board built before it can re-derive every thread's
+// `modelUpgrade`.
 const resolvedListeners = new Set<() => void>()
 
 export interface ReadClaudeModelsOptions {
@@ -123,11 +128,8 @@ export async function readClaudeModels(options: ReadClaudeModelsOptions = {}): P
   const probe = probeClaudeModels(executable, options.cwd ?? process.cwd())
     .then((models) => {
       resolved.set(executable, models)
-      lastResolved = models
       failedAt.delete(executable)
-      for (const listener of resolvedListeners) {
-        try { listener() } catch { /* a listener never fails the probe */ }
-      }
+      publish(models)
       return models
     })
     .catch((err: unknown) => {
@@ -191,12 +193,42 @@ export async function probeClaudeModels(executable: string, cwd: string): Promis
   }
 }
 
+function publish(models: readonly ClaudeModel[]): void {
+  if (isDeepStrictEqual(models, lastResolved)) return
+  lastResolved = models
+  if (keptAt !== undefined) {
+    try {
+      mkdirSync(dirname(keptAt), { recursive: true })
+      const tmp = `${keptAt}.${process.pid}.tmp`
+      writeFileSync(tmp, JSON.stringify(models))
+      renameSync(tmp, keptAt)
+    } catch { /* the next server starts without it, and learns it from its own probe */ }
+  }
+  for (const listener of resolvedListeners) {
+    try { listener() } catch { /* a listener never fails the probe */ }
+  }
+}
+
+/** Keep the synchronous readers' catalogue in this file, and start from the one the last server left there. A
+ *  board's first build is over before the probe lands, and a build without a catalogue leaves `modelUpgrade` off
+ *  every thread: when it landed, every finished thread on an older edition changed, and each went out whole to
+ *  every open page. */
+export function keepClaudeModels(path: string): void {
+  if (keptAt !== undefined) return
+  keptAt = path
+  if (lastResolved) return
+  try {
+    const kept = ClaudeModel.array().safeParse(JSON.parse(readFileSync(path, "utf8")))
+    if (kept.success) lastResolved = kept.data
+  } catch { /* the first start ever, or a file cut short: the probe writes it */ }
+}
+
 /** The catalogue the pinned runtime last resolved, without waiting for one — see `lastResolved`. */
 export function peekClaudeModels(): readonly ClaudeModel[] | undefined {
   return lastResolved
 }
 
-/** Subscribe to probe resolutions; returns the unsubscribe. */
+/** Subscribe to probes that resolved another catalogue; returns the unsubscribe. */
 export function onClaudeModelsResolved(listener: () => void): () => void {
   resolvedListeners.add(listener)
   return () => { resolvedListeners.delete(listener) }
@@ -208,4 +240,5 @@ export function resetClaudeModelsCache(): void {
   inFlight.clear()
   failedAt.clear()
   lastResolved = undefined
+  keptAt = undefined
 }

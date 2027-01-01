@@ -1,10 +1,13 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { homedir } from "node:os"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { query } from "@frizz/claude-agent-sdk-runtime"
 import { parseClaudeWireId } from "@frizz/shared"
 import { resolveClaudeLaunchModel } from "./claude-context-window.ts"
-import { CLAUDE_MODELS_FALLBACK, probeClaudeModels, resolveClaudeModels } from "./claude-models.ts"
+import { CLAUDE_MODELS_FALLBACK, keepClaudeModels, onClaudeModelsResolved, peekClaudeModels, probeClaudeModels, readClaudeModels, resetClaudeModelsCache, resolveClaudeModels } from "./claude-models.ts"
 import { CLAUDE_CODE_VERSION, provisionedBinary, runtimesRoot } from "../runtimes.ts"
 
 // The REAL answer of `supportedModels()` on Claude Code 2.1.281 (2026-09-24), fields verbatim, trimmed
@@ -102,6 +105,51 @@ test("the 1M suffix on an alias row still names the alias", () => {
 // LIVE: the provisioned pin answers, and every alias Frizz offers resolves to an edition on it. This is
 // the check that a pin bump cannot silently return the picker to bare family words. Skipped when the
 // pin has not been provisioned on this machine (a fresh clone before first boot).
+// The scripted runtime answers the probe for real, over the SDK, with one model: Haiku 5.5.
+test("a server starts on the catalogue the last one resolved, and is told only of another", { skip: process.platform === "win32" && "the scripted runtime is a #! script" }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "frizz-claude-models-"))
+  const path = join(root, "cache", "claude-models.json")
+  const claudeBin = fileURLToPath(new URL("../../../../scripts/scripted-claude.mjs", import.meta.url))
+  let told = 0
+  const unsubscribe = onClaudeModelsResolved(() => { told++ })
+  const start = async () => {
+    resetClaudeModelsCache()
+    told = 0
+    keepClaudeModels(path)
+    const first = peekClaudeModels()
+    const log: string[] = []
+    await readClaudeModels({ claudeBin, cwd: root, log: (line) => log.push(line) })
+    assert.deepEqual(log, [])
+    return { first, told, last: peekClaudeModels() }
+  }
+  try {
+    const before = await start()
+    assert.equal(before.first, undefined)
+    assert.equal(before.told, 1)
+    assert.equal(before.last?.find((m) => m.alias === "haiku")?.label, "Haiku 5.5")
+
+    const after = await start()
+    assert.deepEqual(after.first, before.last)
+    assert.equal(after.told, 0)
+    assert.equal(after.last, after.first, "the same list, by identity: the board keeps the views it built from it")
+
+    writeFileSync(path, readFileSync(path, "utf8").replaceAll("5.5", "4.5"))
+    const moved = await start()
+    assert.equal(moved.first?.find((m) => m.alias === "haiku")?.label, "Haiku 4.5")
+    assert.equal(moved.told, 1)
+    assert.deepEqual(moved.last, before.last)
+
+    writeFileSync(path, '[{"alias":')
+    const torn = await start()
+    assert.equal(torn.first, undefined)
+    assert.deepEqual(torn.last, before.last)
+  } finally {
+    unsubscribe()
+    resetClaudeModelsCache()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test("the pinned Claude Code resolves every alias to an edition", { skip: !provisionedBinary("claude", runtimesRoot(process.env), CLAUDE_CODE_VERSION) && `Claude Code ${CLAUDE_CODE_VERSION} is not provisioned` }, async () => {
   const bin = provisionedBinary("claude", runtimesRoot(process.env), CLAUDE_CODE_VERSION)!
   const models = await probeClaudeModels(bin, homedir())
