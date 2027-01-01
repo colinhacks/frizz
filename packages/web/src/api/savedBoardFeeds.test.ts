@@ -2,8 +2,9 @@ import { after, before, test } from "node:test"
 import assert from "node:assert/strict"
 import type { BoardSnapshot, BoardState, SocketServerMsg, ThreadView } from "@frizz/shared"
 
-// A PHONE OPENING ON THE BOARD IT KEPT (lib/savedBoards.ts), through the real feeds: what goes on the page
-// before the server answers, what ends that, and what waits for it.
+// A PAGE DRAWN FROM A BOARD IT KEPT (lib/savedBoards.ts), through the real feeds: what goes on the page before
+// the server answers, what ends that, and what waits for it. First a phone opening on the copy it has on disk,
+// then any page moving between projects.
 
 class FakeWebSocket {
   static readonly CONNECTING = 0
@@ -59,10 +60,10 @@ const now = async (work: Promise<unknown>) => {
   const pending = {}
   assert.notEqual(await Promise.race([work, settle().then(() => pending)]), pending, "still waiting")
 }
-const answerBoard = async (project: string, ids: string[], seq: number, threads = ids.map(thread)) => {
+const answerBoard = async (project: string, ids: string[], seq: number, threads = ids.map(thread), bootId = "boot") => {
   const at = requests.findLastIndex((r) => r.name === "boardState" && r.project === project)
   const [read] = requests.splice(at, 1)
-  read!.resolve(new Response(JSON.stringify({ result: { board: { ...boardOf(project, []), threads }, seq, bootId: "boot" } })))
+  read!.resolve(new Response(JSON.stringify({ result: { board: { ...boardOf(project, []), threads }, seq, bootId } })))
   await settle()
 }
 
@@ -90,16 +91,21 @@ async function app() {
   const saved = await import("../lib/savedBoards.ts")
   const { rpc, rpcFor } = await import("./rpc.ts")
   const { withDeliveryRetry } = await import("../lib/eagerComposerSubmission.ts")
-  const go = async (path: string) => {
+  /** Move to another board, as a click on the rail does. */
+  const go = async (path: string, opening = false) => {
     here.pathname = path
     resetProjectState()
+    if (opening) saved.forgetBoardsInPage()
     requests.length = 0
+    FakeWebSocket.instances.length = 0
     if (path === "/console") socket.bindConsole()
     else socket.rebindProject()
     await settle()
   }
+  /** Land there on a page that has shown no board, as an app just opened has not. */
+  const open = (path: string) => go(path, true)
   const ids = () => store.board?.threads.map((t) => t.id).sort() ?? null
-  return { store, resolveRoutedThread, consoleFeed, saved, rpc, rpcFor, withDeliveryRetry, go, ids }
+  return { store, resolveRoutedThread, consoleFeed, saved, rpc, rpcFor, withDeliveryRetry, go, open, ids }
 }
 
 before(async () => {
@@ -131,9 +137,9 @@ after(() => {
 })
 
 test("the kept board is drawn until the live one answers, and a live board is kept for next time", async () => {
-  const { go, ids, saved } = await app()
+  const { open, ids, saved } = await app()
   keep("acme", ["old"])
-  await go("/project/acme")
+  await open("/project/acme")
   assert.deepEqual(ids(), ["old"])
   assert.equal(saved.boardIsSaved(""), true)
   await answerBoard("acme", ["new"], 9)
@@ -145,33 +151,33 @@ test("the kept board is drawn until the live one answers, and a live board is ke
 })
 
 test("a read that finds nothing changed still makes the kept board the live one", async () => {
-  const { go, saved } = await app()
+  const { open, saved } = await app()
   keep("acme", ["same"], { seq: 9 })
-  await go("/project/acme")
+  await open("/project/acme")
   await answerBoard("acme", ["same"], 9)
   assert.equal(saved.boardIsSaved(""), false)
 })
 
 test("a board from another build, an old one, and a computer's page are not drawn from", async () => {
-  const { go, ids } = await app()
+  const { open, ids } = await app()
   keep("acme", ["old"], { build: "/assets/two.js" })
-  await go("/project/acme")
+  await open("/project/acme")
   assert.equal(ids(), null)
   keep("acme", ["old"], { age: 15 * 24 * 60 * 60_000 })
-  await go("/project/acme")
+  await open("/project/acme")
   assert.equal(ids(), null)
   keep("acme", ["old"])
   phone = false
-  await go("/project/acme")
+  await open("/project/acme")
   phone = true
   assert.equal(ids(), null)
 })
 
 test("a kept board never lands on a page that moved to another project, or over a live one", async () => {
-  const { go, ids } = await app()
+  const { open, ids } = await app()
   keep("acme", ["old"])
-  const leaving = go("/project/acme")
-  await go("/project/globex")
+  const leaving = open("/project/acme")
+  await open("/project/globex")
   await leaving
   assert.equal(ids(), null)
   await answerBoard("globex", ["live"], 2)
@@ -179,27 +185,27 @@ test("a kept board never lands on a page that moved to another project, or over 
 })
 
 test("leaving a project keeps its board as it stood", async () => {
-  const { go } = await app()
+  const { open } = await app()
   disk.clear()
-  await go("/project/acme")
+  await open("/project/acme")
   await answerBoard("acme", ["latest"], 12)
-  await go("/project/globex")
+  await open("/project/globex")
   await elapse(0)
   assert.equal((await held("acme"))?.seq, 12)
 
   // The address moves to the Console before the page lets go of the project's board.
   disk.clear()
-  await go("/project/acme")
+  await open("/project/acme")
   await answerBoard("acme", ["later"], 13)
-  await go("/console")
+  await open("/console")
   await elapse(0)
   assert.equal((await held("acme"))?.seq, 13)
 })
 
 test("a write waits for the live board, and one that waited too long is handed back for good", async () => {
-  const { go, rpc, withDeliveryRetry } = await app()
+  const { open, rpc, withDeliveryRetry } = await app()
   keep("acme", ["old"])
-  await go("/project/acme")
+  await open("/project/acme")
   const sent = rpc.followUp({ slug: "old" } as never)
   await settle()
   assert.equal(inFlight("followUp", "acme").length, 0)
@@ -214,7 +220,7 @@ test("a write waits for the live board, and one that waited too long is handed b
     () => assert.fail("sent"),
     () => assert.equal(inFlight("followUp", "acme").length, 0),
   )
-  await go("/project/acme")
+  await open("/project/acme")
   const late = handedBack()
   await settle()
   await elapse(20_000)
@@ -224,12 +230,12 @@ test("a write waits for the live board, and one that waited too long is handed b
 })
 
 test("a write still waiting when the page leaves its board is never sent", async () => {
-  const { go, rpc, rpcFor, consoleFeed } = await app()
+  const { open, rpc, rpcFor, consoleFeed } = await app()
   keep("acme", ["old"])
-  await go("/project/acme")
+  await open("/project/acme")
   const fromProject = assert.rejects(rpc.followUp({ slug: "old" } as never) as never)
   await settle()
-  await go("/console")
+  await open("/console")
   await now(fromProject)
   consoleFeed.setConsoleProjects(["acme"], false)
   await settle()
@@ -241,14 +247,14 @@ test("a write still waiting when the page leaves its board is never sent", async
 })
 
 test("a Done goes out only if its thread is still at the rest the kept row showed", async () => {
-  const { go, rpc, rpcFor, consoleFeed } = await app()
+  const { open, rpc, rpcFor, consoleFeed } = await app()
   const at = (id: string, minute: string) => ({ ...thread(id), lastAssistantAt: `2026-01-01T00:${minute}:00Z` }) as ThreadView
   const handedBack: string[] = []
   const done = (api: typeof rpc, slug: string) => void api.completeThread({ slug, sessionId: "s", terminateLive: false }).catch(() => handedBack.push(slug))
   for (const path of ["/console", "/project/acme"]) {
     const board = { ...boardOf("acme", []), threads: [at("same", "01"), at("moved", "01")] }
     disk.set(entry("acme"), new Response(JSON.stringify({ board, seq: 5, bootId: "boot" }), { headers: { "x-frizz-build": "/assets/one.js", "x-frizz-saved-at": String(Date.now()) } }))
-    await go(path)
+    await open(path)
     if (path === "/console") consoleFeed.setConsoleProjects(["acme"])
     await settle()
     const api = path === "/console" ? rpcFor("acme") : rpc
@@ -263,9 +269,9 @@ test("a Done goes out only if its thread is still at the rest the kept row showe
 })
 
 test("the Console is disconnected, not connecting, once the server's list of projects can't be read", async () => {
-  const { go, consoleFeed, store } = await app()
+  const { open, consoleFeed, store } = await app()
   keep("acme", ["a"])
-  await go("/console")
+  await open("/console")
   consoleFeed.setConsoleProjects(["acme"], false)
   assert.equal(store.connection, "connecting")
   consoleFeed.noteProjectsUnread()
@@ -275,9 +281,9 @@ test("the Console is disconnected, not connecting, once the server's list of pro
 })
 
 test("a thread the kept board lacks is asked for, not called missing", async () => {
-  const { go, store, resolveRoutedThread } = await app()
+  const { open, store, resolveRoutedThread } = await app()
   keep("acme", ["old"])
-  await go("/project/acme")
+  await open("/project/acme")
   store.routeThreadSlug = "started-since"
   resolveRoutedThread()
   await settle()
@@ -287,11 +293,11 @@ test("a thread the kept board lacks is asked for, not called missing", async () 
 })
 
 test("the Console draws each project's kept board, connects to the ones the server names, and marks each until it answers", async () => {
-  const { go, ids, saved, consoleFeed, rpcFor, store, resolveRoutedThread } = await app()
+  const { open, ids, saved, consoleFeed, rpcFor, store, resolveRoutedThread } = await app()
   keep("acme", ["a"])
   keep("globex", ["g"])
   keep("gone", ["x"])
-  await go("/console")
+  await open("/console")
   FakeWebSocket.instances.length = 0
   consoleFeed.setConsoleProjects(["acme", "globex", "gone"], false)
   await settle()
@@ -325,14 +331,132 @@ test("the Console draws each project's kept board, connects to the ones the serv
   assert.equal((await held("globex"))?.seq, 5, "a board nobody vouched for is not written back")
 })
 
-test("signing out forgets every board, and the page keeps no more", async () => {
-  const { go } = await app()
-  const { forgetSavedBoards } = await import("../lib/savedBoards.ts")
+/** The server's side of the socket the page just opened to `project`. */
+const serverOf = (project: string) => {
+  const socket = FakeWebSocket.instances.findLast((each) => each.url.includes(`/${project}/ws`))
+  assert.ok(socket, `a socket to ${project}`)
+  return socket
+}
+const hello = (bootId = "boot"): SocketServerMsg => ({ t: "hello", bootId, seq: 0, ping: true })
+
+test("a computer's page moving back to a project draws it at once, and asks only for what changed", async () => {
+  const { go, open, ids, saved, rpc } = await app()
+  phone = false
+  disk.clear()
+  await open("/project/acme")
+  await answerBoard("acme", ["a"], 9)
+  await go("/project/globex")
+  await answerBoard("globex", ["g"], 3)
+
+  const moving = go("/project/acme")
+  assert.deepEqual(ids(), ["a"], "before anything is awaited")
+  await moving
+  assert.equal(inFlight("boardState", "acme").length, 0)
+
+  const held = rpc.followUp({ slug: "a" } as never)
+  const socket = serverOf("acme")
+  socket.say(hello())
+  await settle()
+  assert.deepEqual(socket.sent, [{ t: "board", bootId: "boot", seq: 9 }, { t: "ping" }])
+  assert.equal(inFlight("followUp", "acme").length, 0, "the server may yet say something changed")
+  socket.say({ t: "hb" })
+  await settle()
+  assert.equal(saved.boardIsSaved(""), false)
+  const [write] = inFlight("followUp", "acme")
+  assert.ok(write, "nothing had")
+  write.resolve(new Response(JSON.stringify({ result: { ok: true } })))
+  await held
+
+  await go("/project/globex")
+  serverOf("globex").say(hello())
+  serverOf("globex").say({ t: "event", event: { type: "board-delta", bootId: "boot", seq: 5, from: 3, upserts: [thread("h")], removed: ["g"] } })
+  await settle()
+  assert.deepEqual([ids(), saved.boardIsSaved("")], [["h"], false])
+  assert.equal(disk.size, 0, "a computer writes none to disk")
+  phone = true
+})
+
+test("a Done clicked as a computer's page moves back is held back when its thread moved on meanwhile", async () => {
+  const { go, open, rpc } = await app()
+  phone = false
+  await open("/project/acme")
+  await answerBoard("acme", ["same", "moved"], 9)
+  await go("/project/globex")
   await go("/project/acme")
+  const handedBack: string[] = []
+  for (const slug of ["same", "moved"]) void rpc.completeThread({ slug, sessionId: "s", terminateLive: false }).catch(() => handedBack.push(slug))
+  const moved = { ...thread("moved"), lastAssistantAt: "2026-01-01T00:02:00Z" } as ThreadView
+  serverOf("acme").say(hello())
+  serverOf("acme").say({ t: "event", event: { type: "board-delta", bootId: "boot", seq: 10, from: 9, upserts: [moved], removed: [] } })
+  serverOf("acme").say({ t: "hb" })
+  await settle()
+  assert.deepEqual([handedBack, inFlight("completeThread", "acme").length], [["moved"], 1])
+  phone = true
+})
+
+test("a board the server can't carry on, or from before it restarted, is read again", async () => {
+  const { go, open, saved } = await app()
+  phone = false
+  for (const answer of ["resync", "restart"] as const) {
+    await open("/project/acme")
+    await answerBoard("acme", ["a"], 9)
+    await go("/project/globex")
+    await go("/project/acme")
+    const socket = serverOf("acme")
+    socket.say(hello(answer === "restart" ? "boot-2" : "boot"))
+    if (answer === "resync") socket.say({ t: "board-resync", reason: "expired" })
+    socket.say({ t: "hb" })
+    await settle()
+    assert.equal(saved.boardIsSaved(""), true, answer)
+    await answerBoard("acme", ["b"], 2, undefined, answer === "restart" ? "boot-2" : "boot")
+    assert.equal(saved.boardIsSaved(""), false, answer)
+  }
+  phone = true
+})
+
+test("All projects and a project hand each other their boards", async () => {
+  const { go, open, ids, consoleFeed, saved } = await app()
+  phone = false
+  await open("/console")
+  consoleFeed.setConsoleProjects(["acme", "globex"])
+  await answerBoard("acme", ["a"], 9)
+  assert.equal(ids(), null, "waits for every project")
+  await answerBoard("globex", ["g"], 3)
+
+  await go("/project/acme")
+  assert.deepEqual([ids(), inFlight("boardState", "acme").length], [["a"], 0])
+  serverOf("acme").say(hello())
+  serverOf("acme").say({ t: "event", event: { type: "board-delta", bootId: "boot", seq: 10, upserts: [thread("b")], removed: [] } })
+
+  await go("/console")
+  consoleFeed.setConsoleProjects(["acme", "globex"])
+  assert.deepEqual(ids(), ["acme~a", "acme~b", "globex~g"], "as each was last shown")
+  await settle()
+  assert.equal(requests.filter((r) => r.name === "boardState").length, 0)
+  serverOf("acme").say(hello())
+  assert.deepEqual(serverOf("acme").sent.slice(0, 1), [{ t: "board", bootId: "boot", seq: 10 }])
+  serverOf("acme").say({ t: "hb" })
+  assert.deepEqual([saved.boardIsSaved("acme"), saved.boardIsSaved("globex")], [false, true])
+
+  await go("/project/acme")
+  await go("/console")
+  consoleFeed.setConsoleProjects(["acme", "globex", "initech"])
+  assert.equal(ids(), null, "a project this page has not shown is waited for, as before")
+  await settle()
+  await answerBoard("initech", ["i"], 1)
+  assert.deepEqual(ids(), ["acme~a", "acme~b", "globex~g", "initech~i"])
+  phone = true
+})
+
+test("signing out forgets every board, and the page keeps no more", async () => {
+  const { open } = await app()
+  const { boardInPage, forgetSavedBoards } = await import("../lib/savedBoards.ts")
+  await open("/project/acme")
   await answerBoard("acme", ["live"], 20)
   forgetSavedBoards()
   await elapse(3_000)
-  await go("/project/globex")
+  await open("/project/globex")
   await elapse(0)
   assert.equal(disk.size, 0)
+  assert.equal(boardInPage("acme"), null)
 })

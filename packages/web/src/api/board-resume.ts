@@ -33,6 +33,8 @@ export interface BoardResumeFeed {
   held(): { bootId: string; seq: number } | null
   /** Name a (boot, seq) on the live socket. Called only between `hello` and `dropped`. */
   send(bootId: string, seq: number): void
+  /** The server has answered for the board held: it is current, whether or not anything had changed. */
+  current(): void
 }
 
 // Reads past the second in a row without the socket making progress wait, doubling from this, so a
@@ -48,6 +50,9 @@ export class BoardResume {
   private serverBoot: string | null = null
   // Reads since the socket last made progress (a hello, or a delta applied).
   private reads = 0
+  // A (boot, seq) was named and the server has not said whether anything was missed. It says nothing when
+  // nothing was, but it takes a socket's messages in order, so its next heartbeat says so for it.
+  private asked = false
   // Bumped by reset(): a read started for what the feed showed before must not land on what it shows now.
   private generation = 0
 
@@ -68,11 +73,20 @@ export class BoardResume {
   /** The socket is gone. The board and its seq stay; the next hello resumes from them. */
   dropped(): void {
     this.serverBoot = null
+    this.asked = false
   }
 
   /** The server cannot resume from the seq named, or a delta skipped one: read the board again. */
   resync(): void {
+    this.asked = false
     this.read()
+  }
+
+  /** A heartbeat, or the answer to a ping: whatever the seq named had missed came ahead of it. */
+  heartbeat(): void {
+    if (!this.asked) return
+    this.asked = false
+    this.feed.current()
   }
 
   /** A delta applied: the socket is delivering, so the next disagreement reads at once. */
@@ -85,6 +99,7 @@ export class BoardResume {
     this.generation++
     this.reading = false
     this.serverBoot = null
+    this.asked = false
     this.reads = 0
     if (this.retryTimer) clearTimeout(this.retryTimer)
     this.retryTimer = null
@@ -95,6 +110,7 @@ export class BoardResume {
     const held = this.feed.held()
     // A board from another boot cannot be resumed; asking would only earn a resync.
     if (!held || held.bootId !== this.serverBoot) return this.read()
+    this.asked = true
     this.feed.send(held.bootId, held.seq)
   }
 

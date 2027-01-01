@@ -8,7 +8,7 @@ import { setMessageSource } from "../lib/messageSearch.ts"
 import { ELSEWHERE } from "../lib/searchScopes.ts"
 import { BoardStream, refreshProjectList } from "./board-stream.ts"
 import { BoardResume } from "./board-resume.ts"
-import { readSavedBoard } from "../lib/savedBoards.ts"
+import { boardInPage, boardIsSaved, readSavedBoard } from "../lib/savedBoards.ts"
 import { noteServerBootId } from "./boot.ts"
 import { rpc, rpcFor } from "./rpc.ts"
 import { connectSSE, rebindSSEProject, suspendSSE } from "./sse.ts"
@@ -112,17 +112,31 @@ const resume = new BoardResume({
   adopt: (state) => stream.adopt(state),
   held: () => stream.held(),
   send: (bootId, seq) => {
-    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "board", bootId, seq } satisfies SocketClientMsg))
+    if (!ws || ws.readyState !== WebSocket.OPEN) return
+    ws.send(JSON.stringify({ t: "board", bootId, seq } satisfies SocketClientMsg))
+    // Something may be waiting on the answer, and the next heartbeat can be ten seconds off.
+    if (serverTakesPing && boardIsSaved("")) ws.send(JSON.stringify({ t: "ping" } satisfies SocketClientMsg))
   },
+  current: () => stream.live(),
 })
 
-/** Draw the board this phone last saw, if the page is still on that project and has no board yet. */
-function restoreSavedBoard(): void {
+/**
+ * Draw the board this page last showed of its project, and say whether it had one: the socket carries it on
+ * from there. A phone that has just opened has none, and draws the one it kept on disk, if it is still on that
+ * project with no board by then.
+ */
+function restoreSavedBoard(): boolean {
   const project = projectSlug()
-  if (!project) return
+  if (!project) return false
+  const held = boardInPage(project)
+  if (held) {
+    stream.restore(held.state, held.savedAt)
+    return stream.held() !== null
+  }
   void readSavedBoard(project).then((saved) => {
     if (saved && feedIsBoundTo(project) && projectSlug() === project) stream.restore(saved.state, saved.savedAt)
   })
+  return false
 }
 
 // The Done threads the page's board read left out are read from the page's own project, and land on its
@@ -552,6 +566,7 @@ function handle(msg: SocketServerMsg): boolean {
       scheduleBudgetRetry(msg.slug, msg.retryAfterMs)
       return false
     case "hb":
+      resume.heartbeat()
       return true // lastMsg already bumped
   }
 }
@@ -739,9 +754,9 @@ export function rebindProject(): void {
   // `0fb8574`, second instance, found while auditing the first.
   if (fellBack) rebindSSEProject()
   else {
-    // Read the new project's board now rather than when its socket says hello: the read is the long pole.
-    resume.prefetch()
-    restoreSavedBoard()
+    // A board the page already has needs only what changed since, which the socket sends. Any other is read now
+    // rather than when its socket says hello: the read is the long pole.
+    if (!restoreSavedBoard()) resume.prefetch()
     connect()
   }
 }

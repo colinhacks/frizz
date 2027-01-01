@@ -77,7 +77,7 @@ export class BoardStream {
   }
 
   /**
-   * Draw the board this phone kept from last time (lib/savedBoards.ts) while the live one is on its way. It
+   * Draw the board this page or this phone kept (lib/savedBoards.ts) while the live one is on its way. It
    * is a board whose connection dropped: the read replaces it, or a catch-up from its seq carries it on. Its
    * boot is not news of the server's, so `noteServerBootId` is not told.
    */
@@ -89,7 +89,7 @@ export class BoardStream {
   }
 
   /** The server vouched for the board on the page: nothing waits on it any more, and it is kept for next time. */
-  private live(): void {
+  live(): void {
     if (isConsolePath()) return
     clearBoardSaved("")
     const named = store.board?.projectSlug

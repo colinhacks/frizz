@@ -14,6 +14,7 @@ function harness() {
   const reads: { resolve: (s: BoardState) => void; reject: (e: Error) => void }[] = []
   const sent: { bootId: string; seq: number }[] = []
   let held: { bootId: string; seq: number } | null = null
+  let current = 0
   const resume = new BoardResume({
     read: () => new Promise<BoardState>((resolve, reject) => reads.push({ resolve, reject })),
     adopt: (state) => {
@@ -23,6 +24,7 @@ function harness() {
     },
     held: () => held,
     send: (bootId, seq) => sent.push({ bootId, seq }),
+    current: () => void current++,
   })
   const land = async (seq: number, bootId = "b1") => {
     const read = reads.shift()
@@ -30,8 +32,26 @@ function harness() {
     read.resolve({ board: {} as BoardSnapshot, seq, bootId })
     await settle()
   }
-  return { resume, reads, sent, land, hold: (seq: number, bootId = "b1") => { held = { bootId, seq } }, held: () => held }
+  return { resume, reads, sent, land, hold: (seq: number, bootId = "b1") => { held = { bootId, seq } }, held: () => held, current: () => current }
 }
+
+test("board resume: a heartbeat after a seq is named says nothing was missed, unless the server asked for a read", () => {
+  const h = harness()
+  h.hold(4)
+  h.resume.heartbeat()
+  assert.equal(h.current(), 0, "nothing was asked")
+  h.resume.hello("b1")
+  h.resume.heartbeat()
+  h.resume.heartbeat()
+  assert.equal(h.current(), 1)
+  for (const lost of ["resync", "dropped", "reset"] as const) {
+    h.resume.hello("b1")
+    h.resume[lost]()
+    h.resume.heartbeat()
+    assert.equal(h.current(), 1, lost)
+    h.resume.reset()
+  }
+})
 
 test("board resume: a read that lands before the hello is named on it; one that lands after, once it does", async () => {
   const early = harness()

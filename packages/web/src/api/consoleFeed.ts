@@ -15,7 +15,7 @@ import { rpcFor } from "./rpc.ts"
 import { writeTranscriptPush } from "./transcript-push.ts"
 import { cachedMessages, expandBoardDelta, serverTakes, TranscriptTails, WS_PATCH_QUERY, type ServerTakes } from "./wirePatch.ts"
 import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, readParentsOf, setDoneSource } from "../lib/doneHistory.ts"
-import { boardIsSaved, clearBoardSaved, keepBoard, markBoardSaved, readSavedBoard, stopKeepingBoard } from "../lib/savedBoards.ts"
+import { boardInPage, boardIsSaved, clearBoardSaved, keepBoard, markBoardSaved, readSavedBoard, stopKeepingBoard } from "../lib/savedBoards.ts"
 import { setSessionSource } from "../lib/sessionHistory.ts"
 import { setMessageSource } from "../lib/messageSearch.ts"
 
@@ -215,6 +215,8 @@ class ProjectFeed {
   keyframed = false
   /** Has the server said this project is open? Until then the feed only draws the board this phone kept. */
   started = false
+  // Its threads were drawn from the copy the page had, so only what changed since is asked for.
+  private fromPage = false
   // This project's board without its threads, which live on the merged one: what is kept with them.
   private head: BoardSnapshot | null = null
   private confirmed = false
@@ -254,8 +256,12 @@ class ProjectFeed {
       adopt: (state) => this.adopt(state),
       held: () => (this.boot !== null && this.seq >= 0 ? { bootId: this.boot, seq: this.seq } : null),
       send: (bootId, seq) => {
-        if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ t: "board", bootId, seq } satisfies SocketClientMsg))
+        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return
+        this.ws.send(JSON.stringify({ t: "board", bootId, seq } satisfies SocketClientMsg))
+        // As api/socket.ts asks: a write may be waiting on the answer.
+        if (this.takesPing && boardIsSaved(this.project)) this.ws.send(JSON.stringify({ t: "ping" } satisfies SocketClientMsg))
       },
+      current: () => this.live(),
     })
     // The Done threads this project's board left out are read from it, and land on the merged board keyed.
     setDoneSource(project, {
@@ -281,23 +287,33 @@ class ProjectFeed {
     })
   }
 
-  /** Read the board and open the socket together: the read is the long pole, so it does not wait for hello. */
+  /**
+   * Read the board and open the socket together: the read is the long pole, so it does not wait for hello. A
+   * board the page already had is not read again: the socket sends what changed since.
+   */
   start(): void {
     this.started = true
-    this.resume.prefetch()
+    if (!this.fromPage) this.resume.prefetch()
     this.connect()
   }
 
-  /** Draw this project's threads as this phone last saw them (lib/savedBoards.ts), until its board answers. */
+  /**
+   * Draw this project's threads as this page last showed them or, on a phone that has just opened, as it kept
+   * them on disk (lib/savedBoards.ts), until its board answers.
+   */
   restoreSaved(): void {
-    void readSavedBoard(this.project).then((saved) => {
-      if (!saved || this.closed || this.keyframed) return
-      const { board, bootId, seq } = saved.state
-      if (board.projectSlug && board.projectSlug !== this.project) return
-      if (!this.adoptKeyframe(board, saved.savedAt)) return
-      this.boot = bootId
-      this.seq = seq
-    })
+    const held = boardInPage(this.project)
+    this.fromPage = held !== null && this.drawSaved(held)
+    if (!held) void readSavedBoard(this.project).then((saved) => void (saved && this.drawSaved(saved)))
+  }
+
+  private drawSaved({ state: { board, bootId, seq }, savedAt }: { state: BoardState; savedAt: number }): boolean {
+    if (this.closed || this.keyframed) return false
+    if (board.projectSlug && board.projectSlug !== this.project) return false
+    if (!this.adoptKeyframe(board, savedAt)) return false
+    this.boot = bootId
+    this.seq = seq
+    return true
   }
 
   /** The server vouched for this project's threads on the merged board (api/board-stream.ts `live`). */
@@ -545,6 +561,7 @@ class ProjectFeed {
       // about; its own next poll carries it forward.
       if (this.boot !== held.bootId) return
       if ("resync" in out) this.resume.resync()
+      else if (out.deltas.length === 0) this.live()
       else for (const event of out.deltas) this.handleEvent(event)
     } catch {
       if (this.fellBack) {
@@ -611,6 +628,7 @@ class ProjectFeed {
         this.scheduleBudgetRetry(msg.slug, msg.retryAfterMs)
         return false
       case "hb":
+        this.resume.heartbeat()
         return true
     }
   }
@@ -880,15 +898,11 @@ export function setConsoleProjects(projects: readonly string[], confirmed = true
     draftCarrier = null
     feeds.values().next().value?.carryDrafts()
   }
-  for (const project of wanted) {
-    let feed = feeds.get(project)
-    if (!feed) {
-      feed = new ProjectFeed(project)
-      feeds.set(project, feed)
-      feed.restoreSaved()
-    }
-    if (confirmed && !feed.started) feed.start()
-  }
+  // Every new feed stands before any draws its board: the merged board is shown once none is waited for.
+  const fresh = [...wanted].filter((project) => !feeds.has(project))
+  for (const project of fresh) feeds.set(project, new ProjectFeed(project))
+  for (const project of fresh) feeds.get(project)!.restoreSaved()
+  if (confirmed) for (const feed of feeds.values()) if (!feed.started) feed.start()
   installHealth()
   reportConnection()
   // No project to wait for (none is open) publishes the empty board now; otherwise each board read asks.
@@ -936,6 +950,8 @@ export function startConsoleFeed(): void {
   // A restart keeps the projects it already has, so the set is known; a first start learns it from the
   // route (setConsoleProjects).
   projectsKnown = [...feeds.values()].some((feed) => feed.started)
+  // None of them has answered this start, which the first to draw its board would otherwise show as the whole.
+  for (const feed of feeds.values()) feed.keyframed = false
   for (const feed of feeds.values()) feed.restart()
   store.connection = "connecting"
   if (publishDeadline) clearTimeout(publishDeadline)

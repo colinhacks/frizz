@@ -3,19 +3,23 @@ import { proxy, useSnapshot } from "valtio"
 import { isMobileViewport } from "./mobile.ts"
 import { runningEntry } from "./staleBundle.ts"
 
-// THE LAST BOARD THIS PHONE SAW, drawn as soon as the app opens while the live one is on its way.
+// THE LAST BOARD THIS PAGE OR THIS PHONE SAW, drawn at once while the live one is on its way.
 //
-// A phone's app is thrown away between visits, and opening it drew placeholders until the board came back over
-// the relay. Each project's board is kept here with the (boot, seq) it stood at, which makes it what a feed
-// whose connection dropped holds (api/board-resume.ts): it goes onto the page through the same door, and the
-// live read or the socket's catch-up carries it on from there.
+// Each project's board is kept with the (boot, seq) it stood at, which makes it what a feed whose connection
+// dropped holds (api/board-resume.ts): it goes onto the page through the same door, and the live read or the
+// socket's catch-up carries it on from there. It is kept in two places.
 //
-// UNTIL ONE OF THOSE LANDS THE BOARD IS MARKED SAVED. The phone's board says so (SavedBoardNote.tsx), and a
+// IN THE PAGE, on every device, for moving between projects and All projects. A move threw the board away and
+// read it again, All projects waiting for every project's, so each one drew an empty board and, past 250ms, its
+// placeholders. What a move leaves behind is now what the next one starts from, and the socket catches it up
+// with no read at all (api/socket.ts rebindProject, api/consoleFeed.ts ProjectFeed).
+//
+// ON DISK, on a phone alone, whose app is thrown away between visits: opening it drew placeholders until the
+// board came back over the relay. A computer keeps its tab, so it has the copy in the page.
+//
+// UNTIL THE SERVER ANSWERS THE BOARD IS MARKED SAVED. The phone's board says so (SavedBoardNote.tsx), and a
 // write to that project waits for the answer (api/rpc.ts), so nothing is sent off a board nobody vouched for.
 // A Done or a snooze is then sent only if the thread is still at the rest its row showed.
-//
-// A PHONE'S ALONE. On a computer the board is milliseconds away, and its pane opens the top of the queue by
-// itself: off a saved board that is a thread already dealt with, left open once the live board lands.
 //
 // A board names threads and quotes their last words, so signing out forgets every one (api/signOut.ts). One
 // saved by another build is never read, because its shape is that build's. A phone signed out from the computer
@@ -92,18 +96,25 @@ export interface LiveBoard {
 }
 
 const live = new Map<string, () => LiveBoard | null>()
+/** The boards the page has let go of, as they stood. */
+const inPage = new Map<string, LiveBoard & { at: number }>()
 const written = new Map<string, string>()
 let signedOut = false
 let watching = false
 let pruned = false
 
+/** Is a board written to disk here? */
 const usable = () => !signedOut && typeof caches !== "undefined" && isMobileViewport()
 
-/** Keep `project`'s board from here on: shortly after this, and each time the app is put away. */
+/**
+ * Keep `project`'s board from here on: in the page once it lets go of it and, on a phone, on disk shortly after
+ * this and each time the app is put away.
+ */
 export function keepBoard(project: string, read: () => LiveBoard | null): void {
-  if (!usable()) return
+  if (signedOut) return
   const known = live.has(project)
   live.set(project, read)
+  if (!usable()) return
   if (!watching) {
     watching = true
     document.addEventListener("visibilitychange", () => {
@@ -117,6 +128,7 @@ export function keepBoard(project: string, read: () => LiveBoard | null): void {
 export function letGoOfBoards(): void {
   const leaving = [...live].map(([project, read]) => [project, read()] as const)
   live.clear()
+  for (const [project, now] of leaving) if (now) inPage.set(project, { ...now, at: Date.now() })
   for (const scope of Object.keys(marks.savedAt)) endSaved(scope, false)
   // Written once the page has moved on: a large board takes a few milliseconds to spell out.
   setTimeout(() => {
@@ -167,6 +179,18 @@ const fresh = (entry: Response) => Date.now() - Number(entry.headers.get(SAVED_A
 
 // ── reading one back ───────────────────────────────────────────────────────────────────────────────
 
+/** The board this page last showed of `project`, or null when it has shown none since it loaded. */
+export function boardInPage(project: string): { state: BoardState; savedAt: number } | null {
+  const held = inPage.get(project)
+  // A copy of its own: a delta patches the board on the page in place.
+  return held ? { state: { bootId: held.bootId, seq: held.seq, board: { ...held.board() } }, savedAt: held.at } : null
+}
+
+/** As a page that has just loaded. Exported for tests. */
+export function forgetBoardsInPage(): void {
+  inPage.clear()
+}
+
 export async function readSavedBoard(project: string): Promise<{ state: BoardState; savedAt: number } | null> {
   if (!usable()) return null
   try {
@@ -184,5 +208,6 @@ export async function readSavedBoard(project: string): Promise<{ state: BoardSta
 export function forgetSavedBoards(): void {
   signedOut = true
   live.clear()
+  inPage.clear()
   if (typeof caches !== "undefined") void caches.delete(CACHE).catch(() => {})
 }
