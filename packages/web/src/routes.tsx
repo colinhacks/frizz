@@ -312,6 +312,7 @@ function GridPage({ chose, keepFeed = false }: { chose: boolean; keepFeed?: bool
   // as it was left. A layout effect, so no message lands between the commit and the keep.
   const [keep] = useState(keepFeed)
   useLayoutEffect(() => (keep ? keepConsoleFeedOn(location.pathname) : leaveConsole()), [keep])
+  // A document that loaded on `/` has no feed until the page here says it stays (api/socket.ts stayHome).
   useEffect(stayHome, [])
   // And while it is kept, it follows the projects: one removed or renamed here drops its connection now.
   useKeptConsoleFeedProjects(keep)
