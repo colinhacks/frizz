@@ -7,6 +7,7 @@ import { closeDrawerAnimated } from "./lib/overlays.ts"
 import { pageHasScrollRange, pinPageBody } from "./lib/pageScrollLock.ts"
 import { useProjectsList } from "./lib/projectsQueries.ts"
 import { captureReaderPin, readerPinDrift } from "./lib/readerPin.ts"
+import { useSavedBoardAt } from "./lib/savedBoards.ts"
 import { startRouter } from "./lib/router.ts"
 import { CONSOLE_MIRROR, nextSidebarPresence, readRailHeight, readSidebarMirror, writeSidebarMirror, type SidebarPresence } from "./lib/sidebarPresence.ts"
 import { consoleFeedPending } from "./api/consoleFeed.ts"
@@ -224,7 +225,9 @@ export function App() {
   // Settle a parked `?thread=<slug>` URL. It waits for the board, which says whether the thread exists in
   // this project and so whether the pane can show it. (resolveRoutedThread no-ops unless there is a parked
   // slug AND a board.)
-  useEffect(() => { resolveRoutedThread() }, [board, snap.routeThreadSlug])
+  // Asked again when a saved board (lib/savedBoards.ts) turns out to be the live one, which moves no thread.
+  const savedBoardAt = useSavedBoardAt()
+  useEffect(() => { resolveRoutedThread() }, [board, savedBoardAt, snap.routeThreadSlug])
   // The board has painted: fetch the thread surfaces while the browser is idle (components/lazySurfaces).
   useEffect(() => { if (board) preloadThreadSurfaces() }, [board])
 

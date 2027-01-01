@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { ProjectCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast } from "../store.ts"
-import { keepProjectCards } from "./projectCardKept.ts"
+import { keepOpenProjects, keepProjectCards } from "./projectCardKept.ts"
 import { pruneProjectIcons } from "./projectIconSeen.ts"
 import { isLoopbackUrl } from "./mobileThread.ts"
 
@@ -30,6 +30,12 @@ async function readProjectsList() {
   return projects
 }
 
+async function readProjectCounts() {
+  const counts = await rpc.projectsRailCounts()
+  keepOpenProjects(Object.keys(counts))
+  return counts
+}
+
 /**
  * How often the counts are asked for. Five seconds in the machine's own tab, where a request costs nothing. On
  * any other address (a phone through the relay, a tunnel, the LAN) thirty: each ask is about a kilobyte of
@@ -52,7 +58,7 @@ export function railCountsPollMs(href: string | undefined): number {
 export function useProjectCounts({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: ["projectsRailCounts"],
-    queryFn: () => rpc.projectsRailCounts(),
+    queryFn: readProjectCounts,
     refetchInterval: railCountsPollMs(typeof location === "undefined" ? undefined : location.href),
     // On here though it is off app-wide (main.tsx): a phone returning to the page would otherwise draw counts
     // up to a poll old. One small read, and react-query folds every reader's into it.

@@ -1,0 +1,184 @@
+import type { BoardSnapshot, BoardState } from "@frizz/shared"
+import { proxy, useSnapshot } from "valtio"
+import { isMobileViewport } from "./mobile.ts"
+import { runningEntry } from "./staleBundle.ts"
+
+// THE LAST BOARD THIS PHONE SAW, drawn as soon as the app opens while the live one is on its way.
+//
+// A phone's app is thrown away between visits, and opening it drew placeholders until the board came back over
+// the relay. Each project's board is kept here with the (boot, seq) it stood at, which makes it what a feed
+// whose connection dropped holds (api/board-resume.ts): it goes onto the page through the same door, and the
+// live read or the socket's catch-up carries it on from there.
+//
+// UNTIL ONE OF THOSE LANDS THE BOARD IS MARKED SAVED. The phone's board says so (SavedBoardNote.tsx), and a
+// write to that project waits for the answer (api/rpc.ts), so nothing is sent off a board nobody vouched for.
+//
+// A PHONE'S ALONE. On a computer the board is milliseconds away, and its pane opens the top of the queue by
+// itself: off a saved board that is a thread already dealt with, left open once the live board lands.
+//
+// A board names threads and quotes their last words, so signing out forgets every one (api/signOut.ts). One
+// saved by another build is never read, because its shape is that build's.
+
+const CACHE = "frizz-boards"
+const KEEP_FOR_MS = 14 * 24 * 60 * 60_000
+/** After a live board lands, so the save never competes with the first paint. */
+const SAVE_AFTER_MS = 3_000
+/** How long a write waits for the live board before it is handed back unsent. */
+const HOLD_WRITE_MS = 20_000
+const BUILD_HEADER = "x-frizz-build"
+const SAVED_AT_HEADER = "x-frizz-saved-at"
+
+const entryFor = (project: string) => `https://saved.invalid/${encodeURIComponent(project)}`
+
+// ── which boards on the page are saved ones ────────────────────────────────────────────────────────
+
+/** A scope is one project's board, as lib/doneHistory.ts has it: "" on a project's page, the slug on the Console. */
+const marks = proxy({ savedAt: {} as Record<string, number> })
+const waiting = new Map<string, Set<() => void>>()
+
+export function markBoardSaved(scope: string, savedAt: number): void {
+  marks.savedAt[scope] = savedAt
+}
+
+/** The live board answered for this scope, or the page let go of it. With no scope: every one. */
+export function clearBoardSaved(scope?: string): void {
+  for (const each of scope === undefined ? Object.keys(marks.savedAt) : [scope]) {
+    delete marks.savedAt[each]
+    const release = waiting.get(each)
+    waiting.delete(each)
+    for (const go of release ?? []) go()
+  }
+}
+
+export function boardIsSaved(scope: string): boolean {
+  return marks.savedAt[scope] !== undefined
+}
+
+/** When the oldest saved board on the page was saved, or null when every board on it is live. */
+export function useSavedBoardAt(): number | null {
+  const times = Object.values(useSnapshot(marks).savedAt)
+  return times.length ? Math.min(...times) : null
+}
+
+/** True once the scope's board is live, false when it took too long. */
+export function boardAnswered(scope: string): Promise<boolean> {
+  if (!boardIsSaved(scope)) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    const waiters = waiting.get(scope) ?? new Set()
+    waiting.set(scope, waiters)
+    const done = () => {
+      clearTimeout(timer)
+      resolve(true)
+    }
+    const timer = setTimeout(() => {
+      waiters.delete(done)
+      resolve(false)
+    }, HOLD_WRITE_MS)
+    waiters.add(done)
+  })
+}
+
+// ── keeping them ───────────────────────────────────────────────────────────────────────────────────
+
+/** A live board as it stands. `board` is called after the page may have moved on, so it holds what it needs. */
+export interface LiveBoard {
+  bootId: string
+  seq: number
+  board(): BoardSnapshot
+}
+
+const live = new Map<string, () => LiveBoard | null>()
+const written = new Map<string, string>()
+let signedOut = false
+let watching = false
+let pruned = false
+
+const usable = () => !signedOut && typeof caches !== "undefined" && isMobileViewport()
+
+/** Keep `project`'s board from here on: shortly after this, and each time the app is put away. */
+export function keepBoard(project: string, read: () => LiveBoard | null): void {
+  if (!usable()) return
+  const known = live.has(project)
+  live.set(project, read)
+  if (!watching) {
+    watching = true
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) for (const each of live.keys()) save(each)
+    })
+  }
+  if (!known) setTimeout(() => save(project), SAVE_AFTER_MS)
+}
+
+/** The page is about to drop the boards it shows (store.ts resetProjectState). What they hold now is kept. */
+export function letGoOfBoards(): void {
+  const leaving = [...live].map(([project, read]) => [project, read()] as const)
+  live.clear()
+  clearBoardSaved()
+  // Written once the page has moved on: a large board takes a few milliseconds to spell out.
+  setTimeout(() => {
+    for (const [project, now] of leaving) if (now) write(project, now)
+  })
+}
+
+/** One project left the Console (api/consoleFeed.ts). */
+export function stopKeepingBoard(project: string): void {
+  live.delete(project)
+  clearBoardSaved(project)
+}
+
+function save(project: string): void {
+  const now = live.get(project)?.()
+  if (now) write(project, now)
+}
+
+function write(project: string, { bootId, seq, board }: LiveBoard): void {
+  const at = `${bootId} ${seq}`
+  if (!usable() || written.get(project) === at) return
+  written.set(project, at)
+  const body = JSON.stringify({ bootId, seq, board: board() } satisfies BoardState)
+  void (async () => {
+    const cache = await caches.open(CACHE)
+    await cache.put(entryFor(project), new Response(body, { headers: { [BUILD_HEADER]: runningEntry() ?? "", [SAVED_AT_HEADER]: String(Date.now()) } }))
+    // Signed out while it was being written.
+    if (signedOut) await caches.delete(CACHE)
+    else if (!pruned) {
+      pruned = true
+      await prune(cache)
+    }
+  })().catch(() => {
+    // No room, or storage refused: the next open draws its placeholders.
+    written.delete(project)
+  })
+}
+
+/** A project that was removed is never read again, so nothing else would drop its board. */
+async function prune(cache: Cache): Promise<void> {
+  for (const key of await cache.keys()) {
+    const entry = await cache.match(key)
+    if (entry && !fresh(entry)) await cache.delete(key)
+  }
+}
+
+const fresh = (entry: Response) => Date.now() - Number(entry.headers.get(SAVED_AT_HEADER)) < KEEP_FOR_MS
+
+// ── reading one back ───────────────────────────────────────────────────────────────────────────────
+
+export async function readSavedBoard(project: string): Promise<{ state: BoardState; savedAt: number } | null> {
+  if (!usable()) return null
+  try {
+    const cache = await caches.open(CACHE)
+    const found = await cache.match(entryFor(project))
+    if (!found) return null
+    if (found.headers.get(BUILD_HEADER) !== (runningEntry() ?? "") || !fresh(found)) return null
+    return { state: (await found.json()) as BoardState, savedAt: Number(found.headers.get(SAVED_AT_HEADER)) }
+  } catch {
+    return null
+  }
+}
+
+/** Signing this device out: no board stays behind on it, and this page writes no more. */
+export function forgetSavedBoards(): void {
+  signedOut = true
+  live.clear()
+  if (typeof caches !== "undefined") void caches.delete(CACHE).catch(() => {})
+}

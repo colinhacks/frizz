@@ -1,0 +1,268 @@
+import { after, before, test } from "node:test"
+import assert from "node:assert/strict"
+import type { BoardSnapshot, BoardState, SocketServerMsg, ThreadView } from "@frizz/shared"
+
+// A PHONE OPENING ON THE BOARD IT KEPT (lib/savedBoards.ts), through the real feeds: what goes on the page
+// before the server answers, what ends that, and what waits for it.
+
+class FakeWebSocket {
+  static readonly CONNECTING = 0
+  static readonly OPEN = 1
+  static readonly CLOSING = 2
+  static readonly CLOSED = 3
+  static instances: FakeWebSocket[] = []
+  readonly sent: unknown[] = []
+  readyState = FakeWebSocket.CONNECTING
+  onopen: ((e: unknown) => void) | null = null
+  onmessage: ((e: unknown) => void) | null = null
+  onerror: ((e: unknown) => void) | null = null
+  onclose: ((e: unknown) => void) | null = null
+  constructor(readonly url: string) {
+    FakeWebSocket.instances.push(this)
+  }
+  say(message: SocketServerMsg): void {
+    this.readyState = FakeWebSocket.OPEN
+    this.onopen?.({})
+    this.onmessage?.({ data: JSON.stringify(message) })
+  }
+  send(data: string): void {
+    this.sent.push(JSON.parse(data))
+  }
+  close(): void {
+    this.readyState = FakeWebSocket.CLOSED
+  }
+}
+
+const disk = new Map<string, Response>()
+const cache = {
+  match: async (key: string | Request) => disk.get(String(key))?.clone(),
+  put: async (key: string, value: Response) => void disk.set(key, value),
+  delete: async (key: string) => disk.delete(key),
+  keys: async () => [...disk.keys()],
+}
+const entry = (project: string) => `https://saved.invalid/${project}`
+const held = async (project: string) => (await disk.get(entry(project))?.clone().json()) as BoardState | undefined
+
+const thread = (id: string): ThreadView => ({ id, title: id, dependsOn: [], needsYou: true }) as unknown as ThreadView
+const boardOf = (project: string, ids: string[]) => ({ projectDir: `/fixture/${project}`, projectName: project, projectLabel: project, projectSlug: project, threads: ids.map(thread), errors: [], warnings: [] }) as BoardSnapshot
+const keep = (project: string, ids: string[], { seq = 5, build = "/assets/one.js", age = 60_000 } = {}) =>
+  disk.set(entry(project), new Response(JSON.stringify({ board: boardOf(project, ids), seq, bootId: "boot" }), { headers: { "x-frizz-build": build, "x-frizz-saved-at": String(Date.now() - age) } }))
+
+interface Request { project: string; name: string; resolve: (response: Response) => void; reject: (error: unknown) => void }
+const requests: Request[] = []
+const inFlight = (name: string, project: string) => requests.filter((r) => r.name === name && r.project === project)
+const settle = async () => {
+  for (let i = 0; i < 12; i++) await new Promise((resolve) => setImmediate(resolve))
+}
+const answerBoard = async (project: string, ids: string[], seq: number, bootId = "boot") => {
+  const at = requests.findLastIndex((r) => r.name === "boardState" && r.project === project)
+  const [read] = requests.splice(at, 1)
+  read!.resolve(new Response(JSON.stringify({ result: { board: boardOf(project, ids), seq, bootId } })))
+  await settle()
+}
+
+/** The waits these tests step through by hand: the next task, the first save, a held write's limit. */
+const STEPPED = new Set([0, 3_000, 20_000])
+const timers = new Map<number, { fn: () => void; ms: number }>()
+/** Run every timer of `ms`, and leave the rest waiting. */
+const elapse = async (ms: number) => {
+  for (const [id, timer] of [...timers]) if (timer.ms === ms && timers.delete(id)) timer.fn()
+  await settle()
+}
+
+const here = { origin: "http://127.0.0.1:54917", href: "http://127.0.0.1:54917/", pathname: "/project/acme", search: "", reload: () => {}, replace: () => {}, assign: () => {} }
+let phone = true
+const globals = new Map<PropertyKey, PropertyDescriptor | undefined>()
+const install = (key: PropertyKey, value: unknown) => {
+  if (!globals.has(key)) globals.set(key, Object.getOwnPropertyDescriptor(globalThis, key))
+  Object.defineProperty(globalThis, key, { configurable: true, writable: true, value })
+}
+
+async function app() {
+  const { store, resetProjectState, resolveRoutedThread } = await import("../store.ts")
+  const socket = await import("./socket.ts")
+  const consoleFeed = await import("./consoleFeed.ts")
+  const saved = await import("../lib/savedBoards.ts")
+  const { rpc, rpcFor, isRetryableRpcError, isUnreachableRpcError } = await import("./rpc.ts")
+  const go = async (path: string) => {
+    here.pathname = path
+    resetProjectState()
+    requests.length = 0
+    if (path === "/console") socket.bindConsole()
+    else socket.rebindProject()
+    await settle()
+  }
+  const ids = () => store.board?.threads.map((t) => t.id).sort() ?? null
+  return { store, resolveRoutedThread, consoleFeed, saved, rpc, rpcFor, isRetryableRpcError, isUnreachableRpcError, go, ids }
+}
+
+before(async () => {
+  const quiet = { addEventListener: () => {}, removeEventListener: () => {} }
+  install("WebSocket", FakeWebSocket)
+  install("location", here)
+  install("window", { ...quiet, focus: () => {}, matchMedia: () => ({ ...quiet, get matches() { return phone } }) })
+  install("document", { ...quiet, readyState: "complete", hidden: false, querySelector: () => ({ getAttribute: () => "/assets/one.js" }) })
+  install("caches", { open: async () => cache, delete: async () => disk.clear() })
+  let id = 0
+  const real = { set: setTimeout, clear: clearTimeout }
+  install("setTimeout", (fn: () => void, ms = 0) => (STEPPED.has(ms) ? (timers.set(++id, { fn, ms }), id) : real.set(fn, ms).unref()))
+  install("clearTimeout", (timer: number) => void (timers.delete(timer) || real.clear(timer)))
+  install("setInterval", () => 0)
+  install("clearInterval", () => {})
+  install("fetch", (url: string) => new Promise((resolve, reject) => {
+    const [, , project, , name] = new URL(url, here.origin).pathname.split("/")
+    requests.push({ project: project!, name: name!, resolve, reject })
+  }))
+  const socket = await import("./socket.ts")
+  socket.connectSync({ getQueryData: () => undefined, setQueryData: () => {}, invalidateQueries: async () => {} } as never)
+})
+
+after(() => {
+  for (const [key, descriptor] of globals) {
+    if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+    else delete (globalThis as Record<PropertyKey, unknown>)[key]
+  }
+})
+
+test("the kept board is drawn until the live one answers, and a live board is kept for next time", async () => {
+  const { go, ids, saved } = await app()
+  keep("acme", ["old"])
+  await go("/project/acme")
+  assert.deepEqual(ids(), ["old"])
+  assert.equal(saved.boardIsSaved(""), true)
+  await answerBoard("acme", ["new"], 9)
+  assert.deepEqual(ids(), ["new"])
+  assert.equal(saved.boardIsSaved(""), false)
+  await elapse(3_000)
+  const after = await held("acme")
+  assert.deepEqual([after?.seq, after?.board.threads.map((t) => t.id)], [9, ["new"]])
+})
+
+test("a read that finds nothing changed still makes the kept board the live one", async () => {
+  const { go, saved } = await app()
+  keep("acme", ["same"], { seq: 9 })
+  await go("/project/acme")
+  await answerBoard("acme", ["same"], 9)
+  assert.equal(saved.boardIsSaved(""), false)
+})
+
+test("a board from another build, an old one, and a computer's page are not drawn from", async () => {
+  const { go, ids } = await app()
+  keep("acme", ["old"], { build: "/assets/two.js" })
+  await go("/project/acme")
+  assert.equal(ids(), null)
+  keep("acme", ["old"], { age: 15 * 24 * 60 * 60_000 })
+  await go("/project/acme")
+  assert.equal(ids(), null)
+  keep("acme", ["old"])
+  phone = false
+  await go("/project/acme")
+  phone = true
+  assert.equal(ids(), null)
+})
+
+test("a kept board never lands on a page that moved to another project, or over a live one", async () => {
+  const { go, ids } = await app()
+  keep("acme", ["old"])
+  const leaving = go("/project/acme")
+  await go("/project/globex")
+  await leaving
+  assert.equal(ids(), null)
+  await answerBoard("globex", ["live"], 2)
+  assert.deepEqual(ids(), ["live"])
+})
+
+test("leaving a project keeps its board as it stood", async () => {
+  const { go } = await app()
+  disk.clear()
+  await go("/project/acme")
+  await answerBoard("acme", ["latest"], 12)
+  await go("/project/globex")
+  await elapse(0)
+  assert.equal((await held("acme"))?.seq, 12)
+})
+
+test("a write waits for the live board, and one that waited too long is handed back unsent", async () => {
+  const { go, rpc, isRetryableRpcError, isUnreachableRpcError } = await app()
+  keep("acme", ["old"])
+  await go("/project/acme")
+  const sent = rpc.followUp({ slug: "old" } as never)
+  await settle()
+  assert.equal(inFlight("followUp", "acme").length, 0)
+  await answerBoard("acme", ["old"], 9)
+  const [write] = inFlight("followUp", "acme")
+  assert.ok(write, "sent once the board answered")
+  write.resolve(new Response(JSON.stringify({ result: { ok: true } })))
+  await sent
+
+  await go("/project/acme")
+  const lost = rpc.followUp({ slug: "old" } as never).then(() => null, (error: unknown) => error)
+  await settle()
+  await elapse(20_000)
+  const error = await lost
+  assert.equal(isRetryableRpcError(error) && isUnreachableRpcError(error), true)
+  assert.equal(inFlight("followUp", "acme").length, 0)
+})
+
+test("a thread the kept board lacks is asked for, not called missing", async () => {
+  const { go, store, resolveRoutedThread } = await app()
+  keep("acme", ["old"])
+  await go("/project/acme")
+  store.routeThreadSlug = "started-since"
+  resolveRoutedThread()
+  await settle()
+  assert.equal(store.routeThreadSlug, "started-since")
+  assert.equal(inFlight("boardThreads", "acme").length, 1)
+  store.routeThreadSlug = null
+})
+
+test("the Console draws each project's kept board, connects to the ones the server names, and marks each until it answers", async () => {
+  const { go, ids, saved, consoleFeed, rpcFor, store, resolveRoutedThread } = await app()
+  keep("acme", ["a"])
+  keep("globex", ["g"])
+  keep("gone", ["x"])
+  await go("/console")
+  FakeWebSocket.instances.length = 0
+  consoleFeed.setConsoleProjects(["acme", "globex", "gone"], false)
+  await settle()
+  assert.deepEqual(ids(), ["acme~a", "globex~g", "gone~x"])
+  assert.equal(FakeWebSocket.instances.length + requests.length, 0, "nothing is asked of a project the server has not named")
+
+  store.routeThreadSlug = "acme~a"
+  resolveRoutedThread()
+  assert.equal(store.routeThreadSlug, null, "a thread the kept board holds opens")
+  store.drawers = []
+  store.routeThreadSlug = "acme~started-since"
+  resolveRoutedThread()
+  assert.equal(store.routeThreadSlug, "acme~started-since", "one it lacks waits for the live board")
+  store.routeThreadSlug = null
+
+  consoleFeed.setConsoleProjects(["acme", "globex"])
+  await settle()
+  assert.deepEqual(ids(), ["acme~a", "globex~g"])
+  assert.equal(FakeWebSocket.instances.length, 2)
+  await answerBoard("acme", ["a", "b"], 9)
+  assert.deepEqual([saved.boardIsSaved("acme"), saved.boardIsSaved("globex")], [false, true])
+
+  void rpcFor("acme").followUp({ slug: "a" } as never)
+  void rpcFor("globex").followUp({ slug: "g" } as never)
+  await settle()
+  assert.deepEqual([inFlight("followUp", "acme").length, inFlight("followUp", "globex").length], [1, 0], "only the project still on its kept board waits")
+
+  await elapse(3_000)
+  const after = await held("acme")
+  assert.deepEqual([after?.seq, after?.board.projectSlug, after?.board.threads.map((t) => t.id)], [9, "acme", ["a", "b"]], "kept as the project's own page would keep it")
+  assert.equal((await held("globex"))?.seq, 5, "a board nobody vouched for is not written back")
+})
+
+test("signing out forgets every board, and the page keeps no more", async () => {
+  const { go } = await app()
+  const { forgetSavedBoards } = await import("../lib/savedBoards.ts")
+  await go("/project/acme")
+  await answerBoard("acme", ["live"], 20)
+  forgetSavedBoards()
+  await elapse(3_000)
+  await go("/project/globex")
+  await elapse(0)
+  assert.equal(disk.size, 0)
+})

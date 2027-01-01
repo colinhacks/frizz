@@ -3,7 +3,8 @@ import { evictExpiredRemoteSession } from "./signOut.ts"
 import { store } from "../store.ts"
 import { PROCEDURES, type Api, type ProcType, type RpcCallOpts } from "./contract.ts"
 import { FRIZZ_ROUTE_PREFIX, RELAY_UNSENT_TEXTS, RPC_CALL_HEADER } from "@frizz/shared"
-import { apiBase, isConsolePath, projectApiBase } from "../lib/base-path.ts"
+import { apiBase, isConsolePath, projectApiBase, projectSlug } from "../lib/base-path.ts"
+import { boardAnswered, boardIsSaved } from "../lib/savedBoards.ts"
 import { splitThreadKey, threadKey } from "../lib/threadKey.ts"
 
 export type { Api, ProcType, RpcCallOpts } from "./contract.ts"
@@ -268,6 +269,15 @@ const unanswered = (type: ProcType, opts?: RpcCallOpts) => (error: unknown): nev
   throw markUnreachable(type === "mutation" ? new Error(LOST_ANSWER_MESSAGE, { cause: error }) : error)
 }
 
+/**
+ * The board on this page that a call acts on, as lib/savedBoards.ts names it, or null when the page shows none
+ * of that project's: "" on a project's page, the project on the Console.
+ */
+function shownBoardOf(routed: RoutedCall): string | null {
+  if (isConsolePath()) return routed.project ?? null
+  return routed.project === undefined || routed.project === projectSlug() ? "" : null
+}
+
 let writing = 0
 
 /** Writes sent and not yet answered, which a reload would cut off (lib/parking.ts). */
@@ -295,14 +305,24 @@ async function call(name: string, type: ProcType, rawInput?: unknown, opts?: Rpc
     noteServerBootId(res.headers.get("x-frizz-boot")) // notice a server restart on any RPC roundtrip
     return finish(await parseRpcResponse(res, name).catch(unanswered(type, opts)))
   }
+  const board = fixedBase === undefined ? shownBoardOf(routed) : null
+  const send = async () => {
+    // The board on screen is the one this phone kept: nothing goes out until the server has answered for it.
+    if (board !== null && boardIsSaved(board)) {
+      if (!(await boardAnswered(board))) throw markUnreachable(markRetryable(new Error(UNSENT_MESSAGE)))
+      opts?.signal?.throwIfAborted()
+      assertMutationAllowedDuringControlPlaneTransition(type)
+    }
+    return fetch(`${base}/rpc/${name}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input ?? {}),
+      signal: opts?.signal,
+      ...(opts?.keepalive ? { keepalive: true } : {}),
+    }).catch(unanswered(type, opts))
+  }
   writing++
-  const res = await fetch(`${base}/rpc/${name}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input ?? {}),
-    signal: opts?.signal,
-    ...(opts?.keepalive ? { keepalive: true } : {}),
-  }).catch(unanswered(type, opts)).finally(() => { writing-- })
+  const res = await send().finally(() => { writing-- })
   noteServerBootId(res.headers.get("x-frizz-boot"))
   // The answer can be cut off after its headers too, and the body read then fails the same way.
   return finish(await parseRpcResponse(res, name).catch(unanswered(type, opts)))

@@ -22,7 +22,8 @@ import { ownedByThisPage } from "./lib/projectOwnership.ts"
 import { choseProjects, PROJECTS_HREF, setHomeView, useHomeView, withoutProjectsChoice } from "./lib/homeView.ts"
 import { useConsoleFeedProjects, useKeptConsoleFeedProjects } from "./lib/consoleProjects.ts"
 import { useConsoleGroupAddress } from "./lib/consoleBoard.ts"
-import { useIsMobile } from "./lib/mobile.ts"
+import { isMobileViewport, useIsMobile } from "./lib/mobile.ts"
+import { keptProjectCards } from "./lib/projectCardKept.ts"
 import { useMediaQuery } from "./lib/mediaQuery.ts"
 import { opensLastBoard, phoneHome, projectsPageFrom, projectsPageState, rememberedPhoneScope } from "./lib/phoneScope.ts"
 import { useProjectsList } from "./lib/projectsQueries.ts"
@@ -287,8 +288,12 @@ function GridArrival({ railShown }: { railShown: boolean }) {
 function LastBoardHome() {
   const registry = useProjectsList()
   const [remembered] = useState(rememberedPhoneScope)
-  if (registry.data === undefined && !registry.isError) return null
-  const to = registry.data ? phoneHome(registry.data, remembered) : null
+  // A phone goes by the list it kept, whose board it kept too (lib/savedBoards.ts). A project removed since is
+  // found out by its own board's read (api/project-address.ts).
+  const [kept] = useState(() => (isMobileViewport() ? keptProjectCards() : undefined))
+  const projects = registry.data ?? kept
+  if (projects === undefined && !registry.isError) return null
+  const to = projects ? phoneHome(projects, remembered) : null
   return to ? <Navigate to={to} replace /> : <GridPage chose={false} />
 }
 

@@ -82,15 +82,18 @@ function scopeOf(id: string): string {
   return splitThreadKey(id)?.project ?? ""
 }
 
-/** A board was read: its window replaces whatever this scope had paged in. */
-export function noteBoardKeyframe(scope: string, board: BoardSnapshot): void {
+/**
+ * A board was read: its window replaces whatever this scope had paged in. `saved` is a board this phone kept
+ * (lib/savedBoards.ts), which lacks every thread started since, so one it does not hold is asked for too.
+ */
+export function noteBoardKeyframe(scope: string, board: BoardSnapshot, saved = false): void {
   const key = sources.get(scope)?.key ?? ((slug: string) => slug)
   const before = board.olderDone?.before ?? null
   doneHistory.scopes[scope] = {
     before,
     boundary: before ? { at: before.at, id: key(before.id) } : null,
     doneCount: board.doneCount,
-    windowed: board.olderDone !== undefined,
+    windowed: saved || board.olderDone !== undefined,
     loading: false,
     failed: false,
     generation: ++generation,

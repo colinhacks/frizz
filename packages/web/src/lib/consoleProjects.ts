@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { subscribe } from "valtio"
 import type { ProjectCard } from "@frizz/shared"
 import { rpc, rpcFor, type Api } from "../api/rpc.ts"
@@ -6,6 +6,8 @@ import { isConsolePath } from "./base-path.ts"
 import { localFileHref } from "./markdownTargets.ts"
 import { consoleFeedActive, setConsoleProjects } from "../api/consoleFeed.ts"
 import { store } from "../store.ts"
+import { isMobileViewport } from "./mobile.ts"
+import { keptOpenProjects, keptProjectCards } from "./projectCardKept.ts"
 import { setProjectPathBases } from "./localPathBase.ts"
 import { useProjectCounts, useProjectsList } from "./projectsQueries.ts"
 
@@ -21,11 +23,13 @@ export interface ConsoleProjects {
   /** Open projects in rail order. */
   projects: ProjectCard[]
   bySlug: ReadonlyMap<string, ProjectCard>
-  /** False until both reads have answered once. */
+  /** False until both reads have answered once, or a phone has both from last time. */
   ready: boolean
+  /** The server's own answers, not the ones this phone kept (lib/projectCardKept.ts). */
+  confirmed: boolean
 }
 
-const NO_PROJECTS: ConsoleProjects = { projects: [], bySlug: new Map(), ready: false }
+const NO_PROJECTS: ConsoleProjects = { projects: [], bySlug: new Map(), ready: false, confirmed: false }
 
 /**
  * `enabled` false reads nothing and ANSWERS nothing — for a component that renders on a project's page too.
@@ -38,14 +42,19 @@ const NO_PROJECTS: ConsoleProjects = { projects: [], bySlug: new Map(), ready: f
 export function useConsoleProjectList(enabled = true): ConsoleProjects {
   const list = useProjectsList({ enabled })
   const counts = useProjectCounts({ enabled })
-  const openIds = counts.data ? Object.keys(counts.data).sort().join("\n") : null
+  const confirmed = list.data !== undefined && counts.data !== undefined
+  // A phone draws the boards it kept (lib/savedBoards.ts) before the server has said which projects are open.
+  const [kept] = useState(() => (enabled && isMobileViewport() ? { cards: keptProjectCards(), open: keptOpenProjects() } : undefined))
+  const cards = list.data ?? kept?.cards
+  const open = counts.data ? Object.keys(counts.data) : kept?.open
+  const openIds = open ? open.sort().join("\n") : null
   return useMemo(() => {
     if (!enabled) return NO_PROJECTS
     const open = new Set(openIds ? openIds.split("\n") : [])
-    const projects = (list.data ?? []).filter((project) => !project.stale && open.has(project.id))
-    return { projects, bySlug: new Map(projects.map((project) => [project.slug, project])), ready: list.data !== undefined && openIds !== null }
+    const projects = (cards ?? []).filter((project) => !project.stale && open.has(project.id))
+    return { projects, bySlug: new Map(projects.map((project) => [project.slug, project])), ready: cards !== undefined && openIds !== null, confirmed }
     // `openIds` is the set as a string, so a poll that answers the same projects keeps the same list.
-  }, [enabled, list.data, openIds])
+  }, [enabled, cards, openIds, confirmed])
 }
 
 /** The Console's list, and the one place that points its feed at it. Mounted once, by the Console's route. */
@@ -125,6 +134,6 @@ function useFeedFollowsProjects(projects: ConsoleProjects, enabled: boolean, onl
   const slugs = projects.projects.map((project) => project.slug).join("\n")
   useEffect(() => {
     if (!enabled || !projects.ready || (onlyWhileActive && !consoleFeedActive())) return
-    setConsoleProjects(slugs ? slugs.split("\n") : [])
-  }, [enabled, onlyWhileActive, projects.ready, slugs])
+    setConsoleProjects(slugs ? slugs.split("\n") : [], projects.confirmed)
+  }, [enabled, onlyWhileActive, projects.ready, projects.confirmed, slugs])
 }

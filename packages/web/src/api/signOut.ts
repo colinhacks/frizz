@@ -1,6 +1,7 @@
 import type { FrizzSupervisorStatus } from "./restart.ts"
 import { navigate } from "../lib/navigation.ts"
 import { forgetProjectIcons } from "../lib/projectIconSeen.ts"
+import { forgetSavedBoards } from "../lib/savedBoards.ts"
 import { forgetUsage } from "../lib/usageKept.ts"
 import { isLoopbackUrl } from "../lib/mobileThread.ts"
 
@@ -83,6 +84,7 @@ const AUTO_NAV_LEDGER_KEY = "frizz-auto-navigations"
 export function clearSensitiveStorage(options?: { preserveAutoNavLedger?: boolean }): void {
   forgetProjectIcons()
   forgetUsage()
+  forgetSavedBoards()
   try {
     if (typeof localStorage !== "undefined") {
       const toRemove: string[] = []
