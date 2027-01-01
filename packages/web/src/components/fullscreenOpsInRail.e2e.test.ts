@@ -113,7 +113,10 @@ test("the full-screen page lists the thread's ops in its rail, and over the prom
     await openRunning()
     assert.deepEqual(await liveRows("[data-thread-actions-running]"), onRail)
     const phoneRow = (id: string) => `[data-thread-actions-running] [data-wait-row="${id}"]`
-    assert.match(await page.$eval(`${phoneRow("toolu_fro_agent2")} [data-wait-status]`, (el) => (el as HTMLElement).innerText), /^Stale · \d+m$/, "no hover to say it, so the row does")
+    // No hover to say a row is settled, so the row says it.
+    const settledWord = (id: string) => page.$$eval(`${phoneRow(id)} [data-wait-settled]`, (els) => els.map((el) => (el as HTMLElement).innerText.trim()).join(""))
+    assert.notEqual(await settledWord("toolu_fro_agent2"), "")
+    assert.equal(await settledWord("toolu_fro_agent"), "")
     // The phone's thread page is no drawer itself, so a panel on it is the one the row opened.
     for (const id of ["toolu_fro_agent", "toolu_fro_sh1"]) {
       if (!(await page.$("[data-thread-actions-running]"))) await openRunning()

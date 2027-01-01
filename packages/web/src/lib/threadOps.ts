@@ -16,7 +16,7 @@ export interface ThreadOps {
    *  threads of their own, drawn under this one rather than in any band (lib/childThreads). */
   children: readonly ThreadView[]
   /** The board's shells and the transcript's, one row per process (mergeBackgroundShells). */
-  shells: readonly BgShellView[]
+  shells: readonly (BgShellView & TranscriptShellRecord)[]
   prs: readonly ThreadWatchView[]
   issues: readonly ThreadWatchView[]
   /** Workflow runs (`frizzctl watch-run`, 2026-11-27): a `github` watch whose subject is a run. */

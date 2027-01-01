@@ -561,7 +561,7 @@ function PhoneWaitRow({ mark, name, status, onOpen, href, title, testKind, testI
       </span>
       <span className="min-w-0 flex-1">
         {label}
-        <span data-wait-status className="block truncate text-[12.5px] leading-[17px] text-muted">{settled && <>{settled} · </>}{status}</span>
+        <span data-wait-status className="block truncate text-[12.5px] leading-[17px] text-muted">{settled && <span data-wait-settled>{settled} · </span>}{status}</span>
       </span>
       {dismiss && (
         <button

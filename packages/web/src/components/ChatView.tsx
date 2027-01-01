@@ -122,7 +122,7 @@ import { githubRefUrl } from "../lib/githubRef.ts"
 import { runCounterDanger, runCounterLabel, runRefUrl, runStatusLine, runWatchName } from "../lib/runWatch.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { CHILD_OPEN_TITLE, CHILD_RESTED_DOT_CLASS, CHILD_RESTED_TITLE, CHILD_STALE_DOT_CLASS, CHILD_STALE_SHELL_TITLE, CHILD_STALE_TITLE, checksCounterLabel, childOpSubtree, issueCounterLabel, monitorEventsLabel, shellLinesLabel, visibleChildOps, type TranscriptShellRecord } from "../lib/childOps.ts"
-import { childOpDismisser } from "../lib/dismissChildOp.ts"
+import { useChildOpDismisser } from "../lib/dismissChildOp.ts"
 import { heldCallback, heldKey, useHeldCallback } from "../lib/heldCallback.ts"
 import { useAnswering, useHeldQuestions } from "../lib/heldQuestions.ts"
 import { agentCompletionCall, subAgentCompletionOutcome } from "../lib/subAgentCompletion.ts"
@@ -6631,6 +6631,7 @@ export function BackgroundOpsStrip({
   parentAgentId?: string
 }) {
   const thread = useThreadSnapshot(slug)
+  const childOpDismisser = useChildOpDismisser()
   const allAgents = thread?.subAgents ?? []
   // `displayDepth` rides only the scoped rows (see childOpSubtree); the thread-wide reading indents off
   // `depth` as it always has, so the field is optional here rather than back-filled onto every row.

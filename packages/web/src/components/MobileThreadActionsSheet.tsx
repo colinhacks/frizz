@@ -234,9 +234,9 @@ function ActionsList({ thread, title, underHeader, messages, setView, startRenam
       {todos.length > 0 && (
         <ActionRow data="todos" icon={<ListTodo size={19} />} label="To-do" value={String(todos.filter((todo) => !todo.done).length)} chevron onClick={() => setView("todos")} />
       )}
-      {work > 0 && (
-        <ActionRow data="running" icon={<Activity size={19} />} label="Running" value={String(work)} chevron onClick={() => setView("running")} />
-      )}
+      {/* Kept at zero, grayed: work ends while the sheet is open, and a row that left would put its neighbor
+          under the finger. */}
+      <ActionRow data="running" disabled={work === 0} icon={<Activity size={19} />} label="Running" value={String(work)} chevron onClick={() => setView("running")} />
       {links.length > 0 && (
         <ActionRow data="files" icon={<FileText size={19} />} label="Files and links" value={String(links.length)} chevron onClick={() => setView("files")} />
       )}
