@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import type { BoardSnapshot, BoardState } from "@frizz/shared"
+import type { BoardDeltasResult, BoardSnapshot, BoardState } from "@frizz/shared"
 import { BoardResume } from "./board-resume.ts"
 
 // WHEN the board is read and WHAT a socket is told to resume from (board-resume.ts). The feed here is a
@@ -14,6 +14,8 @@ function harness() {
   const reads: { resolve: (s: BoardState) => void; reject: (e: Error) => void }[] = []
   const sent: { bootId: string; seq: number }[] = []
   let held: { bootId: string; seq: number } | null = null
+  const asked: { resolve: (out: BoardDeltasResult) => void; reject: (e: Error) => void }[] = []
+  const applied: number[] = []
   let current = 0
   const resume = new BoardResume({
     read: () => new Promise<BoardState>((resolve, reject) => reads.push({ resolve, reject })),
@@ -24,6 +26,8 @@ function harness() {
     },
     held: () => held,
     send: (bootId, seq) => sent.push({ bootId, seq }),
+    missed: () => new Promise<BoardDeltasResult>((resolve, reject) => asked.push({ resolve, reject })),
+    apply: (event) => void applied.push(event.seq),
     current: () => void current++,
   })
   const land = async (seq: number, bootId = "b1") => {
@@ -32,25 +36,35 @@ function harness() {
     read.resolve({ board: {} as BoardSnapshot, seq, bootId })
     await settle()
   }
-  return { resume, reads, sent, land, hold: (seq: number, bootId = "b1") => { held = { bootId, seq } }, held: () => held, current: () => current }
+  return { resume, reads, sent, asked, applied, land, hold: (seq: number, bootId = "b1") => { held = { bootId, seq } }, held: () => held, current: () => current }
 }
 
-test("board resume: a heartbeat after a seq is named says nothing was missed, unless the server asked for a read", () => {
-  const h = harness()
-  h.hold(4)
-  h.resume.heartbeat()
-  assert.equal(h.current(), 0, "nothing was asked")
-  h.resume.hello("b1")
-  h.resume.heartbeat()
-  h.resume.heartbeat()
-  assert.equal(h.current(), 1)
-  for (const lost of ["resync", "dropped", "reset"] as const) {
-    h.resume.hello("b1")
-    h.resume[lost]()
-    h.resume.heartbeat()
-    assert.equal(h.current(), 1, lost)
-    h.resume.reset()
+test("board resume: a board already held is caught up, and read only when it can't be", async () => {
+  const delta = { type: "board-delta" as const, bootId: "b1", seq: 6, from: 4, upserts: [], removed: [] }
+  const answers: [name: string, answer: BoardDeltasResult | null, expected: { current: number; applied: number[]; reads: number }][] = [
+    ["nothing missed", { bootId: "b1", deltas: [] }, { current: 1, applied: [], reads: 0 }],
+    ["something missed", { bootId: "b1", deltas: [delta] }, { current: 0, applied: [6], reads: 0 }],
+    ["too old to carry on", { bootId: "b1", resync: "expired" }, { current: 0, applied: [], reads: 1 }],
+    ["no answer", null, { current: 0, applied: [], reads: 1 }],
+  ]
+  for (const [name, answer, expected] of answers) {
+    for (const moment of ["as asked", "after the page moved on", "after a newer read"] as const) {
+      const h = harness()
+      h.hold(4)
+      h.resume.catchUp()
+      if (moment === "after the page moved on") h.resume.reset()
+      if (moment === "after a newer read") h.hold(2, "b2")
+      if (answer) h.asked[0]!.resolve(answer)
+      else h.asked[0]!.reject(new Error("offline"))
+      await settle()
+      const got = { current: h.current(), applied: h.applied, reads: h.reads.length }
+      const ignored = moment === "after the page moved on" || (moment === "after a newer read" && answer !== null)
+      assert.deepEqual(got, ignored ? { current: 0, applied: [], reads: 0 } : expected, `${name}, ${moment}`)
+    }
   }
+  const fresh = harness()
+  fresh.resume.catchUp()
+  assert.deepEqual([fresh.asked.length, fresh.reads.length], [0, 1], "nothing held: read")
 })
 
 test("board resume: a read that lands before the hello is named on it; one that lands after, once it does", async () => {

@@ -256,11 +256,10 @@ class ProjectFeed {
       adopt: (state) => this.adopt(state),
       held: () => (this.boot !== null && this.seq >= 0 ? { bootId: this.boot, seq: this.seq } : null),
       send: (bootId, seq) => {
-        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return
-        this.ws.send(JSON.stringify({ t: "board", bootId, seq } satisfies SocketClientMsg))
-        // As api/socket.ts asks: a write may be waiting on the answer.
-        if (this.takesPing && boardIsSaved(this.project)) this.ws.send(JSON.stringify({ t: "ping" } satisfies SocketClientMsg))
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ t: "board", bootId, seq } satisfies SocketClientMsg))
       },
+      missed: (bootId, seq) => rpcFor(project).boardDeltas({ bootId, seq }),
+      apply: (event) => this.handleEvent(event),
       current: () => this.live(),
     })
     // The Done threads this project's board left out are read from it, and land on the merged board keyed.
@@ -289,11 +288,12 @@ class ProjectFeed {
 
   /**
    * Read the board and open the socket together: the read is the long pole, so it does not wait for hello. A
-   * board the page already had is not read again: the socket sends what changed since.
+   * board the page already had is not read again, only what changed since.
    */
   start(): void {
     this.started = true
-    if (!this.fromPage) this.resume.prefetch()
+    if (this.fromPage) this.resume.catchUp()
+    else this.resume.prefetch()
     this.connect()
   }
 
@@ -557,12 +557,8 @@ class ProjectFeed {
       noteServerBootId(out.bootId)
       this.failures = 0
       if (this.state !== "open") this.setState("open")
-      // A board read since the request went out (a restart, a resync) is newer than what was asked
-      // about; its own next poll carries it forward.
-      if (this.boot !== held.bootId) return
-      if ("resync" in out) this.resume.resync()
-      else if (out.deltas.length === 0) this.live()
-      else for (const event of out.deltas) this.handleEvent(event)
+      // A board read since (a restart, a resync) is not the one asked about; its own next poll carries it forward.
+      this.resume.caughtUp(held.bootId, out)
     } catch {
       if (this.fellBack) {
         this.failures++
@@ -628,7 +624,6 @@ class ProjectFeed {
         this.scheduleBudgetRetry(msg.slug, msg.retryAfterMs)
         return false
       case "hb":
-        this.resume.heartbeat()
         return true
     }
   }

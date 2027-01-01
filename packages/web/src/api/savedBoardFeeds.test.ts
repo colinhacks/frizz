@@ -1,6 +1,6 @@
 import { after, before, test } from "node:test"
 import assert from "node:assert/strict"
-import type { BoardSnapshot, BoardState, SocketServerMsg, ThreadView } from "@frizz/shared"
+import type { BoardDelta, BoardSnapshot, BoardState, SocketServerMsg, ThreadView } from "@frizz/shared"
 
 // A PAGE DRAWN FROM A BOARD IT KEPT (lib/savedBoards.ts), through the real feeds: what goes on the page before
 // the server answers, what ends that, and what waits for it. First a phone opening on the copy it has on disk,
@@ -346,6 +346,15 @@ test("the Console draws each project's kept board, connects to the ones the serv
   assert.equal((await held("globex"))?.seq, 5, "a board nobody vouched for is not written back")
 })
 
+/** What the server says `project`'s kept board has missed. */
+const answerMissed = async (project: string, out: Partial<BoardDelta> | "expired" | "boot" | null) => {
+  const [ask] = inFlight("boardDeltas", project)
+  assert.ok(ask, `${project} was asked about`)
+  requests.splice(requests.indexOf(ask), 1)
+  const deltas = typeof out === "object" && out ? [{ type: "board-delta", bootId: "boot", upserts: [], removed: [], ...out }] : []
+  ask.resolve(new Response(JSON.stringify({ result: typeof out === "string" ? { bootId: "boot", resync: out } : { bootId: "boot", deltas } })))
+  await settle()
+}
 /** The server's side of the socket the page just opened to `project`. */
 const serverOf = (project: string) => {
   const socket = FakeWebSocket.instances.findLast((each) => each.url.includes(`/${project}/ws`))
@@ -369,13 +378,9 @@ test("a computer's page moving back to a project draws it at once, and asks only
   assert.equal(inFlight("boardState", "acme").length, 0)
 
   const held = rpc.followUp({ slug: "a" } as never)
-  const socket = serverOf("acme")
-  socket.say(hello())
   await settle()
-  assert.deepEqual(socket.sent, [{ t: "board", bootId: "boot", seq: 9 }, { t: "ping" }])
   assert.equal(inFlight("followUp", "acme").length, 0, "the server may yet say something changed")
-  socket.say({ t: "hb" })
-  await settle()
+  await answerMissed("acme", null)
   assert.equal(saved.boardIsSaved(""), false)
   const [write] = inFlight("followUp", "acme")
   assert.ok(write, "nothing had")
@@ -383,10 +388,10 @@ test("a computer's page moving back to a project draws it at once, and asks only
   await held
 
   await go("/project/globex")
-  serverOf("globex").say(hello())
-  serverOf("globex").say({ t: "event", event: { type: "board-delta", bootId: "boot", seq: 5, from: 3, upserts: [thread("h")], removed: ["g"] } })
-  await settle()
+  await answerMissed("globex", { seq: 5, from: 3, upserts: [thread("h")], removed: ["g"] })
   assert.deepEqual([ids(), saved.boardIsSaved("")], [["h"], false])
+  serverOf("globex").say(hello())
+  assert.deepEqual(serverOf("globex").sent, [{ t: "board", bootId: "boot", seq: 5 }], "the socket carries on from there")
   assert.equal(disk.size, 0, "a computer writes none to disk")
   phone = true
 })
@@ -401,10 +406,8 @@ test("a Done clicked as a computer's page moves back is held back when its threa
   const handedBack: string[] = []
   for (const slug of ["same", "moved"]) void rpc.completeThread({ slug, sessionId: "s", terminateLive: false }).catch(() => handedBack.push(slug))
   const moved = { ...thread("moved"), lastAssistantAt: "2026-01-01T00:02:00Z" } as ThreadView
-  serverOf("acme").say(hello())
-  serverOf("acme").say({ t: "event", event: { type: "board-delta", bootId: "boot", seq: 10, from: 9, upserts: [moved], removed: [] } })
-  serverOf("acme").say({ t: "hb" })
   await settle()
+  await answerMissed("acme", { seq: 10, from: 9, upserts: [moved] })
   assert.deepEqual([handedBack, inFlight("completeThread", "acme").length], [["moved"], 1])
   phone = true
 })
@@ -412,18 +415,17 @@ test("a Done clicked as a computer's page moves back is held back when its threa
 test("a board the server can't carry on, or from before it restarted, is read again", async () => {
   const { go, open, saved } = await app()
   phone = false
-  for (const answer of ["resync", "restart"] as const) {
+  for (const answer of ["expired", "boot", "hello"] as const) {
     await open("/project/acme")
     await answerBoard("acme", ["a"], 9)
     await go("/project/globex")
     await go("/project/acme")
-    const socket = serverOf("acme")
-    socket.say(hello(answer === "restart" ? "boot-2" : "boot"))
-    if (answer === "resync") socket.say({ t: "board-resync", reason: "expired" })
-    socket.say({ t: "hb" })
+    // The restart is heard of from whichever answers first.
+    if (answer === "hello") serverOf("acme").say(hello("boot-2"))
+    else await answerMissed("acme", answer)
     await settle()
     assert.equal(saved.boardIsSaved(""), true, answer)
-    await answerBoard("acme", ["b"], 2, undefined, answer === "restart" ? "boot-2" : "boot")
+    await answerBoard("acme", ["b"], 2, undefined, answer === "expired" ? "boot" : "boot-2")
     assert.equal(saved.boardIsSaved(""), false, answer)
   }
   phone = true
@@ -448,9 +450,7 @@ test("All projects and a project hand each other their boards", async () => {
   assert.deepEqual(ids(), ["acme~a", "acme~b", "globex~g"], "as each was last shown")
   await settle()
   assert.equal(requests.filter((r) => r.name === "boardState").length, 0)
-  serverOf("acme").say(hello())
-  assert.deepEqual(serverOf("acme").sent.slice(0, 1), [{ t: "board", bootId: "boot", seq: 10 }])
-  serverOf("acme").say({ t: "hb" })
+  await answerMissed("acme", null)
   assert.deepEqual([saved.boardIsSaved("acme"), saved.boardIsSaved("globex")], [false, true])
 
   await go("/project/acme")

@@ -11,8 +11,8 @@ import { runningEntry } from "./staleBundle.ts"
 //
 // IN THE PAGE, on every device, for moving between projects and All projects. A move threw the board away and
 // read it again, All projects waiting for every project's, so each one drew an empty board and, past 250ms, its
-// placeholders. What a move leaves behind is now what the next one starts from, and the socket catches it up
-// with no read at all (api/socket.ts rebindProject, api/consoleFeed.ts ProjectFeed).
+// placeholders. What a move leaves behind is now what the next one starts from, and only what changed since is
+// asked for (api/board-resume.ts catchUp).
 //
 // ON DISK, on a phone alone, whose app is thrown away between visits: opening it drew placeholders until the
 // board came back over the relay. A computer keeps its tab, so it has the copy in the page.

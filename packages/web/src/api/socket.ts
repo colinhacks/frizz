@@ -8,7 +8,7 @@ import { setMessageSource } from "../lib/messageSearch.ts"
 import { ELSEWHERE } from "../lib/searchScopes.ts"
 import { BoardStream, refreshProjectList } from "./board-stream.ts"
 import { BoardResume } from "./board-resume.ts"
-import { boardInPage, boardIsSaved, readSavedBoard } from "../lib/savedBoards.ts"
+import { boardInPage, readSavedBoard } from "../lib/savedBoards.ts"
 import { noteServerBootId } from "./boot.ts"
 import { rpc, rpcFor } from "./rpc.ts"
 import { connectSSE, rebindSSEProject, suspendSSE } from "./sse.ts"
@@ -112,17 +112,16 @@ const resume = new BoardResume({
   adopt: (state) => stream.adopt(state),
   held: () => stream.held(),
   send: (bootId, seq) => {
-    if (!ws || ws.readyState !== WebSocket.OPEN) return
-    ws.send(JSON.stringify({ t: "board", bootId, seq } satisfies SocketClientMsg))
-    // Something may be waiting on the answer, and the next heartbeat can be ten seconds off.
-    if (serverTakesPing && boardIsSaved("")) ws.send(JSON.stringify({ t: "ping" } satisfies SocketClientMsg))
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "board", bootId, seq } satisfies SocketClientMsg))
   },
+  missed: (bootId, seq) => rpc.boardDeltas({ bootId, seq }),
+  apply: (event) => stream.handle(event),
   current: () => stream.live(),
 })
 
 /**
- * Draw the board this page last showed of its project, and say whether it had one: the socket carries it on
- * from there. A phone that has just opened has none, and draws the one it kept on disk, if it is still on that
+ * Draw the board this page last showed of its project, and say whether it had one: it needs only what changed
+ * since. A phone that has just opened has none, and draws the one it kept on disk, if it is still on that
  * project with no board by then.
  */
 function restoreSavedBoard(): boolean {
@@ -566,7 +565,6 @@ function handle(msg: SocketServerMsg): boolean {
       scheduleBudgetRetry(msg.slug, msg.retryAfterMs)
       return false
     case "hb":
-      resume.heartbeat()
       return true // lastMsg already bumped
   }
 }
@@ -754,9 +752,10 @@ export function rebindProject(): void {
   // `0fb8574`, second instance, found while auditing the first.
   if (fellBack) rebindSSEProject()
   else {
-    // A board the page already has needs only what changed since, which the socket sends. Any other is read now
-    // rather than when its socket says hello: the read is the long pole.
-    if (!restoreSavedBoard()) resume.prefetch()
+    // Asked for now rather than when the new project's socket says hello: the board is the long pole. One the
+    // page already has needs only what changed since.
+    if (restoreSavedBoard()) resume.catchUp()
+    else resume.prefetch()
     connect()
   }
 }

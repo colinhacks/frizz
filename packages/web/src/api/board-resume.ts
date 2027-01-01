@@ -1,4 +1,4 @@
-import type { BoardState } from "@frizz/shared"
+import type { BoardDelta, BoardDeltasResult, BoardState } from "@frizz/shared"
 
 // THE BOARD IS READ OVER HTTP AND KEPT CURRENT OVER THE SOCKET.
 //
@@ -33,7 +33,11 @@ export interface BoardResumeFeed {
   held(): { bootId: string; seq: number } | null
   /** Name a (boot, seq) on the live socket. Called only between `hello` and `dropped`. */
   send(bootId: string, seq: number): void
-  /** The server has answered for the board held: it is current, whether or not anything had changed. */
+  /** Ask over HTTP what the board held has missed (the `boardDeltas` query). */
+  missed(bootId: string, seq: number): Promise<BoardDeltasResult>
+  /** A delta that answer carried. */
+  apply(event: BoardDelta): void
+  /** It carried none: the server has answered for the board held as it stands. */
   current(): void
 }
 
@@ -50,9 +54,6 @@ export class BoardResume {
   private serverBoot: string | null = null
   // Reads since the socket last made progress (a hello, or a delta applied).
   private reads = 0
-  // A (boot, seq) was named and the server has not said whether anything was missed. It says nothing when
-  // nothing was, but it takes a socket's messages in order, so its next heartbeat says so for it.
-  private asked = false
   // Bumped by reset(): a read started for what the feed showed before must not land on what it shows now.
   private generation = 0
 
@@ -61,6 +62,28 @@ export class BoardResume {
   /** Start reading the board now, before the socket opens — the page-load path. */
   prefetch(): void {
     this.read()
+  }
+
+  /**
+   * Ask what the board held has missed, before the socket opens. Over HTTP because the connection is already
+   * open, which makes it one round trip; a new socket's first answer takes three, and writes wait for it.
+   */
+  catchUp(): void {
+    const held = this.feed.held()
+    if (!held) return this.read()
+    const generation = this.generation
+    this.feed.missed(held.bootId, held.seq).then(
+      (out) => void (generation === this.generation && this.caughtUp(held.bootId, out)),
+      () => void (generation === this.generation && this.read()),
+    )
+  }
+
+  /** What `missed` answered about a board of `bootId`. One read since is newer than what was asked about. */
+  caughtUp(bootId: string, out: BoardDeltasResult): void {
+    if (this.feed.held()?.bootId !== bootId) return
+    if ("resync" in out) this.resync()
+    else if (out.deltas.length === 0) this.feed.current()
+    else for (const event of out.deltas) this.feed.apply(event)
   }
 
   /** A socket said hello: name the board held, or read one first. */
@@ -73,20 +96,11 @@ export class BoardResume {
   /** The socket is gone. The board and its seq stay; the next hello resumes from them. */
   dropped(): void {
     this.serverBoot = null
-    this.asked = false
   }
 
   /** The server cannot resume from the seq named, or a delta skipped one: read the board again. */
   resync(): void {
-    this.asked = false
     this.read()
-  }
-
-  /** A heartbeat, or the answer to a ping: whatever the seq named had missed came ahead of it. */
-  heartbeat(): void {
-    if (!this.asked) return
-    this.asked = false
-    this.feed.current()
   }
 
   /** A delta applied: the socket is delivering, so the next disagreement reads at once. */
@@ -99,7 +113,6 @@ export class BoardResume {
     this.generation++
     this.reading = false
     this.serverBoot = null
-    this.asked = false
     this.reads = 0
     if (this.retryTimer) clearTimeout(this.retryTimer)
     this.retryTimer = null
@@ -110,7 +123,6 @@ export class BoardResume {
     const held = this.feed.held()
     // A board from another boot cannot be resumed; asking would only earn a resync.
     if (!held || held.bootId !== this.serverBoot) return this.read()
-    this.asked = true
     this.feed.send(held.bootId, held.seq)
   }
 
