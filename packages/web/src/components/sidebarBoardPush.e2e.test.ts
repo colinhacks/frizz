@@ -16,7 +16,7 @@ import test from "node:test"
 const baseUrl = process.env.FRIZZ_SIDEBAR_BOARD_PUSH_E2E_URL
 
 type Scan = { reset(): void; records: Map<string, { count: number }> }
-type Action = "delta" | "retitle" | "rest" | "subagent" | "start"
+type Action = "delta" | "retitle" | "rest" | "subagent" | "start" | "poll"
 type Counts = Record<string, number>
 const DELTAS = 20
 
@@ -60,6 +60,12 @@ async function onFixture(query: string, names: readonly string[], drive: (run: (
 const zeros = (names: readonly string[]) => Object.fromEntries(names.map((name) => [name, 0]))
 const pick = (counts: Counts, names: readonly string[]) => Object.fromEntries(names.map((name) => [name, counts[name]]))
 
+/** The launcher's status is polled every 8s for as long as the page is open, and the same answer moves no row. */
+async function statusPollMovesNoRow(run: (action: Action, times?: number) => Promise<Counts>) {
+  const polled = await run("poll", 5)
+  assert.deepEqual(pick(polled, [...ROWS, "DispatchForm"]), zeros([...ROWS, "DispatchForm"]))
+}
+
 /** What the row draws still reaches it: exactly the one row, once. */
 async function drawnChangesReachTheRow(run: (action: Action) => Promise<Counts>) {
   assert.equal((await run("retitle")).ThreadRow, 1, "a new title re-renders its row")
@@ -73,6 +79,7 @@ test("a running thread's delta re-renders nothing in a project board's column", 
     // Exact, not "at most": a scan that stopped seeing renders must fail here rather than pass the zeros.
     assert.equal(quiet.Sidebar, DELTAS, "the column reads every delta")
     assert.deepEqual(pick(quiet, [...ROWS, ...CHROME, "PaneEmpty"]), zeros([...ROWS, ...CHROME, "PaneEmpty"]))
+    await statusPollMovesNoRow(run)
     await drawnChangesReachTheRow(run)
   })
 })
@@ -94,6 +101,7 @@ for (const group of ["project", "status"] as const) {
       // By project, the changed thread's block re-renders (its rows are compared by identity), and draws no row.
       assert.equal(quiet.RunningRows, group === "project" ? DELTAS : 0, "only the changed project's running block")
       assert.deepEqual(pick(quiet, [...ROWS, ...chrome]), zeros([...ROWS, ...chrome]))
+      await statusPollMovesNoRow(run)
       await drawnChangesReachTheRow(run)
       // A new thread in beta still reaches its block and the band's header.
       const moved = await run("start")

@@ -538,6 +538,8 @@ export const PhoneWaitRowsContext = createContext<{ open: (then?: () => void) =>
 //
 // The marks are the rail's own 12px ones, scaled, so a child's state is drawn by one piece of code. They are
 // centered in a slot as tall as the name's line, which makes the cap-band lift they carry (ON_CAP) wrong here.
+// The center is 4.5px down, and its half pixel is a translate: `items-center` put it in the layout, where Chrome
+// snapped the scaled box a whole pixel and drew every mark 0.5px low (0.00px now, dark and light).
 function PhoneWaitRow({ mark, name, status, onOpen, href, title, testKind, testId, dismiss, oneLine, settled, depth = 1, open }: WaitRowProps & { open: (then?: () => void) => void }) {
   const nameClass = `block text-[15.5px] leading-[21px] text-fg ${oneLine ? "truncate" : "line-clamp-2 break-words"}`
   const stretch = "text-left outline-none after:absolute after:inset-0"
@@ -556,8 +558,8 @@ function PhoneWaitRow({ mark, name, status, onOpen, href, title, testKind, testI
       className="relative flex min-h-[56px] items-start gap-[14px] px-[18px] py-[9px] has-[[data-wait-open]:active]:bg-hover has-[[data-wait-open]:focus-visible]:bg-hover"
       style={depth > 1 ? { paddingLeft: 18 + Math.min(depth - 1, 3) * 20 } : undefined}
     >
-      <span className="flex h-[21px] w-[19px] shrink-0 items-center justify-center">
-        <span className="flex scale-[1.4] [&>*]:!translate-y-0 [&>*]:!self-center">{mark}</span>
+      <span className="flex h-[21px] w-[19px] shrink-0 items-start justify-center">
+        <span className="mt-1 flex translate-y-[0.5px] scale-[1.4] [&>*]:!translate-y-0 [&>*]:!self-center">{mark}</span>
       </span>
       <span className="min-w-0 flex-1">
         {label}
@@ -568,7 +570,7 @@ function PhoneWaitRow({ mark, name, status, onOpen, href, title, testKind, testI
           type="button"
           onClick={dismiss.onDismiss}
           aria-label={dismiss.label}
-          className="relative -my-[3px] -mr-3 flex size-11 shrink-0 items-center justify-center rounded-full text-muted outline-none active:bg-hover focus-visible:bg-hover"
+          className="relative -my-[3px] -mr-3 flex size-11 shrink-0 self-center items-center justify-center rounded-full text-muted outline-none active:bg-hover focus-visible:bg-hover"
         >
           <X size={17} />
         </button>
@@ -940,7 +942,7 @@ export const BgShellRow = memo(function BgShellRow({ shell, slug, now, testId, o
       // confirms it gone, and the tooltip spells it out.
       status={elapsed}
       dismiss={railDismiss(onDismiss, running, "SHELL", shell.label)}
-      settled={running ? undefined : "Stale"}
+      settled={running ? undefined : "stale"}
     />
   )
 }, sameProps<BgShellRowProps>({ shell: sameShellRow, slug: Object.is, now: Object.is, testId: Object.is, onDismiss: Object.is, watched: Object.is }))
@@ -1122,7 +1124,7 @@ export const AgentRow = memo(function AgentRow({ agent, slug, now, onDismiss }: 
       title={agent.id ? `Open this sub-agent${profile ? ` (${profile})` : ""} — ${stale ? CHILD_STALE_TITLE : `working for ${elapsed}`}` : agent.label}
       status={elapsed}
       dismiss={railDismiss(onDismiss, agent.state === "running", "AGENT", agent.label)}
-      settled={stale ? "Stale" : agent.state === "rested" ? "Rested" : undefined}
+      settled={stale ? "stale" : agent.state === "rested" ? "rested" : undefined}
       depth={agent.depth}
     />
   )
