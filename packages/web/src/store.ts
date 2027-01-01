@@ -852,7 +852,7 @@ export function applyDelta(delta: BoardDelta): boolean {
   // A delta continues the stream of the board this page holds, so a new slug in its meta is that board's
   // project renamed: the address follows it (followRename), in the same task as the delta lands.
   if (delta.meta) followRename(board, delta.meta)
-  noteBoardDelta("", delta.removed, delta.meta)
+  noteBoardDelta("", delta)
   plainThreads(delta.upserts)
   const current = board.threads
   // A board that came through setBoard holds a plain array: the delta is applied to a COPY, which then

@@ -186,7 +186,7 @@ async function run(seed: number, steps: number): Promise<void> {
       const over = pick<Partial<ThreadView>>([{ lastAssistant: `said ${n++}` }, { runtime: "running" }, { runtime: "exited", crashed: undefined, needsYou: undefined }, { crashed: true, runtime: "exited" }, { needsYou: true, runtime: "exited" }])!
       change(helper, { ...over, lastAssistantAt: iso() })
       // Given to another parent, or to none.
-      if (helper && random() < 0.2) change(helper, { parentSlug: pick([undefined, "constructor", "open-0"].filter((id) => !id || server.threads.has(id))) })
+      if (helper && random() < 0.2) change(helper, { parentSlug: pick([undefined, "constructor", "open-0", ...done].filter((id) => !id || server.threads.has(id))) })
     } else change("old-child", { state: "open", archived: false, archivedAt: undefined, lastAssistantAt: iso() })
     deliver(server.commit())
   }

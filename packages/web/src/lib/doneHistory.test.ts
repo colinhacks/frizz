@@ -7,7 +7,7 @@ import { orderDone } from "../groups.ts"
 import { doneHistory, doneListMore, doneRowsCounted, doneRowsShown, loadMoreDone, requestThread, requestRestingChildren, searchDone, setDoneSource, threadLookupState } from "./doneHistory.ts"
 
 /** No Done thread of these boards has a resting child. */
-const NO_CHILDREN = { boardChildren: async () => ({ threads: [] }), put: () => {}, threads: () => [] }
+const NO_CHILDREN = { boardChildren: async () => ({ threads: [] }), put: () => {}, threads: () => store.board?.threads ?? [] }
 
 // A PAGE'S BOARD HOLDS ONLY THE NEWEST DONE THREADS (server board-window.ts), and lib/doneHistory.ts reads
 // the rest as they are needed. These pin the client's half of that contract: the Done list never draws a
@@ -124,9 +124,9 @@ test("a read that raced the stream never overwrites a thread the board holds, no
   // The read answers with a stale copy of `old` and with `removed`, which a delta deleted meanwhile.
   source({ calls: 0 }, 7, () => [{ ...old, title: "stale" }, removed])
   setBoard(serverBoard(10))
-  applyDelta({ type: "board-delta", seq: 1, bootId: "b", upserts: [{ ...old, title: "fresh" }], removed: [removed.id] })
   requestThread(old.id)
   requestThread(removed.id)
+  applyDelta({ type: "board-delta", seq: 1, bootId: "b", upserts: [{ ...old, title: "fresh" }], removed: [removed.id] })
   await settle()
   assert.equal(store.board!.threads.find((t) => t.id === old.id)?.title, "fresh")
   assert.ok(!store.board!.threads.some((t) => t.id === removed.id))
@@ -474,4 +474,31 @@ test("a palette search reads every page of the resting children that match", asy
   }
   assert.deepEqual(asked, [undefined, "kid-1", "kid-3"])
   assert.ok(all.every((t) => held(t.id)))
+})
+
+// A delta names each resting child that speaks. Read again for every match a delta had ever named, one typed
+// word cost a read of every finished parent whose children the search had just brought.
+test("a palette search reads a child again only when a delta named it while the search was out", async () => {
+  resetProjectState()
+  const all = Array.from({ length: 4 }, (_, i) => child(`kid-${i}`, { parentSlug: `finished-${i}` }))
+  const board = (): BoardSnapshot => ({ ...CHILDLESS, threads: all.map((t) => ({ ...FINISHED, id: t.parentSlug!, slug: t.parentSlug! }) as ThreadView) })
+  const named = (seq: number, threads: ThreadView[]) =>
+    applyDelta({ type: "board-delta", seq, bootId: "b", upserts: [], removed: [], resting: Object.fromEntries(threads.map((t) => [t.parentSlug!, [t.id]])) })
+  const read: string[] = []
+  childSource(async (input) => {
+    if ("parents" in input) return (read.push(...input.parents), { threads: all.filter((t) => input.parents.includes(t.parentSlug!)) })
+    return { threads: all }
+  })
+  setBoard(board())
+  named(1, all)
+  const search = searchDone("kid")
+  await settle()
+  assert.ok(all.every((t) => held(t.id)), "every match is on the board")
+  assert.deepEqual(read, [], "read after they were named")
+  search.cancel()
+  setBoard(board())
+  searchDone("kid")
+  named(2, [all[2]!])
+  for (let i = 0; i < 3; i++) await settle()
+  assert.deepEqual(read, ["finished-2"])
 })

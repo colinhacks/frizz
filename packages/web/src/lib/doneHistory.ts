@@ -80,12 +80,16 @@ const sources = new Map<string, DoneSource>()
 // The lookups on their way, so a second asker waits on the same read — only one made of the board read
 // the scope holds now: a read of an older one is discarded when it lands (Pullfrog on #224).
 const inFlight = new Map<string, { generation: number; read: Promise<void> }>()
-// Ids a delta removed since the scope's board was read: a page or a lookup read before the removal must
-// not put the thread back.
-const removedSince = new Map<string, Set<string>>()
-// The resting children a delta named since then, with their parents: a read made before one was named holds
-// the view from before it moved, so its parent's children are read again when that lands.
-const namedSince = new Map<string, Map<string, string>>()
+// WHICH NEWS OF A THREAD IS THE NEWER, a read's answer or a delta: the last delta about each thread since the
+// scope's board was read, on a clock every delta moves. An answer may be from before any delta that came while
+// it was out, so what such a delta sent or removed stands, and the parent of a child it only named
+// (BoardDelta.resting) is read again. Against a delta older than the read, the answer is the newer.
+//
+// Only the clock tells the two apart. Without it every read of a child ever named asked again, a read per
+// parent for each letter typed in the command palette; and comparing the board before and after took another
+// read's answer for a delta's, and dropped the newer of two that were out together.
+const lastDelta = new Map<string, Map<string, { at: number; named?: string }>>()
+let clock = 0
 let generation = 0
 
 export function setDoneSource(scope: string, source: DoneSource): void {
@@ -112,23 +116,22 @@ export function noteBoardKeyframe(scope: string, board: BoardSnapshot): void {
     failed: false,
     generation: ++generation,
   }
-  removedSince.set(scope, new Set())
+  lastDelta.set(scope, new Map())
   childReads.delete(scope)
-  namedSince.delete(scope)
   for (const id of Object.keys(doneHistory.lookups)) if (scopeOf(id) === scope) delete doneHistory.lookups[id]
   endRetryWaits(scope)
 }
 
-/** A delta applied to the scope's board. `removed` as the board names them. */
-export function noteBoardDelta(scope: string, removed: readonly string[], meta: Partial<Pick<BoardSnapshot, "doneCount">> | undefined): void {
+/** A delta applied to the scope's board, its threads as the server names them. */
+export function noteBoardDelta(scope: string, delta: Pick<BoardDelta, "upserts" | "removed" | "meta">): void {
   const s = doneHistory.scopes[scope]
   if (!s) return
-  if (removed.length) {
-    const set = removedSince.get(scope) ?? new Set<string>()
-    for (const id of removed) set.add(id)
-    removedSince.set(scope, set)
-  }
-  if (meta && "doneCount" in meta) s.doneCount = meta.doneCount
+  const key = sources.get(scope)?.key ?? ((slug: string) => slug)
+  const last = lastDelta.get(scope)
+  const at = ++clock
+  for (const t of delta.upserts) last?.set(key(t.id), { at })
+  for (const slug of delta.removed) last?.set(key(slug), { at })
+  if (delta.meta && "doneCount" in delta.meta) s.doneCount = delta.meta.doneCount
 }
 
 /**
@@ -168,31 +171,39 @@ export function forgetDoneHistory(scope?: string): void {
   if (scope === undefined) {
     doneHistory.scopes = {}
     doneHistory.lookups = {}
-    removedSince.clear()
+    lastDelta.clear()
     childReads.clear()
-    namedSince.clear()
     for (const waiting of [...retryWaits.keys()]) endRetryWaits(waiting)
     return
   }
   delete doneHistory.scopes[scope]
-  removedSince.delete(scope)
+  lastDelta.delete(scope)
   childReads.delete(scope)
-  namedSince.delete(scope)
   for (const id of Object.keys(doneHistory.lookups)) if (scopeOf(id) === scope) delete doneHistory.lookups[id]
   endRetryWaits(scope)
 }
 
-/** Put a read's threads on the scope's board, less any a delta has removed since; returns those kept. */
-function hold(scope: string, threads: ThreadView[]): ThreadView[] {
+/** What a read sent at `asked` may put on the board: its answer, less what a delta has sent or removed since. */
+function newerThanDeltas(scope: string, source: DoneSource, threads: ThreadView[], asked: number): ThreadView[] {
+  const last = lastDelta.get(scope)
+  const stale = new Set<string>()
+  const kept = threads.filter((t) => {
+    const delta = last?.get(source.key(t.id))
+    if (!delta || delta.at <= asked) return true
+    if (delta.named !== undefined) stale.add(delta.named)
+    return delta.named !== undefined
+  })
+  for (const parent of stale) void readChildren(scope, parent)
+  return kept
+}
+
+/** Put a read's threads on the scope's board, where it lacks them. `asked` is `clock` as the read was sent. */
+function hold(scope: string, threads: ThreadView[], asked: number): void {
   const source = sources.get(scope)
-  if (!source || threads.length === 0) return []
-  const removed = removedSince.get(scope)
-  const kept = removed?.size ? threads.filter((t) => !removed.has(source.key(t.id))) : threads
+  if (!source || threads.length === 0) return
+  const kept = newerThanDeltas(scope, source, threads, asked)
   source.hold(kept)
   readFamiliesOf(scope, kept, holdsOn(source))
-  const named = namedSince.get(scope)
-  if (named) for (const parent of new Set(kept.flatMap((t) => named.get(source.key(t.id)) ?? []))) void readChildren(scope, parent)
-  return kept
 }
 
 // ── a Done thread's resting children ───────────────────────────────────────────────────────────────
@@ -226,13 +237,12 @@ export function readResting(scope: string, resting: BoardDelta["resting"]): void
   if (!resting || !s || !source) return
   s.windowed = true
   s.childless = true
-  let since = namedSince.get(scope)
-  if (!since) namedSince.set(scope, (since = new Map()))
+  const last = lastDelta.get(scope)
   const held = new Set(source.threads().map((t) => t.id))
   for (const [slug, ids] of Object.entries(resting)) {
     const parent = source.key(slug)
     const keys = ids.map(source.key)
-    for (const key of keys) since.set(key, parent)
+    for (const key of keys) last?.set(key, { at: clock, named: parent })
     if (childReads.get(scope)?.has(parent) || keys.some((key) => held.has(key))) void readChildren(scope, parent)
   }
 }
@@ -251,10 +261,9 @@ async function readChildren(scope: string, parent: string): Promise<void> {
   }
   read.reading = true
   const slug = scope === "" ? parent : (splitThreadKey(parent)?.slug ?? parent)
-  const held = () => new Map(source.threads().map((t) => [t.id, t]))
   for (let wait = LOOKUP_RETRY_MS; ; ) {
     read.again = false
-    const before = held()
+    const asked = clock
     let threads: ThreadView[] | undefined
     try {
       ;({ threads } = await source.boardChildren({ parents: [slug] }))
@@ -265,14 +274,7 @@ async function readChildren(scope: string, parent: string): Promise<void> {
     // A newer board read outdates this one, and whoever shows the parent asks it again.
     if (doneHistory.scopes[scope]?.generation !== gen) return
     if (!threads) continue
-    // A thread a delta put, moved or removed while the read was out is newer on the board than in the answer,
-    // wherever it is now: a child may have been given another parent, or none.
-    const now = held()
-    const removed = removedSince.get(scope)
-    const fresh = threads.filter((t) => {
-      const key = source.key(t.id)
-      return !removed?.has(key) && now.get(key) === before.get(key)
-    })
+    const fresh = newerThanDeltas(scope, source, threads, asked)
     source.put(fresh)
     // Their parent, which the page may never have had (an older page of Done brought the child, since
     // reopened), and the children these have in turn.
@@ -386,11 +388,12 @@ export function loadMoreDone(): void {
   const source = sources.get(scope)!
   s.loading = true
   s.failed = false
+  const asked = clock
   source.boardDone({ before: s.before!, limit: DONE_PAGE }).then(
     (page) => {
       const now = doneHistory.scopes[scope]
       if (!now || now.generation !== gen) return
-      hold(scope, page.threads)
+      hold(scope, page.threads, asked)
       now.before = page.next ?? null
       now.boundary = page.next ? { at: page.next.at, id: source.key(page.next.id) } : null
       now.loading = false
@@ -437,12 +440,13 @@ export function searchDone(query: string, onChange?: () => void): DoneSearch {
     const source = sources.get(scope)
     if (cancelled || state.reading || !state.cursor || !source || reads.get(scope) !== state) return
     state.reading = true
+    const asked = clock
     source.boardDone({ query: q, before: state.cursor, limit: SEARCH_PAGE }).then(
       (page) => {
         state.reading = false
         // A new board read replaced this one meanwhile: its search started over from the new edge.
         if (cancelled || reads.get(scope) !== state) return
-        hold(scope, page.threads)
+        hold(scope, page.threads, asked)
         state.cursor = page.next ?? null
         onChange?.()
       },
@@ -458,11 +462,12 @@ export function searchDone(query: string, onChange?: () => void): DoneSearch {
     const source = sources.get(scope)
     if (cancelled || children.reading || !children.more || !source || reads.get(scope)?.children !== children) return
     children.reading = true
+    const asked = clock
     source.boardChildren({ query: q, ...(children.before ? { before: children.before } : {}) }).then(
       (page) => {
         children.reading = false
         if (cancelled || reads.get(scope)?.children !== children) return
-        hold(scope, page.threads)
+        hold(scope, page.threads, asked)
         children.before = page.next
         children.more = page.next !== undefined
         onChange?.()
@@ -591,6 +596,7 @@ async function lookUp(id: string, scope: string, gen: number, source: DoneSource
   const slug = scope === "" ? id : (splitThreadKey(id)?.slug ?? id)
   for (let wait = LOOKUP_RETRY_MS; ; wait = Math.min(wait * 2, LOOKUP_RETRY_MAX_MS)) {
     let threads: ThreadView[]
+    const asked = clock
     try {
       ;({ threads } = await source.boardThreads({ slugs: [slug] }))
     } catch {
@@ -601,7 +607,8 @@ async function lookUp(id: string, scope: string, gen: number, source: DoneSource
     }
     if (!current()) return
     // Settled either way: on the board now, or the server has none (a delta removed it meanwhile).
-    if (hold(scope, threads).some((t) => source.key(t.id) === id)) delete doneHistory.lookups[id]
+    hold(scope, threads, asked)
+    if (holdsOn(source)(id)) delete doneHistory.lookups[id]
     else doneHistory.lookups[id] = "missing"
     return
   }

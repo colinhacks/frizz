@@ -624,7 +624,7 @@ class ProjectFeed {
               this.resume.resync()
               return true
             }
-            noteBoardDelta(this.project, whole.removed.map((slug) => threadKey(this.project, slug)), whole.meta)
+            noteBoardDelta(this.project, whole)
             mergeDelta(board, this.project, whole)
             readFamiliesOf(this.project, whole.upserts, (key) => board.threads.some((t) => t.id === key))
             readResting(this.project, whole.resting)
