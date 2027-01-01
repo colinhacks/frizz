@@ -28,6 +28,7 @@ import {
   sweepIdleTranscriptFolds,
   TRANSCRIPT_FOLD_IDLE_MS,
   transcriptFoldCaughtUp,
+  unpackTranscriptCursor,
   warmTranscriptFold,
 } from "./transcript.ts"
 import { createStorage } from "./storage.ts"
@@ -65,7 +66,7 @@ function harness() {
   return { sid, store, project, path, cleanup: () => rmSync(logDir, { recursive: true, force: true }) }
 }
 
-const cursorOf = (cursor: string) => JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as { prefixDigest: string; snapshotBytes: number }
+const cursorOf = (cursor: string) => unpackTranscriptCursor(cursor) as { prefixDigest: string; snapshotBytes: number }
 const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("base64url")
 
 /** Bytes `fs.readSync` returns while `fn` runs — transcript.ts reads every file through it. */
@@ -113,6 +114,9 @@ test("a live transcript's page cursor hashes only the bytes appended since the l
     const latest = readLatestThreadTranscriptPage(h.project, h.store, "t")
     const earlier = readEarlierThreadTranscriptPage(h.project, h.store, "t", latest.beforeCursor!)
     assert.ok(earlier.messages.length > 0)
+    const plain = Buffer.from(JSON.stringify(cursorOf(latest.beforeCursor!))).toString("base64url")
+    assert.deepEqual(readEarlierThreadTranscriptPage(h.project, h.store, "t", plain), earlier, "a page opened before cursors were packed pages back too")
+    assert.ok(latest.beforeCursor!.length < plain.length * 0.7, `${latest.beforeCursor!.length} against ${plain.length}`)
   } finally {
     h.cleanup()
   }
