@@ -423,7 +423,8 @@ test("a row only this page has marked done does not count toward the list's end"
 const FINISHED = { ...done("finished", 40), openChildren: 2 } as ThreadView
 const child = (id: string, over: Partial<ThreadView> = {}) =>
   ({ ...done(id, 0), state: "open", archivedAt: undefined, runtime: "turn-idle", parentSlug: FINISHED.id, spawnedAt: "2026-12-01T09:00:00.000Z", ...over }) as ThreadView
-const CHILDLESS: BoardSnapshot = { ...serverBoard(30), olderDone: undefined, threads: [FINISHED], restingChildren: 2 }
+// A new one each time: the store writes into the board it is given.
+const childless = (): BoardSnapshot => ({ ...serverBoard(30), olderDone: undefined, threads: [{ ...FINISHED }], restingChildren: 2 })
 const held = (id: string) => store.board!.threads.find((t) => t.id === id)
 
 function childSource(boardChildren: Parameters<typeof setDoneSource>[1]["boardChildren"]) {
@@ -444,7 +445,7 @@ test("a read of a finished thread's children never undoes what a delta said of o
   resetProjectState()
   let answer = () => {}
   childSource(() => new Promise((resolve) => (answer = () => resolve({ threads: [child("a"), child("b")] }))))
-  setBoard(CHILDLESS)
+  setBoard(childless())
   requestRestingChildren(FINISHED.id)
   applyDelta({ type: "board-delta", seq: 1, bootId: "b", upserts: [child("a", { parentSlug: undefined, title: "promoted" })], removed: [] })
   answer()
@@ -452,6 +453,29 @@ test("a read of a finished thread's children never undoes what a delta said of o
   assert.equal(held("a")?.title, "promoted")
   assert.equal(held("a")?.parentSlug, undefined)
   assert.ok(held("b"), "the other child is read")
+})
+
+// Pullfrog on #366: a slow read of a finished thread put a renamed child's old title over the one a search had
+// brought since, until the parent was read again.
+test("an older read never lands over a child a later one brought", async () => {
+  resetProjectState()
+  const answers: ((threads: ThreadView[]) => void)[] = []
+  childSource((input) =>
+    "parents" in input
+      ? new Promise((resolve) => answers.push((threads) => resolve({ threads })))
+      : Promise.resolve({ threads: [child("a", { title: "renamed" })] }))
+  setBoard(childless())
+  requestRestingChildren(FINISHED.id)
+  applyDelta({ type: "board-delta", seq: 1, bootId: "b", upserts: [], removed: [], resting: { [FINISHED.id]: ["a"] } })
+  searchDone("renamed")
+  await settle()
+  answers[0]!([child("a", { title: "before" }), child("b")])
+  await settle()
+  assert.equal(held("a")?.title, "renamed")
+  assert.ok(held("b"), "the other child is read")
+  answers[1]!([child("a", { title: "renamed again" }), child("b")])
+  await settle()
+  assert.equal(held("a")?.title, "renamed again", "the read after the delta")
 })
 
 // Pullfrog on #366: a search that matched more children than one answer holds lost the rest.
@@ -466,7 +490,7 @@ test("a palette search reads every page of the resting children that match", asy
     const threads = all.slice(from, from + 2)
     return from + 2 < all.length ? { threads, next: { at: 0, id: threads.at(-1)!.id } } : { threads }
   })
-  setBoard(CHILDLESS)
+  setBoard(childless())
   const search = searchDone("kid")
   for (let guard = 0; search.hasMore() && guard < 10; guard++) {
     await settle()
@@ -481,7 +505,7 @@ test("a palette search reads every page of the resting children that match", asy
 test("a palette search reads a child again only when a delta named it while the search was out", async () => {
   resetProjectState()
   const all = Array.from({ length: 4 }, (_, i) => child(`kid-${i}`, { parentSlug: `finished-${i}` }))
-  const board = (): BoardSnapshot => ({ ...CHILDLESS, threads: all.map((t) => ({ ...FINISHED, id: t.parentSlug!, slug: t.parentSlug! }) as ThreadView) })
+  const board = (): BoardSnapshot => ({ ...childless(), threads: all.map((t) => ({ ...FINISHED, id: t.parentSlug!, slug: t.parentSlug! }) as ThreadView) })
   const named = (seq: number, threads: ThreadView[]) =>
     applyDelta({ type: "board-delta", seq, bootId: "b", upserts: [], removed: [], resting: Object.fromEntries(threads.map((t) => [t.parentSlug!, [t.id]])) })
   const read: string[] = []

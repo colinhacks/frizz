@@ -183,15 +183,18 @@ export function forgetDoneHistory(scope?: string): void {
   endRetryWaits(scope)
 }
 
-/** What a read sent at `asked` may put on the board: its answer, less what a delta has sent or removed since. */
+/** What a read sent at `asked` may put on the board: its answer, less what a delta has sent or removed since. A
+ *  child one has only named goes on where the board lacks it: the one it holds may be from a read sent later. */
 function newerThanDeltas(scope: string, source: DoneSource, threads: ThreadView[], asked: number): ThreadView[] {
   const last = lastDelta.get(scope)
+  const held = new Set(source.threads().map((t) => t.id))
   const stale = new Set<string>()
   const kept = threads.filter((t) => {
-    const delta = last?.get(source.key(t.id))
+    const key = source.key(t.id)
+    const delta = last?.get(key)
     if (!delta || delta.at <= asked) return true
     if (delta.named !== undefined) stale.add(delta.named)
-    return delta.named !== undefined
+    return delta.named !== undefined && !held.has(key)
   })
   for (const parent of stale) void readChildren(scope, parent)
   return kept
