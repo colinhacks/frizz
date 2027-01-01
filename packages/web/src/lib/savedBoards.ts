@@ -64,6 +64,11 @@ export function useSavedBoardAt(): number | null {
   return times.length ? Math.min(...times) : null
 }
 
+/** Which boards on the page are saved ones, as one string that changes as each is answered for. */
+export function useSavedScopes(): string {
+  return Object.keys(useSnapshot(marks).savedAt).sort().join(" ")
+}
+
 /** True once the scope's board is live, false when it took too long or the page let go of it first. */
 export function boardAnswered(scope: string): Promise<boolean> {
   if (!boardIsSaved(scope)) return Promise.resolve(true)
