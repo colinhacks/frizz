@@ -60,6 +60,7 @@ import { usePhoneApprovals } from "../lib/phoneApprovals.ts"
 import { useTouchPrimary } from "../lib/touch.ts"
 import { createListeners } from "../lib/listeners.ts"
 import { sameProps } from "../lib/sameWhileEqual.ts"
+import { NO_AUTOFILL } from "../lib/autofill.ts"
 
 function errorText(error: unknown): string {
   const message = error instanceof Error ? error.message : "The request could not be updated."
@@ -1030,8 +1031,7 @@ function InteractionFieldControl({
     control = (
       <textarea
         id={baseId}
-        name={field.id}
-        data-1p-ignore
+        {...NO_AUTOFILL}
         value={typeof value === "string" ? value : ""}
         onChange={(event) => setValue(event.target.value)}
         required={field.required}
