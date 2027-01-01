@@ -15,7 +15,7 @@ import { rpcFor } from "./rpc.ts"
 import { writeTranscriptPush } from "./transcript-push.ts"
 import { cachedMessages, expandBoardDelta, serverTakes, TranscriptTails, WS_PATCH_QUERY, type ServerTakes } from "./wirePatch.ts"
 import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, readParentsOf, setDoneSource } from "../lib/doneHistory.ts"
-import { boardInPage, boardIsSaved, clearBoardSaved, keepBoard, letGoOfBoards, markBoardSaved, readSavedBoard, stopKeepingBoard } from "../lib/savedBoards.ts"
+import { boardInPage, boardIsSaved, clearBoardSaved, keepBoard, letGoOfBoards, markBoardSaved, readSavedBoard, sameProject, stopKeepingBoard } from "../lib/savedBoards.ts"
 import { setSessionSource } from "../lib/sessionHistory.ts"
 import { setMessageSource } from "../lib/messageSearch.ts"
 
@@ -711,7 +711,7 @@ class ProjectFeed {
     noteServerBootId(state.bootId)
     if (this.closed) return false
     if (state.board.projectSlug && state.board.projectSlug !== this.project) return false
-    if (this.boot !== state.bootId || this.seq < state.seq) {
+    if (this.boot !== state.bootId || this.seq < state.seq || !sameProject(this.head?.projectId, state.board.projectId)) {
       if (!this.adoptKeyframe(state.board)) return false
       this.seq = state.seq
       this.boot = state.bootId

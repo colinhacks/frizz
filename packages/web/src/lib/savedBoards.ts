@@ -185,11 +185,13 @@ const fresh = (entry: Response) => Date.now() - Number(entry.headers.get(SAVED_A
 
 // ── reading one back ───────────────────────────────────────────────────────────────────────────────
 
-/** A slug can pass to another project (one renamed, then another given its name), and a board is its project's. */
-const stillOf = (project: string, board: BoardSnapshot) => {
-  const now = keptProjectCard(project)?.id
-  return now === undefined || board.projectId === undefined || board.projectId === now
-}
+/**
+ * A slug can pass to another project (one renamed, then another given its name), and a board is its project's. Its seq
+ * is too, counted from the same boot as every other project's, so two projects' seqs say nothing of which is newer.
+ */
+export const sameProject = (one: string | undefined, other: string | undefined) => one === undefined || other === undefined || one === other
+
+const stillOf = (project: string, board: BoardSnapshot) => sameProject(board.projectId, keptProjectCard(project)?.id)
 
 /** The board this page last showed of `project`, or null when it has shown none since it loaded. */
 export function boardInPage(project: string): { state: BoardState; savedAt: number } | null {
