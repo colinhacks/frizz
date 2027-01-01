@@ -47,6 +47,7 @@ const OPEN = "still-open"
 const CANCELED = "message-canceled"
 /** Read by the first server, and its transcript deleted before the next one starts. */
 const DELETED = "transcript-deleted"
+const EMPTIED = "transcript-emptied"
 /** Codex, and done before its child was. */
 const PARENT = "codex-with-a-child"
 const PARENT_SID = "00000000-0000-4000-8000-000000000003"
@@ -90,7 +91,7 @@ test("a start resends no finished thread but the ones written to while the serve
   writeFileSync(codexRollout(codexHome, PARENT_SID), `${childStarted(0)}\n${codexTurn(1, "The child is on it.")}\n`)
   const childTurn = codexTurn(1, "The child's report.").split("\n")
   writeFileSync(codexRollout(codexHome, CHILD), `${childTurn[0]}\n`)
-  for (const slug of [...FINISHED, GONE, CANCELED, DELETED, OPEN]) {
+  for (const slug of [...FINISHED, GONE, CANCELED, DELETED, EMPTIED, OPEN]) {
     seed.upsertSession(slug === OPEN ? openRow(slug) : finishedRow(slug))
     seed.setBackend(slug, "claude")
     seed.setClaudeRuntime(slug, "broker")
@@ -150,6 +151,7 @@ test("a start resends no finished thread but the ones written to while the serve
       appendFileSync(agents[kind].path(sid), `${agents[kind].turn(30, "And one more.")}\n`)
     }
     rmSync(file(DELETED))
+    writeFileSync(file(EMPTIED), "")
     const after = await serve()
     assert.deepEqual([...after.sent.keys()].filter((id) => id !== OPEN).sort(), [written, ...AGENTS.map(touched)].sort())
     for (const kind of AGENTS) assert.equal(after.sent.get(touched(kind))?.lastAssistant, "And one more.")

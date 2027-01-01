@@ -6587,8 +6587,8 @@ export function createTailer(deps: TailerDeps): Tailer {
     cacheEntries ??= tailCache?.load() ?? null
     const saved = cacheEntries?.get(row.slug)
     // Claude Code deletes old transcripts, and the entry outlives one. The read will find nothing, so a reading
-    // taken from the entry would change again at every start.
-    const entry = saved && transcriptSize(saved.path) !== undefined ? saved : undefined
+    // taken from the entry would change again at every start. An empty one is no more there (resolveTranscript).
+    const entry = saved && transcriptSize(saved.path) ? saved : undefined
     if (rereadWhole(row)) {
       // finishedReading wrote the reading itself.
       if (entry?.sessionId !== row.session_id || entry.nativeSessionId !== nativeId || entry.runtimeGeneration !== (row.runtime_generation ?? 0)) return undefined
@@ -6598,7 +6598,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     }
     if (!entry || !hydrateFromEntry(state, row, nativeId, entry, false)) {
       // Nothing saved: a Claude thread with no transcript has nothing to be read, and its read says so.
-      if ((row.backend ?? "claude") !== "claude" || transcriptSize(state.path) !== undefined) return undefined
+      if ((row.backend ?? "claude") !== "claude" || transcriptSize(state.path)) return undefined
       state.noTranscript = true
     }
     for (const id of deps.storage.retiredOps(row.slug, row.session_id)) {
