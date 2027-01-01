@@ -80,7 +80,7 @@ export class BoardResume {
 
   /** What `missed` answered about a board of `bootId`. One read since is newer than what was asked about. */
   caughtUp(bootId: string, out: BoardDeltasResult): void {
-    if (this.feed.held()?.bootId !== bootId) return
+    if (this.feed.held()?.bootId !== bootId || !this.fromLiveServer(bootId)) return
     if ("resync" in out) this.resync()
     else if (out.deltas.length === 0) this.feed.current()
     else for (const event of out.deltas) this.feed.apply(event)
@@ -118,6 +118,11 @@ export class BoardResume {
     this.retryTimer = null
   }
 
+  /** Not an answer sent just before a restart, which would pass for the live board and let waiting writes go. */
+  private fromLiveServer(bootId: string): boolean {
+    return this.serverBoot === null || this.serverBoot === bootId
+  }
+
   private resume(): void {
     if (this.serverBoot === null || this.reading || this.retryTimer) return
     const held = this.feed.held()
@@ -137,7 +142,7 @@ export class BoardResume {
       let failed = false
       this.feed.read().then(
         (state) => {
-          if (generation === this.generation) this.feed.adopt(state)
+          if (generation === this.generation && this.fromLiveServer(state.bootId)) this.feed.adopt(state)
         },
         () => {
           failed = true

@@ -1,6 +1,6 @@
 import { after, before, test } from "node:test"
 import assert from "node:assert/strict"
-import type { BoardDelta, BoardSnapshot, BoardState, SocketServerMsg, ThreadView } from "@frizz/shared"
+import type { BoardDelta, BoardSnapshot, BoardState, ProjectCard, SocketServerMsg, ThreadView } from "@frizz/shared"
 
 // A PAGE DRAWN FROM A BOARD IT KEPT (lib/savedBoards.ts), through the real feeds: what goes on the page before
 // the server answers, what ends that, and what waits for it. First a phone opening on the copy it has on disk,
@@ -45,7 +45,7 @@ const entry = (project: string) => `https://saved.invalid/${project}`
 const held = async (project: string) => (await disk.get(entry(project))?.clone().json()) as BoardState | undefined
 
 const thread = (id: string): ThreadView => ({ id, title: id, dependsOn: [], needsYou: true }) as unknown as ThreadView
-const boardOf = (project: string, ids: string[]) => ({ projectDir: `/fixture/${project}`, projectName: project, projectLabel: project, projectSlug: project, threads: ids.map(thread), errors: [], warnings: [] }) as BoardSnapshot
+const boardOf = (project: string, ids: string[]) => ({ projectDir: `/fixture/${project}`, projectName: project, projectLabel: project, projectSlug: project, projectId: `id-${project}`, threads: ids.map(thread), errors: [], warnings: [] }) as BoardSnapshot
 const keep = (project: string, ids: string[], { seq = 5, build = "/assets/one.js", age = 60_000 } = {}) =>
   disk.set(entry(project), new Response(JSON.stringify({ board: boardOf(project, ids), seq, bootId: "boot" }), { headers: { "x-frizz-build": build, "x-frizz-saved-at": String(Date.now() - age) } }))
 
@@ -421,7 +421,14 @@ test("a board the server can't carry on, or from before it restarted, is read ag
     await go("/project/globex")
     await go("/project/acme")
     // The restart is heard of from whichever answers first.
-    if (answer === "hello") serverOf("acme").say(hello("boot-2"))
+    if (answer === "hello") {
+      serverOf("acme").say(hello("boot-2"))
+      await settle()
+      await answerMissed("acme", null)
+      assert.equal(saved.boardIsSaved(""), true, "what the old server said of its board is no answer")
+      await answerBoard("acme", ["a"], 9)
+      assert.equal(saved.boardIsSaved(""), true, "nor is a board it read")
+    }
     else await answerMissed("acme", answer)
     await settle()
     assert.equal(saved.boardIsSaved(""), true, answer)
@@ -466,6 +473,25 @@ test("All projects and a project hand each other their boards", async () => {
   await settle()
   await answerBoard("initech", ["i"], 1)
   assert.deepEqual(ids(), ["acme~a", "acme~b", "globex~g", "globex~h", "initech~i"])
+  phone = true
+})
+
+test("a kept board whose address now names another project is not drawn", async () => {
+  const { go, open, ids } = await app()
+  const { keepProjectCards, resetProjectCardsKeptForTests } = await import("../lib/projectCardKept.ts")
+  for (const computer of [true, false]) {
+    phone = !computer
+    disk.clear()
+    await open("/project/acme")
+    await answerBoard("acme", ["a"], 9)
+    await go("/project/globex")
+    if (!computer) keep("acme", ["a"])
+    keepProjectCards([{ id: "another", slug: "acme", name: "acme" } as ProjectCard])
+    if (computer) await go("/project/acme")
+    else await open("/project/acme")
+    assert.equal(ids(), null, computer ? "in the page" : "on disk")
+    resetProjectCardsKeptForTests()
+  }
   phone = true
 })
 

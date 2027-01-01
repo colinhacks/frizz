@@ -1,6 +1,7 @@
 import type { BoardSnapshot, BoardState } from "@frizz/shared"
 import { proxy, useSnapshot } from "valtio"
 import { isMobileViewport } from "./mobile.ts"
+import { keptProjectCard } from "./projectCardKept.ts"
 import { runningEntry } from "./staleBundle.ts"
 
 // THE LAST BOARD THIS PAGE OR THIS PHONE SAW, drawn at once while the live one is on its way.
@@ -184,11 +185,19 @@ const fresh = (entry: Response) => Date.now() - Number(entry.headers.get(SAVED_A
 
 // ── reading one back ───────────────────────────────────────────────────────────────────────────────
 
+/** A slug can pass to another project (one renamed, then another given its name), and a board is its project's. */
+const stillOf = (project: string, board: BoardSnapshot) => {
+  const now = keptProjectCard(project)?.id
+  return now === undefined || board.projectId === undefined || board.projectId === now
+}
+
 /** The board this page last showed of `project`, or null when it has shown none since it loaded. */
 export function boardInPage(project: string): { state: BoardState; savedAt: number } | null {
   const held = inPage.get(project)
+  if (!held) return null
   // A copy of its own: a delta patches the board on the page in place.
-  return held ? { state: { bootId: held.bootId, seq: held.seq, board: { ...held.board() } }, savedAt: held.at } : null
+  const board = { ...held.board() }
+  return stillOf(project, board) ? { state: { bootId: held.bootId, seq: held.seq, board }, savedAt: held.at } : null
 }
 
 /** As a page that has just loaded. Exported for tests. */
@@ -203,7 +212,8 @@ export async function readSavedBoard(project: string): Promise<{ state: BoardSta
     const found = await cache.match(entryFor(project))
     if (!found) return null
     if (found.headers.get(BUILD_HEADER) !== (runningEntry() ?? "") || !fresh(found)) return null
-    return { state: (await found.json()) as BoardState, savedAt: Number(found.headers.get(SAVED_AT_HEADER)) }
+    const state = (await found.json()) as BoardState
+    return stillOf(project, state.board) ? { state, savedAt: Number(found.headers.get(SAVED_AT_HEADER)) } : null
   } catch {
     return null
   }
