@@ -55,6 +55,9 @@ export const UNSENT_MESSAGE = "Couldn't reach Frizz, so this didn't go through."
 /** A Done or a snooze from a saved board's row, held back because the thread has moved on since (`heldFor`). */
 const MOVED_ON_MESSAGE = "This thread has new activity, so it was left open."
 
+/** A Wake now from a saved board's row, held back because the thread has been snoozed afresh since (`heldFor`). */
+const SNOOZE_CHANGED_MESSAGE = "This thread's snooze has changed, so it was left snoozed."
+
 /**
  * What answered instead of the board, when it said so in one short plain-text line: the relay's `The board did
  * not answer: the board disconnected` (packages/relay worker.ts `unavailable`), which named the cause and
@@ -290,14 +293,18 @@ const PUTS_AWAY: ReadonlySet<string> = new Set(["completeThread", "snoozeAwaitin
 
 /** Waits for the live board in place of the saved one on screen, and throws when the write is not to be sent after all. */
 async function heldFor(scope: string, name: string, { input, project }: RoutedCall): Promise<void> {
-  const slug = (input as { slug?: string } | undefined)?.slug ?? null
+  const { slug = null, until } = (input ?? {}) as { slug?: string; until?: string | null }
   const row = slug !== null && isConsolePath() ? threadKey(project!, slug) : slug
   const rest = () => threadBySlug(store.board, row)?.lastAssistantAt
-  const shown = rest()
+  const snooze = () => JSON.stringify(threadBySlug(store.board, row)?.snooze)
+  const shown = { rest: rest(), snooze: snooze() }
   // Final, and not marked retryable: the composer would wait here all over again, and send long after the
   // reader gave up on it.
   if (!(await boardAnswered(scope))) throw new Error(UNSENT_MESSAGE)
-  if (PUTS_AWAY.has(name) && rest() !== shown) throw new Error(MOVED_ON_MESSAGE)
+  // Waking a thread hides nothing it said, so new activity is no reason to refuse it. Another snooze is.
+  if (name === "setThreadSnooze" && until === null) {
+    if (snooze() !== undefined && snooze() !== shown.snooze) throw new Error(SNOOZE_CHANGED_MESSAGE)
+  } else if (PUTS_AWAY.has(name) && rest() !== shown.rest) throw new Error(MOVED_ON_MESSAGE)
 }
 
 let writing = 0

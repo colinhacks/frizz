@@ -268,6 +268,21 @@ test("a Done goes out only if its thread is still at the rest the kept row showe
   }
 })
 
+test("a Wake now goes out whatever the thread has said since, unless it was snoozed afresh", async () => {
+  const { open, rpc } = await app()
+  const at = (id: string, minute: string, hour: string) => ({ ...thread(id), lastAssistantAt: `2026-01-01T00:${minute}:00Z`, snooze: { kind: "until", until: `2099-01-01T${hour}:00:00Z` } }) as ThreadView
+  const handedBack: string[] = []
+  const board = { ...boardOf("acme", []), threads: [at("spoke", "01", "09"), at("resnoozed", "01", "09"), at("woken", "01", "09")] }
+  disk.set(entry("acme"), new Response(JSON.stringify({ board, seq: 5, bootId: "boot" }), { headers: { "x-frizz-build": "/assets/one.js", "x-frizz-saved-at": String(Date.now()) } }))
+  await open("/project/acme")
+  for (const slug of ["spoke", "resnoozed", "woken"]) void rpc.setThreadSnooze({ slug, sessionId: "s", until: null, prompt: null }).catch(() => handedBack.push(slug))
+  await settle()
+  assert.equal(inFlight("setThreadSnooze", "acme").length, 0)
+  await answerBoard("acme", [], 9, [at("spoke", "02", "09"), at("resnoozed", "01", "18"), thread("woken")])
+  assert.deepEqual(handedBack, ["resnoozed"])
+  assert.equal(inFlight("setThreadSnooze", "acme").length, 2)
+})
+
 test("the Console is disconnected, not connecting, once the server's list of projects can't be read", async () => {
   const { open, consoleFeed, store } = await app()
   keep("acme", ["a"])
