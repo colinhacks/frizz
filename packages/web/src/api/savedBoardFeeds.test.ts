@@ -54,6 +54,11 @@ const inFlight = (name: string, project: string) => requests.filter((r) => r.nam
 const settle = async () => {
   for (let i = 0; i < 12; i++) await new Promise((resolve) => setImmediate(resolve))
 }
+/** Fails at once on work still pending, where awaiting it would hang the run. */
+const now = async (work: Promise<unknown>) => {
+  const pending = {}
+  assert.notEqual(await Promise.race([work, settle().then(() => pending)]), pending, "still waiting")
+}
 const answerBoard = async (project: string, ids: string[], seq: number, bootId = "boot") => {
   const at = requests.findLastIndex((r) => r.name === "boardState" && r.project === project)
   const [read] = requests.splice(at, 1)
@@ -213,7 +218,7 @@ test("a write waits for the live board, and one that waited too long is handed b
   const late = handedBack()
   await settle()
   await elapse(20_000)
-  await late
+  await now(late)
   await answerBoard("acme", ["old"], 9)
   assert.equal(inFlight("followUp", "acme").length, 0, "nor once the board does answer")
 })
@@ -225,13 +230,13 @@ test("a write still waiting when the page leaves its board is never sent", async
   const fromProject = assert.rejects(rpc.followUp({ slug: "old" } as never) as never)
   await settle()
   await go("/console")
-  await fromProject
+  await now(fromProject)
   consoleFeed.setConsoleProjects(["acme"], false)
   await settle()
   const fromConsole = assert.rejects(rpcFor("acme").followUp({ slug: "old" } as never) as never)
   await settle()
   consoleFeed.setConsoleProjects([])
-  await fromConsole
+  await now(fromConsole)
   assert.equal(inFlight("followUp", "acme").length, 0)
 })
 
