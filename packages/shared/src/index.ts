@@ -10119,6 +10119,11 @@ const BoardDeltaEvent = z.object({
 export const SHARED_DRAFT_MAX_CHARS = 200_000
 export const SHARED_DRAFT_KEY = /^(dispatch|followup|adopt|comments|answer|interaction|question):/
 export const SharedDraftKey = z.string().min(1).max(512).regex(SHARED_DRAFT_KEY)
+// The project the Console's new-thread box starts its thread in (web lib/consoleDispatchProject.ts), shared as
+// a draft beside the words it decides for. It is a choice and not words: nobody picks again just to keep it, so
+// neither its age nor newer drafts ever drop it, in a browser (web lib/drafts.ts) or on the server
+// (shared-drafts.ts). A device that opened on the words without it would start them in another project.
+export const DISPATCH_PROJECT_DRAFT_KEY = "dispatch:%40console:project"
 export const SharedDraft = z.object({
   key: SharedDraftKey,
   // "" is a cleared box (a send, or the words deleted), kept so a device that held the old words adopts the
