@@ -149,6 +149,26 @@ test("a server starts on the catalogue the last one resolved, and is told only o
   }
 })
 
+test("going back to a build already asked brings its catalogue back", { skip: process.platform === "win32" && "the scripted runtime is a #! script" }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "frizz-claude-models-"))
+  const newer = fileURLToPath(new URL("../../../../scripts/scripted-claude.mjs", import.meta.url))
+  const older = join(root, "older-claude.mjs")
+  writeFileSync(older, readFileSync(newer, "utf8").replaceAll("claude-haiku-5-5", "claude-haiku-4-5"), { mode: 0o755 })
+  const haiku = () => confirmedClaudeModels()?.find((m) => m.alias === "haiku")?.label
+  resetClaudeModelsCache()
+  try {
+    await readClaudeModels({ claudeBin: older, cwd: root })
+    assert.equal(haiku(), "Haiku 4.5")
+    await readClaudeModels({ claudeBin: newer, cwd: root })
+    assert.equal(haiku(), "Haiku 5.5")
+    await readClaudeModels({ claudeBin: older, cwd: root })
+    assert.equal(haiku(), "Haiku 4.5")
+  } finally {
+    resetClaudeModelsCache()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 // LIVE: the provisioned pin answers, and every alias Frizz offers resolves to an edition on it. This is
 // the check that a pin bump cannot silently return the picker to bare family words. Skipped when the
 // pin has not been provisioned on this machine (a fresh clone before first boot).

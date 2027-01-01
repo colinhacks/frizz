@@ -6641,7 +6641,16 @@ export function createTailer(deps: TailerDeps): Tailer {
     }
   }
 
-  const readingsKept = new WeakSet<TailState>()
+  // The reading last saved of each. A finished thread's moves with no byte read (marked done, or a child ending in
+  // a transcript of its own), so a flush compares it with the one served now rather than waiting to be told.
+  const readingsKept = new WeakMap<TailState, SessionTelemetry>()
+  function noteMovedReadings(): void {
+    for (const row of deps.storage.allSessions()) {
+      if (!rereadWhole(row) || !finished(row)) continue
+      const state = states.get(row.slug)
+      if (state?.primed && currentRowAmong(state, row) && memoizedTelemetry(state, row) !== readingsKept.get(state)) cacheDirty.add(row.slug)
+    }
+  }
 
   // Persist every dirty state in one transaction. Best-effort by construction — a failure costs the
   // next boot its speedup and nothing else.
@@ -6659,13 +6668,9 @@ export function createTailer(deps: TailerDeps): Tailer {
         // a stale row can only ever fail its fence
       }
     }
-    // Being marked done folds nothing, so nothing else says such a thread now has a reading to save.
-    for (const [slug, state] of states) {
-      if ((state.codexSubAgents || state.antigravitySubAgents) && !readingsKept.has(state)) cacheDirty.add(slug)
-    }
-    if (cacheDirty.size === 0) return
     const entries: TailCacheEntry[] = []
     try {
+      noteMovedReadings()
       for (const key of cacheDirty) {
         const foreign = key.startsWith("foreign:")
         const state = foreign ? foreignStates.get(key.slice("foreign:".length)) : states.get(key)
@@ -6673,11 +6678,8 @@ export function createTailer(deps: TailerDeps): Tailer {
         const row = foreign ? null : deps.storage.getSession(key) ?? null
         if (!foreign && !row) continue
         const entry = row && rereadWhole(row) ? finishedReading(state, row) : cacheSnapshot(state, row)
-        if (!entry) {
-          readingsKept.delete(state)
-          continue
-        }
-        if (rereadWhole(row)) readingsKept.add(state)
+        if (!entry) continue
+        if (row && rereadWhole(row)) readingsKept.set(state, memoizedTelemetry(state, row))
         entries.push(entry)
         // What the durable copy now holds, so letting the state go later need not write it again.
         if (entry.state.length <= MAX_STATE_BYTES) durableDigests.set(state, stateDigest(entry.state))

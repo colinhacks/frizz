@@ -122,7 +122,11 @@ export async function readClaudeModels(options: ReadClaudeModelsOptions = {}): P
     return CLAUDE_MODELS_FALLBACK
   }
   const hit = resolved.get(executable)
-  if (hit) return hit
+  if (hit) {
+    // The float can go back to a build this server has asked before, and the board and the upgrade follow it.
+    publish(hit)
+    return hit
+  }
   const pending = inFlight.get(executable)
   if (pending) return pending
   const failed = failedAt.get(executable)
