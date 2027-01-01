@@ -740,7 +740,6 @@ export function PromptPanel({ thread, armed, close, heading = true }: {
           data-scroll-view="one"
           ref={textarea}
           data-recurring-text
-          data-1p-ignore
           {...NO_AUTOFILL}
           value={text}
           maxLength={RECURRING_PROMPT_MAX}

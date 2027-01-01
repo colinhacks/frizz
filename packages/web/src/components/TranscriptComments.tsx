@@ -1176,7 +1176,6 @@ export function CommentCard({ saved, subject, onSave, onCancel, onDelete, onAskA
       rows={1}
       aria-label={isNew ? subject?.label ?? "Comment on this passage" : "Comment"}
       placeholder={isNew ? subject?.placeholder ?? "Comment on this passage…" : undefined}
-      data-1p-ignore
       {...NO_AUTOFILL}
       // While an Ask aside is on its way the words are the question as sent: an edit then would be lost
       // when the server takes it and the card closes.

@@ -1031,7 +1031,6 @@ function InteractionFieldControl({
     control = (
       <textarea
         id={baseId}
-        data-1p-ignore
         {...NO_AUTOFILL}
         value={typeof value === "string" ? value : ""}
         onChange={(event) => setValue(event.target.value)}

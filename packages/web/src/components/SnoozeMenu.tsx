@@ -367,7 +367,6 @@ function CustomSnoozeDialog({ thread, onSnoozed, onClose }: { thread: ThreadView
             focused: the dialog exists to write one, and the time above already carries a sane default. */}
         <textarea
           id={promptInputId}
-          data-1p-ignore
           {...NO_AUTOFILL}
           autoFocus
           rows={3}

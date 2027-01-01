@@ -1065,7 +1065,6 @@ export function Composer({
         <textarea
           id={id}
           ref={taRef}
-          data-1p-ignore
           {...NO_AUTOFILL}
           onScroll={backdropSegments ? syncContextScroll : undefined}
           data-surface={surface}
@@ -1356,9 +1355,6 @@ export function Composer({
         <textarea
           id={id}
           ref={taRef}
-          // 1Password's extension offers to create an SSH key on any bare textarea it focuses; this is
-          // its documented opt-out. Every prose textarea in the app carries it.
-          data-1p-ignore
           {...NO_AUTOFILL}
           onScroll={backdropSegments || lead ? syncContextScroll : undefined}
           data-surface={surface}

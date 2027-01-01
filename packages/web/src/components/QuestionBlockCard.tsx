@@ -443,7 +443,6 @@ export function QuestionBody({
               ) : (
                 <textarea
                   ref={taRef}
-                  data-1p-ignore
                   {...NO_AUTOFILL}
                   rows={1}
                   // Its own surface tag, not the thread's prompt box. Escape climbs out onto this question's

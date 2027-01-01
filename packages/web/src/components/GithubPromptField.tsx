@@ -113,7 +113,6 @@ export function GithubPromptField({
       >
         <textarea
           ref={box}
-          data-1p-ignore
           {...NO_AUTOFILL}
           value={value ?? fallback}
           onFocus={() => { caretPlaced.current = true }}

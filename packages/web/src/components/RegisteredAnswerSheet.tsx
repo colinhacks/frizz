@@ -281,7 +281,6 @@ function FreeText({ a, step, placeholder }: { a: RegisteredAnswering; step: Answ
         data-scroll-view="one"
         ref={ref}
         data-answer-text
-        data-1p-ignore
         {...NO_AUTOFILL}
         // The sheet, not the drawer under it, owns this Escape (see ThreadSheet's data-claims-escape).
         data-claims-escape
@@ -365,7 +364,6 @@ function AnswerNote({ slug }: { slug: string }) {
         data-scroll-view="one"
         ref={ref}
         data-answer-note
-        data-1p-ignore
         {...NO_AUTOFILL}
         data-claims-escape
         rows={1}

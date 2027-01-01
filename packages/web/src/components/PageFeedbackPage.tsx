@@ -592,7 +592,6 @@ function PageBar({ slug, path, takes, comments, picking, selected, onComment, on
             placeholder="Add a note…"
             aria-label="Note"
             data-page-note
-            data-1p-ignore
             {...NO_AUTOFILL}
             onChange={(event) => setNote(event.target.value)}
             onKeyDown={(event) => {
