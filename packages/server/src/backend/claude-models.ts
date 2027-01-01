@@ -97,6 +97,8 @@ const failedAt = new Map<string, number>()
 // server runs one pinned runtime, so one slot is the whole answer; `undefined` until the first probe
 // EVER lands (keepClaudeModels), and every reader treats that as "no upgrade known", never as "behind".
 let lastResolved: readonly ClaudeModel[] | undefined
+// Whether this server's own runtime has answered, rather than the one before it (keepClaudeModels).
+let confirmed = false
 let keptAt: string | undefined
 // Told when a probe resolves to another catalogue, so a board built before it can re-derive every thread's
 // `modelUpgrade`.
@@ -194,6 +196,7 @@ export async function probeClaudeModels(executable: string, cwd: string): Promis
 }
 
 function publish(models: readonly ClaudeModel[]): void {
+  confirmed = true
   if (isDeepStrictEqual(models, lastResolved)) return
   lastResolved = models
   if (keptAt !== undefined) {
@@ -223,9 +226,16 @@ export function keepClaudeModels(path: string): void {
   } catch { /* the first start ever, or a file cut short: the probe writes it */ }
 }
 
-/** The catalogue the pinned runtime last resolved, without waiting for one — see `lastResolved`. */
+/** The catalogue the pinned runtime last resolved, without waiting for one — see `lastResolved`. For what a
+ *  board draws; what replaces a worker asks confirmedClaudeModels. */
 export function peekClaudeModels(): readonly ClaudeModel[] | undefined {
   return lastResolved
+}
+
+/** The same, once this server's own runtime has answered. The catalogue kept from the last server may be another
+ *  runtime's, after a rollback or a switch, and a worker retired on its word would come back on an older edition. */
+export function confirmedClaudeModels(): readonly ClaudeModel[] | undefined {
+  return confirmed ? lastResolved : undefined
 }
 
 /** Subscribe to probes that resolved another catalogue; returns the unsubscribe. */
@@ -240,5 +250,6 @@ export function resetClaudeModelsCache(): void {
   inFlight.clear()
   failedAt.clear()
   lastResolved = undefined
+  confirmed = false
   keptAt = undefined
 }

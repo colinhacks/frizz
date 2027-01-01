@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url"
 import { query } from "@frizz/claude-agent-sdk-runtime"
 import { parseClaudeWireId } from "@frizz/shared"
 import { resolveClaudeLaunchModel } from "./claude-context-window.ts"
-import { CLAUDE_MODELS_FALLBACK, keepClaudeModels, onClaudeModelsResolved, peekClaudeModels, probeClaudeModels, readClaudeModels, resetClaudeModelsCache, resolveClaudeModels } from "./claude-models.ts"
+import { CLAUDE_MODELS_FALLBACK, confirmedClaudeModels, keepClaudeModels, onClaudeModelsResolved, peekClaudeModels, probeClaudeModels, readClaudeModels, resetClaudeModelsCache, resolveClaudeModels } from "./claude-models.ts"
 import { CLAUDE_CODE_VERSION, provisionedBinary, runtimesRoot } from "../runtimes.ts"
 
 // The REAL answer of `supportedModels()` on Claude Code 2.1.281 (2026-09-24), fields verbatim, trimmed
@@ -117,9 +117,11 @@ test("a server starts on the catalogue the last one resolved, and is told only o
     told = 0
     keepClaudeModels(path)
     const first = peekClaudeModels()
+    assert.equal(confirmedClaudeModels(), undefined, "a kept list may be another runtime's, so nothing acts on it")
     const log: string[] = []
     await readClaudeModels({ claudeBin, cwd: root, log: (line) => log.push(line) })
     assert.deepEqual(log, [])
+    assert.equal(confirmedClaudeModels(), peekClaudeModels())
     return { first, told, last: peekClaudeModels() }
   }
   try {

@@ -4594,6 +4594,9 @@ export const UNRESTORED_TAIL_FIELDS: ReadonlySet<string> = new Set([
  * one. Keying on `archived` ALONE would be wrong — storage.ts is explicit that it is a legacy column
  * kept only in sync, and an explicit `state: "open"` must beat a stale bit, not lose to it.
  */
+/** A backend whose sub-agent tracker is rebuilt by reading the whole transcript, so its tail state is never restored. */
+const rereadWhole = (row: SessionRow | null | undefined): boolean => row?.backend === "codex" || row?.backend === "antigravity"
+
 function rowIsArchived(row: SessionRow): boolean {
   if (row.state === "open" || row.state === "archived") return row.state === "archived"
   return row.archived === 1
@@ -6499,7 +6502,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     // (`state.codexSubAgents`, a live object with methods) and cannot round-trip it — a restored plain
     // blob has no `.poll`. And resuming the parent fold mid-file would skip the `spawn_agent` records
     // in [0, offset) the tracker rebuilds itself from. Codex threads full-replay exactly as before.
-    if (row?.backend === "codex" || row?.backend === "antigravity") return false
+    if (rereadWhole(row)) return false
     if (onDisk) {
       const current = measureFence(entry.path, entry.offset)
       if (!current || !fenceMatches(entry, current)) return false
@@ -6565,17 +6568,29 @@ export function createTailer(deps: TailerDeps): Tailer {
   // so and that thread is sent.
   // The board's alone to ask, and never for a thread still open: what may notify, wake or queue waits for
   // the read.
-  const savedReadings = new Map<string, { of: string; tele: SessionTelemetry }>()
+  const finished = (row: SessionRow): boolean => row.exited === 1 && rowIsArchived(row) && !ledgerAwaitsTranscript(row.delivery_ledger)
+  const savedReadings = new Map<string, { of: string; tele: SessionTelemetry | undefined }>()
   function savedReading(row: SessionRow): SessionTelemetry | undefined {
-    if (row.exited !== 1 || !rowIsArchived(row) || row.delivery_ledger || states.has(row.slug) || dormantStubs.has(row.slug)) return undefined
+    if (!finished(row) || states.has(row.slug) || dormantStubs.has(row.slug)) return undefined
     const nativeId = nativeIdOf(row)
     // Every row field the reading is made from; kept, because a board builds many times before the read.
     const of = JSON.stringify([row.session_id, nativeId, row.runtime_generation, row.spawned_at, row.held_releases])
     const known = savedReadings.get(row.slug)
     if (known?.of === of) return known.tele
+    const tele = readingFromEntry(row, nativeId)
+    savedReadings.set(row.slug, { of, tele })
+    return tele
+  }
+
+  function readingFromEntry(row: SessionRow, nativeId: string): SessionTelemetry | undefined {
     const state = newTailState(row.slug, row.session_id, join(logDir, `${nativeId}.jsonl`), false, nativeId, row.runtime_generation ?? 0)
     cacheEntries ??= tailCache?.load() ?? null
     const entry = cacheEntries?.get(row.slug)
+    if (rereadWhole(row)) {
+      // finishedReading wrote the reading itself.
+      if (entry?.sessionId !== row.session_id || entry.nativeSessionId !== nativeId || entry.runtimeGeneration !== (row.runtime_generation ?? 0)) return undefined
+      return decodeTailState(entry.state) as unknown as SessionTelemetry ?? undefined
+    }
     if (!entry || !hydrateFromEntry(state, row, nativeId, entry, false)) {
       // Nothing saved: a Claude thread with no transcript has nothing to be read, and its read says so.
       if ((row.backend ?? "claude") !== "claude" || transcriptSize(state.path) !== undefined) return undefined
@@ -6588,17 +6603,26 @@ export function createTailer(deps: TailerDeps): Tailer {
     const nowMs = now()
     state.turn = turnFor(row, state, nowMs)
     state.paneDead = paneDeadForRow(row)
-    const tele = telemetryOf(state, row)
-    savedReadings.set(row.slug, { of, tele })
-    return tele
+    return telemetryOf(state, row)
   }
 
   // The durable record of `state` at its current byte cursor, or null when it must not be cached: a
   // state bound to nothing yet, a row with an open delivery ledger, or a file that will not stat/read.
   function cacheSnapshot(state: TailState, row: SessionRow | null): TailCacheEntry | null {
-    // Codex rows are never cached — the prime cache predates their live sub-agent tracker and cannot
-    // round-trip it (see hydrateFromCache). Never persisting them keeps hydrate a guaranteed miss.
-    if (state.offset <= 0 || ledgerAwaitsTranscript(row?.delivery_ledger) || row?.backend === "codex" || row?.backend === "antigravity") return null
+    // A Codex state is never cached — the prime cache predates its live sub-agent tracker and cannot
+    // round-trip it (see hydrateFromEntry, which refuses such a row's entry: it is a finishedReading).
+    if (state.offset <= 0 || ledgerAwaitsTranscript(row?.delivery_ledger) || rereadWhole(row)) return null
+    return entryAtCursor(state, encodeTailState(state))
+  }
+
+  // What savedReading serves for a finished thread whose state cannot be restored: the reading alone. Nothing
+  // resumes a fold from it.
+  function finishedReading(state: TailState, row: SessionRow): TailCacheEntry | null {
+    if (!state.primed || state.offset <= 0 || !finished(row)) return null
+    return entryAtCursor(state, encodeTailState(memoizedTelemetry(state, row)))
+  }
+
+  function entryAtCursor(state: TailState, encoded: string): TailCacheEntry | null {
     const fence = measureFence(state.path, state.offset)
     if (!fence) return null
     return {
@@ -6607,10 +6631,12 @@ export function createTailer(deps: TailerDeps): Tailer {
       nativeSessionId: state.nativeSessionId,
       runtimeGeneration: state.runtimeGeneration,
       path: state.path,
-      state: encodeTailState(state),
+      state: encoded,
       ...fence,
     }
   }
+
+  const readingsKept = new WeakSet<TailState>()
 
   // Persist every dirty state in one transaction. Best-effort by construction — a failure costs the
   // next boot its speedup and nothing else.
@@ -6628,6 +6654,10 @@ export function createTailer(deps: TailerDeps): Tailer {
         // a stale row can only ever fail its fence
       }
     }
+    // Being marked done folds nothing, so nothing else says such a thread now has a reading to save.
+    for (const [slug, state] of states) {
+      if ((state.codexSubAgents || state.antigravitySubAgents) && !readingsKept.has(state)) cacheDirty.add(slug)
+    }
     if (cacheDirty.size === 0) return
     const entries: TailCacheEntry[] = []
     try {
@@ -6637,8 +6667,12 @@ export function createTailer(deps: TailerDeps): Tailer {
         if (!state) continue
         const row = foreign ? null : deps.storage.getSession(key) ?? null
         if (!foreign && !row) continue
-        const entry = cacheSnapshot(state, row)
-        if (!entry) continue
+        const entry = row && rereadWhole(row) ? finishedReading(state, row) : cacheSnapshot(state, row)
+        if (!entry) {
+          readingsKept.delete(state)
+          continue
+        }
+        if (rereadWhole(row)) readingsKept.add(state)
         entries.push(entry)
         // What the durable copy now holds, so letting the state go later need not write it again.
         if (entry.state.length <= MAX_STATE_BYTES) durableDigests.set(state, stateDigest(entry.state))

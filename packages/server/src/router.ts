@@ -386,7 +386,7 @@ import { resolveLegacyThreadFile, openScratchFile, type ScratchFileHandle, scrat
 import { readCodexModels } from "./backend/codex-models.ts"
 import { refreshCodexModels } from "./backend/codex-models-refresh.ts"
 import { sharedChangelogReader } from "./changelog.ts"
-import { peekClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
+import { confirmedClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
 import { deliverableInputText } from "./backend/claude-agent-sdk-protocol.ts"
 import { claudeModelStanding, claudeModelUpgradeBlock, claudeModelUpgradeDue, claudeModelUpgradeRefusal, claudeUpgradeCandidate, SERVER_STARTED_AT_MS } from "./backend/claude-model-upgrade.ts"
 import { log as frizzLog } from "./logging.ts"
@@ -2505,7 +2505,7 @@ export function createRouter(ctx: AppContext) {
         // undelivered send, so a steer never restarts anything.
         const upgradeCandidate = claudeUpgradeCandidate({ stateDir: ctx.project.stateDir, projectId: ctx.project.id, storage: ctx.storage, telemetry: ctx.tailer.get(input.slug), bridge: ctx.claudeBroker }, row)
         const upgrade = upgradeCandidate
-          ? claudeModelUpgradeDue(upgradeCandidate, { catalogue: peekClaudeModels(), nowMs: Date.now(), serverStartedAtMs: SERVER_STARTED_AT_MS })
+          ? claudeModelUpgradeDue(upgradeCandidate, { catalogue: confirmedClaudeModels(), nowMs: Date.now(), serverStartedAtMs: SERVER_STARTED_AT_MS })
           : undefined
         if (upgrade?.due) frizzLog.info("server", `${input.slug}: compacted on ${upgrade.from}; this follow-up starts a fresh worker on ${upgrade.to}`)
         // Another thread's message wakes a sleeping one as a timer does, so it compacts first on the same
@@ -5918,10 +5918,14 @@ export function createRouter(ctx: AppContext) {
       input: UpgradeThreadModelInput,
       output: UpgradeThreadModelResult,
       handler: async ({ input }) => {
+        // The offer may be drawn from the list the last server kept; taking it asks this server's runtime.
+        if (!confirmedClaudeModels()) await readClaudeModels({ claudeBin: ctx.claudeBin, cwd: ctx.project.dir })
         const row = currentOwnedSession(input.slug, input.sessionId)
         if (!row || !isBrokerClaudeRow(row)) throw new Error("Only a Claude thread Frizz runs can be upgraded")
         const telemetry = ctx.tailer.get(input.slug)
-        const newer = claudeModelStanding(telemetry?.model, peekClaudeModels())?.newer
+        const models = confirmedClaudeModels()
+        if (!models) throw new Error("Claude Code did not say which models it runs. Try again in a moment")
+        const newer = claudeModelStanding(telemetry?.model, models)?.newer
         if (!newer) throw new Error("This thread already runs the newest edition of its model")
         const candidate = claudeUpgradeCandidate({ stateDir: ctx.project.stateDir, projectId: ctx.project.id, storage: ctx.storage, telemetry, bridge: ctx.claudeBroker }, row)
         // No live worker: the next turn already forks from the current pin. Nothing to retire.
