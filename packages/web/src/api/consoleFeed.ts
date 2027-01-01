@@ -318,6 +318,7 @@ class ProjectFeed {
 
   /** The server vouched for this project's threads on the merged board (api/board-stream.ts `live`). */
   private live(): void {
+    if (this.resume.behind()) return
     clearBoardSaved(this.project)
     keepBoard(this.project, () => {
       const union = store.board ?? staged

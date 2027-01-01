@@ -93,6 +93,7 @@ const stream = new BoardStream(
   },
   () => refreshProjectList(qc),
   () => resume.progressed(),
+  () => resume.behind(),
 )
 
 // The list the address check read is the registry as it stands: the rail draws from it at once, rather

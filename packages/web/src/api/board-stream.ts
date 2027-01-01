@@ -27,6 +27,7 @@ export class BoardStream {
   // The boot the held board and its seq belong to. A seq means nothing across a server restart.
   private boot: string | null = null
   private readonly applied: () => void
+  private readonly behind: () => boolean
   private readonly resync: () => void
   private readonly interactionsInvalidated: (
     event: Extract<ServerEvent, { type: "interactions-invalidated" }>,
@@ -40,11 +41,13 @@ export class BoardStream {
     ) => void = () => {},
     projectsChanged: () => void = () => {},
     applied: () => void = () => {},
+    behind: () => boolean = () => false,
   ) {
     this.resync = resync
     this.interactionsInvalidated = interactionsInvalidated
     this.projectsChanged = projectsChanged
     this.applied = applied
+    this.behind = behind
   }
 
   // Forget the held board's seq — for a board that no longer applies (another project), so any stray
@@ -90,7 +93,7 @@ export class BoardStream {
 
   /** The server vouched for the board on the page: nothing waits on it any more, and it is kept for next time. */
   live(): void {
-    if (isConsolePath()) return
+    if (isConsolePath() || this.behind()) return
     clearBoardSaved("")
     const named = store.board?.projectSlug
     const project = named ?? projectSlug()

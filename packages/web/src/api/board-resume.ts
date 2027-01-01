@@ -133,6 +133,15 @@ export class BoardResume {
     return this.serverBoot === null || this.serverBoot === bootId
   }
 
+  /**
+   * Is the board held older than the one the live socket's hello named? A whole board read over HTTP can land after
+   * that hello too. It is drawn, and is live once the socket has sent the rest.
+   */
+  behind(): boolean {
+    const held = this.feed.held()
+    return this.serverBoot !== null && (held?.bootId !== this.serverBoot || held.seq < this.serverSeq)
+  }
+
   private resume(): void {
     if (this.serverBoot === null || this.reading || this.retryTimer) return
     const held = this.feed.held()

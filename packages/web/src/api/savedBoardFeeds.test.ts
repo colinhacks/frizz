@@ -361,7 +361,7 @@ const serverOf = (project: string) => {
   assert.ok(socket, `a socket to ${project}`)
   return socket
 }
-const hello = (bootId = "boot"): SocketServerMsg => ({ t: "hello", bootId, seq: 0, ping: true })
+const hello = (bootId = "boot", seq = 0): SocketServerMsg => ({ t: "hello", bootId, seq, ping: true })
 
 test("a computer's page moving back to a project draws it at once, and asks only for what changed", async () => {
   const { go, open, ids, saved, rpc } = await app()
@@ -409,6 +409,34 @@ test("a Done clicked as a computer's page moves back is held back when its threa
   await settle()
   await answerMissed("acme", { seq: 10, from: 9, upserts: [moved] })
   assert.deepEqual([handedBack, inFlight("completeThread", "acme").length], [["moved"], 1])
+  phone = true
+})
+
+test("an answer older than the board the socket announced lets no write go", async () => {
+  const { go, open, rpc, rpcFor, consoleFeed } = await app()
+  phone = false
+  for (const path of ["/console", "/project/acme"]) {
+    for (const overtaken of ["what changed", "the whole board"]) {
+      await open("/project/acme")
+      await answerBoard("acme", ["a"], 9)
+      await go("/project/globex")
+      await go(path)
+      if (path === "/console") consoleFeed.setConsoleProjects(["acme"])
+      await settle()
+      const api = path === "/console" ? rpcFor("acme") : rpc
+      void (api.followUp({ slug: "a" } as never) as Promise<unknown>).catch(() => {})
+      await settle()
+      if (overtaken === "the whole board") await answerMissed("acme", "expired")
+      serverOf("acme").say(hello("boot", 10))
+      await settle()
+      if (overtaken === "the whole board") await answerBoard("acme", ["a"], 9)
+      else await answerMissed("acme", null)
+      assert.equal(inFlight("followUp", "acme").length, 0, `${path}, ${overtaken}`)
+      serverOf("acme").say({ t: "event", event: { type: "board-delta", bootId: "boot", seq: 10, from: 9, upserts: [thread("b")], removed: [] } })
+      await settle()
+      assert.equal(inFlight("followUp", "acme").length, 1, `${path}, ${overtaken}`)
+    }
+  }
   phone = true
 })
 
