@@ -27,6 +27,7 @@ import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
 import { armEnterAfterPick } from "../lib/pickEnter.ts"
 import { parseQuestionBlock, splitOptionId, splitOptionTrade, type BlockAnswer, type ParsedQuestion, type QuestionKind } from "../lib/questionBlocks.ts"
 import { fitTextareaHeight } from "../lib/textareaHeight.ts"
+import { NO_AUTOFILL } from "../lib/autofill.ts"
 import { clickIsSpokenFor, OptionHitRow } from "./OptionHitRow.tsx"
 import { LinkedHtml } from "./LinkedHtml.tsx"
 import { SecretCaption } from "./SecretCaption.tsx"
@@ -443,6 +444,7 @@ export function QuestionBody({
                 <textarea
                   ref={taRef}
                   data-1p-ignore
+                  {...NO_AUTOFILL}
                   rows={1}
                   // Its own surface tag, not the thread's prompt box. Escape climbs out onto this question's
                   // own options (where Enter sends the answers) and CLAIMS the key, so an enclosing drawer

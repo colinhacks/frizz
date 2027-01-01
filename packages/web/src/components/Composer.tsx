@@ -38,6 +38,7 @@ import { BELOW_LINE, useSlashTypeahead } from "./SlashTypeahead.tsx"
 import { useKeptSelection } from "../lib/composerSelection.ts"
 import { fitTextareaHeight } from "../lib/textareaHeight.ts"
 import { useDraft } from "../lib/drafts.ts"
+import { NO_AUTOFILL } from "../lib/autofill.ts"
 
 /** Box px between an inline lead's right edge and the first letter after it (Composer's `lead`). */
 const LEAD_GAP = 6
@@ -1065,6 +1066,7 @@ export function Composer({
           id={id}
           ref={taRef}
           data-1p-ignore
+          {...NO_AUTOFILL}
           onScroll={backdropSegments ? syncContextScroll : undefined}
           data-surface={surface}
           data-claims-escape
@@ -1357,6 +1359,7 @@ export function Composer({
           // 1Password's extension offers to create an SSH key on any bare textarea it focuses; this is
           // its documented opt-out. Every prose textarea in the app carries it.
           data-1p-ignore
+          {...NO_AUTOFILL}
           onScroll={backdropSegments || lead ? syncContextScroll : undefined}
           data-surface={surface}
           // Escape here BLURS (onKeyDown below; on /full it leaves fullscreen instead); the enclosing

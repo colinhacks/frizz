@@ -16,6 +16,7 @@ import { clipFrom } from "../lib/sheetMotion.tsx"
 import { Popover, PopoverAnchor, PopoverContent, POPOVER_COLLISION_PADDING as COLLISION_MARGIN } from "./ui/Popover.tsx"
 import { useSlashTypeahead } from "./SlashTypeahead.tsx"
 import { fetchThreadSkills } from "../lib/skillSources.ts"
+import { NO_AUTOFILL } from "../lib/autofill.ts"
 import { Switch } from "./ui/Switch.tsx"
 
 // THE GOAL MARK — `target-arrow` from Tabler Icons 3.46.0 (MIT, https://tabler.io/icons/icon/target-arrow),
@@ -740,6 +741,7 @@ export function PromptPanel({ thread, armed, close, heading = true }: {
           ref={textarea}
           data-recurring-text
           data-1p-ignore
+          {...NO_AUTOFILL}
           value={text}
           maxLength={RECURRING_PROMPT_MAX}
           onChange={(e) => {

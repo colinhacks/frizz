@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type RefObject } from "react"
 import type { ThreadView } from "@frizz/shared"
 import { showToast } from "../store.ts"
+import { NO_AUTOFILL } from "../lib/autofill.ts"
 import { focusInTap } from "../lib/focusInTap.ts"
 import { renameThread, useShownTitle } from "../lib/pendingRename.ts"
 import { THREAD_TITLE_MAX_LENGTH, manualThreadTitleSeed, threadTitleToCommit } from "../lib/threadTitle.ts"
@@ -33,6 +34,8 @@ export interface ThreadRename<E extends Editor> {
   editorProps: {
     ref: RefObject<E | null>
     "aria-label": string
+    autoComplete: string
+    name: string
     "data-claims-escape": true
     value: string
     maxLength: number
@@ -115,6 +118,7 @@ export function useThreadRename<E extends Editor>(thread: ThreadView, resolved?:
     editorProps: {
       ref,
       "aria-label": "Thread title",
+      ...NO_AUTOFILL,
       // Above an editor sit handlers that would otherwise read its keys as their own: the drawer stack's
       // window listener unwinds a drawer on Escape, so "cancel the rename" would also close the thread, and
       // the pinned band moves a row on Alt+Arrow. Every key stops at the editor. The drawer's Radix dialog

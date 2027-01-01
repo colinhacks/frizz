@@ -8,6 +8,7 @@ import { HEADER_ICON_CLASS } from "../lib/headerIcon.ts"
 import { createListeners } from "../lib/listeners.ts"
 import { useLabelsEnabled, useLabelStyle } from "../lib/threadLabels.ts"
 import { showToast } from "../store.ts"
+import { NO_AUTOFILL } from "../lib/autofill.ts"
 import { Tooltip } from "./Tooltip.tsx"
 import { Checkbox } from "./ui/Checkbox.tsx"
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/Popover.tsx"
@@ -306,7 +307,7 @@ function LabelPicker({ thread }: { thread: ThreadView }) {
         aria-label="Filter or create a label"
         data-label-picker-input
         spellCheck={false}
-        autoComplete="off"
+        {...NO_AUTOFILL}
         className="mb-1.5 h-7 w-full rounded-md border border-border/70 bg-transparent px-1.5 pb-px text-[12.5px] leading-5 text-fg outline-none placeholder:text-muted-60 focus:border-fg/30"
       />
       <div data-scroll-view="one" className="max-h-[260px] overflow-y-auto scrollbar-none">

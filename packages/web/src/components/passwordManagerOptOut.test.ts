@@ -7,7 +7,9 @@ import { fileURLToPath } from "node:url"
 // "Create SSH key" the moment the prompt box takes focus. `data-1p-ignore` is its documented opt-out,
 // and it only counts when present at mount, so it rides on the element itself rather than being set
 // from an effect. Every textarea here is prose for an agent, never a credential.
-test("every textarea in the app opts out of 1Password's inline menu", () => {
+//
+// `{...NO_AUTOFILL}` is the same opt-out for Safari, which ignores `autocomplete="off"` (lib/autofill.ts).
+test("every textarea in the app opts out of 1Password's inline menu and Safari's AutoFill", () => {
   const dir = fileURLToPath(new URL(".", import.meta.url))
   const missing: string[] = []
   let seen = 0
@@ -15,7 +17,7 @@ test("every textarea in the app opts out of 1Password's inline menu", () => {
     const source = readFileSync(`${dir}/${file}`, "utf8")
     for (const match of source.matchAll(/<textarea\b([\s\S]*?)\/>/g)) {
       seen++
-      if (!/\bdata-1p-ignore\b/.test(match[1]!)) missing.push(`${file}:${source.slice(0, match.index).split("\n").length}`)
+      if (!/\bdata-1p-ignore\b/.test(match[1]!) || !/\{\.\.\.NO_AUTOFILL\}/.test(match[1]!)) missing.push(`${file}:${source.slice(0, match.index).split("\n").length}`)
     }
   }
   assert.ok(seen >= 6, `expected to find the app's textareas, found ${seen}`)

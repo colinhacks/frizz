@@ -53,6 +53,7 @@ import { RailLabelDots } from "./ThreadLabels.tsx"
 import { matchesShortcut } from "../lib/shortcuts.ts"
 import { ACTIVE_ROW_MARKER, FOCUSED_FOLD_HEADER, FOCUSED_ROW } from "../lib/railControls.ts"
 import { registerSidebarRevealer } from "../lib/arrowNav.ts"
+import { NO_AUTOFILL } from "../lib/autofill.ts"
 import type { ComponentProps, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactElement, ReactNode, RefObject } from "react"
 
 // THE LEFT SIDEBAR — the thread list as a FLOATING column (no border, no fill: it floats in the
@@ -984,6 +985,7 @@ function RowTitleEditor({ rename, trailers }: { rename: ThreadRename<HTMLTextAre
         spellCheck={false}
         // A title is never a credential; 1Password reads a bare textarea as a place for an SSH key.
         data-1p-ignore
+        {...NO_AUTOFILL}
         // The pinned band starts a drag on a press anywhere in its row; a press here selects text.
         onPointerDown={(e) => e.stopPropagation()}
         className="col-start-1 row-start-1 w-full min-w-0 resize-none overflow-hidden whitespace-pre-wrap break-words bg-transparent px-[3px] py-0 outline-none"

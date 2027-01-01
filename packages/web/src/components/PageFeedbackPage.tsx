@@ -23,6 +23,7 @@ import { isPlainLeftClick, standaloneThreadHref } from "../lib/standaloneThreadR
 import { fitTextareaHeight } from "../lib/textareaHeight.ts"
 import { useTouchPrimary } from "../lib/touch.ts"
 import { buildMessageWithComments, inTranscriptOrder, pageSourceId, parseStoredComments, serializeStoredComments, type PageAnchor, type TranscriptComment } from "../lib/transcriptComments.ts"
+import { NO_AUTOFILL } from "../lib/autofill.ts"
 import { BoxSpinner } from "./BoxSpinner.tsx"
 import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
 import { CommentCard, CommentSheet, newCommentId, PhoneSelectionBar, SelectionCommentButton, type Subject } from "./TranscriptComments.tsx"
@@ -592,6 +593,7 @@ function PageBar({ slug, path, takes, comments, picking, selected, onComment, on
             aria-label="Note"
             data-page-note
             data-1p-ignore
+            {...NO_AUTOFILL}
             onChange={(event) => setNote(event.target.value)}
             onKeyDown={(event) => {
               if (!shouldSubmitStagedEnter(boxKey(event))) return

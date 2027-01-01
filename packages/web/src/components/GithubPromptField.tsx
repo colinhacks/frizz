@@ -2,6 +2,7 @@ import { useRef } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { type Settings } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
+import { NO_AUTOFILL } from "../lib/autofill.ts"
 import { Tooltip } from "./Tooltip.tsx"
 
 // The 6 substitution tokens the server fills in a GitHub batch-dispatch template, each with what it
@@ -113,6 +114,7 @@ export function GithubPromptField({
         <textarea
           ref={box}
           data-1p-ignore
+          {...NO_AUTOFILL}
           value={value ?? fallback}
           onFocus={() => { caretPlaced.current = true }}
           // Emptying the box clears the override (→ undefined), so it snaps back to showing the default

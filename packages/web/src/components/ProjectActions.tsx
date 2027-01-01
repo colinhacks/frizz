@@ -46,6 +46,7 @@ import { showToast } from "../store.ts"
 import { homeDirOf, shortPath } from "./MobileProjectRows.tsx"
 import { ProjectSquare, useProjectIconChange } from "./ProjectRail.tsx"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
+import { NO_AUTOFILL } from "../lib/autofill.ts"
 import { Dialog } from "./ui/Dialog.tsx"
 import { MenuItem, MenuSeparator } from "./ui/Menu.tsx"
 import { Switch } from "./ui/Switch.tsx"
@@ -365,7 +366,7 @@ export const NAME_FIELD_PROPS = {
   spellCheck: false,
   autoCapitalize: "off",
   autoCorrect: "off",
-  autoComplete: "off",
+  ...NO_AUTOFILL,
   enterKeyHint: "done",
   "aria-label": "Project name",
 } as const

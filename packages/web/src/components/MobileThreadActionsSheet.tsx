@@ -50,6 +50,7 @@ import { useShownLabels } from "./ThreadLabels.tsx"
 import { useLabelsEnabled } from "../lib/threadLabels.ts"
 import { phoneRestVerb } from "./PhoneDoneButton.tsx"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
+import { NO_AUTOFILL } from "../lib/autofill.ts"
 
 // THE PHONE'S ⋯ SHEET — everything a thread can do that is not on its bottom bar.
 //
@@ -427,6 +428,7 @@ export function CustomSnoozeView({ thread, back, dismiss, onFiled }: SnoozePageP
         <textarea
           id={promptId}
           data-1p-ignore
+          {...NO_AUTOFILL}
           rows={3}
           maxLength={SNOOZE_PROMPT_MAX}
           placeholder="e.g. Check whether CI went green and land it if so."
@@ -598,6 +600,7 @@ function RenameView({ thread, field, back, dismiss }: {
         <input
           ref={field}
           aria-label="Thread title"
+          {...NO_AUTOFILL}
           value={draft}
           maxLength={THREAD_TITLE_MAX_LENGTH}
           onChange={(event) => setDraft(event.target.value)}
