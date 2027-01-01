@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { sharedDraftSync } from "./sharedDraftSync.ts"
 import type { ProjectCard, SocketClientMsg, SocketServerMsg } from "@frizz/shared"
-import { holdThreads, store } from "../store.ts"
+import { holdThreads, putThreads, store } from "../store.ts"
 import { setDoneSource } from "../lib/doneHistory.ts"
 import { setSessionSource } from "../lib/sessionHistory.ts"
 import { setMessageSource } from "../lib/messageSearch.ts"
@@ -120,7 +120,10 @@ const resume = new BoardResume({
 setDoneSource("", {
   boardDone: (input) => rpc.boardDone(input),
   boardThreads: (input) => rpc.boardThreads(input),
+  boardChildren: (input) => rpc.boardChildren(input),
   hold: (threads) => void holdThreads(threads),
+  put: putThreads,
+  threads: () => store.board?.threads ?? [],
   key: (slug) => slug,
 })
 

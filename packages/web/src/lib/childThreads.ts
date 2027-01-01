@@ -1,5 +1,5 @@
 import type { ThreadView } from "@frizz/shared"
-import { childHeldOnHuman, isActivelyRunning, isChildThread } from "@frizz/shared"
+import { childHeldOnHuman, childThreadWaiting, isActivelyRunning, isChildThread } from "@frizz/shared"
 import { sessionIndicatorKind } from "../groups.ts"
 import { partitionBoard } from "./boardPartition.ts"
 
@@ -51,14 +51,6 @@ export function listedChildThread(t: ThreadView): boolean {
  *  crashed, is held on the human, or rests on a wait of its own (its PR's CI, its timer: `waitStatus`). */
 export function railChildThread(t: ThreadView): boolean {
   return childThreadState(t) !== "rested" || childThreadWaiting(t)
-}
-
-/** Is this child at rest on a wait of its OWN — a quiet `working`/`watching` park on its PR's CI or its
- *  timer — rather than on a handoff? Its rows read "waiting" (childOps CHILD_THREAD_WAITING). The server
- *  parks a child that has only answered another thread too (`peerReply`), which waits on nothing unless
- *  something of its own will still wake it. */
-export function childThreadWaiting(t: ThreadView): boolean {
-  return childThreadState(t) === "rested" && t.waitStatus !== undefined && (t.peerReply !== true || t.wakesOnItsOwn === true)
 }
 
 /** A child's row state, in the child-row vocabulary (ChildOpRow): `asking` or `blocked` while it is held on

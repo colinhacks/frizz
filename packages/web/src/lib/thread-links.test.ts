@@ -2,6 +2,9 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { BoardSnapshot, ThreadView } from "@frizz/shared"
 
+/** No Done thread of these boards has a resting child. */
+const NO_CHILDREN = { boardChildren: async () => ({ threads: [] }), put: () => {}, threads: () => [] }
+
 // ON THE CONSOLE, A LINK TO AN OLDER DONE THREAD OPENS IN PLACE. Each project's board holds only its newest
 // Done threads (lib/doneHistory.ts), so asking the merged board alone sent a plain click on such a link out
 // of the Console to the project's own page (Pullfrog on #224). A thread the server has said is not there
@@ -28,7 +31,7 @@ test("a Console click on a thread its project's board left out opens it in place
     const { forgetDoneHistory, noteBoardKeyframe, setDoneSource, doneHistory } = await import("./doneHistory.ts")
     const board = { projectDir: "", projectName: "All", projectLabel: "All", errors: [], warnings: [], threads: [{ id: "nub~recent", dependsOn: [] } as unknown as ThreadView] } as BoardSnapshot
     store.board = board
-    setDoneSource("nub", { boardDone: async () => ({ threads: [] }), boardThreads: async () => ({ threads: [] }), hold: () => {}, key: (slug) => `nub~${slug}` })
+    setDoneSource("nub", { ...NO_CHILDREN, boardDone: async () => ({ threads: [] }), boardThreads: async () => ({ threads: [] }), hold: () => {}, key: (slug) => `nub~${slug}` })
     noteBoardKeyframe("nub", { ...board, threads: [], olderDone: { before: { at: 1, id: "x" }, count: 3 } })
     installThreadLinkInterceptor()
     const click = (href: string) => {
@@ -91,6 +94,7 @@ test("a Console click the windowed board cannot place yet asks first: a hit open
     store.paneSlug = null
     const asked: string[][] = []
     setDoneSource("nub", {
+      ...NO_CHILDREN,
       boardDone: async () => ({ threads: [] }),
       // The server holds `older-hit` past the window; `lives-elsewhere` belongs to another project.
       boardThreads: async ({ slugs }) => {
@@ -175,6 +179,7 @@ async function consoleHarness(run: (h: {
   const asked: string[] = []
   const pending: { slug: string; resolve: (r: { threads: ThreadView[] }) => void }[] = []
   setDoneSource("nub", {
+    ...NO_CHILDREN,
     boardDone: async () => ({ threads: [] }),
     boardThreads: ({ slugs }) =>
       new Promise((resolve) => {

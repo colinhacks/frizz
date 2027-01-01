@@ -58,6 +58,7 @@ export const REMOTE_ACCESS = {
   boardDeltas: "allow",
   boardDone: "allow",
   boardThreads: "allow",
+  boardChildren: "allow",
   // The palette's search of the other projects' threads by name: rows of boards this session can open whole.
   searchThreads: "allow",
   // The titles of the outside sessions the board would show were they fresh; reads files, starts nothing.

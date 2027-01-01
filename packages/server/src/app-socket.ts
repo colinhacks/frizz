@@ -691,6 +691,8 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
     }
     for (const thread of event.upserts) boardViews.set(thread.id, thread)
     for (const id of event.removed) boardViews.delete(id)
+    // Named, not sent (board-window.ts pageDelta): whatever a page holds of one now, it is not the last view kept.
+    for (const ids of Object.values(event.resting ?? {})) for (const id of ids) boardViews.delete(id)
   })
 
   function liveDeltaFrame(ws: WebSocket, event: BoardDelta): EncodedMessage | null {

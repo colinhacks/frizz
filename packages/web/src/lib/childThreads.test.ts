@@ -1,11 +1,11 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { activeBandThread, boardAskThread, boardQueuedThread, childHeldOnHuman, isChildThread, queuedThread, sectionOf, threadBandAt, type ThreadView } from "@frizz/shared"
+import { activeBandThread, boardAskThread, boardQueuedThread, childHeldOnHuman, childThreadWaiting, isChildThread, queuedThread, sectionOf, threadBandAt, type ThreadView } from "@frizz/shared"
 import { isPinned, queued, sectionThreads } from "../groups.ts"
 import { consoleDone, consolePinned, consoleQueue, consoleRunning, consoleSnoozed } from "./consoleBoard.ts"
 import { phoneBands } from "./mobileTriage.ts"
 import { settledThread } from "./boardPartition.ts"
-import { childThreadIndex, childThreadsOf, childThreadStartedAt, childThreadState, childThreadWaiting, heldChildState, railChildThread } from "./childThreads.ts"
+import { childThreadIndex, childThreadsOf, childThreadStartedAt, childThreadState, heldChildState, railChildThread } from "./childThreads.ts"
 import { queueOpsCounts } from "./queueOpsCounts.ts"
 import { threadOps } from "./threadOps.ts"
 

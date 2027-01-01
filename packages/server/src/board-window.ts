@@ -1,5 +1,5 @@
 import type { BoardDelta, BoardDonePage, BoardSnapshot, DoneCursor, ThreadSearchResult, ThreadView } from "@frizz/shared"
-import { compareDone, compareThreads, diffJson, doneBandThread, doneCursorOf, threadNameHolds, windowableDone } from "@frizz/shared"
+import { compareDone, compareThreads, diffJson, doneBandThread, doneCursorOf, restingChild, threadNameHolds, windowableDone } from "@frizz/shared"
 
 // THE BOARD A PAGE READS: every thread that can still move, and only the newest Done ones.
 //
@@ -41,7 +41,55 @@ function doneOrder(threads: readonly ThreadView[]): ThreadView[] {
   return out
 }
 
-/** The board a page reads: `board` less its windowable threads past the newest `n` rows of the Done
+// THE RESTING CHILDREN OF DONE THREADS ARE LEFT OUT TOO (2027-01-01). Marking a thread done leaves the
+// children it started open, so a project that fans out gathers far more of them than rows: 40 finished threads
+// with five each are 44 KB of a 55 KB board, gzipped. No list draws one (shared restingChild);
+// only its parent's own page does, which reads them as it opens (`restingChildrenOf`, the `boardChildren` query).
+// A delta names one that changed instead of sending it (`pageDelta`). One that starts running, or needs the
+// human, stops being a resting child and is sent at once, with its parent, as it always was.
+
+const byIds = new WeakMap<readonly ThreadView[], ReadonlyMap<string, ThreadView>>()
+function byId(threads: readonly ThreadView[]): ReadonlyMap<string, ThreadView> {
+  let out = byIds.get(threads)
+  if (!out) byIds.set(threads, (out = new Map(threads.map((t) => [t.id, t]))))
+  return out
+}
+
+/** Is `t` a child a page's board leaves out: resting, under a thread the Done list holds (or under another such child)? */
+function leftOutChild(t: ThreadView, threads: readonly ThreadView[]): boolean {
+  let at: ThreadView | undefined = t
+  for (let hops = 0; at && hops < 32; hops++) {
+    if (!restingChild(at)) return hops > 0 && windowableDone(at)
+    at = byId(threads).get(at.parentSlug!)
+  }
+  return false
+}
+
+/** The resting children of the threads `parents` names: what a page's board may have left out of them. */
+export function restingChildrenOf(board: BoardSnapshot, parents: readonly string[]): ThreadView[] {
+  const named = new Set(parents)
+  return board.threads.filter((t) => t.parentSlug !== undefined && named.has(t.parentSlug) && restingChild(t))
+}
+
+/** The left-out children whose name holds `query`, at most `limit`, each with the threads it is a child of. */
+export function restingChildrenNamed(board: BoardSnapshot, query: string, limit: number): ThreadView[] {
+  const found = board.threads.filter((t) => threadNameHolds(t, query) && leftOutChild(t, board.threads))
+  return threadsBySlug(board, found.slice(0, limit).map((t) => t.id))
+}
+
+/** A delta as a page is sent it: a left-out child that changed is named under its parent (`resting`) rather
+ *  than sent. `threads` is the board the delta leads to. */
+export function pageDelta(event: BoardDelta, threads: readonly ThreadView[]): BoardDelta {
+  const resting: Record<string, string[]> = {}
+  const upserts = event.upserts.filter((t) => {
+    if (!leftOutChild(t, threads)) return true
+    ;(resting[t.parentSlug!] ??= []).push(t.id)
+    return false
+  })
+  return upserts.length === event.upserts.length ? event : { ...event, upserts, resting }
+}
+
+/** The board a page reads: `board` less its left-out children, and less its windowable threads past the newest `n` rows of the Done
  *  band, and never more than `most` of them, with `olderDone` saying where it stopped. The same board
  *  when nothing is left out. */
 export function windowBoard(board: BoardSnapshot, n: number = DONE_WINDOW, most: number = n * 4): BoardSnapshot {
@@ -58,26 +106,31 @@ export function windowBoard(board: BoardSnapshot, n: number = DONE_WINDOW, most:
       break
     }
   }
-  if (cut < 0 || cut >= order.length) return board
-  const omit = new Set<string>()
-  for (let i = cut; i < order.length; i++) omit.add(order[i]!.id)
+  const children = new Set<string>()
+  for (const t of board.threads) if (leftOutChild(t, board.threads)) children.add(t.id)
+  const omit = new Set(children)
+  if (cut >= 0) for (let i = cut; i < order.length; i++) omit.add(order[i]!.id)
+  if (omit.size === 0) return board
   // A KEPT CHILD KEEPS ITS PARENT: an open child is drawn under the thread that started it, Done or not
   // (shared isChildThread), and a parent left out would leave it drawn nowhere. Up the chain, since a
   // parent kept this way may be a child itself.
-  const byId = new Map(board.threads.map((t) => [t.id, t]))
+  const threads = byId(board.threads)
   for (const t of board.threads) {
     if (omit.has(t.id)) continue
     let parent = t.parentSlug
     for (let hops = 0; parent && omit.has(parent) && hops < 32; hops++) {
       omit.delete(parent)
-      parent = byId.get(parent)?.parentSlug
+      children.delete(parent)
+      parent = threads.get(parent)?.parentSlug
     }
   }
   if (omit.size === 0) return board
+  const older = omit.size - children.size
   return {
     ...board,
     threads: board.threads.filter((t) => !omit.has(t.id)),
-    olderDone: { before: doneCursorOf(order[cut - 1]!), count: omit.size },
+    ...(older > 0 ? { olderDone: { before: doneCursorOf(order[cut - 1]!), count: older } } : {}),
+    ...(children.size > 0 ? { restingChildren: children.size } : {}),
   }
 }
 
@@ -133,13 +186,13 @@ export function threadsNamed(boards: readonly { project: string; threads: readon
 
 /** The threads `slugs` names, each with the chain of threads it is a child of. Unknown slugs are left out. */
 export function threadsBySlug(board: BoardSnapshot, slugs: readonly string[]): ThreadView[] {
-  const byId = new Map(board.threads.map((t) => [t.id, t]))
+  const threads = byId(board.threads)
   const out = new Map<string, ThreadView>()
   for (const slug of slugs) {
-    let t = byId.get(slug)
+    let t = threads.get(slug)
     for (let hops = 0; t && !out.has(t.id) && hops < 32; hops++) {
       out.set(t.id, t)
-      t = t.parentSlug ? byId.get(t.parentSlug) : undefined
+      t = t.parentSlug ? threads.get(t.parentSlug) : undefined
     }
   }
   return [...out.values()]
@@ -151,7 +204,8 @@ export function threadsBySlug(board: BoardSnapshot, slugs: readonly string[]): T
  * thread as the newest delta carried it, which is what a page holds of any thread it holds at all. A
  * thread whose held view is a windowable Done one goes whole: a page's board holds only the newest of them
  * (`windowBoard`), so the view a patch would edit may be one the page was never sent, and a patch it
- * cannot expand costs it a whole board read. Every other view is one the page holds: it was in the window
+ * cannot expand costs it a whole board read. So does a resting child's, which its board leaves out while the
+ * parent is Done. Every other view is one the page holds: it was in the window
  * its board read, or a later delta carried it. Null when nothing is worth patching.
  */
 export function patchedBoardDelta(event: BoardDelta, heldView: (id: string) => ThreadView | undefined): BoardDelta | null {
@@ -159,7 +213,7 @@ export function patchedBoardDelta(event: BoardDelta, heldView: (id: string) => T
   const patches: { id: string; ops: unknown[][] }[] = []
   for (const thread of event.upserts) {
     const held = heldView(thread.id)
-    const ops = held && !windowableDone(held) ? diffJson(held, thread) : null
+    const ops = held && !windowableDone(held) && !restingChild(held) ? diffJson(held, thread) : null
     if (!ops?.length || JSON.stringify(ops).length >= JSON.stringify(thread).length) upserts.push(thread)
     else patches.push({ id: thread.id, ops })
   }

@@ -36,6 +36,7 @@ import { useThreadPageZone } from "./ThreadPageZone.tsx"
 import { CustomSnoozeProvider } from "./SnoozeMenu.tsx"
 import { RegisteredAnsweringProvider, openQuestionsOf, useArrivedQuestions, useFenceQuestions, useQuestionOwners, useRefusedFences, useClosedQuestionSpecs, useSettledQuestions, type FenceQuestionRow, type SettledQuestion } from "./RegisteredQuestionCards.tsx"
 import { learnImageSizes } from "../lib/imageSizes.ts"
+import { useRestingChildren } from "../lib/doneHistory.ts"
 
 // THE THREAD SURFACE — the one shell around a thread, wherever it is drawn. A thread is drawn in three
 // places: the board's one-thread pane, its drawer and its full-screen page, all three through ChatView's
@@ -529,6 +530,8 @@ export function ThreadSurface({
   // Inside a page that is this thread's alone, the PAGE is the zone (ThreadPageZone): the handlers go
   // up to it, and this root binds none. Handed over after every render, since they close over it.
   const pageZone = useThreadPageZone()
+  // The children a board leaves out while their parent is Done, listed by everything a surface draws.
+  useRestingChildren(surface.slug)
   // ⌘⏎ for Send now and Enter for the rest's verb, after whatever the surface itself does with the key.
   const surfaceEnter = useSurfaceEnter(surface.slug, surface.queuedRun, surface.sendScope.recommended)
   const zone = surface.zone

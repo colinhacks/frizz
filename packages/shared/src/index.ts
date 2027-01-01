@@ -5778,6 +5778,39 @@ export function windowableDone(t: ThreadView): boolean {
   )
 }
 
+/** Is this child at rest on a wait of its OWN — a quiet `working`/`watching` park on its PR's CI or its
+ *  timer — rather than on a handoff? Its rows read "waiting" (web childOps CHILD_THREAD_WAITING). The server
+ *  parks a child that has only answered another thread too (`peerReply`), which waits on nothing unless
+ *  something of its own will still wake it. */
+export function childThreadWaiting(t: ThreadView): boolean {
+  return childRested(t) && t.waitStatus !== undefined && (t.peerReply !== true || t.wakesOnItsOwn === true)
+}
+
+/** Nothing of this child's own is going on or went wrong: not held on the human, not working, not crashed. */
+export function childRested(t: ThreadView): boolean {
+  return !childHeldOnHuman(t) && !isActivelyRunning(t) && t.crashed !== true
+}
+
+/**
+ * An open child with nothing going on: at rest on a handoff its parent reads. Every list draws it nowhere
+ * (web lib/childThreads.ts railChildThread drops it from the rows under its parent), and only its parent's
+ * own page lists it. So when the parent is Done too, a board leaves it out until that page is opened
+ * (server board-window.ts). Anything else a child can be is sent at once.
+ */
+export function restingChild(t: ThreadView): boolean {
+  return (
+    isChildThread(t) &&
+    t.kind === "session" &&
+    t.foreign !== true &&
+    typeof t.pinnedAt !== "string" &&
+    t.state !== "archived" &&
+    t.deliveryInFlight !== true &&
+    !t.questions?.length &&
+    childRested(t) &&
+    !childThreadWaiting(t)
+  )
+}
+
 // THE TITLE A THREAD SHOWS, and the helpers it is built from. Moved here from web/src/groups.ts (which
 // re-exports it) on 2026-11-03 so the SERVER names a thread with the rule the sidebar does: `frizzctl
 // threads` reports each thread's title to other agents, and a second copy of this ladder would drift
@@ -6100,6 +6133,10 @@ export const BoardSnapshot = z.object({
   // rest with `boardDone({ before })` as its Done list is scrolled. `count` is how many were left out.
   // A thread that names a left-out one (a link, a route) is read with `boardThreads`. Absent: nothing was.
   olderDone: z.object({ before: DoneCursor, count: z.number().int().min(0) }).optional(),
+  // SET LIKE `olderDone`, ONLY ON A BOARD A PAGE READS: how many resting children of Done threads this board
+  // left out (restingChild). The page reads a thread's with `boardChildren` when it shows that thread.
+  // Absent: none was.
+  restingChildren: z.number().int().min(1).optional(),
   // EVERY LABEL a thread of this project carries, with its count (thread-labels.ts boardLabelCatalog),
   // counted on the server's whole board like `doneCount`, so the sidebar's label filter offers a label whose
   // only threads are Done ones this page has not read yet. Optional so a pre-restart server keeps working.
@@ -6288,6 +6325,14 @@ export const BoardThreadsInput = z.object({ slugs: z.array(z.string().min(1).max
 export type BoardThreadsInput = z.infer<typeof BoardThreadsInput>
 export const BoardThreadsResult = z.object({ threads: z.array(ThreadView) })
 export type BoardThreadsResult = z.infer<typeof BoardThreadsResult>
+
+/** `boardChildren`: the resting children (restingChild) of the threads named, or with `query` the ones whose
+ *  name holds it — what a page's board may have left out (BoardSnapshot.restingChildren). */
+export const BoardChildrenInput = z.union([
+  z.object({ parents: z.array(z.string().min(1).max(300)).min(1).max(100) }).strict(),
+  z.object({ query: z.string().trim().min(1).max(200) }).strict(),
+])
+export type BoardChildrenInput = z.infer<typeof BoardChildrenInput>
 
 // ---- Provider quota (subscription rate-limit windows) ----
 // A single usage window for a provider's plan — the 5-hour rolling window or the weekly window that
@@ -10090,6 +10135,10 @@ const BoardDeltaEvent = z.object({
   bootId: z.string(),
   upserts: z.array(ThreadView),
   removed: z.array(ThreadSlug),
+  // Resting children of Done threads that changed, by parent (restingChild): named, not sent, because a page
+  // holds them only once it has shown that parent, and then it reads them again (`boardChildren`). Right
+  // after a restart a board with a few hundred of them re-reads every one, and each used to be sent whole.
+  resting: z.record(ThreadSlug, z.array(ThreadSlug)).optional(),
   meta: BoardMeta.optional(),
   // Set only on a CATCH-UP (shared delta.ts BoardDiffer.since): one delta standing for every one published
   // after the board held at `from`, with each thread that changed in between as it stands now. A resume

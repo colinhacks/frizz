@@ -6,6 +6,9 @@ import { applyDelta, holdThreads, resetProjectState, setBoard, store } from "../
 import { orderDone } from "../groups.ts"
 import { doneHistory, doneListMore, doneRowsCounted, doneRowsShown, loadMoreDone, requestThread, searchDone, setDoneSource, threadLookupState } from "./doneHistory.ts"
 
+/** No Done thread of these boards has a resting child. */
+const NO_CHILDREN = { boardChildren: async () => ({ threads: [] }), put: () => {}, threads: () => [] }
+
 // A PAGE'S BOARD HOLDS ONLY THE NEWEST DONE THREADS (server board-window.ts), and lib/doneHistory.ts reads
 // the rest as they are needed. These pin the client's half of that contract: the Done list never draws a
 // row out of its true order, paging walks the whole band once, a thread named by its slug is read before
@@ -51,6 +54,7 @@ function page(before: { at: number; id: string } | undefined, limit: number): Bo
 
 function source(pages: { calls: number }, limit = 7, slugRead?: (slugs: string[]) => ThreadView[]) {
   setDoneSource("", {
+    ...NO_CHILDREN,
     boardDone: async ({ before }) => {
       pages.calls++
       return page(before, limit)
@@ -224,6 +228,7 @@ test("a new board read drops a lookup in flight, and the same id is asked of the
   const calls: string[][] = []
   const old = NEWEST_FIRST[20]!
   setDoneSource("", {
+    ...NO_CHILDREN,
     boardDone: async () => ({ threads: [] }),
     boardThreads: async ({ slugs }) => (calls.push(slugs), { threads: [old] }),
     hold: (threads) => void holdThreads(threads),
@@ -244,6 +249,7 @@ test("a palette search reads one page from the window's edge, then each next pag
   resetProjectState()
   const asked: { before?: string; query?: string }[] = []
   setDoneSource("", {
+    ...NO_CHILDREN,
     // Every thread matches the query: the window holds the newest 10, and the search must reach the other 20.
     boardDone: async ({ before, query, limit }) => {
       asked.push({ before: before?.id, query })
@@ -282,6 +288,7 @@ test("a palette search reaches every match of a query broader than any cap", asy
   const newest = [...many].sort((a, b) => compareDone(doneCursorOf(a), doneCursorOf(b)))
   let reads = 0
   setDoneSource("", {
+    ...NO_CHILDREN,
     boardDone: async ({ before, limit }) => {
       reads++
       const from = before ? newest.findIndex((t) => compareDone(doneCursorOf(t), before) > 0) : 0
@@ -310,6 +317,7 @@ test("a palette search starts over from the new edge when its board is read agai
   resetProjectState()
   const asked: (string | undefined)[] = []
   setDoneSource("", {
+    ...NO_CHILDREN,
     boardDone: async ({ before, limit }) => (asked.push(before?.id), page(before, Math.min(limit, 7))),
     boardThreads: async () => ({ threads: [] }),
     hold: (threads) => void holdThreads(threads),
@@ -341,6 +349,7 @@ test("a palette query typed over stops reading its pages", async () => {
   resetProjectState()
   let reads = 0
   setDoneSource("", {
+    ...NO_CHILDREN,
     boardDone: async ({ before }) => (reads++, page(before, 3)),
     boardThreads: async () => ({ threads: [] }),
     hold: (threads) => void holdThreads(threads),
@@ -365,6 +374,7 @@ test("a lookup asked again after a new board read, while the old read is still o
   const old = NEWEST_FIRST[20]!
   const pending: (() => void)[] = []
   setDoneSource("", {
+    ...NO_CHILDREN,
     boardDone: async () => ({ threads: [] }),
     boardThreads: () => new Promise((resolve) => pending.push(() => resolve({ threads: [old] }))),
     hold: (threads) => void holdThreads(threads),
