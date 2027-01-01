@@ -41,6 +41,8 @@ const GONE = "transcript-gone"
 const OPEN = "still-open"
 /** A message canceled before the worker took it stays on its thread for good. */
 const CANCELED = "message-canceled"
+/** Read by the first server, and its transcript deleted before the next one starts. */
+const DELETED = "transcript-deleted"
 const AGENTS = ["codex", "antigravity", "opencode", "acp"] as const satisfies readonly Backend[]
 const quiet = (kind: Backend) => `${kind}-untouched`
 const touched = (kind: Backend) => `${kind}-written-to`
@@ -75,7 +77,7 @@ test("a start resends no finished thread but the ones written to while the serve
       writeFileSync(path, `${agents[kind].turn(1, `The report of ${slug}.`)}\n`)
     }
   }
-  for (const slug of [...FINISHED, GONE, CANCELED, OPEN]) {
+  for (const slug of [...FINISHED, GONE, CANCELED, DELETED, OPEN]) {
     seed.upsertSession(slug === OPEN ? openRow(slug) : finishedRow(slug))
     seed.setBackend(slug, "claude")
     seed.setClaudeRuntime(slug, "broker")
@@ -123,6 +125,7 @@ test("a start resends no finished thread but the ones written to while the serve
       const sid = kind === "codex" ? "00000000-0000-4000-8000-000000000002" : `${touched(kind)}-sid`
       appendFileSync(agents[kind].path(sid), `${agents[kind].turn(30, "And one more.")}\n`)
     }
+    rmSync(file(DELETED))
     const after = await serve()
     assert.deepEqual([...after.sent.keys()].filter((id) => id !== OPEN).sort(), [written, ...AGENTS.map(touched)].sort())
     for (const kind of AGENTS) assert.equal(after.sent.get(touched(kind))?.lastAssistant, "And one more.")

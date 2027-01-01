@@ -4584,6 +4584,9 @@ export const UNRESTORED_TAIL_FIELDS: ReadonlySet<string> = new Set([
   "dismissedOps",
 ])
 
+/** A backend whose sub-agent tracker is rebuilt by reading the whole transcript, so its tail state is never restored. */
+const rereadWhole = (row: SessionRow | null | undefined): boolean => row?.backend === "codex" || row?.backend === "antigravity"
+
 /**
  * Is this row filed away in the board's Done section?
  *
@@ -4594,9 +4597,6 @@ export const UNRESTORED_TAIL_FIELDS: ReadonlySet<string> = new Set([
  * one. Keying on `archived` ALONE would be wrong — storage.ts is explicit that it is a legacy column
  * kept only in sync, and an explicit `state: "open"` must beat a stale bit, not lose to it.
  */
-/** A backend whose sub-agent tracker is rebuilt by reading the whole transcript, so its tail state is never restored. */
-const rereadWhole = (row: SessionRow | null | undefined): boolean => row?.backend === "codex" || row?.backend === "antigravity"
-
 function rowIsArchived(row: SessionRow): boolean {
   if (row.state === "open" || row.state === "archived") return row.state === "archived"
   return row.archived === 1
@@ -6585,11 +6585,16 @@ export function createTailer(deps: TailerDeps): Tailer {
   function readingFromEntry(row: SessionRow, nativeId: string): SessionTelemetry | undefined {
     const state = newTailState(row.slug, row.session_id, join(logDir, `${nativeId}.jsonl`), false, nativeId, row.runtime_generation ?? 0)
     cacheEntries ??= tailCache?.load() ?? null
-    const entry = cacheEntries?.get(row.slug)
+    const saved = cacheEntries?.get(row.slug)
+    // Claude Code deletes old transcripts, and the entry outlives one. The read will find nothing, so a reading
+    // taken from the entry would change again at every start.
+    const entry = saved && transcriptSize(saved.path) !== undefined ? saved : undefined
     if (rereadWhole(row)) {
       // finishedReading wrote the reading itself.
       if (entry?.sessionId !== row.session_id || entry.nativeSessionId !== nativeId || entry.runtimeGeneration !== (row.runtime_generation ?? 0)) return undefined
-      return decodeTailState(entry.state) as unknown as SessionTelemetry ?? undefined
+      // Over a fresh state's, for a field the build that saved it did not have.
+      const reading = decodeTailState(entry.state)
+      return reading ? { ...telemetryOf(state, row), ...reading } : undefined
     }
     if (!entry || !hydrateFromEntry(state, row, nativeId, entry, false)) {
       // Nothing saved: a Claude thread with no transcript has nothing to be read, and its read says so.
@@ -8124,6 +8129,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     forget(slug) {
       states.delete(slug)
       dormantStubs.delete(slug)
+      savedReadings.delete(slug)
       foreignStates.delete(slug)
       descendantIndex.delete(slug)
       subtreeMemo.delete(slug)

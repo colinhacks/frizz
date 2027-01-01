@@ -102,9 +102,6 @@ test("the 1M suffix on an alias row still names the alias", () => {
   assert.equal(resolveClaudeModels(rows).find((m) => m.alias === "opus")?.label, "Opus 5")
 })
 
-// LIVE: the provisioned pin answers, and every alias Frizz offers resolves to an edition on it. This is
-// the check that a pin bump cannot silently return the picker to bare family words. Skipped when the
-// pin has not been provisioned on this machine (a fresh clone before first boot).
 // The scripted runtime answers the probe for real, over the SDK, with one model: Haiku 5.5.
 test("a server starts on the catalogue the last one resolved, and is told only of another", { skip: process.platform === "win32" && "the scripted runtime is a #! script" }, async () => {
   const root = mkdtempSync(join(tmpdir(), "frizz-claude-models-"))
@@ -152,6 +149,9 @@ test("a server starts on the catalogue the last one resolved, and is told only o
   }
 })
 
+// LIVE: the provisioned pin answers, and every alias Frizz offers resolves to an edition on it. This is
+// the check that a pin bump cannot silently return the picker to bare family words. Skipped when the
+// pin has not been provisioned on this machine (a fresh clone before first boot).
 test("the pinned Claude Code resolves every alias to an edition", { skip: !provisionedBinary("claude", runtimesRoot(process.env), CLAUDE_CODE_VERSION) && `Claude Code ${CLAUDE_CODE_VERSION} is not provisioned` }, async () => {
   const bin = provisionedBinary("claude", runtimesRoot(process.env), CLAUDE_CODE_VERSION)!
   const models = await probeClaudeModels(bin, homedir())
