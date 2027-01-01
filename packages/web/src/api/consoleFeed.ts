@@ -577,7 +577,7 @@ class ProjectFeed {
         this.subTakes = serverTakes(msg)
         this.takesPing = msg.ping === true
         this.becomeReady()
-        this.resume.hello(msg.bootId)
+        this.resume.hello(msg.bootId, msg.seq)
         // A (re)connect may have missed draft pushes: settle the shared drafts (lib/sharedDrafts.ts).
         if (draftCarrier === this) void sharedDraftSync.reconcile()
         return true

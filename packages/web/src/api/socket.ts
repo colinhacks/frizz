@@ -271,7 +271,7 @@ function connect(): void {
         // `projects-changed` published while this tab had no socket is caught up here instead. Not on
         // the first generation: the rail's own mount read is at most seconds old.
         if (liveGenerations > 1) refreshProjectList(qc)
-        resume.hello(msg.bootId)
+        resume.hello(msg.bootId, msg.seq)
       }
     } catch (err) {
       console.error("bad /ws message", err)

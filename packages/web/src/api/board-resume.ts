@@ -52,6 +52,8 @@ export class BoardResume {
   private retryTimer: ReturnType<typeof setTimeout> | null = null
   // The boot the live socket's hello named; null while there is no live socket to resume on.
   private serverBoot: string | null = null
+  // The seq that hello named. What the board held lacks up to there, the socket is already sending.
+  private serverSeq = -1
   // Reads since the socket last made progress (a hello, or a delta applied).
   private reads = 0
   // Bumped by reset(): a read started for what the feed showed before must not land on what it shows now.
@@ -78,17 +80,25 @@ export class BoardResume {
     )
   }
 
-  /** What `missed` answered about a board of `bootId`. One read since is newer than what was asked about. */
+  /**
+   * What `missed` answered about a board of `bootId`. One read since is newer than what was asked about, and an
+   * answer that stops short of the live socket's hello is left to the socket: writes waiting for it would go out
+   * off a board the server has already said is behind.
+   */
   caughtUp(bootId: string, out: BoardDeltasResult): void {
-    if (this.feed.held()?.bootId !== bootId || !this.fromLiveServer(bootId)) return
-    if ("resync" in out) this.resync()
-    else if (out.deltas.length === 0) this.feed.current()
+    const held = this.feed.held()
+    if (held?.bootId !== bootId || !this.fromLiveServer(bootId)) return
+    if ("resync" in out) return this.resync()
+    const upTo = out.deltas.at(-1)?.seq ?? held.seq
+    if (this.serverBoot !== null && upTo < this.serverSeq) return
+    if (out.deltas.length === 0) this.feed.current()
     else for (const event of out.deltas) this.feed.apply(event)
   }
 
   /** A socket said hello: name the board held, or read one first. */
-  hello(bootId: string): void {
+  hello(bootId: string, seq: number): void {
     this.serverBoot = bootId
+    this.serverSeq = seq
     this.reads = 0
     this.resume()
   }
