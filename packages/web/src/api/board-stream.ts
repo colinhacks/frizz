@@ -92,12 +92,14 @@ export class BoardStream {
   private live(): void {
     if (isConsolePath()) return
     clearBoardSaved("")
-    const project = store.board?.projectSlug ?? projectSlug()
+    const named = store.board?.projectSlug
+    const project = named ?? projectSlug()
     if (!project) return
+    // Read again as the page leaves, when the address is already the next page's and the board is still this one.
     keepBoard(project, () => {
       const held = this.held()
       const board = store.board
-      return held && board && !isConsolePath() ? { ...held, board: () => board } : null
+      return held && board && board.projectSlug === named ? { ...held, board: () => board } : null
     })
   }
 

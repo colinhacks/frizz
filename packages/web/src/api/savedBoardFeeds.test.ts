@@ -83,7 +83,8 @@ async function app() {
   const socket = await import("./socket.ts")
   const consoleFeed = await import("./consoleFeed.ts")
   const saved = await import("../lib/savedBoards.ts")
-  const { rpc, rpcFor, isRetryableRpcError, isUnreachableRpcError } = await import("./rpc.ts")
+  const { rpc, rpcFor } = await import("./rpc.ts")
+  const { withDeliveryRetry } = await import("../lib/eagerComposerSubmission.ts")
   const go = async (path: string) => {
     here.pathname = path
     resetProjectState()
@@ -93,7 +94,7 @@ async function app() {
     await settle()
   }
   const ids = () => store.board?.threads.map((t) => t.id).sort() ?? null
-  return { store, resolveRoutedThread, consoleFeed, saved, rpc, rpcFor, isRetryableRpcError, isUnreachableRpcError, go, ids }
+  return { store, resolveRoutedThread, consoleFeed, saved, rpc, rpcFor, withDeliveryRetry, go, ids }
 }
 
 before(async () => {
@@ -180,10 +181,18 @@ test("leaving a project keeps its board as it stood", async () => {
   await go("/project/globex")
   await elapse(0)
   assert.equal((await held("acme"))?.seq, 12)
+
+  // The address moves to the Console before the page lets go of the project's board.
+  disk.clear()
+  await go("/project/acme")
+  await answerBoard("acme", ["later"], 13)
+  await go("/console")
+  await elapse(0)
+  assert.equal((await held("acme"))?.seq, 13)
 })
 
-test("a write waits for the live board, and one that waited too long is handed back unsent", async () => {
-  const { go, rpc, isRetryableRpcError, isUnreachableRpcError } = await app()
+test("a write waits for the live board, and one that waited too long is handed back for good", async () => {
+  const { go, rpc, withDeliveryRetry } = await app()
   keep("acme", ["old"])
   await go("/project/acme")
   const sent = rpc.followUp({ slug: "old" } as never)
@@ -195,13 +204,47 @@ test("a write waits for the live board, and one that waited too long is handed b
   write.resolve(new Response(JSON.stringify({ result: { ok: true } })))
   await sent
 
+  // As the composer sends it, which tries again after anything it may.
+  const handedBack = () => withDeliveryRetry(() => rpc.followUp({ slug: "old" } as never) as never, () => {}, async () => {}).then(
+    () => assert.fail("sent"),
+    () => assert.equal(inFlight("followUp", "acme").length, 0),
+  )
   await go("/project/acme")
-  const lost = rpc.followUp({ slug: "old" } as never).then(() => null, (error: unknown) => error)
+  const late = handedBack()
   await settle()
   await elapse(20_000)
-  const error = await lost
-  assert.equal(isRetryableRpcError(error) && isUnreachableRpcError(error), true)
+  await late
+  await answerBoard("acme", ["old"], 9)
+  assert.equal(inFlight("followUp", "acme").length, 0, "nor once the board does answer")
+})
+
+test("a write still waiting when the page leaves its board is never sent", async () => {
+  const { go, rpc, rpcFor, consoleFeed } = await app()
+  keep("acme", ["old"])
+  await go("/project/acme")
+  const fromProject = assert.rejects(rpc.followUp({ slug: "old" } as never) as never)
+  await settle()
+  await go("/console")
+  await fromProject
+  consoleFeed.setConsoleProjects(["acme"], false)
+  await settle()
+  const fromConsole = assert.rejects(rpcFor("acme").followUp({ slug: "old" } as never) as never)
+  await settle()
+  consoleFeed.setConsoleProjects([])
+  await fromConsole
   assert.equal(inFlight("followUp", "acme").length, 0)
+})
+
+test("the Console is disconnected, not connecting, once the server's list of projects can't be read", async () => {
+  const { go, consoleFeed, store } = await app()
+  keep("acme", ["a"])
+  await go("/console")
+  consoleFeed.setConsoleProjects(["acme"], false)
+  assert.equal(store.connection, "connecting")
+  consoleFeed.noteProjectsUnread()
+  assert.equal(store.connection, "closed")
+  consoleFeed.setConsoleProjects(["acme"])
+  assert.equal(store.connection, "connecting", "its project is being connected to")
 })
 
 test("a thread the kept board lacks is asked for, not called missing", async () => {
@@ -245,7 +288,7 @@ test("the Console draws each project's kept board, connects to the ones the serv
   assert.deepEqual([saved.boardIsSaved("acme"), saved.boardIsSaved("globex")], [false, true])
 
   void rpcFor("acme").followUp({ slug: "a" } as never)
-  void rpcFor("globex").followUp({ slug: "g" } as never)
+  void (rpcFor("globex").followUp({ slug: "g" } as never) as Promise<unknown>).catch(() => {})
   await settle()
   assert.deepEqual([inFlight("followUp", "acme").length, inFlight("followUp", "globex").length], [1, 0], "only the project still on its kept board waits")
 

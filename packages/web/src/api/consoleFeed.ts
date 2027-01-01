@@ -92,6 +92,7 @@ let publishDeadline: ReturnType<typeof setTimeout> | null = null
 const PUBLISH_DEADLINE_MS = 2_500
 // Has the route said which projects this start covers? Until it has, every project is still to come.
 let projectsKnown = false
+let projectsUnread = false
 // A page other than the Console's that keeps its feed live while it is shown (keepConsoleFeedOn), by path.
 let keptOn: string | null = null
 
@@ -824,6 +825,11 @@ function maybePublish(force = false): void {
 /** The status bar's one reading of N connections: live once every project's is, closed if any is. */
 function reportConnection(): void {
   if (!consoleShown()) return
+  // No feed connects before the server names its project, so a list that can't be read is the connection lost.
+  if (!projectsKnown && projectsUnread) {
+    store.connection = "closed"
+    return
+  }
   const states = [...feeds.values()].map((feed) => feed.state)
   store.connection = states.length === 0 || states.every((state) => state === "open") ? "open" : states.includes("closed") ? "closed" : "connecting"
 }
@@ -863,6 +869,7 @@ export function initConsoleFeed(queryClient: QueryClient): void {
 export function setConsoleProjects(projects: readonly string[], confirmed = true): void {
   if (!confirmed && projectsKnown) return
   projectsKnown = confirmed
+  if (confirmed) projectsUnread = false
   const wanted = new Set(projects)
   for (const [project, feed] of feeds) {
     if (wanted.has(project)) continue
@@ -886,6 +893,13 @@ export function setConsoleProjects(projects: readonly string[], confirmed = true
   reportConnection()
   // No project to wait for (none is open) publishes the empty board now; otherwise each board read asks.
   if (confirmed) maybePublish()
+}
+
+/** The server could not be asked which projects are open. Stands until it answers, through the tries in between. */
+export function noteProjectsUnread(): void {
+  if (!active || projectsKnown) return
+  projectsUnread = true
+  reportConnection()
 }
 
 /** Is the Console's feed running? The route's binding asks, as a project route asks api/socket.ts. */
@@ -936,6 +950,7 @@ export function stopConsoleFeed(): void {
   if (!active && feeds.size === 0) return
   active = false
   projectsKnown = false
+  projectsUnread = false
   for (const feed of feeds.values()) feed.close()
   feeds.clear()
   draftCarrier = null

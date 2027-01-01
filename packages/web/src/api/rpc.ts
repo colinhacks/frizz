@@ -309,7 +309,9 @@ async function call(name: string, type: ProcType, rawInput?: unknown, opts?: Rpc
   const send = async () => {
     // The board on screen is the one this phone kept: nothing goes out until the server has answered for it.
     if (board !== null && boardIsSaved(board)) {
-      if (!(await boardAnswered(board))) throw markUnreachable(markRetryable(new Error(UNSENT_MESSAGE)))
+      // Final, and not marked retryable: the composer would wait here all over again, and send long after the
+      // reader gave up on it.
+      if (!(await boardAnswered(board))) throw new Error(UNSENT_MESSAGE)
       opts?.signal?.throwIfAborted()
       assertMutationAllowedDuringControlPlaneTransition(type)
     }

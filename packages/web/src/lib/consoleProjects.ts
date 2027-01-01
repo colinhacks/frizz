@@ -4,7 +4,7 @@ import type { ProjectCard } from "@frizz/shared"
 import { rpc, rpcFor, type Api } from "../api/rpc.ts"
 import { isConsolePath } from "./base-path.ts"
 import { localFileHref } from "./markdownTargets.ts"
-import { consoleFeedActive, setConsoleProjects } from "../api/consoleFeed.ts"
+import { consoleFeedActive, noteProjectsUnread, setConsoleProjects } from "../api/consoleFeed.ts"
 import { store } from "../store.ts"
 import { isMobileViewport } from "./mobile.ts"
 import { keptOpenProjects, keptProjectCards } from "./projectCardKept.ts"
@@ -27,9 +27,11 @@ export interface ConsoleProjects {
   ready: boolean
   /** The server's own answers, not the ones this phone kept (lib/projectCardKept.ts). */
   confirmed: boolean
+  /** A read the server has never answered has failed at least once. */
+  unread: boolean
 }
 
-const NO_PROJECTS: ConsoleProjects = { projects: [], bySlug: new Map(), ready: false, confirmed: false }
+const NO_PROJECTS: ConsoleProjects = { projects: [], bySlug: new Map(), ready: false, confirmed: false, unread: false }
 
 /**
  * `enabled` false reads nothing and ANSWERS nothing — for a component that renders on a project's page too.
@@ -43,6 +45,8 @@ export function useConsoleProjectList(enabled = true): ConsoleProjects {
   const list = useProjectsList({ enabled })
   const counts = useProjectCounts({ enabled })
   const confirmed = list.data !== undefined && counts.data !== undefined
+  // From the first failure: react-query calls a read failed only after its last retry, 15s on.
+  const unread = [list, counts].some(({ data, failureCount }) => data === undefined && failureCount > 0)
   // A phone draws the boards it kept (lib/savedBoards.ts) before the server has said which projects are open.
   const [kept] = useState(() => (enabled && isMobileViewport() ? { cards: keptProjectCards(), open: keptOpenProjects() } : undefined))
   const cards = list.data ?? kept?.cards
@@ -52,9 +56,9 @@ export function useConsoleProjectList(enabled = true): ConsoleProjects {
     if (!enabled) return NO_PROJECTS
     const open = new Set(openIds ? openIds.split("\n") : [])
     const projects = (cards ?? []).filter((project) => !project.stale && open.has(project.id))
-    return { projects, bySlug: new Map(projects.map((project) => [project.slug, project])), ready: cards !== undefined && openIds !== null, confirmed }
+    return { projects, bySlug: new Map(projects.map((project) => [project.slug, project])), ready: cards !== undefined && openIds !== null, confirmed, unread }
     // `openIds` is the set as a string, so a poll that answers the same projects keeps the same list.
-  }, [enabled, cards, openIds, confirmed])
+  }, [enabled, cards, openIds, confirmed, unread])
 }
 
 /** The Console's list, and the one place that points its feed at it. Mounted once, by the Console's route. */
@@ -136,4 +140,7 @@ function useFeedFollowsProjects(projects: ConsoleProjects, enabled: boolean, onl
     if (!enabled || !projects.ready || (onlyWhileActive && !consoleFeedActive())) return
     setConsoleProjects(slugs ? slugs.split("\n") : [], projects.confirmed)
   }, [enabled, onlyWhileActive, projects.ready, projects.confirmed, slugs])
+  useEffect(() => {
+    if (enabled && projects.unread) noteProjectsUnread()
+  }, [enabled, projects.unread])
 }

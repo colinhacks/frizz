@@ -34,20 +34,22 @@ const entryFor = (project: string) => `https://saved.invalid/${encodeURIComponen
 
 /** A scope is one project's board, as lib/doneHistory.ts has it: "" on a project's page, the slug on the Console. */
 const marks = proxy({ savedAt: {} as Record<string, number> })
-const waiting = new Map<string, Set<() => void>>()
+const waiting = new Map<string, Set<(answered: boolean) => void>>()
 
 export function markBoardSaved(scope: string, savedAt: number): void {
   marks.savedAt[scope] = savedAt
 }
 
-/** The live board answered for this scope, or the page let go of it. With no scope: every one. */
-export function clearBoardSaved(scope?: string): void {
-  for (const each of scope === undefined ? Object.keys(marks.savedAt) : [scope]) {
-    delete marks.savedAt[each]
-    const release = waiting.get(each)
-    waiting.delete(each)
-    for (const go of release ?? []) go()
-  }
+/** The live board answered for this scope: the writes that waited for it go out. */
+export function clearBoardSaved(scope: string): void {
+  endSaved(scope, true)
+}
+
+function endSaved(scope: string, answered: boolean): void {
+  delete marks.savedAt[scope]
+  const held = waiting.get(scope)
+  waiting.delete(scope)
+  for (const settle of held ?? []) settle(answered)
 }
 
 export function boardIsSaved(scope: string): boolean {
@@ -60,15 +62,15 @@ export function useSavedBoardAt(): number | null {
   return times.length ? Math.min(...times) : null
 }
 
-/** True once the scope's board is live, false when it took too long. */
+/** True once the scope's board is live, false when it took too long or the page let go of it first. */
 export function boardAnswered(scope: string): Promise<boolean> {
   if (!boardIsSaved(scope)) return Promise.resolve(true)
   return new Promise((resolve) => {
     const waiters = waiting.get(scope) ?? new Set()
     waiting.set(scope, waiters)
-    const done = () => {
+    const done = (answered: boolean) => {
       clearTimeout(timer)
-      resolve(true)
+      resolve(answered)
     }
     const timer = setTimeout(() => {
       waiters.delete(done)
@@ -113,7 +115,7 @@ export function keepBoard(project: string, read: () => LiveBoard | null): void {
 export function letGoOfBoards(): void {
   const leaving = [...live].map(([project, read]) => [project, read()] as const)
   live.clear()
-  clearBoardSaved()
+  for (const scope of Object.keys(marks.savedAt)) endSaved(scope, false)
   // Written once the page has moved on: a large board takes a few milliseconds to spell out.
   setTimeout(() => {
     for (const [project, now] of leaving) if (now) write(project, now)
@@ -123,7 +125,7 @@ export function letGoOfBoards(): void {
 /** One project left the Console (api/consoleFeed.ts). */
 export function stopKeepingBoard(project: string): void {
   live.delete(project)
-  clearBoardSaved(project)
+  endSaved(project, false)
 }
 
 function save(project: string): void {
