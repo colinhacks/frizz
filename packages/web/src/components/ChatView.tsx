@@ -677,8 +677,8 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
           // THE LIVE OPS AS ONE LINE OF COUNTS over the prompt box, their rows one hover away
           // (QueueOpsSummary), the line the queue card drew, so a thread reads the same on every surface
           // (maintainer 2026-10-09). The rows hung under the prompt box until then (2026-07-09).
-          // The phone draws no ops at all (mockup v2 §2): a sub-agent is already a row in the transcript
-          // and on the board, and the registered files and links are the ⋯ sheet's. Nor does /full while
+          // The phone draws no line of its own over the prompt box: its ⋯ sheet lists the same work, under
+          // Running, and the registered files and links beside it (MobileThreadActionsSheet). Nor does /full while
           // its rail stands beside the column (maintainer 2026-10-02). The rail (FocusRail) lists every
           // row the line counts, its saved links and Codex shells included, except the human's to-dos: those
           // are the reader's own work, not the agent's, so beside the rail the line keeps their count alone

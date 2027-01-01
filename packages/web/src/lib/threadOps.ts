@@ -3,7 +3,7 @@ import { mergeBackgroundShells, visibleChildOps, type TranscriptShellRecord } fr
 
 /** WHAT A THREAD HAS RUNNING, WATCHED OR SAVED — one answer for every place that lists it: the line of
  *  counts over the prompt box (lib/queueOpsCounts), the panel each count opens (QueueSubAgentLines,
- *  BackgroundOpsStrip), and the full-screen page's rail (FocusRail). Those picked their rows by rules of
+ *  BackgroundOpsStrip), and the full-screen page's rail and the phone's ⋯ sheet (threadWorkGroups). Those picked their rows by rules of
  *  their own until 2026-10-14, and the rules had drifted: the rail had learned to leave out an archived
  *  thread's watches and every watch no longer armed, while the line over the prompt box and its panels
  *  went on counting and listing both. */

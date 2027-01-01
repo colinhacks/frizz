@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefOb
 import { flushSync } from "react-dom"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSnapshot } from "valtio"
-import { AlarmClock, ChevronRight, Copy, ExternalLink, FileText, GitFork, ListTodo, Loader2, Pencil, Pin, PinOff, RefreshCw, RotateCcw, RotateCw, Tag } from "lucide-react"
+import { Activity, AlarmClock, ChevronRight, Copy, ExternalLink, FileText, GitFork, ListTodo, Loader2, Pencil, Pin, PinOff, RefreshCw, RotateCcw, RotateCw, Tag } from "lucide-react"
 import { isChildThread, SNOOZE_PROMPT_MAX, standingSnooze, type ThreadLinkView, type ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast, store, threadBySlug } from "../store.ts"
@@ -42,6 +42,7 @@ import { contextLine, displayUrl, isLoopbackUrl } from "../lib/mobileThread.ts"
 import { useBackDismiss } from "../lib/backDismiss.ts"
 import { focusInTap } from "../lib/focusInTap.ts"
 import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_SOLID, SheetKeyboardFooter, SheetPageTitle } from "./MobileBottomSheet.tsx"
+import { PhoneWaitRowsContext, type WaitGroup } from "./AwaitingBackgroundCard.tsx"
 import { HumanTodoList } from "./AwaitingSteps.tsx"
 import { GoalMark, PromptPanel } from "./RecurringPromptControl.tsx"
 import { StateButton } from "./ThreadLifecycle.tsx"
@@ -49,16 +50,18 @@ import { ThreadLabelDots, ThreadLabelsPage } from "./MobileLabels.tsx"
 import { useShownLabels } from "./ThreadLabels.tsx"
 import { useLabelsEnabled } from "../lib/threadLabels.ts"
 import { phoneRestVerb } from "./PhoneDoneButton.tsx"
+import { useThreadWorkGroups } from "./threadWorkGroups.tsx"
+import type { ChatMessage } from "../hooks.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 
 // THE PHONE'S ⋯ SHEET — everything a thread can do that is not on its bottom bar.
 //
 // ON THE THREAD PAGE THE BAR HAS WHAT MOVES THE THREAD ON (Snooze and Mark done, in its caret's menu:
-// PhoneBarMenu, 2026-12-22), and this has what describes it: its goal, labels, files, pin, name and link, with
+// PhoneBarMenu, 2026-12-22), and this has what describes it: its goal, labels, what it has running, files, pin, name and link, with
 // Fork and the recovery verbs. The board's long-press has no bar under it, so there it lists them all.
 //
 // What the desktop keeps in two places — the header (its icon strip, the context reading, snooze and mark
-// as done) and the prompt box's rail (the Goal) — is ONE list here (mockup v2 §4): Snooze, Goal, Files and links, a rule, then Pin, Rename, Copy link and the conditional
+// as done) and the prompt box's rail (the Goal) — is ONE list here (mockup v2 §4): Snooze, Goal, Running, Files and links, a rule, then Pin, Rename, Copy link and the conditional
 // recovery verbs. Pin joined it on 2026-11-29, when the board's bottom bar gave the Pinned shelf a tab of
 // its own (colinhacks/frizz#91): a tab the phone could not fill would have been a dead end. A row that does not apply to this thread is not drawn, rather than drawn disabled: a
 // phone list has no room for things you cannot do.
@@ -80,7 +83,7 @@ import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 // Sub-views (the snooze presets, the Goal editor, the file list, rename) swap in place inside the one
 // sheet, each with a ‹ back to the list. They are not separate history entries: Back from anywhere in
 // the sheet closes the sheet.
-export type ThreadActionsView = "actions" | "snooze" | "snooze-custom" | "goal" | "labels" | "todos" | "files" | "rename"
+export type ThreadActionsView = "actions" | "snooze" | "snooze-custom" | "goal" | "labels" | "todos" | "running" | "files" | "rename"
 
 export interface ThreadActionsSheetProps {
   /** The thread the sheet acts on. */
@@ -99,9 +102,12 @@ export interface ThreadActionsSheetProps {
    *  its line was cut off before them (`modelInView: false`). `barActs`: the page's bottom bar carries Snooze
    *  and Mark done (PhoneBarMenu), so the list leaves both out. */
   underHeader?: { modelInView: boolean; barActs: boolean }
+  /** The thread page's transcript, for the Codex shells only it reports (lib/transcriptShells). The board's
+   *  long-press leaves it out rather than read a whole transcript over a phone's connection to list them. */
+  messages?: readonly ChatMessage[]
 }
 
-export function ThreadActionsSheet({ slug, onClose, onFiled, initialView = "actions", underHeader }: ThreadActionsSheetProps) {
+export function ThreadActionsSheet({ slug, onClose, onFiled, initialView = "actions", underHeader, messages }: ThreadActionsSheetProps) {
   const snap = useSnapshot(store)
   const thread = threadBySlug(snap.board as BoardSnapshot | null, slug)
   const [view, setView] = useState<ThreadActionsView>(initialView)
@@ -126,7 +132,7 @@ export function ThreadActionsSheet({ slug, onClose, onFiled, initialView = "acti
       footer={view === "rename" ? <RenameSave /> : undefined}
     >
       {view === "actions" ? (
-        <ActionsList thread={thread} title={title} underHeader={underHeader} setView={setView} startRename={startRename} dismiss={dismiss} closeNow={() => flushSync(onClose)} onFiled={onFiled} />
+        <ActionsList thread={thread} title={title} underHeader={underHeader} messages={messages} setView={setView} startRename={startRename} dismiss={dismiss} closeNow={() => flushSync(onClose)} onFiled={onFiled} />
       ) : view === "snooze" ? (
         <SnoozeView thread={thread} back={() => setView("actions")} custom={() => setView("snooze-custom")} dismiss={dismiss} onFiled={onFiled} />
       ) : view === "snooze-custom" ? (
@@ -137,6 +143,8 @@ export function ThreadActionsSheet({ slug, onClose, onFiled, initialView = "acti
         <ThreadLabelsPage thread={thread} back={() => setView("actions")} />
       ) : view === "todos" ? (
         <TodosSheetView thread={thread} back={() => setView("actions")} />
+      ) : view === "running" ? (
+        <RunningView thread={thread} messages={messages} back={() => setView("actions")} dismiss={dismiss} />
       ) : view === "files" ? (
         <FilesView thread={thread} back={initialView === "files" ? undefined : () => setView("actions")} dismiss={dismiss} />
       ) : (
@@ -148,10 +156,11 @@ export function ThreadActionsSheet({ slug, onClose, onFiled, initialView = "acti
 
 // ── the list ──────────────────────────────────────────────────────────────────────────────────────
 
-function ActionsList({ thread, title, underHeader, setView, startRename, dismiss, closeNow, onFiled }: {
+function ActionsList({ thread, title, underHeader, messages, setView, startRename, dismiss, closeNow, onFiled }: {
   thread: ThreadView
   title: string
   underHeader: ThreadActionsSheetProps["underHeader"]
+  messages: ThreadActionsSheetProps["messages"]
   setView: (view: ThreadActionsView) => void
   startRename: () => void
   dismiss: (then?: () => void) => void
@@ -170,6 +179,7 @@ function ActionsList({ thread, title, underHeader, setView, startRename, dismiss
   const goalOn = thread.recurringPrompt?.stopHook === true || thread.recurringPrompt?.heartbeat === true || thread.recurringPrompt?.postCompaction === true
   const links = thread.links ?? []
   const todos = thread.humanTodos ?? []
+  const work = rowCount(useThreadWorkGroups(thread, messages, { descendants: true }))
   const running = thread.runtime === "running" || thread.runtime === "spawning"
   const retry = owned && offersRetry(thread)
   const restart = offersRestartWorker(thread, devBuild)
@@ -223,6 +233,9 @@ function ActionsList({ thread, title, underHeader, setView, startRename, dismiss
       )}
       {todos.length > 0 && (
         <ActionRow data="todos" icon={<ListTodo size={19} />} label="To-do" value={String(todos.filter((todo) => !todo.done).length)} chevron onClick={() => setView("todos")} />
+      )}
+      {work > 0 && (
+        <ActionRow data="running" icon={<Activity size={19} />} label="Running" value={String(work)} chevron onClick={() => setView("running")} />
       )}
       {links.length > 0 && (
         <ActionRow data="files" icon={<FileText size={19} />} label="Files and links" value={String(links.length)} chevron onClick={() => setView("files")} />
@@ -464,6 +477,32 @@ function GoalView({ thread, back }: { thread: ThreadView; back: () => void }) {
       <div className="px-[18px] text-[13.5px] leading-relaxed text-fg [&_input]:!text-[16px] [&_textarea]:!min-h-[6rem] [&_textarea]:!text-[16px] [&_textarea]:!leading-[22px]">
         <PromptPanel thread={thread} armed={thread.recurringPrompt} close={back} heading={false} />
       </div>
+    </div>
+  )
+}
+
+// ── running ───────────────────────────────────────────────────────────────────────────────────────
+
+const rowCount = (groups: readonly WaitGroup[]) => groups.reduce((n, group) => n + group.rows.length, 0)
+
+// The phone's line of counts and its panels (QueueOpsSummary), whose place over the prompt box it has no room
+// for: everything the thread has running or is waiting on, in the full-screen rail's own groups and rows
+// (threadWorkGroups), at this sheet's size. A tap opens what the rail's row opens.
+function RunningView({ thread, messages, back, dismiss }: { thread: ThreadView; messages: ThreadActionsSheetProps["messages"]; back: () => void; dismiss: (then?: () => void) => void }) {
+  const groups = useThreadWorkGroups(thread, messages, { descendants: true })
+  const rows = useMemo(() => ({ open: dismiss }), [dismiss])
+  return (
+    <div data-thread-actions-running>
+      <SheetPageTitle back={back} count={rowCount(groups)}>Running</SheetPageTitle>
+      {groups.length === 0 && <p className="px-[18px] pb-2 text-[14px] text-muted">Nothing running any more.</p>}
+      <PhoneWaitRowsContext value={rows}>
+        {groups.map((group) => (
+          <section key={group.head} aria-label={group.head}>
+            <div className="px-[18px] pb-0.5 pt-3 text-[12.5px] font-medium leading-4 text-muted">{group.head}</div>
+            {group.rows}
+          </section>
+        ))}
+      </PhoneWaitRowsContext>
     </div>
   )
 }

@@ -147,7 +147,7 @@ test("the drawn transcript, the status rung, an earlier page and a thread's ops 
 
   // A thread's ops (lib/threadOps): nothing that lists them picks its own rows off the thread.
   assert.deepEqual(filesWith("mergeBackgroundShells("), ["lib/threadOps.ts"])
-  for (const file of ["components/ChatView.tsx", "components/FocusRail.tsx", "components/QueueOpsSummary.tsx", "lib/queueOpsCounts.ts"]) {
+  for (const file of ["components/ChatView.tsx", "components/FocusRail.tsx", "components/threadWorkGroups.tsx", "components/MobileThreadActionsSheet.tsx", "components/QueueOpsSummary.tsx", "lib/queueOpsCounts.ts"]) {
     assert.doesNotMatch(sources.get(file)!, /\.watches\b/, `${file} reads its watches through lib/threadOps`)
   }
 })

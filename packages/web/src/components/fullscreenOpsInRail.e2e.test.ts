@@ -4,12 +4,13 @@ import test from "node:test"
 // On the full-screen page (`/thread/<slug>`) the ops over the prompt box give way to the rail beside the
 // column (maintainer 2026-10-02) — so the rail has to carry every row the
 // line of counts holds, and the line has to come back the moment the window is too narrow for the rail.
+// A phone draws neither, so its ⋯ sheet has to list the same work (until 2027-01-01 it was nowhere there).
 // Real server, real tailer, real broker-row thread; only the absent launcher status probe is stubbed.
 // Boot scripts/adhoc-stack.mjs, then scripts/seed-full-rail-ops.mjs --port=<its port> --home=<its HOME>.
 // FRIZZ_FULL_RAIL_OPS_E2E_URL=http://127.0.0.1:<port> nub run test <this file>
 // Through the suite's runner, not a bare `nub --test`: nub 0.9.5 runs a file handed to `nub --test` twice
 // at once (in the runner process AND in its test child), and two copies of this test race one stack.
-// Step 4 clears a row, so every run needs a fresh seed.
+// Step 5 clears a row, so every run needs a fresh seed.
 const baseUrl = process.env.FRIZZ_FULL_RAIL_OPS_E2E_URL
 
 test("the full-screen page lists the thread's ops in its rail, and over the prompt box only once the rail is gone", { skip: !baseUrl, timeout: 120_000 }, async () => {
@@ -89,7 +90,43 @@ test("the full-screen page lists the thread's ops in its rail, and over the prom
     await page.setViewport({ width: 1440, height: 900 })
     await page.waitForFunction(() => !document.querySelector("[data-standalone-thread] [data-queue-ops-summary]"))
 
-    // 4. …and with it the strip's ×, which the rail carries under the strip's own gate (it had none until
+    // 4. On a phone, the ⋯ sheet's Running lists the rail's live rows, by name, and a tap opens what the
+    // rail's row opens, with Back returning to the thread rather than to the sheet.
+    const liveRows = (scope: string) => page.$$eval(`${scope} [data-wait-row]:not([data-wait-kind="link"])`, (rows) => rows.map((r) => (r as HTMLElement).dataset.waitRow))
+    const onRail = await liveRows("[data-focus-rail]")
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await page.goto(`${baseUrl}/thread/full-rail-ops`, { waitUntil: "networkidle2" })
+    // A sheet slides in, so a tap waits for its target to stand still on the screen.
+    const tapStill = async (sel: string) => {
+      await page.waitForFunction((s) => new Promise<boolean>((done) => {
+        const top = () => document.querySelector(s)?.getBoundingClientRect().top ?? NaN
+        const was = top()
+        requestAnimationFrame(() => requestAnimationFrame(() => done(top() === was && was < innerHeight)))
+      }), {}, sel)
+      await page.tap(sel)
+    }
+    const openRunning = async () => {
+      await tapStill("[data-mobile-thread-more]")
+      await tapStill('[data-thread-action="running"]')
+      await page.waitForSelector("[data-thread-actions-running]")
+    }
+    await openRunning()
+    assert.deepEqual(await liveRows("[data-thread-actions-running]"), onRail)
+    const phoneRow = (id: string) => `[data-thread-actions-running] [data-wait-row="${id}"]`
+    assert.match(await page.$eval(`${phoneRow("toolu_fro_agent2")} [data-wait-status]`, (el) => (el as HTMLElement).innerText), /^Stale · \d+m$/, "no hover to say it, so the row does")
+    // The phone's thread page is no drawer itself, so a panel on it is the one the row opened.
+    for (const id of ["toolu_fro_agent", "toolu_fro_sh1"]) {
+      if (!(await page.$("[data-thread-actions-running]"))) await openRunning()
+      await tapStill(`${phoneRow(id)} [data-wait-open]`)
+      await page.waitForFunction(() => !document.querySelector("[data-thread-actions-sheet]") && document.querySelectorAll(".frizz-sheet-panel").length === 1, { timeout: 5000 })
+      await page.goBack()
+      await page.waitForFunction(() => document.querySelectorAll(".frizz-sheet-panel").length === 0, { timeout: 5000 })
+    }
+    await page.setViewport({ width: 1440, height: 900 })
+    await page.goto(`${baseUrl}/thread/full-rail-ops`, { waitUntil: "networkidle2" })
+    await page.waitForSelector(railRow("toolu_fro_sh2"))
+
+    // 5. …and with it the strip's ×, which the rail carries under the strip's own gate (it had none until
     // 2026-10-05, so full screen wide offered no way to stop or clear a row). A stale row's × CLEARS — nothing
     // runs to stop — so pressing the gone shell's retires it through the real server, without opening
     // the drawer the rest of its row opens.
