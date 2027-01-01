@@ -830,3 +830,17 @@ export function connectSync(queryClient: QueryClient): void {
   if (document.readyState === "complete") go()
   else window.addEventListener("load", go, { once: true })
 }
+
+/**
+ * `connectSync` for a page that loads on a bare `/`, which usually forwards to a board (routes.tsx). It names no
+ * project, so a feed started there is the launching project's: a board read and a socket for a page about to be left,
+ * and the board it forwards to read again at its own address. The board it lands on binds the feed, or `stayHome` does.
+ */
+export function connectSyncOnceSettled(queryClient: QueryClient): void {
+  qc = queryClient
+}
+
+/** The page at `/` is staying, so it takes the launching project's feed, unless a board has bound one already. */
+export function stayHome(): void {
+  if (qc && !feedBound) connectSync(qc)
+}

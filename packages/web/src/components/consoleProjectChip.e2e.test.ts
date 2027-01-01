@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { DRAFT_STORAGE_KEY, draftKey } from "../lib/drafts.ts"
 
 // THE CONSOLE'S PROJECT CHIP (ConsoleProjectChip.tsx): inline at the start of the prompt box's first line, the
 // placeholder and the prompt following it on that line (maintainer 2026-11-15). It stood in the
@@ -14,7 +15,8 @@ import test from "node:test"
 const baseUrl = process.env.FRIZZ_CONSOLE_PROJECT_CHIP_E2E_URL
 
 const CHIP = "[data-console-project-chip]"
-const PICK_KEY = "frizz:console-dispatch-project"
+const PICK_KEY = draftKey.dispatchProject()
+const storedDraft = (storageKey: string, key: string) => JSON.parse(localStorage.getItem(storageKey) ?? "{}").entries?.[key]?.value
 
 test("the chip stands inline at the start of the prompt box's text, and its menu picks a project or ⌘-click opens one in a new tab", { skip: !baseUrl, timeout: 120_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
@@ -121,7 +123,7 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
     await page.bringToFront()
     await closed()
     assert.equal(await shown(), start, "opening a project does not pick it")
-    assert.notEqual(await page.evaluate((key) => localStorage.getItem(key), PICK_KEY), other)
+    assert.notEqual(await page.evaluate(storedDraft, DRAFT_STORAGE_KEY, PICK_KEY), other)
     assert.equal(new URL(page.url()).pathname, "/console", "and the page stays where it was")
 
     // The arrow keys walk the rows, and Enter picks the one they reach.
@@ -143,7 +145,7 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
     await page.click(option(clicked))
     await page.waitForSelector(`${CHIP}[data-console-project-chip="${clicked}"]`)
     await closed()
-    assert.equal(await page.evaluate((key) => localStorage.getItem(key), PICK_KEY), clicked)
+    assert.equal(await page.evaluate(storedDraft, DRAFT_STORAGE_KEY, PICK_KEY), clicked)
     assert.equal(new URL(page.url()).pathname, "/console")
 
     // The dialog's box carries the chip inline too, on the same pick.
@@ -243,7 +245,7 @@ test("the phone's new-thread title opens a project list that never takes the pro
     const picked = await read()
     assert.equal(picked.focus, "TEXTAREA")
     assert.equal(picked.title, otherName)
-    assert.equal(await page.evaluate((key) => localStorage.getItem(key), PICK_KEY), other)
+    assert.equal(await page.evaluate(storedDraft, DRAFT_STORAGE_KEY, PICK_KEY), other)
     assert.notEqual(await caret(), "rgba(0, 0, 0, 0)")
 
     // Escape, the scrim and a keystroke each put the list away, and none closes the page.

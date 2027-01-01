@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { DRAFT_STORAGE_KEY, DRAFT_TTL_MS, DraftStore, draftKey, draftStore, mergeIntoDraft, parseDraftSnapshot } from "./drafts.ts"
+import { adoptOldDispatchProject, DRAFT_STORAGE_KEY, DRAFT_TTL_MS, DraftStore, draftKey, draftStore, mergeIntoDraft, parseDraftSnapshot } from "./drafts.ts"
 
 class MemoryStorage {
   values = new Map<string, string>()
@@ -184,6 +184,28 @@ test("a draft untouched past its lifetime is not read back", () => {
   const drafts = new DraftStore(storage)
   assert.equal(drafts.get("stale"), "")
   assert.equal(drafts.get("recent"), "still wanted")
+})
+
+test("the new-thread box's project outlives its words' lifetime and any number of newer drafts", () => {
+  const storage = new MemoryStorage()
+  const pick = draftKey.dispatchProject()
+  storage.setItem(DRAFT_STORAGE_KEY, JSON.stringify({ version: 1, entries: { [pick]: { value: "billing", touchedAt: Date.now() - DRAFT_TTL_MS * 3 } } }))
+  const drafts = new DraftStore(storage)
+  assert.equal(drafts.get(pick), "billing")
+  for (let i = 0; i < 100; i++) drafts.set(`k${i}`, String(i))
+  assert.equal(new DraftStore(storage).get(pick), "billing")
+})
+
+test("the project a browser remembered under its old key comes over, and never over one picked since", () => {
+  const storage = new MemoryStorage()
+  const pick = draftKey.dispatchProject()
+  storage.setItem("frizz:console-dispatch-project", "billing")
+  const drafts = new DraftStore(storage)
+  adoptOldDispatchProject(drafts, storage)
+  assert.equal(new DraftStore(storage).get(pick), "billing")
+  drafts.set(pick, "docs-site")
+  adoptOldDispatchProject(drafts, storage)
+  assert.equal(drafts.get(pick), "docs-site")
 })
 
 // The move out of sessionStorage: what this tab typed before the build that moved them is not lost.
