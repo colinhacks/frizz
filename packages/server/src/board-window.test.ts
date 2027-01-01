@@ -1,8 +1,8 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import type { BoardDelta, BoardSnapshot, ThreadView } from "@frizz/shared"
+import type { BoardDelta, BoardSnapshot, DoneCursor, ThreadView } from "@frizz/shared"
 import { compareDone, doneBandThread, doneCursorOf } from "@frizz/shared"
-import { doneAfter, doneMatching, pageDelta, patchedBoardDelta, restingChildrenNamed, restingChildrenOf, threadsBySlug, threadsNamed, windowBoard } from "./board-window.ts"
+import { countOpenChildren, doneAfter, doneMatching, pageDelta, patchedBoardDelta, restingChildrenNamed, restingChildrenOf, threadsBySlug, threadsNamed, windowBoard } from "./board-window.ts"
 
 // The board a page reads: every thread that can move, and the newest Done ones (board-window.ts).
 
@@ -102,7 +102,7 @@ test("a Done thread's resting children are left out and counted, and no longer k
   const whole = windowBoard(b, 50)
   assert.deepEqual([ids(whole.threads).sort(), whole.olderDone, whole.restingChildren], [["kept", "new", "old", "parent"], undefined, 2])
   assert.deepEqual(ids(restingChildrenOf(b, ["old"])), ["rested"])
-  assert.deepEqual(ids(restingChildrenNamed(b, "nest", 10)), ["nested", "rested", "old"], "a match comes with the threads it is under")
+  assert.deepEqual(ids(restingChildrenNamed(b, "nest", 10).threads), ["nested", "rested", "old"], "a match comes with the threads it is under")
 })
 
 const busy: Record<string, Partial<ThreadView>> = {
@@ -133,6 +133,38 @@ test("a delta names a left-out child instead of sending it, and the next one sen
   assert.equal(patchedBoardDelta({ ...event, upserts: [running] }, () => rested), null, "no page is known to hold the view a patch would edit")
   // Under an open parent it is sent as it always was.
   assert.deepEqual(ids(pageDelta(event, [thread("old", { state: "open" }), rested, live]).upserts), ["live", "child"])
+})
+
+// How a page knows its board left some out, and draws their count before it has read them.
+test("a parent says how many children it lists, and a count that stays the same keeps its view", () => {
+  const threads = [done("old", 1), ...["a", "b"].map((id) => thread(id, { state: "open", parentSlug: "old" })), done("finished", 2, { parentSlug: "old" }), thread("alone", { state: "open" })]
+  const first = [...threads]
+  countOpenChildren(first, (t) => t)
+  assert.deepEqual(first.map((t) => t.openChildren), [2, undefined, undefined, undefined, undefined])
+  assert.equal(threads[0]!.openChildren, undefined, "the view it was given is left as it was")
+  const again = [...threads]
+  countOpenChildren(again, (t) => (t.openChildren === first[0]!.openChildren ? first[0]! : t))
+  assert.equal(again[0], first[0])
+})
+
+test("a search for left-out children pages through every match, once each", () => {
+  const children = Array.from({ length: 7 }, (_, i) => thread(`helper-${i}`, { state: "open", parentSlug: "old", spawnedAt: new Date(Date.UTC(2026, 11, 1, 10, i >> 1)).toISOString() }))
+  const b = board([done("old", 1), ...children])
+  const found: string[] = []
+  let before: DoneCursor | undefined
+  for (let guard = 0; guard < 10; guard++) {
+    const page = restingChildrenNamed(b, "helper", 3, before)
+    found.push(...ids(page.threads).filter((id) => id !== "old"))
+    if (!(before = page.next)) break
+  }
+  assert.deepEqual([found.length, [...found].sort()], [7, ids(children)])
+})
+
+// An object's own keys are not the only names it answers to.
+test("a parent named like an Object method is named in a delta like any other", () => {
+  const child = thread("child", { state: "open", parentSlug: "constructor" })
+  const event: BoardDelta = { type: "board-delta", seq: 1, bootId: "b", upserts: [child], removed: [] }
+  assert.deepEqual(pageDelta(event, [done("constructor", 1), child]).resting, { constructor: ["child"] })
 })
 
 test("a finished child is left out with the rest: it is drawn nowhere", () => {

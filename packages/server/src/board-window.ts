@@ -1,5 +1,5 @@
-import type { BoardDelta, BoardDonePage, BoardSnapshot, DoneCursor, ThreadSearchResult, ThreadView } from "@frizz/shared"
-import { compareDone, compareThreads, diffJson, doneBandThread, doneCursorOf, restingChild, threadNameHolds, windowableDone } from "@frizz/shared"
+import type { BoardChildrenPage, BoardDelta, BoardDonePage, BoardSnapshot, DoneCursor, ThreadSearchResult, ThreadView } from "@frizz/shared"
+import { compareDone, compareThreads, diffJson, doneBandThread, doneCursorOf, inFinishedFamily, isChildThread, listedChildThread, restingChild, threadNameHolds, windowableDone } from "@frizz/shared"
 
 // THE BOARD A PAGE READS: every thread that can still move, and only the newest Done ones.
 //
@@ -56,13 +56,21 @@ function byId(threads: readonly ThreadView[]): ReadonlyMap<string, ThreadView> {
 }
 
 /** Is `t` a child a page's board leaves out: resting, under a thread the Done list holds (or under another such child)? */
-function leftOutChild(t: ThreadView, threads: readonly ThreadView[]): boolean {
-  let at: ThreadView | undefined = t
-  for (let hops = 0; at && hops < 32; hops++) {
-    if (!restingChild(at)) return hops > 0 && windowableDone(at)
-    at = byId(threads).get(at.parentSlug!)
+export function leftOutChild(t: ThreadView, threads: readonly ThreadView[]): boolean {
+  return restingChild(t) && inFinishedFamily(t, (id) => byId(threads).get(id))
+}
+
+/** Write each parent's count of listed children on it (ThreadView.openChildren), which is how a page knows
+ *  that its board left some out. Replaces a view rather than mutating it, and `settled` hands back the one
+ *  last shipped when it says the same. */
+export function countOpenChildren(threads: ThreadView[], settled: (t: ThreadView) => ThreadView): void {
+  const counts = new Map<string, number>()
+  for (const t of threads) if (isChildThread(t) && listedChildThread(t)) counts.set(t.parentSlug!, (counts.get(t.parentSlug!) ?? 0) + 1)
+  if (counts.size === 0) return
+  for (let i = 0; i < threads.length; i++) {
+    const openChildren = counts.get(threads[i]!.id)
+    if (openChildren) threads[i] = settled({ ...threads[i]!, openChildren })
   }
-  return false
 }
 
 /** The resting children of the threads `parents` names: what a page's board may have left out of them. */
@@ -71,22 +79,31 @@ export function restingChildrenOf(board: BoardSnapshot, parents: readonly string
   return board.threads.filter((t) => t.parentSlug !== undefined && named.has(t.parentSlug) && restingChild(t))
 }
 
-/** The left-out children whose name holds `query`, at most `limit`, each with the threads it is a child of. */
-export function restingChildrenNamed(board: BoardSnapshot, query: string, limit: number): ThreadView[] {
-  const found = board.threads.filter((t) => threadNameHolds(t, query) && leftOutChild(t, board.threads))
-  return threadsBySlug(board, found.slice(0, limit).map((t) => t.id))
+/** The left-out children whose name holds `query`, each with the threads it is a child of: at most `limit` of
+ *  them after `before`, newest dispatch first, an order nothing a child does can move it in between two pages. */
+export function restingChildrenNamed(board: BoardSnapshot, query: string, limit: number, before?: DoneCursor): BoardChildrenPage {
+  const found = board.threads
+    .filter((t) => threadNameHolds(t, query) && leftOutChild(t, board.threads))
+    .map((t): DoneCursor => ({ at: Date.parse(t.spawnedAt ?? "") || 0, id: t.id }))
+    .filter((key) => !before || compareDone(key, before) > 0)
+    .sort(compareDone)
+  const page = found.slice(0, limit)
+  const threads = threadsBySlug(board, page.map((key) => key.id))
+  return found.length > limit ? { threads, next: page.at(-1)! } : { threads }
 }
 
 /** A delta as a page is sent it: a left-out child that changed is named under its parent (`resting`) rather
  *  than sent. `threads` is the board the delta leads to. */
 export function pageDelta(event: BoardDelta, threads: readonly ThreadView[]): BoardDelta {
-  const resting: Record<string, string[]> = {}
+  const resting = new Map<string, string[]>()
   const upserts = event.upserts.filter((t) => {
     if (!leftOutChild(t, threads)) return true
-    ;(resting[t.parentSlug!] ??= []).push(t.id)
+    const named = resting.get(t.parentSlug!)
+    if (named) named.push(t.id)
+    else resting.set(t.parentSlug!, [t.id])
     return false
   })
-  return upserts.length === event.upserts.length ? event : { ...event, upserts, resting }
+  return resting.size === 0 ? event : { ...event, upserts, resting: Object.fromEntries(resting) }
 }
 
 /** The board a page reads: `board` less its left-out children, and less its windowable threads past the newest `n` rows of the Done

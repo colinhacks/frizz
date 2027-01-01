@@ -32,7 +32,7 @@ import { runCounterDanger, runCounterLabel, runRefUrl, runStatusLine, runVerdict
 import { localFileDragProps } from "../lib/localFileDrag.ts"
 import { noteGithubRefs } from "../lib/githubHovercards.ts"
 import { AWAITING_KIND, AWAITING_NO_PROSE, awaitingProseBlock, carriesOwedSteps, owesStepsAtRest, prWatchRefs, SHELLS_KIND, showsRestingCard, STEPS_CARRIED_KIND, STEPS_CLOSED_KIND, STEPS_COMPLETED_KIND, STEPS_KIND } from "../lib/awaitingPresentation.ts"
-import { CHILD_DISMISS_NOUN, CHILD_DISMISS_TITLE, CHILD_DISMISS_VERB, CHILD_RESTED_DOT_CLASS, CHILD_STALE_DOT_CLASS, CHILD_STALE_SHELL_TITLE, CHILD_STALE_TITLE, CHILD_THREAD_NEEDS_YOU, CHILD_THREAD_RESTED_TITLE, CHILD_THREAD_STALE_TITLE, CHILD_THREAD_WAITING, CHILD_THREAD_WAITING_TITLE, checksCounterLabel, issueCounterLabel } from "../lib/childOps.ts"
+import { CHILD_DISMISS_NOUN, CHILD_DISMISS_TITLE, CHILD_DISMISS_VERB, CHILD_RESTED_DOT_CLASS, CHILD_STALE_DOT_CLASS, CHILD_STALE_SHELL_TITLE, CHILD_STALE_TITLE, CHILD_THREAD_LOADER_LABEL, CHILD_THREAD_NEEDS_YOU, CHILD_THREAD_RESTED_TITLE, CHILD_THREAD_STALE_TITLE, CHILD_THREAD_WAITING, CHILD_THREAD_WAITING_TITLE, checksCounterLabel, issueCounterLabel } from "../lib/childOps.ts"
 import { childThreadStartedAt, childThreadState, heldChildState } from "../lib/childThreads.ts"
 import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
 import { useChildThreads } from "../hooks.ts"
@@ -55,6 +55,7 @@ import { sameFields, sameProps } from "../lib/sameWhileEqual.ts"
 import { heldCallback, heldKey } from "../lib/heldCallback.ts"
 import { PRIMER, PRIMER_DANGER_LINK } from "../lib/primer.ts"
 import { LinkedHtml } from "./LinkedHtml.tsx"
+import { LineBone } from "./Skeleton.tsx"
 import { LiveSteps, StepsList, useStepsList, type StepsListStatus } from "./AwaitingSteps.tsx"
 import { SnoozeCaret, useSnoozeActions } from "./SnoozeMenu.tsx"
 import { CARD_ACTION_EXPLAINER, CardActions, CARD_BODY, CARD_LINK, CARD_PRIMARY_ACTION, CARD_SPLIT, CARD_SPLIT_ACTION, CARD_SPLIT_CARET, CARD_SPLIT_SEAM, TranscriptCard, WRAP_ANYWHERE } from "./TranscriptCard.tsx"
@@ -528,7 +529,7 @@ function Chevron({ expanded }: { expanded?: boolean }) {
 
 export function WaitRow({ mark, name, status, onOpen, expanded, onPrewarm, href, ghRef, title, testKind, testId, indent, dismiss, oneLine, dragPath }: {
   mark: ReactNode
-  name: string
+  name: ReactNode
   status: ReactNode
   onOpen?: () => void
   /** A row that opens IN PLACE (the rail's asides) rather than somewhere else: whether it is open now. */
@@ -1084,6 +1085,15 @@ export function childThreadRowView(child: ThreadView) {
   }
 }
 
+/** A child the page knows is there, at rest, and has not read yet (hooks.ts useMissingChildThreads). */
+export function MissingChildThreadRow({ index }: { index: number }) {
+  return <WaitRow testKind="thread" testId={`missing-${index}`} mark={<RestedMark />} name={<LineBone label={CHILD_THREAD_LOADER_LABEL} index={index} />} status="rested" />
+}
+
+function RestedMark({ dot = CHILD_RESTED_DOT_CLASS }: { dot?: string }) {
+  return <span aria-hidden className={`inline-block size-3 p-[3px] ${ON_CAP}`}><span className={dot} /></span>
+}
+
 export const ChildThreadRow = memo(function ChildThreadRow({ id, title, state, startedAt, waiting, now }: ReturnType<typeof childThreadRowView> & { now: number }) {
   const elapsed = compactElapsedSince(startedAt, now)
   const held = heldChildState([state])
@@ -1094,7 +1104,7 @@ export const ChildThreadRow = memo(function ChildThreadRow({ id, title, state, s
     // glyph, which ON_CAP then lifts a second time (1.81px low, measured 2026-12-19). An empty block takes
     // its baseline from its own bottom edge, as the spinner's does.
     ? <span className={`relative inline-block size-3 ${ON_CAP}`}><span className="absolute inset-0 flex items-center justify-center"><ChildAttentionMark state={held} /></span></span>
-    : <span aria-hidden className={`inline-block size-3 p-[3px] ${ON_CAP}`}><span className={state === "stale" ? CHILD_STALE_DOT_CLASS : CHILD_RESTED_DOT_CLASS} /></span>
+    : <RestedMark dot={state === "stale" ? CHILD_STALE_DOT_CLASS : undefined} />
   const status = held ? CHILD_THREAD_NEEDS_YOU : state === "running" ? elapsed : state === "stale" ? "stale" : waiting ? CHILD_THREAD_WAITING : "rested"
   return (
     <WaitRow

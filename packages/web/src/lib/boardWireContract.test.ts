@@ -1,12 +1,12 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { BoardDelta, BoardDonePage, BoardSnapshot, BoardState, ThreadView } from "@frizz/shared"
-import { BoardDiffer, catchUpDeltas, compareDone, doneBandThread, doneCursorOf, isChildThread, restingChild, windowableDone } from "@frizz/shared"
-import { doneAfter, doneMatching, pageDelta, patchedBoardDelta, restingChildrenNamed, restingChildrenOf, threadsBySlug, windowBoard } from "../../../server/src/board-window.ts"
+import { BoardDiffer, catchUpDeltas, compareDone, doneBandThread, doneCursorOf, isChildThread, listedChildThread, windowableDone } from "@frizz/shared"
+import { countOpenChildren, doneAfter, doneMatching, leftOutChild, pageDelta, patchedBoardDelta, restingChildrenNamed, restingChildrenOf, threadsBySlug, windowBoard } from "../../../server/src/board-window.ts"
 import { BoardStream } from "../api/board-stream.ts"
 import { orderDone } from "../groups.ts"
 import { holdThreads, putThreads, resetProjectState, store } from "../store.ts"
-import { childThreadsOf, listedChildThread } from "./childThreads.ts"
+import { childThreadsOf, missingChildThreads } from "./childThreads.ts"
 import { doneHistory, doneRowsShown, loadMoreDone, requestRestingChildren, requestThread, searchDone, setDoneSource, type DoneSearch } from "./doneHistory.ts"
 
 // WHAT THE PAGE HOLDS AGAINST WHAT THE SERVER HAS, over every path the board reaches a page by.
@@ -60,7 +60,9 @@ class Server {
   views = new Map<string, ThreadView>()
 
   snapshot(): BoardSnapshot {
-    const threads = [...this.threads.values()]
+    // A child names its parent only while that thread exists (ThreadView.parentSlug).
+    const threads = [...this.threads.values()].map(({ parentSlug, ...t }): ThreadView => (parentSlug && this.threads.has(parentSlug) ? { ...t, parentSlug } : t))
+    countOpenChildren(threads, (t) => t)
     return { projectDir: "/p", projectName: "p", projectLabel: "p", threads, errors: [], warnings: [], errorItems: [], doneCount: threads.filter(doneBandThread).length }
   }
   /** Commit the board, as board.ts publishes: the delta, as a patching socket would send it. */
@@ -102,7 +104,8 @@ async function run(seed: number, steps: number): Promise<void> {
   server.threads.set("old-parent", thread("old-parent", { state: "archived", archived: true, archivedAt: new Date(server.clock - 86_400_000).toISOString() }))
   server.threads.set("old-child", thread("old-child", { parentSlug: "old-parent", state: "archived", archived: true, archivedAt: new Date(server.clock - 86_000_000).toISOString() }))
   // Helpers at rest under finished threads, which a board leaves out until the parent is shown, and one of theirs.
-  for (const parent of ["done-8", "done-9", "done-37"]) for (let i = 0; i < 3; i++) server.threads.set(`helper-${n}`, thread(`helper-${n++}`, { parentSlug: parent, lastAssistantAt: iso() }))
+  server.threads.set("constructor", thread("constructor", { state: "archived", archived: true, archivedAt: iso() }))
+  for (const parent of ["done-8", "done-9", "done-37", "constructor"]) for (let i = 0; i < 3; i++) server.threads.set(`helper-${n}`, thread(`helper-${n++}`, { parentSlug: parent, lastAssistantAt: iso() }))
   server.threads.set("nested", thread("nested", { parentSlug: `helper-${n - 1}`, lastAssistantAt: iso() }))
   server.commit()
   /** The threads a surface has shown since the page's last board read: each asks for its children. */
@@ -121,7 +124,7 @@ async function run(seed: number, steps: number): Promise<void> {
     boardThreads: ({ slugs }) => deferred(plain({ threads: threadsBySlug(server.snapshot(), slugs) })),
     boardChildren: (input) => {
       const board = server.snapshot()
-      return deferred(plain({ threads: "query" in input ? restingChildrenNamed(board, input.query, 100) : restingChildrenOf(board, input.parents) }))
+      return deferred(plain("query" in input ? restingChildrenNamed(board, input.query, 2, input.before) : { threads: restingChildrenOf(board, input.parents) }))
     },
     hold: (threads) => void holdThreads(threads),
     put: putThreads,
@@ -182,6 +185,8 @@ async function run(seed: number, steps: number): Promise<void> {
       const helper = pick(ids.filter((id) => id.startsWith("helper-") || id === "nested"))
       const over = pick<Partial<ThreadView>>([{ lastAssistant: `said ${n++}` }, { runtime: "running" }, { runtime: "exited", crashed: undefined, needsYou: undefined }, { crashed: true, runtime: "exited" }, { needsYou: true, runtime: "exited" }])!
       change(helper, { ...over, lastAssistantAt: iso() })
+      // Given to another parent, or to none.
+      if (helper && random() < 0.2) change(helper, { parentSlug: pick([undefined, "constructor", "open-0"].filter((id) => !id || server.threads.has(id))) })
     } else change("old-child", { state: "open", archived: false, archivedAt: undefined, lastAssistantAt: iso() })
     deliver(server.commit())
   }
@@ -197,8 +202,9 @@ async function run(seed: number, steps: number): Promise<void> {
     // can reach past that edge, once threads above it were reopened or deleted: those rows wait for the pages.)
     const scopeNow = doneHistory.scopes[""]!
     for (const t of now.values()) {
-      // A resting child is on no list, so the page may lack it until its parent is shown (below).
-      if (restingChild(t) && !held.has(t.id)) continue
+      // A child resting under a finished thread is on no list, so the page may lack it until that thread is shown
+      // (below), or reopened. Any other child it holds.
+      if (!held.has(t.id) && leftOutChild(t, [...now.values()])) continue
       const above = !windowableDone(t) || !scopeNow.before || compareDone(doneCursorOf(t), scopeNow.before) <= 0
       if (above) assert.ok(held.has(t.id), `${when}: the server has ${t.id} above the page's edge, which the page lacks`)
     }
@@ -221,8 +227,15 @@ async function run(seed: number, steps: number): Promise<void> {
   // A settled page: the socket back, and every answer it asked for in, including the ones a catch-up asks.
   const quiesce = async () => {
     if (!connected) resume()
-    for (const id of surfaces) requestRestingChildren(id)
     for (let guard = 0; guard < 20; guard++) {
+      await settle()
+      // What a surface asks for each time it draws: its thread, then the children its board lacks.
+      for (const id of surfaces) {
+        const threads = store.board?.threads ?? []
+        const shown = threads.find((t) => t.id === id)
+        if (!shown) void requestThread(id)
+        else if (missingChildThreads(threads, shown)) requestRestingChildren(id)
+      }
       await settle()
       if (!pending.length) return
       while (pending.length) pending.shift()!()

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentPropsWithRef, type ReactElement } from "react"
 import { isDirectSubAgent, questionFencesLive } from "@frizz/shared"
 import type { BgShellView, RegisteredQuestionView, ThreadView } from "@frizz/shared"
-import { useChildThreads, useForksOf, type ChatMessage } from "../hooks.ts"
+import { useChildThreads, useForksOf, useMissingChildThreads, type ChatMessage } from "../hooks.ts"
 import { withForkDividers } from "../lib/forkDividers.ts"
 import { useLiveAnswering, type LiveAnswering } from "../lib/answering.ts"
 import type { MessageAnswering } from "../lib/questionBlocks.ts"
@@ -531,7 +531,7 @@ export function ThreadSurface({
   // up to it, and this root binds none. Handed over after every render, since they close over it.
   const pageZone = useThreadPageZone()
   // The children a board leaves out while their parent is Done, listed by everything a surface draws.
-  useRestingChildren(surface.slug)
+  useRestingChildren(surface.slug, useMissingChildThreads(surface.slug))
   // ⌘⏎ for Send now and Enter for the rest's verb, after whatever the surface itself does with the key.
   const surfaceEnter = useSurfaceEnter(surface.slug, surface.queuedRun, surface.sendScope.recommended)
   const zone = surface.zone

@@ -5226,6 +5226,10 @@ export const ThreadView = z.object({
    *  liftParentsOfHeldChildren), so the queue, the bands and every count take the parent's row for the
    *  child, whose row under it carries the "?" or the "!" (web lib/childThreads HeldChildState). */
   queuedByChild: z.literal(true).optional(),
+  /** CHILD THREADS: how many children this thread lists (listedChildThread), absent for none. A page's board may
+   *  leave resting ones out (BoardSnapshot.restingChildren), so this is how it knows some are missing, and draws
+   *  their count and their places before it has read them. */
+  openChildren: z.number().int().min(1).optional(),
   /** FORKS (2026-12-04): this thread started as a copy of another's conversation. `slug` is that thread,
    *  present only while it still exists; `at` is the rest divider (its sourceId in THAT thread's
    *  transcript) it was forked after; `cutAt` is when that turn ended, so every message of this thread at
@@ -5765,7 +5769,7 @@ export function doneBandThread(t: ThreadView): boolean {
  * A thread a board may leave out of its window: archived, at rest, unpinned, nothing in flight, so no
  * band but Done draws it and nothing about it can move without a delta saying so. web
  * lib/boardPartition.ts `settledThread`, plus an archived CHILD: a child is drawn under its parent only
- * while it is open (lib/childThreads.ts listedChildThread), so a finished one is drawn nowhere.
+ * while it is open (listedChildThread), so a finished one is drawn nowhere.
  */
 export function windowableDone(t: ThreadView): boolean {
   return (
@@ -5809,6 +5813,23 @@ export function restingChild(t: ThreadView): boolean {
     childRested(t) &&
     !childThreadWaiting(t)
   )
+}
+
+/** Is this child still listed under its parent? Every open one is, and a finished one only while it runs. */
+export function listedChildThread(t: ThreadView): boolean {
+  return t.state !== "archived" || isActivelyRunning(t)
+}
+
+/** Is `t` a finished thread, or at rest under one? The children resting beneath it are then the ones a page's
+ *  board may lack; beneath any other thread the board holds them all. */
+export function inFinishedFamily(t: ThreadView, threadOf: (id: string) => ThreadView | undefined): boolean {
+  let at: ThreadView | undefined = t
+  for (let hops = 0; at && hops < 32; hops++) {
+    if (windowableDone(at)) return true
+    if (!restingChild(at)) return false
+    at = threadOf(at.parentSlug!)
+  }
+  return false
 }
 
 // THE TITLE A THREAD SHOWS, and the helpers it is built from. Moved here from web/src/groups.ts (which
@@ -6326,13 +6347,21 @@ export type BoardThreadsInput = z.infer<typeof BoardThreadsInput>
 export const BoardThreadsResult = z.object({ threads: z.array(ThreadView) })
 export type BoardThreadsResult = z.infer<typeof BoardThreadsResult>
 
-/** `boardChildren`: the resting children (restingChild) of the threads named, or with `query` the ones whose
- *  name holds it — what a page's board may have left out (BoardSnapshot.restingChildren). */
+/** `boardChildren`: the resting children (restingChild) of the threads named, or with `query` a page of the ones
+ *  whose name holds it, newest first after `before` — what a page's board may have left out
+ *  (BoardSnapshot.restingChildren). */
 export const BoardChildrenInput = z.union([
   z.object({ parents: z.array(z.string().min(1).max(300)).min(1).max(100) }).strict(),
-  z.object({ query: z.string().trim().min(1).max(200) }).strict(),
+  z.object({ query: z.string().trim().min(1).max(200), before: DoneCursor.optional() }).strict(),
 ])
 export type BoardChildrenInput = z.infer<typeof BoardChildrenInput>
+export const BoardChildrenPage = z.object({
+  /** With `query`, each match comes with the threads it is a child of. */
+  threads: z.array(ThreadView),
+  /** Where the next page of matches starts; absent at the end, and always for `parents`. */
+  next: DoneCursor.optional(),
+})
+export type BoardChildrenPage = z.infer<typeof BoardChildrenPage>
 
 // ---- Provider quota (subscription rate-limit windows) ----
 // A single usage window for a provider's plan — the 5-hour rolling window or the weekly window that

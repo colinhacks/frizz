@@ -2,9 +2,9 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { BoardDonePage, BoardSnapshot, ThreadView } from "@frizz/shared"
 import { compareDone, doneCursorOf } from "@frizz/shared"
-import { applyDelta, holdThreads, resetProjectState, setBoard, store } from "../store.ts"
+import { applyDelta, holdThreads, putThreads, resetProjectState, setBoard, store } from "../store.ts"
 import { orderDone } from "../groups.ts"
-import { doneHistory, doneListMore, doneRowsCounted, doneRowsShown, loadMoreDone, requestThread, searchDone, setDoneSource, threadLookupState } from "./doneHistory.ts"
+import { doneHistory, doneListMore, doneRowsCounted, doneRowsShown, loadMoreDone, requestThread, requestRestingChildren, searchDone, setDoneSource, threadLookupState } from "./doneHistory.ts"
 
 /** No Done thread of these boards has a resting child. */
 const NO_CHILDREN = { boardChildren: async () => ({ threads: [] }), put: () => {}, threads: () => [] }
@@ -416,4 +416,62 @@ test("a row only this page has marked done does not count toward the list's end"
   const justMarked = { ...done("fresh", 59), id: "fresh" } as ThreadView
   const heldAsRunning = { ...justMarked, state: "running" } as unknown as ThreadView
   assert.equal(doneRowsCounted([justMarked, ...held], [heldAsRunning, ...held]), 3)
+})
+
+// THE RESTING CHILDREN OF FINISHED THREADS, which a page's board counts (ThreadView.openChildren) and leaves out.
+
+const FINISHED = { ...done("finished", 40), openChildren: 2 } as ThreadView
+const child = (id: string, over: Partial<ThreadView> = {}) =>
+  ({ ...done(id, 0), state: "open", archivedAt: undefined, runtime: "turn-idle", parentSlug: FINISHED.id, spawnedAt: "2026-12-01T09:00:00.000Z", ...over }) as ThreadView
+const CHILDLESS: BoardSnapshot = { ...serverBoard(30), olderDone: undefined, threads: [FINISHED], restingChildren: 2 }
+const held = (id: string) => store.board!.threads.find((t) => t.id === id)
+
+function childSource(boardChildren: Parameters<typeof setDoneSource>[1]["boardChildren"]) {
+  setDoneSource("", {
+    boardDone: async () => ({ threads: [] }),
+    boardThreads: async () => ({ threads: [] }),
+    boardChildren,
+    hold: (threads) => void holdThreads(threads),
+    put: (threads) => void putThreads(threads),
+    threads: () => store.board?.threads ?? [],
+    key: (slug) => slug,
+  })
+}
+
+// Pullfrog on #366: the read compared the finished thread's children alone, so a child a delta had made an
+// ordinary thread meanwhile looked like one the page had never had, and the older answer put it back.
+test("a read of a finished thread's children never undoes what a delta said of one meanwhile", async () => {
+  resetProjectState()
+  let answer = () => {}
+  childSource(() => new Promise((resolve) => (answer = () => resolve({ threads: [child("a"), child("b")] }))))
+  setBoard(CHILDLESS)
+  requestRestingChildren(FINISHED.id)
+  applyDelta({ type: "board-delta", seq: 1, bootId: "b", upserts: [child("a", { parentSlug: undefined, title: "promoted" })], removed: [] })
+  answer()
+  await settle()
+  assert.equal(held("a")?.title, "promoted")
+  assert.equal(held("a")?.parentSlug, undefined)
+  assert.ok(held("b"), "the other child is read")
+})
+
+// Pullfrog on #366: a search that matched more children than one answer holds lost the rest.
+test("a palette search reads every page of the resting children that match", async () => {
+  resetProjectState()
+  const all = Array.from({ length: 5 }, (_, i) => child(`kid-${i}`))
+  const asked: (string | undefined)[] = []
+  childSource(async (input) => {
+    if (!("query" in input)) return { threads: [] }
+    asked.push(input.before?.id)
+    const from = input.before ? all.findIndex((t) => t.id === input.before!.id) + 1 : 0
+    const threads = all.slice(from, from + 2)
+    return from + 2 < all.length ? { threads, next: { at: 0, id: threads.at(-1)!.id } } : { threads }
+  })
+  setBoard(CHILDLESS)
+  const search = searchDone("kid")
+  for (let guard = 0; search.hasMore() && guard < 10; guard++) {
+    await settle()
+    search.more()
+  }
+  assert.deepEqual(asked, [undefined, "kid-1", "kid-3"])
+  assert.ok(all.every((t) => held(t.id)))
 })

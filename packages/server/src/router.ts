@@ -23,6 +23,7 @@ import {
   OpenSessionInput,
   OpenSessionResult,
   BoardChildrenInput,
+  BoardChildrenPage,
   BoardThreadsInput,
   BoardThreadsResult,
   BoardDeltasResult,
@@ -4228,10 +4229,10 @@ export function createRouter(ctx: AppContext) {
     // shown, or the ones the command palette's search names.
     boardChildren: query({
       input: BoardChildrenInput,
-      output: BoardThreadsResult,
+      output: BoardChildrenPage,
       handler: async ({ input }) => {
         const board = await ctx.board.snapshot()
-        return { threads: "query" in input ? restingChildrenNamed(board, input.query, 100) : restingChildrenOf(board, input.parents) }
+        return "query" in input ? restingChildrenNamed(board, input.query, 100, input.before) : { threads: restingChildrenOf(board, input.parents) }
       },
     }),
 

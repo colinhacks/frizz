@@ -14,7 +14,7 @@ import { invalidateInteractionQueries } from "./interaction-cache.ts"
 import { rpcFor } from "./rpc.ts"
 import { writeTranscriptPush } from "./transcript-push.ts"
 import { cachedMessages, expandBoardDelta, serverTakes, TranscriptTails, WS_PATCH_QUERY, type ServerTakes } from "./wirePatch.ts"
-import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, readParentsOf, readResting, setDoneSource } from "../lib/doneHistory.ts"
+import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, readFamiliesOf, readResting, setDoneSource } from "../lib/doneHistory.ts"
 import { setSessionSource } from "../lib/sessionHistory.ts"
 import { setMessageSource } from "../lib/messageSearch.ts"
 
@@ -626,7 +626,7 @@ class ProjectFeed {
             }
             noteBoardDelta(this.project, whole.removed.map((slug) => threadKey(this.project, slug)), whole.meta)
             mergeDelta(board, this.project, whole)
-            readParentsOf(this.project, whole.upserts, (key) => board.threads.some((t) => t.id === key))
+            readFamiliesOf(this.project, whole.upserts, (key) => board.threads.some((t) => t.id === key))
             readResting(this.project, whole.resting)
             this.seq = event.seq
             this.resume.progressed()

@@ -11,7 +11,7 @@ import type { AwaitingItemKind, BoardDelta, BoardSnapshot, ClaudeModel, ThreadVi
 import { standingQuestions, type QuestionFenceFault } from "./question-fences.ts"
 import { keepsSignOffFile } from "./sign-off-mode.ts"
 import { AskedQuestionSchema, BoardDiffer, boardLabelCatalog, childHeldOnHuman, normalizeThreadLabel, sortThreadLabels, catchUpDeltas, activeBandThreadAt, doneBandThread, githubReadingStale, PermissionMode, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, restsOnOwedSteps, isDirectSubAgent, hasLiveSubAgents, splitDoneFrontmatter, standingSnooze, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, signOffFirstLine, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
-import { pageDelta } from "./board-window.ts"
+import { countOpenChildren, pageDelta } from "./board-window.ts"
 import type { Bus } from "./bus.ts"
 import type { Project } from "./project.ts"
 import { isHeadlessRow, isBrokerClaudeRow, sessionTitleLocked, type ThreadQuestionRow } from "./storage.ts"
@@ -3684,6 +3684,7 @@ export function createBoard(
     armSnoozeWake(sessionThreads, assembledAtMs)
     if (!unread) notifyNeedsYou(sessionThreads)
     const threads = [...sessionThreads, ...buildForeignThreads()]
+    countOpenChildren(threads, shippedViewOr)
     // What this build ships, whatever it ships: a thread that left the board leaves this too.
     const shipped = new Map<string, ThreadView>()
     for (const t of threads) shipped.set(t.id, t)

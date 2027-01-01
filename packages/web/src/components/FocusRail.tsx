@@ -3,7 +3,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useSnapshot } from "valtio"
 import { isDirectSubAgent, type EditedFile, type ScratchFiles, type ThreadLinkView, type ThreadView, type WorktreeChangedFile, type WorktreeChanges } from "@frizz/shared"
-import { useChildThreads, useHomeDir, useProjectDir, useTranscript, type TranscriptData } from "../hooks.ts"
+import { useChildThreads, useHomeDir, useMissingChildThreads, useProjectDir, useTranscript, type TranscriptData } from "../hooks.ts"
 import { shellWatched, threadOps } from "../lib/threadOps.ts"
 import { childOpDismisser } from "../lib/dismissChildOp.ts"
 import { editedFileTree, flattenEditedFileTree } from "../lib/editedFileTree.ts"
@@ -17,7 +17,7 @@ import { useNowMs } from "../lib/liveClock.ts"
 import { splitPath, tildePath } from "../lib/paths.ts"
 import { prefs } from "../lib/prefs.ts"
 import { PRIMER } from "../lib/primer.ts"
-import { AgentRow, BgShellRow, ChildThreadRow, childThreadRowView, CommandWatchRow, GithubWatchRow, ON_CAP, ROW_INSET, TimerRow, WaitGrid, WaitRow, type WaitGroup } from "./AwaitingBackgroundCard.tsx"
+import { AgentRow, BgShellRow, ChildThreadRow, childThreadRowView, CommandWatchRow, GithubWatchRow, MissingChildThreadRow, ON_CAP, ROW_INSET, TimerRow, WaitGrid, WaitRow, type WaitGroup } from "./AwaitingBackgroundCard.tsx"
 import { transcriptBackgroundShells } from "../lib/transcriptShells.ts"
 import { useAsideRailRows } from "./AsideRail.tsx"
 
@@ -448,6 +448,7 @@ function FocusRailRows({ thread, transcript, centred, view, updateView }: { thre
   const transcriptShells = useMemo(() => transcriptBackgroundShells(transcript?.messages ?? []), [transcript?.messages])
   // The thread's CHILD THREADS, the same list its rail rows and the counts over its prompt box draw.
   const childThreads = useChildThreads(thread.id)
+  const missingChildren = useMissingChildThreads(thread.id)
   const { agents: unresolved, children, shells, prs, issues, runs, commands, timers } = threadOps(thread, transcriptShells, childThreads)
   const isWatched = shellWatched(thread)
   // ONE LEVEL of children: the rail's rows are the awaiting card's table (AgentRow), which draws no tree,
@@ -474,7 +475,10 @@ function FocusRailRows({ thread, transcript, centred, view, updateView }: { thre
     { head: "Asides", rows: asideRows },
     { head: "Sub-agents", rows: agents.map((a) => <AgentRow key={a.id ?? a.label} agent={a} slug={thread.id} now={now} onDismiss={childOpDismisser(thread.id, a)} />) },
     // Beside the sub-agents they resemble, as the counts over a prompt box order them (lib/queueOpsCounts).
-    { head: "Child threads", rows: children.map((c) => <ChildThreadRow key={c.id} {...childThreadRowView(c)} now={now} />) },
+    { head: "Child threads", rows: [
+      ...children.map((c) => <ChildThreadRow key={c.id} {...childThreadRowView(c)} now={now} />),
+      ...Array.from({ length: missingChildren }, (_, i) => <MissingChildThreadRow key={`missing-${i}`} index={i} />),
+    ] },
     { head: "Background shells", rows: shells.map((s) => <BgShellRow key={s.id ?? s.label} shell={s} slug={thread.id} now={now} onDismiss={childOpDismisser(thread.id, s, "SHELL")} watched={isWatched(s)} />) },
     { head: "Pull requests", rows: prs.map((w) => <GithubWatchRow key={w.id} watch={w} />) },
     { head: "Issues", rows: issues.map((w) => <GithubWatchRow key={w.id} watch={w} />) },

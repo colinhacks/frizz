@@ -6,7 +6,7 @@ import { boardLabelCatalog, boardQueuedThread } from "@frizz/shared"
 import { boardThreadsNow, store, threadBySlug, threadSnapshotBySlug } from "./store.ts"
 import { queued } from "./groups.ts"
 import { partitionBoard } from "./lib/boardPartition.ts"
-import { childThreadsOf } from "./lib/childThreads.ts"
+import { childThreadsOf, keepPlaces, missingChildThreads } from "./lib/childThreads.ts"
 import { forksFromKey, forksKey, type ForkRef } from "./lib/forkDividers.ts"
 import { carriesOwedSteps } from "./lib/awaitingPresentation.ts"
 import { openQuestionCount } from "./lib/questionsFeed.ts"
@@ -200,8 +200,8 @@ export function useQueueCards(): readonly ThreadView[] {
 const childrenNow = new Map<string, readonly ThreadView[]>()
 /** useChildThreads' reading. Exported for its test, which pins the identity rule. */
 export function childThreadsNow(parent: string): readonly ThreadView[] {
-  const next = childThreadsOf(allThreadsNow(), parent)
   const prev = childrenNow.get(parent)
+  const next = keepPlaces(prev, childThreadsOf(allThreadsNow(), parent))
   if (prev && prev.length === next.length && prev.every((t, i) => t === next[i])) return prev
   if (next.length === 0 && !prev) return next
   childrenNow.set(parent, next)
@@ -212,6 +212,13 @@ export function childThreadsNow(parent: string): readonly ThreadView[] {
 export function useChildThreads(parent: string): readonly ThreadView[] {
   const read = () => childThreadsNow(parent)
   // The server reading too: the rail is rendered to a string in its tests (renderToString).
+  return useSyncExternalStore(onStoreChange, read, read)
+}
+
+/** How many more children `parent` has than useChildThreads lists: ones its board left out, until they are read
+ *  (lib/doneHistory.ts useRestingChildren). Every one of them is at rest. */
+export function useMissingChildThreads(parent: string): number {
+  const read = () => missingChildThreads(allThreadsNow(), threadSnapshotBySlug(parent))
   return useSyncExternalStore(onStoreChange, read, read)
 }
 
