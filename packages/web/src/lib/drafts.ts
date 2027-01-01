@@ -31,6 +31,10 @@ const MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024
 // this long is dropped the next time a tab reads the store, so words typed for a thread long since
 // archived do not sit on disk until 80 newer drafts happen to push them out.
 export const DRAFT_TTL_MS = 30 * 24 * 60 * 60 * 1000
+// The project the new-thread box starts its thread in (lib/consoleDispatchProject.ts). It lives here, beside the
+// words it decides for, so it reaches another device with them (lib/sharedDrafts.ts). It is a choice and not
+// words: nobody picks again just to keep it, so neither its age nor newer drafts ever drop it.
+const DISPATCH_PROJECT_KEY = `dispatch:${projectDraftScope("@console")}:project`
 const encoder = new TextEncoder()
 
 export type DraftSnapshot = { version: 1; entries: Record<string, { value: string; touchedAt: number }> }
@@ -61,7 +65,7 @@ export function parseDraftSnapshot(raw: string | null): DraftSnapshot {
 function bounded(snapshot: DraftSnapshot): DraftSnapshot {
   const kept = Object.entries(snapshot.entries)
     .filter(([, entry]) => entry.value && bytes(entry.value) <= MAX_VALUE_BYTES)
-    .sort((a, b) => b[1].touchedAt - a[1].touchedAt)
+    .sort((a, b) => Number(b[0] === DISPATCH_PROJECT_KEY) - Number(a[0] === DISPATCH_PROJECT_KEY) || b[1].touchedAt - a[1].touchedAt)
   // The stored JSON's size, kept as a running sum of each kept entry's own serialization (`"key":{…}`,
   // plus a comma after the first) rather than re-serialized whole for every entry. That re-serialization
   // ran on every keystroke in every box and was quadratic in the number of drafts: 13ms a keystroke with
@@ -82,7 +86,7 @@ function bounded(snapshot: DraftSnapshot): DraftSnapshot {
 
 function unexpired(snapshot: DraftSnapshot, now = Date.now()): DraftSnapshot {
   const entries: DraftSnapshot["entries"] = {}
-  for (const [key, entry] of Object.entries(snapshot.entries)) if (now - entry.touchedAt <= DRAFT_TTL_MS) entries[key] = entry
+  for (const [key, entry] of Object.entries(snapshot.entries)) if (key === DISPATCH_PROJECT_KEY || now - entry.touchedAt <= DRAFT_TTL_MS) entries[key] = entry
   return { version: DRAFT_SCHEMA_VERSION, entries }
 }
 
@@ -191,7 +195,19 @@ export class DraftStore {
   }
 }
 
+// The pick had a localStorage key of its own, per device, until 2027-01-01. It comes over undated (0), so a pick
+// made on any device since outranks it, and it is here before lib/sharedDrafts.ts starts, or it would go out as
+// a pick made now.
+export function adoptOldDispatchProject(drafts: DraftStore, storage: Pick<Storage, "getItem"> | undefined): void {
+  if (drafts.get(DISPATCH_PROJECT_KEY)) return
+  try {
+    const slug = storage?.getItem("frizz:console-dispatch-project")
+    if (slug) drafts.set(DISPATCH_PROJECT_KEY, slug, 0)
+  } catch {}
+}
+
 export const draftStore = new DraftStore(browserStorage("localStorage"), browserStorage("sessionStorage"))
+adoptOldDispatchProject(draftStore, browserStorage("localStorage"))
 
 // THE LIVE HALF OF SHARING: a write in one tab reaches the tabs that are already open. The browser
 // sends `storage` to every OTHER same-origin document, never to the writer, so adopting it cannot echo.
@@ -249,6 +265,7 @@ function shortHash(text: string): string {
 
 export const draftKey = {
   dispatch: (projectDir: string | undefined) => `dispatch:${projectDraftScope(projectDir)}:new`,
+  dispatchProject: () => DISPATCH_PROJECT_KEY,
   followUp: (projectDir: string | undefined, slug: string, sessionId?: string) => `followup:${threadDraftScope(projectDir, slug)}:${encodeURIComponent(sessionId ?? "unowned")}`,
   adopt: (projectDir: string | undefined, slug: string) => `adopt:${threadDraftScope(projectDir, slug)}`,
   // The ⌘I excerpts staged in that box (store.composerContext), as JSON beside its text. Under the box's own

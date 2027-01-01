@@ -25,7 +25,9 @@ import { CheckRow } from "./ui/CheckRow.tsx"
 
 /** `enabled` false (a project's own page) reads nothing and names no project. `all` true (the phone's Projects
  *  page) reads every non-stale project from the registry rather than only projects the server has already
- *  opened, so an unprimed project listed on that page is pickable too. `chip` stands inline in a prompt box.
+ *  opened, so an unprimed project listed on that page is pickable too. Elsewhere the picked project is listed
+ *  even before the server opens it: picked on the phone's Projects page, it is the pick here as well, and
+ *  falling back to the first open one would send the same words somewhere else. `chip` stands inline in a prompt box.
  *  The phone's new-thread page draws no chip: its header's title is the project (PhoneProjectTitle and
  *  PhoneProjectList below), so it takes the list and the pick. */
 export function useConsoleDispatchTarget(
@@ -33,12 +35,15 @@ export function useConsoleDispatchTarget(
   { all = false }: { all?: boolean } = {},
 ): { project: ProjectCard | undefined; projects: ProjectCard[]; chip: ReactNode } {
   const openList = useConsoleProjectList(enabled && !all)
-  const allList = useProjectsList({ enabled: enabled && all })
-  const projects = useMemo(
-    () => (all ? (allList.data ?? []).filter((project) => !project.stale) : openList.projects),
-    [all, allList.data, openList.projects],
-  )
-  const project = consoleDispatchProject(projects, useConsoleDispatchPick())
+  const allList = useProjectsList({ enabled })
+  const pick = useConsoleDispatchPick()
+  const projects = useMemo(() => {
+    const live = enabled ? (allList.data ?? []).filter((project) => !project.stale) : []
+    if (all) return live
+    if (openList.bySlug.has(pick ?? "") || !live.some((project) => project.slug === pick)) return openList.projects
+    return live.filter((project) => project.slug === pick || openList.bySlug.has(project.slug))
+  }, [enabled, all, allList.data, openList, pick])
+  const project = consoleDispatchProject(projects, pick)
   // Memoized: the form's footer is memoized on it, and a fresh element per keystroke would rebuild it.
   const chip = useMemo(
     () => (project ? <ProjectChip project={project} projects={projects} onPick={pickConsoleDispatchProject} /> : null),
