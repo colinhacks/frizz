@@ -2,7 +2,9 @@ import assert from "node:assert/strict"
 import { readdirSync, readFileSync } from "node:fs"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
-import { NO_AUTOFILL } from "../lib/autofill.ts"
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { NO_AUTOFILL, useNoAutofill } from "../lib/autofill.ts"
 
 // 1Password's browser extension pops "Create SSH key" on a bare <textarea>, and Safari puts the reader's contact
 // card over the iPhone keyboard when the words near a box say "phone" or "address". lib/autofill.ts is the one
@@ -41,5 +43,15 @@ test("every box for free text opts out of 1Password's inline menu and Safari's A
   assert.ok(seen.textarea >= 6 && seen.input >= 6, `expected to find the app's boxes, found ${JSON.stringify(seen)}`)
   assert.deepEqual(missing, [])
   assert.deepEqual([...kept].sort(), Object.keys(KEEPS_AUTOFILL).sort(), "an exemption whose field is gone")
-  assert.match(NO_AUTOFILL.name, /search/, "Safari offers a contact card unless the field's name says search")
+})
+
+test("both opt-outs render 1Password's attribute and a name or id Safari leaves alone", () => {
+  const Line = () => createElement("input", useNoAutofill())
+  for (const [html, word] of [
+    [renderToStaticMarkup(createElement("textarea", NO_AUTOFILL)), / name="[^"]*search/],
+    [renderToStaticMarkup(createElement(Line)), / id="[^"]*search/],
+  ] as const) {
+    assert.match(html, / data-1p-ignore=/)
+    assert.match(html, word)
+  }
 })
