@@ -30,7 +30,8 @@ test("the boot mark asks the shell's own question for a phone, and draws no Friz
 test("a board's boot placeholders are PhoneBoardSkeleton's rows, between MobileBoard's bars", () => {
   assert.ok(html.includes(`const rows = ${JSON.stringify(PHONE_BOARD_SKELETON_ROWS)}`), "index.html's rows are PHONE_BOARD_SKELETON_ROWS")
   // The header's and the bar's measures are read from lib/phoneHeader.ts, the board's own.
-  assert.match(mobileBoard, /className="pointer-events-none fixed inset-x-0 overflow-hidden"\n\s*style=\{\{ top: rowsInset \? `calc\(\$\{UNDER_HEADER\} \+ \$\{rowsInset\}px\)` : UNDER_HEADER, bottom: `calc\(\$\{BAR_PX\}px \+ env\(safe-area-inset-bottom\)\)` \}\}\n\s*>\n\s*<PhoneBoardSkeleton rows=\{placeholderRows\} \/>/)
+  assert.match(mobileBoard, /className="pointer-events-none fixed inset-x-0 overflow-hidden"\n\s*style=\{\{ top: inset \? `calc\(\$\{UNDER_HEADER\} \+ \$\{inset\}px\)` : UNDER_HEADER, bottom: `calc\(\$\{BAR_PX\}px \+ env\(safe-area-inset-bottom\)\)` \}\}\n\s*>\n\s*<PhoneBoardSkeleton rows=\{rows\} \/>/)
+  assert.match(mobileBoard, /<BoardPlaceholder show=\{[^}]+\} rows=\{placeholderRows\} inset=\{rowsInset\} \/>/)
   assert.match(mobileBoard, /const listInset = questionsPage \? QUESTIONS_PAGE_HEADER_PX : queueSwitch \? QUEUE_SWITCH_PX : 0/)
   assert.match(mobileBoard, /const rowsInset = listInset \+ \(!questionsPage && \(tab === "queue" \|\| tab === "questions"\) \? SECTION_HEAD_PX : 0\)/)
   assert.ok(html.includes(`top: calc(" + (${HEADER_PX} + pageHeader) + "px + env(safe-area-inset-top)); bottom: calc(${BAR_PX}px + env(safe-area-inset-bottom))`))

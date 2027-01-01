@@ -1132,7 +1132,7 @@ const SectionHead = memo(function SectionHead({ label, folded = false, asks = 0,
  * dsf 8, both orders, light and dark: the two glyphs share one ink box, 0.08px off the words' cap band, and the
  * -0.375px puts its right edge on the rest times'. The band is 32px; the target is 44.
  */
-function QueueOrderButton({ disabled = false }: { disabled?: boolean }) {
+const QueueOrderButton = memo(function QueueOrderButton({ disabled = false }: { disabled?: boolean }) {
   const order = useSnapshot(prefs).queueOrder
   const { label, Icon } = QUEUE_ORDERS[order]
   return (
@@ -1148,7 +1148,33 @@ function QueueOrderButton({ disabled = false }: { disabled?: boolean }) {
       <Icon size={15} strokeWidth={2} aria-hidden className="-mr-[0.375px] shrink-0" />
     </button>
   )
-}
+})
+
+/** The Threads | Questions switch over the Queue. Its counts and addresses are its props, so a board delta that moves
+ *  none of them passes it by. */
+const QueueSwitch = memo(function QueueSwitch({ value, threads, questions, threadsHref, questionsHref, onChange }: {
+  value: "queue" | "questions"
+  threads: number | undefined
+  questions: number | undefined
+  threadsHref: string
+  questionsHref: string
+  onChange: (next: "queue" | "questions") => void
+}) {
+  return (
+    <div data-mobile-queue-switch className="px-4 py-2.5">
+      <SegmentedControl
+        label="Show"
+        size="md"
+        value={value}
+        options={[
+          { value: "queue", label: "Threads", count: threads, href: threadsHref },
+          { value: "questions", label: "Questions", count: questions, href: questionsHref },
+        ]}
+        onChange={onChange}
+      />
+    </div>
+  )
+})
 
 /** The Pinned and Queue heads' folds, one function each, so the memoized heads skip a board delta. */
 const togglePinnedFold = () => toggleBandFold("pinned")
@@ -1325,6 +1351,41 @@ const PhoneBoardHeader = memo(function PhoneBoardHeader({ scope, onConsole, scop
         <PhoneSettingsButton />
       </div>
     </div>
+  )
+})
+
+/**
+ * THE BOARD'S PLACEHOLDER (BoardSkeleton.tsx): the list's rows where they will land, fixed between the header and
+ * the bar like the aurora, so it overlays the list rather than standing in it, and fades out over the rows arriving
+ * under it. It drew the Frizz mark at 64px here until 2026-12-04. Not on a thread's address, which draws the thread's
+ * placeholders over the whole board instead (ThreadPlaceholder). Memoized: it stays mounted after the board lands,
+ * and the board re-renders on every delta.
+ */
+const BoardPlaceholder = memo(function BoardPlaceholder({ show, rows, inset }: { show: boolean; rows: number | null; /** What stands above the list, in px. */ inset: number }) {
+  return (
+    <SkeletonExit
+      show={show}
+      className="pointer-events-none fixed inset-x-0 overflow-hidden"
+      style={{ top: inset ? `calc(${UNDER_HEADER} + ${inset}px)` : UNDER_HEADER, bottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))` }}
+    >
+      <PhoneBoardSkeleton rows={rows} />
+    </SkeletonExit>
+  )
+})
+
+/**
+ * A THREAD'S ADDRESS WAITS FOR ITS BOARD UNDER THE THREAD'S OWN PLACEHOLDERS (ThreadSkeleton.tsx), over the whole
+ * screen where the thread's sheet will stand once the board lands, rather than over a board this page is not going to
+ * show. Last in the page and on the chrome's layer, so it covers the header and the bar drawn before it; it fades out
+ * under the sheet that covers it. It stands while the thread is parked, not while the board loads: a Queue the counts
+ * already call empty is drawn before the board, and the thread is not placed until the board is. Its ← leaves the
+ * link for the board, since it covers the board's own way out. Memoized, as BoardPlaceholder is.
+ */
+const ThreadPlaceholder = memo(function ThreadPlaceholder({ show }: { show: boolean }) {
+  return (
+    <SkeletonExit show={show} className={`fixed inset-0 ${Z_CHROME} flex flex-col bg-panel pt-[env(safe-area-inset-top)]`}>
+      <ThreadSkeleton phone onClose={() => spaNavigate(queueDestination("/"), { replace: true })} />
+    </SkeletonExit>
   )
 })
 
@@ -1657,18 +1718,14 @@ export function MobileBoard() {
           />
         ) : null}
         {queueSwitch ? (
-          <div data-mobile-queue-switch className="px-4 py-2.5">
-            <SegmentedControl
-              label="Show"
-              size="md"
-              value={tab === "questions" ? "questions" : "queue"}
-              options={[
-                { value: "queue", label: "Threads", count: board ? queueBadge : undefined, href: boardHref() },
-                { value: "questions", label: "Questions", count: board ? questionCount : undefined, href: questionsHref() },
-              ]}
-              onChange={selectTab}
-            />
-          </div>
+          <QueueSwitch
+            value={tab === "questions" ? "questions" : "queue"}
+            threads={board ? queueBadge : undefined}
+            questions={board ? questionCount : undefined}
+            threadsHref={boardHref()}
+            questionsHref={questionsHref()}
+            onChange={selectTab}
+          />
         ) : null}
         {questionsPage ? (
           <header className={STATUS_LIST_HEADER_CLASS} data-mobile-questions-page>
@@ -1744,17 +1801,7 @@ export function MobileBoard() {
         )}
       </div>
 
-      {/* THE BOARD'S PLACEHOLDER (BoardSkeleton.tsx): the list's rows where they will land, fixed between the
-          header and the bar like the aurora, so it overlays the list rather than standing in it, and fades out
-          over the rows arriving under it. It drew the Frizz mark at 64px here until 2026-12-04. Not on a
-          thread's address, which draws the thread's placeholders over the whole board instead (below). */}
-      <SkeletonExit
-        show={boardLoading && parkedThread === null}
-        className="pointer-events-none fixed inset-x-0 overflow-hidden"
-        style={{ top: rowsInset ? `calc(${UNDER_HEADER} + ${rowsInset}px)` : UNDER_HEADER, bottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))` }}
-      >
-        <PhoneBoardSkeleton rows={placeholderRows} />
-      </SkeletonExit>
+      <BoardPlaceholder show={boardLoading && parkedThread === null} rows={placeholderRows} inset={rowsInset} />
 
       <SavedBoardNote />
       <PhoneNewThreadFab bottomOffset={BAR_PX} />
@@ -1778,18 +1825,7 @@ export function MobileBoard() {
           <BarTab tab="done" label="Done" icon={CircleCheck} active={tab === "done" && !statusView} onSelect={selectTab} />
         </div>
       </nav>
-      {/* A THREAD'S ADDRESS WAITS FOR ITS BOARD UNDER THE THREAD'S OWN PLACEHOLDERS (ThreadSkeleton.tsx), over the
-          whole screen where the thread's sheet will stand once the board lands, rather than over a board this
-          page is not going to show. Last in the page and on the chrome's layer, so it covers the header and the
-          bar drawn before it; it fades out under the sheet that covers it. It stands while the thread is
-          parked, not while the board loads: a Queue the counts already call empty is drawn before the board,
-          and the thread is not placed until the board is. Its ← leaves the link for the board, since it covers
-          the board's own way out. */}
-      {landingOnThread && (
-        <SkeletonExit show={parkedThread !== null} className={`fixed inset-0 ${Z_CHROME} flex flex-col bg-panel pt-[env(safe-area-inset-top)]`}>
-          <ThreadSkeleton phone onClose={() => spaNavigate(queueDestination("/"), { replace: true })} />
-        </SkeletonExit>
-      )}
+      {landingOnThread && <ThreadPlaceholder show={parkedThread !== null} />}
       <SheetPresence>{actionsFor ? <ThreadActionsSheet slug={actionsFor} onClose={() => setActionsFor(null)} /> : null}</SheetPresence>
       {projectSheet.element}
     </div>

@@ -41,7 +41,7 @@ import { STACKED_RAIL_ANCHOR_CLASS, stackedRailAnchor } from "../lib/stackedRail
 import { SIDEBAR_WIDTH_CLASS } from "../lib/boardColumns.ts"
 import { useInPaneSidebar } from "../lib/threadPane.ts"
 import { registerSidebarRevealer } from "../lib/arrowNav.ts"
-import { sameListProps } from "../lib/sameWhileEqual.ts"
+import { sameItems, sameListProps, useSameWhileEqual } from "../lib/sameWhileEqual.ts"
 import { DispatchForm } from "./NewThreadModal.tsx"
 import { useConsoleDispatchTarget } from "./ConsoleProjectChip.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
@@ -118,7 +118,8 @@ export function ConsoleSidebar() {
   const queueRows = waiting.filter((t) => !shelfOnly(t))
   const runningRows = running.filter((t) => !isPinned(t))
   // A drag in a filtered Pinned band deals the rows it shows back into their slots (dealShownOrder).
-  const everyPin = useMemo(() => (filtering ? consolePinned(unfiltered) : pinned), [filtering, unfiltered, pinned])
+  // The same list until a pin moves, so the reorder it makes does not draw the band again (PinnedBand).
+  const everyPin = useSameWhileEqual(useMemo(() => (filtering ? consolePinned(unfiltered) : pinned), [filtering, unfiltered, pinned]), sameItems)
   const reorderEveryPin = useConsolePinReorder(everyPin)
   const reorderPins = useCallback(
     (ids: readonly string[]) => reorderEveryPin(filtering ? dealShownOrder(everyPin.map((t) => t.id), ids) : ids),
