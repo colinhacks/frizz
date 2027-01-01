@@ -541,6 +541,17 @@ test("a write made on a kept board is handed back when its address is another pr
   }
 })
 
+test("a project named for something every object has is live once its board answers", async () => {
+  const { open, consoleFeed, rpcFor } = await app()
+  await open("/console")
+  consoleFeed.setConsoleProjects(["constructor"])
+  await settle()
+  await answerBoard("constructor", ["a"], 5)
+  void (rpcFor("constructor").followUp({ slug: "a" } as never) as Promise<unknown>).catch(() => {})
+  await settle()
+  assert.equal(inFlight("followUp", "constructor").length, 1)
+})
+
 test("signing out forgets every board, and the page keeps no more", async () => {
   const { open } = await app()
   const { boardInPage, forgetSavedBoards } = await import("../lib/savedBoards.ts")

@@ -67,7 +67,7 @@ function endSaved(scope: string, answered: boolean): void {
 }
 
 export function boardIsSaved(scope: string): boolean {
-  return marks.savedAt[scope] !== undefined
+  return Object.hasOwn(marks.savedAt, scope)
 }
 
 /** When the oldest saved board on the page was saved, or null when every board on it is live. */
