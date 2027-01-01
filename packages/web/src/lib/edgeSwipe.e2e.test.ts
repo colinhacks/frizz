@@ -83,6 +83,20 @@ test("a swipe in from either edge is not cancelled by a modal's scroll lock, unl
     assert.equal(onStage.atDocument, 6, "a swipe on an element that claims sideways drags stays the page's")
     assert.ok(onStage.cancelled > 0, "the lock cancels a swipe on the stage")
     assert.equal(await cancelledMoves(SIDEWAYS_MID_SCREEN), 6, "the lock still cancels after the edge swipes")
+
+    // An iPhone's Home Screen app has the swipe as well. Headless Chrome ignores an emulated `display-mode`, so the
+    // query is stubbed (components/keyboardShortcuts.e2e.test.ts).
+    await page.evaluateOnNewDocument(() => {
+      const real = window.matchMedia.bind(window)
+      window.matchMedia = (query) => {
+        const list = real(query)
+        if (/display-mode:\s*standalone/.test(query)) Object.defineProperty(list, "matches", { value: true })
+        return list
+      }
+    })
+    await open("")
+    assert.equal(await page.evaluate(() => matchMedia("(display-mode: standalone)").matches), true, "the stub is in")
+    assert.deepEqual(await drag(IN_FROM_LEFT), { cancelled: 0, atDocument: 0 }, "a swipe in from the left edge reaches the browser in a Home Screen app")
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
