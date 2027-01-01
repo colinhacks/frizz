@@ -14,7 +14,7 @@ import { PageFrame } from "./components/PageFrame.tsx"
 import { PageHosts } from "./components/PageHosts.tsx"
 import { applyLocation, isGridAddress, registerNavigate, routerSettled, threadParam } from "./lib/router.ts"
 import { CONSOLE_PATH, innerPath } from "./lib/base-path.ts"
-import { bindConsole, feedIsBoundTo, feedIsConsole, leaveConsole, rebindProject } from "./api/socket.ts"
+import { bindConsole, feedIsBoundTo, feedIsConsole, leaveConsole, rebindProject, stayHome } from "./api/socket.ts"
 import { keepConsoleFeedOn } from "./api/consoleFeed.ts"
 import { noteStandaloneThreadRender, primeFullscreenReturn, resetProjectState, store } from "./store.ts"
 import { RAIL_WIDTH_QUERY, useProjectRailAddress, useProjectRailOnPage, useProjectRailServerAnswer, useProjectRailStyle, useProjectRailVisible } from "./lib/projectRail.ts"
@@ -312,6 +312,7 @@ function GridPage({ chose, keepFeed = false }: { chose: boolean; keepFeed?: bool
   // as it was left. A layout effect, so no message lands between the commit and the keep.
   const [keep] = useState(keepFeed)
   useLayoutEffect(() => (keep ? keepConsoleFeedOn(location.pathname) : leaveConsole()), [keep])
+  useEffect(stayHome, [])
   // And while it is kept, it follows the projects: one removed or renamed here drops its connection now.
   useKeptConsoleFeedProjects(keep)
   // The title a cold load of the grid has (index.html). Reached in place, the tab kept naming the board it
