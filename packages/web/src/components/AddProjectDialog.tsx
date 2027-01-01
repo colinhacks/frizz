@@ -11,6 +11,7 @@ import { isTouchPrimary } from "../lib/touch.ts"
 import { Bone, useSkeletonReveal } from "./Skeleton.tsx"
 import { useVisibleHeight } from "../lib/keyboardInset.ts"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
+import { NO_AUTOFILL } from "../lib/autofill.ts"
 import { Dialog, PHONE_FROM_TOP } from "./ui/Dialog.tsx"
 
 /** What an "Add a project" control draws from (useAddProject). */
@@ -469,7 +470,7 @@ function FolderBrowserBody({ b, formId, inline, stickyTop }: { b: FolderBrowser;
         spellCheck={false}
         autoCapitalize="off"
         autoCorrect="off"
-        autoComplete="off"
+        {...NO_AUTOFILL}
         enterKeyHint="go"
         className={`w-full rounded-md border bg-bg px-2.5 py-1.5 text-[12.5px] text-fg outline-none placeholder:text-muted-50 focus-visible:ring-1 focus-visible:ring-focus-ink-60 phone:min-h-[44px] phone:pb-[6.5px] phone:pt-[5.5px] phone:text-[16px] ${
           b.error ? "border-danger-fill/60" : "border-border-strong"

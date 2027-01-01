@@ -27,10 +27,11 @@ import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
 import { armEnterAfterPick } from "../lib/pickEnter.ts"
 import { parseQuestionBlock, splitOptionId, splitOptionTrade, type BlockAnswer, type ParsedQuestion, type QuestionKind } from "../lib/questionBlocks.ts"
 import { fitTextareaHeight } from "../lib/textareaHeight.ts"
-import { OptionHitRow } from "./OptionHitRow.tsx"
+import { NO_AUTOFILL } from "../lib/autofill.ts"
+import { clickIsSpokenFor, OptionHitRow } from "./OptionHitRow.tsx"
 import { LinkedHtml } from "./LinkedHtml.tsx"
 import { SecretCaption } from "./SecretCaption.tsx"
-import { TranscriptCard } from "./TranscriptCard.tsx"
+import { BLOCK_RADIUS, KindLabel, TranscriptCard } from "./TranscriptCard.tsx"
 import { ExpandIcon } from "./ui/ExpandIcon.tsx"
 
 /** A CLICK IN A BOX STILL HOLDING THE WORKER'S STARTING TEXT CONFIRMS IT, AT ONCE, unless the click leaves
@@ -86,8 +87,6 @@ export interface BlockInteractive {
 export interface SettledAnswer {
   chosenIdxs: number[]
   text?: string
-  /** It was moved to another thread, which has its answer if there is one, so the card says nothing of one here. */
-  elsewhere?: boolean
 }
 
 /** The kind line a card wears for one question: its glyph and its word, in sentence case. */
@@ -141,7 +140,7 @@ export function QuestionBlockCard({
   label?: string
   /** The SETTLED state of an ask read back out of the transcript. Read-only by definition (never
    *  combined with `interactive`): the picks draw as the record, the rest fold behind one row under
-   *  them, and an ask that ended with neither a pick nor text says "Not answered". */
+   *  them, and an ask that ended with neither a pick nor text folds to its question (FoldedQuestionCard). */
   settled?: SettledAnswer
   /** A question that is about to become answerable — a ```question fence in the second before the server
    *  registers its row (UnregisteredQuestionCard). Read-only, but drawn with the ROWS the answerable card
@@ -153,8 +152,9 @@ export function QuestionBlockCard({
     [question, raw, questionKind, danger],
   )
   // An ANSWERED card is headed as the record it now is, "Answered" with a check, like a registered
-  // question's (RegisteredQuestionCards SettledQuestionCard); one settled with no answer keeps its kind.
+  // question's (RegisteredQuestionCards SettledQuestionCard); one that closed with no answer folds.
   const answered = settled !== undefined && (settled.chosenIdxs.length > 0 || !!settled.text?.trim())
+  if (settled && !answered) return <FoldedQuestionCard question={parsed} settled={settled} label={label ?? "Question not answered"} aside={aside} />
   const kind = answered ? { icon: Check, label: "Answered" } : questionKindOf(parsed)
   const kindLabel = label ?? kind.label
   // `risk`, not `danger`: the neutral border with a red kind line. A destructive gate is a question nobody
@@ -173,6 +173,56 @@ export function QuestionBlockCard({
     >
       <QuestionBody question={parsed} interactive={interactive} settled={settled} pending={pending} groupLabel={kindLabel} />
     </TranscriptCard>
+  )
+}
+
+/** A question that CLOSED WITHOUT AN ANSWER: withdrawn, dismissed, moved to another thread, or steered past.
+ *  Nobody is choosing any more, so the card is what happened and what was asked, and its context and
+ *  options wait behind the expand icon. Drawn whole and greyed until 2026-12-29, a withdrawn question with
+ *  a table and three options stood 456px tall (610 on a phone) between the paragraphs around it.
+ *
+ *  FOLDED, the whole card opens it; OPEN, only the kind line closes it, so the text under it can be read
+ *  and selected. Nothing above the options moves either way. Composed from the shared card's own pieces
+ *  rather than drawn as a TranscriptCard, whose kind head rules a body off below it. Never red: a
+ *  destructive question that closed is no longer a gate. */
+function FoldedQuestionCard({ question, settled, label, aside }: { question: ParsedQuestion; settled: SettledAnswer; label: string; aside?: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const more = question.options.length > 0 || Boolean(question.detailMd || question.trailingMd)
+  const toggle = () => setOpen((v) => !v)
+  return (
+    <div
+      data-question-card=""
+      onClick={(e) => {
+        if (!more || clickIsSpokenFor(e)) return
+        if (open && !(e.target as Element).closest("[data-question-fold]")) return
+        toggle()
+      }}
+      className={`group/fold min-w-0 ${BLOCK_RADIUS} border border-question-border bg-question px-4 pt-3 ${open ? "pb-4" : "pb-3"} ${more && !open ? "cursor-pointer" : ""}`}
+    >
+      <div data-question-fold className={`flex min-w-0 items-center gap-3 ${more ? "cursor-pointer" : ""}`}>
+        <KindLabel icon={questionKindOf(question).icon} evenInk>{label}</KindLabel>
+        <span className="ml-auto flex min-w-0 shrink-0 items-center gap-3">
+          {aside}
+          {more && (
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-label="Question details"
+              onClick={toggle}
+              onMouseDown={(e) => e.preventDefault()}
+              // The box is trimmed to the glyph's ink: `p-1` for the hit area, and lucide's pair paints the
+              // middle half of its 14px box, so 4 + 3.5 come off each side.
+              className="-mx-[7.5px] -my-1 rounded-md p-1 text-[14px] text-muted outline-none transition-colors group-hover/fold:text-fg focus-visible:inset-ring focus-visible:inset-ring-focus-ink-60"
+            >
+              <ExpandIcon open={open} centered />
+            </button>
+          )}
+        </span>
+      </div>
+      <div className="card-md mt-1 min-w-0 text-muted">
+        <QuestionBody question={question} settled={settled} groupLabel={label} folded={!open} />
+      </div>
+    </div>
   )
 }
 
@@ -206,6 +256,7 @@ export function QuestionBody({
   settled,
   pending,
   groupLabel,
+  folded,
 }: {
   question: ParsedQuestion
   interactive?: BlockInteractive
@@ -213,6 +264,9 @@ export function QuestionBody({
   pending?: boolean
   /** Names the options group when the question has no text of its own to name it by. */
   groupLabel: string
+  /** Set by the card of a question that closed without an answer (FoldedQuestionCard), which says so in its
+   *  own heading: true draws the ask alone, false the rest under it. */
+  folded?: boolean
 }) {
   const html = useMarkdownHtml(parsed.contextMd)
   const detailHtml = useMarkdownHtml(parsed.detailMd ?? "")
@@ -248,8 +302,8 @@ export function QuestionBody({
 
   const answered = settled !== undefined && (settled.chosenIdxs.length > 0 || Boolean(settled.text))
   // A SETTLED card is a record of the answer: the picks draw, and the rest wait behind the "other options"
-  // row under them, which unfolds them below itself (maintainer 2026-09-25). An ask that ended unanswered keeps every option, dimmed, under
-  // its "Not answered".
+  // row under them, which unfolds them below itself (maintainer 2026-09-25). One that ended unanswered has
+  // no picks, so every option it draws is dimmed.
   const [othersOpen, setOthersOpen] = useState(false)
   const hidden = answered ? hiddenOptionCount(parsed, settled!) : 0
   const isPick = (i: number) => !answered || settled!.chosenIdxs.includes(i)
@@ -277,7 +331,7 @@ export function QuestionBody({
         // answer — picking it again lets it go, and the free-text box taking focus clears it.
         selected={isMulti ? chosenSet.includes(i) : chosen === i}
         picked={settled?.chosenIdxs.includes(i) ?? false}
-        dimmed={answered && !settled!.chosenIdxs.includes(i)}
+        dimmed={settled !== undefined && !settled.chosenIdxs.includes(i)}
         disabled={!interactive}
         onClick={(clicks) => {
           if (!interactive) return
@@ -297,17 +351,19 @@ export function QuestionBody({
     </Fragment>
   )
 
+  const ask = html && (
+    <div id={questionId} data-question-text className={settled ? "text-muted" : "font-medium text-fg"}>
+      <LinkedHtml className="md-body" html={html} />
+    </div>
+  )
+  if (folded) return <div data-question-body className="min-w-0">{ask}</div>
   return (
     <div data-question-body className="min-w-0">
       {/* FULL-strength while it asks, against the card's stepped-down description color: this body is not
-          a description of the kind line, it IS the ask. Answered, the ask steps back to muted and the pick
-          under it is the loudest thing on the card. The color rides a WRAPPER because `.card-md .md-body`
+          a description of the kind line, it IS the ask. Settled, the ask steps back to muted, and an
+          answered card's pick is the loudest thing on it. The color rides a WRAPPER because `.card-md .md-body`
           inherits color by design (and outranks a utility on the element). */}
-      {html && (
-        <div id={questionId} data-question-text className={answered ? "text-muted" : "font-medium text-fg"}>
-          <LinkedHtml className="md-body" html={html} />
-        </div>
-      )}
+      {ask}
       {/* Kept once answered: in a fence-asked thread the card is the only place the context is drawn. */}
       {parsed.detailMd && (
         <div data-question-context className={html ? "mt-[13px]" : undefined}>
@@ -387,7 +443,7 @@ export function QuestionBody({
               ) : (
                 <textarea
                   ref={taRef}
-                  data-1p-ignore
+                  {...NO_AUTOFILL}
                   rows={1}
                   // Its own surface tag, not the thread's prompt box. Escape climbs out onto this question's
                   // own options (where Enter sends the answers) and CLAIMS the key, so an enclosing drawer
@@ -459,9 +515,9 @@ export function QuestionBody({
       )}
       {interactive && textRow && parsed.secret && <SecretCaption className="mt-2 text-[11px] leading-snug text-muted" />}
       {!interactive && pending && parsed.secret && <SecretCaption className="mt-2 text-[11px] leading-snug text-muted" />}
-      {/* A settled ask nobody answered — the operator steered past it, or the session moved on. Without a
-          word saying so the dimmed rows read as merely waiting. */}
-      {settled && !answered && !settled.elsewhere && <div className="mt-2 text-[12px] text-muted-70">Not answered</div>}
+      {/* A follow-up nobody answered, inside a card that is headed "Answered". Without a word saying so the
+          dimmed rows read as merely waiting. */}
+      {settled && !answered && folded === undefined && <div className="mt-2 text-[12px] text-muted-70">Not answered</div>}
       {/* A "Note: …" footnote the worker wrote AFTER the options, below the list (muted) so the choices
           stay answerable instead of swallowing it. */}
       {parsed.trailingMd && (

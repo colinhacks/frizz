@@ -34,6 +34,7 @@ import { AgentSettingsPopover } from "./AgentSettingsPopover.tsx"
 import { PhoneProfileSelector } from "./MobileModelSheet.tsx"
 import { PROMPT_CONTROL_CELL, usePromptControlCell } from "./ui/PromptControlGroup.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
+import { useSteadyCodexRows } from "../hooks/useSteadyCodexRows.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { OTHER_AGENTS_LABEL, type NotInstalledAgent } from "../lib/notInstalledAgents.ts"
 
@@ -123,7 +124,7 @@ export function ProfileGridSelector(props: ProfileGridSelectorProps) {
 }
 
 function DesktopProfileGridSelector({
-  groups,
+  groups: currentGroups,
   value,
   pending,
   onValueChange,
@@ -145,6 +146,7 @@ function DesktopProfileGridSelector({
 }: ProfileGridSelectorProps) {
   const joined = usePromptControlCell()
   const [open, setOpen] = useState(false)
+  const groups = useSteadyCodexRows(currentGroups, open)
   const [settingsGroup, setSettingsGroup] = useState<string | null>(null)
   const settingsGroupRef = useRef(settingsGroup)
   settingsGroupRef.current = settingsGroup

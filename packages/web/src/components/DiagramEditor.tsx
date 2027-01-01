@@ -5,6 +5,7 @@ import { diagramDiff, diagramKeyword } from "../lib/transcriptComments.ts"
 import { useVisibleHeight } from "../lib/keyboardInset.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { useTouchPrimary } from "../lib/touch.ts"
+import { NO_AUTOFILL } from "../lib/autofill.ts"
 import { correctCanvas } from "../lib/visimerCanvas.ts"
 import { sandboxedMermaid } from "./CodexRichOutput.tsx"
 import { IconLabel } from "./TranscriptDiagram.tsx"
@@ -118,7 +119,7 @@ export default function DiagramEditor({ source, edited, note, onSave, onClose }:
           onChange={(event) => setText(event.target.value)}
           rows={2}
           aria-label="Note"
-          data-1p-ignore
+          {...NO_AUTOFILL}
           placeholder="Add a note for the agent (optional)"
           className="w-full shrink-0 resize-none rounded-md border border-border bg-panel-2 px-3 py-2 text-[13px] text-fg outline-none placeholder:text-muted-60 focus:border-control-strong phone:text-[16px]"
         />

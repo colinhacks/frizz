@@ -1,7 +1,13 @@
 import hljs from "highlight.js/lib/core"
 import bash from "highlight.js/lib/languages/bash"
+import c from "highlight.js/lib/languages/c"
+import cpp from "highlight.js/lib/languages/cpp"
+import csharp from "highlight.js/lib/languages/csharp"
 import css from "highlight.js/lib/languages/css"
 import diff from "highlight.js/lib/languages/diff"
+import go from "highlight.js/lib/languages/go"
+import ini from "highlight.js/lib/languages/ini"
+import java from "highlight.js/lib/languages/java"
 import javascript from "highlight.js/lib/languages/javascript"
 import json from "highlight.js/lib/languages/json"
 import markdown from "highlight.js/lib/languages/markdown"
@@ -11,28 +17,45 @@ import sql from "highlight.js/lib/languages/sql"
 import typescript from "highlight.js/lib/languages/typescript"
 import xml from "highlight.js/lib/languages/xml"
 import yaml from "highlight.js/lib/languages/yaml"
+import type { LanguageFn } from "highlight.js"
 import { renderAnsi } from "./ansi.ts"
-import { CODE_BLOCK_CLASS, CODE_COPY_CLASS, COPY_CODE_LABEL, escapeHtml, resolveFenceLanguage, type FenceLanguage } from "./codeLanguage.ts"
+import { bloodGrammar } from "./bloodGrammar.ts"
+import {
+  CODE_BLOCK_CLASS,
+  CODE_COPY_CLASS,
+  COPY_CODE_LABEL,
+  escapeHtml,
+  resolveFenceLanguage,
+  type FenceLanguage,
+  type SupportedFenceLanguage,
+} from "./codeLanguage.ts"
 
 export * from "./codeLanguage.ts"
 
-// First-cut fenced-language set. Keep this explicit: importing highlight.js/lib/core plus only these
-// grammars avoids shipping the package's ~190-language default bundle. Aliases are normalized here
+// One grammar per language in the table (codeLanguage.ts). Keep the imports explicit: highlight.js/lib/core
+// plus only these avoids shipping the package's ~190-language default bundle. Aliases are normalized there
 // rather than guessed by highlightAuto, so unknown/user-controlled info strings always stay plaintext.
-const GRAMMARS = {
+const GRAMMARS: Record<SupportedFenceLanguage, LanguageFn> = {
   bash,
+  blood: bloodGrammar,
+  c,
+  cpp,
+  csharp,
   css,
   diff,
+  go,
+  java,
   javascript,
   json,
   markdown,
   python,
   rust,
   sql,
+  toml: ini, // highlight.js reads both formats with one grammar
   typescript,
   xml,
   yaml,
-} as const
+}
 
 for (const [name, grammar] of Object.entries(GRAMMARS)) hljs.registerLanguage(name, grammar)
 

@@ -5512,9 +5512,22 @@ function transcriptCursorBase(snapshot: FixedTranscriptSnapshot, cold: boolean):
   }
 }
 
+const CURSOR_FIELDS = ["slug", "sessionId", "nativeId", "backend", "runtimeGeneration", "fileKey", "snapshotBytes", "prefixDigest", "anchorSourceId"] as const satisfies ReadonlyArray<keyof TranscriptCursorPayload>
+/** Opens a packed cursor. One made before 2027-01-01 is plain JSON, which a page still open may hold. */
+const PACKED_CURSOR = 2
+
+/** Packed, because it rides on every page a thread sends as it grows: as plain JSON it was the largest part of a short one. */
 function encodeCursorAt(base: TranscriptCursorBase, anchorSourceId: string): string {
   const payload: TranscriptCursorPayload = { ...base, anchorSourceId }
-  return Buffer.from(JSON.stringify(payload)).toString("base64url")
+  return Buffer.concat([Buffer.of(PACKED_CURSOR), zlib.deflateRawSync(JSON.stringify(CURSOR_FIELDS.map((field) => payload[field])))]).toString("base64url")
+}
+
+/** What a cursor holds, before any of it has been checked. */
+export function unpackTranscriptCursor(cursor: string): Partial<TranscriptCursorPayload> | null {
+  const bytes = Buffer.from(cursor, "base64url")
+  if (bytes[0] !== PACKED_CURSOR) return JSON.parse(bytes.toString("utf8"))
+  const values = JSON.parse(zlib.inflateRawSync(bytes.subarray(1), { maxOutputLength: 8192 }).toString("utf8")) as unknown
+  return Array.isArray(values) ? { v: 1, ...Object.fromEntries(CURSOR_FIELDS.map((field, at) => [field, values[at]])) } : null
 }
 
 function encodeTranscriptCursor(snapshot: FixedTranscriptSnapshot, anchorSourceId: string, cold = false): string {
@@ -5523,13 +5536,12 @@ function encodeTranscriptCursor(snapshot: FixedTranscriptSnapshot, anchorSourceI
 
 function decodeTranscriptCursor(cursor: string): TranscriptCursorPayload {
   if (!/^[A-Za-z0-9_-]{1,2048}$/.test(cursor)) throw new Error("invalid transcript cursor")
-  let value: unknown
+  let p: Partial<TranscriptCursorPayload> | null
   try {
-    value = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"))
+    p = unpackTranscriptCursor(cursor)
   } catch {
     throw new Error("invalid transcript cursor")
   }
-  const p = value as Partial<TranscriptCursorPayload> | null
   const validText = (s: unknown, max: number) => typeof s === "string" && s.length > 0 && s.length <= max && !/[\0\r\n]/.test(s)
   if (
     !p || p.v !== 1 || !validText(p.slug, 256) || !validText(p.sessionId, 256) ||

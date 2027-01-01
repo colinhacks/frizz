@@ -3,6 +3,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import test from "node:test"
+import { DRAFT_STORAGE_KEY, draftKey } from "../lib/drafts.ts"
 
 // STARTING A NEW THREAD FROM THE PHONE'S PROJECTS PAGE (`/`, ProjectGrid MobileProjectList):
 //
@@ -29,7 +30,8 @@ const baseUrl = process.env.FRIZZ_PHONE_PROJECTS_NEW_THREAD_E2E_URL?.replace(/\/
 const shotPath = process.env.FRIZZ_PHONE_PROJECTS_NEW_THREAD_SHOT
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAF0lEQVR42mNk+M/wn4EIwDiqEF3hKAUAxvcH/eKt6jkAAAAASUVORK5CYII="
-const PICK_KEY = "frizz:console-dispatch-project"
+const PICK_KEY = draftKey.dispatchProject()
+const storedDraft = (storageKey: string, key: string) => JSON.parse(localStorage.getItem(storageKey) ?? "{}").entries?.[key]?.value
 
 test("the phone's Projects page starts a thread in any project without clicking into All projects", { skip: !baseUrl, timeout: 180_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
@@ -104,7 +106,7 @@ test("the phone's Projects page starts a thread in any project without clicking 
     await page.waitForFunction(() => !document.querySelector("[data-phone-project-list]"))
     assert.equal(await page.evaluate(() => document.activeElement?.tagName), "TEXTAREA", "picking a project keeps the prompt focused")
     assert.equal(await page.$eval("[data-phone-new-thread] textarea", (el) => (el as HTMLTextAreaElement).value), tenantPrompt, "switching projects preserves the draft")
-    assert.equal(await page.evaluate((key) => localStorage.getItem(key), PICK_KEY), tenant.slug, "picked project is remembered")
+    assert.equal(await page.evaluate(storedDraft, DRAFT_STORAGE_KEY, PICK_KEY), tenant.slug, "picked project is remembered")
 
     // Back closes the new-thread page and stays on the Projects page (draft still kept).
     await page.evaluate(() => history.back())

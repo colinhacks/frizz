@@ -102,6 +102,7 @@ export const ChildOpRow = memo(function ChildOpRow({
   onDismiss,
   title,
   ghRef,
+  cardThread,
 }: {
   kind: ChildOpKind
   label: string
@@ -161,6 +162,10 @@ export const ChildOpRow = memo(function ChildOpRow({
   // no native `title` beside it. In a panel the card opens BESIDE the panel rather than over it: above
   // the row it would cover the row above, and the pointer going up to that row would land in the card.
   ghRef?: string
+  // THE THREAD A SIDEBAR ROW STANDS FOR, stamped so the sidebar's hover card opens on it as on any thread's
+  // row (SidebarRowHovercards.tsx). The card is then the row's one tooltip, so neither the row nor anything in
+  // it carries a native `title`, which the browser would draw over the card a second later.
+  cardThread?: string
 }): ReactElement {
   const running = isRunningOperation(state)
   // ONE HUE PER RUNTIME CONCERN, and the row is the only place they are named. A sub-agent pulses the
@@ -193,7 +198,8 @@ export const ChildOpRow = memo(function ChildOpRow({
   // the 12px mark slot and the 8px gap.
   const nestIndent = Math.min(Math.max((depth ?? 1) - 1, 0), 4) * (panel ? 20 : 13)
   const openTitle = CHILD_OPEN_TITLE[kind]
-  const rowTitle = ghRef ? undefined : title ?? (clickable ? openTitle : undefined)
+  const tip = (text: string | undefined) => (cardThread ? undefined : text)
+  const rowTitle = ghRef ? undefined : tip(title ?? (clickable ? openTitle : undefined))
 
   // The liveness mark. The rail speaks the rail's checkbox language; the card and the drawer share the
   // pulsing-dot language, in a fixed-width column so their labels line up across both surfaces. A row
@@ -201,10 +207,10 @@ export const ChildOpRow = memo(function ChildOpRow({
   // confirmed gone, so only its words differ (see CHILD_STALE_SHELL_TITLE).
   const held = heldChildState([state])
   const quiet = held
-    ? <ChildAttentionMark state={held} boxed={rail ? 12 : undefined} />
+    ? <ChildAttentionMark state={held} boxed={rail ? 12 : undefined} tooltip={!cardThread} />
     : state === "rested"
-    ? <span className={CHILD_RESTED_DOT_CLASS} title={kind === "CHILD" ? CHILD_THREAD_RESTED_TITLE : CHILD_RESTED_TITLE} />
-    : <span className={CHILD_STALE_DOT_CLASS} title={kind === "SHELL" ? CHILD_STALE_SHELL_TITLE : kind === "CHILD" ? CHILD_THREAD_STALE_TITLE : CHILD_STALE_TITLE} />
+    ? <span className={CHILD_RESTED_DOT_CLASS} title={tip(kind === "CHILD" ? CHILD_THREAD_RESTED_TITLE : CHILD_RESTED_TITLE)} />
+    : <span className={CHILD_STALE_DOT_CLASS} title={tip(kind === "SHELL" ? CHILD_STALE_SHELL_TITLE : kind === "CHILD" ? CHILD_THREAD_STALE_TITLE : CHILD_STALE_TITLE)} />
   const liveDot = (
     <LiveDot
       aria-hidden
@@ -213,7 +219,7 @@ export const ChildOpRow = memo(function ChildOpRow({
     />
   )
   const indicator = rail ? (
-    <span className="flex w-3.5 shrink-0 items-center justify-center">
+    <span data-hover-card-mark={cardThread ? "" : undefined} className="flex w-3.5 shrink-0 items-center justify-center">
       {running ? <BoxSpinner size={12} /> : quiet}
     </span>
   ) : panel ? (
@@ -241,10 +247,10 @@ export const ChildOpRow = memo(function ChildOpRow({
       {counter && (
         // The tone rides a Primer colour rather than a Tailwind red, because the same fact is drawn in
         // the same colour on the awaiting card two surfaces away (ChecksGlyph → PRIMER.fgDanger).
-        <span data-child-op-counter title={counterTitle} style={counterTone === "danger" ? { color: PRIMER.fgDanger } : undefined}>{counter}</span>
+        <span data-child-op-counter title={tip(counterTitle)} style={counterTone === "danger" ? { color: PRIMER.fgDanger } : undefined}>{counter}</span>
       )}
       {counter && elapsed && <span aria-hidden className="text-muted-25">·</span>}
-      {elapsed && <span title={`Working for ${elapsed}`}>{elapsed}</span>}
+      {elapsed && <span title={tip(`Working for ${elapsed}`)}>{elapsed}</span>}
     </span>
   ) : null
 
@@ -258,7 +264,7 @@ export const ChildOpRow = memo(function ChildOpRow({
       <span aria-hidden className={CHILD_ARROW_CLASS}>{CHILD_ARROW}</span>
       {indicator}
       {!rail && <span className={CHILD_KIND_TAG_CLASS}>{KIND_TAG[kind]}</span>}
-      <span className={`min-w-0 truncate text-muted-70 ${rail ? "leading-[16px]" : clickable ? "group-hover:text-fg/80 group-hover:underline" : ""}`}>{label}</span>
+      <span data-hover-card-title={cardThread ? "" : undefined} className={`min-w-0 truncate text-muted-70 ${rail ? "leading-[16px]" : clickable ? "group-hover:text-fg/80 group-hover:underline" : ""}`}>{label}</span>
     </>
   )
 
@@ -341,7 +347,7 @@ export const ChildOpRow = memo(function ChildOpRow({
   const wrapperClass = panel
     ? `flex min-w-0 items-baseline gap-2 ${PANEL_ROW_BOX_CLASS} transition-colors ${clickable ? "group cursor-pointer hover:bg-hover-strong has-[:focus-visible]:bg-hover-strong" : ""}`
     : rail
-    ? "flex w-full min-w-0 items-center gap-1.5 rounded-md py-0.5 pr-1.5 text-[11.5px] transition-colors hover:bg-hover"
+    ? "flex w-full min-w-0 items-center gap-1.5 rounded-md py-0.5 pr-1.5 text-[11.5px] transition-colors hover:bg-hover data-card-open:bg-hover"
     : "flex min-w-0 items-center gap-1.5 text-[11.5px]"
   const wrapperStyle = !rail && nestIndent > 0 ? { marginLeft: nestIndent } : undefined
 
@@ -365,6 +371,7 @@ export const ChildOpRow = memo(function ChildOpRow({
       data-subagent-depth={depth && depth > 1 ? depth : undefined}
       data-subagent-parent={parentSlug}
       data-gh-ref={ghRef}
+      data-hover-card-thread={cardThread}
       data-gh-card-side={ghRef && panel ? "left" : undefined}
       // THE WHOLE PANEL ROW IS THE TARGET, its readings included, so the press lands here rather than on
       // the button. A keyboard's Enter on the button arrives here too, as a click that bubbles.

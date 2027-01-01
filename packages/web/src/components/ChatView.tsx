@@ -4302,8 +4302,8 @@ export function ToolCardRouter({ t, startedAt }: { t: CollapsedTool; startedAt?:
 // This is what keeps a question the human saw from vanishing — a follow-up sent instead of an answer
 // retires the pending card, and until 2026-08-30 the transcript then held only a generic tool line
 // inside a "Ran N tool calls" disclosure (maintainer). An answered ask is headed
-// "Answered" and shows the recorded choice, the rest behind "other options"; an unanswered one says "Not
-// answered".
+// "Answered" and shows the recorded choice, the rest behind "other options"; an unanswered one is headed
+// "Question not answered" and folds to its question.
 function SettledAskBlock({ ask, askAnswers }: { ask: AskQuestion[]; askAnswers?: (string | null)[] }) {
   return (
     <div data-settled-ask className="flex flex-col gap-1.5">

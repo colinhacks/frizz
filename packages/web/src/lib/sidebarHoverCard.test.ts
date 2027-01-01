@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { ThreadView } from "@frizz/shared"
-import { buildSidebarHoverCardData, formatHoverModelLabel, headedForCard, placeSidebarHoverCard } from "./sidebarHoverCard.ts"
+import { buildSidebarHoverCardData, formatHoverModelLabel, headedForCard, placeSidebarHoverCard, type Rect } from "./sidebarHoverCard.ts"
 import { threadKey } from "./threadKey.ts"
 
 const NOW = Date.parse("2026-12-20T12:00:00.000Z")
@@ -27,28 +27,35 @@ const base = {
   context: { tokens: 310_000, window: 500_000 },
 } as unknown as ThreadView
 
+/** An ordinary row: its status mark 28px in, level with a first line 13.5px down. */
+const rowAt = (r: Omit<Rect, "width" | "height">) => ({ ...r, width: r.right - r.left, height: r.bottom - r.top, mark: { x: r.left + 28, y: r.top + 13.5 } })
+
 test("placeSidebarHoverCard stands against its row, the arrow level with the row's first line", () => {
   const rail = { left: 60, right: 420, top: 0, bottom: 900, width: 360, height: 900 }
   const card = { width: 316, height: 150 }
   const vp = { width: 1440, height: 900 }
 
-  const normal = placeSidebarHoverCard({ left: 66, right: 410, top: 320, bottom: 347, width: 344, height: 27 }, rail, card, vp)
+  const normal = placeSidebarHoverCard(rowAt({ left: 66, right: 410, top: 320, bottom: 347 }), rail, card, vp)
   // Clear of the rail's scrollbar, which is what stands between the row's edge and the rail's.
   assert.deepEqual(normal, { left: 422, top: 314, side: "right", arrow: 19.5 })
   // With no gutter the arrow's tip is what keeps the distance.
-  assert.equal(placeSidebarHoverCard({ left: 66, right: 420, top: 320, bottom: 347, width: 354, height: 27 }, rail, card, vp).left, 429)
+  assert.equal(placeSidebarHoverCard(rowAt({ left: 66, right: 420, top: 320, bottom: 347 }), rail, card, vp).left, 429)
   // A title on three lines: still its first.
-  assert.equal(placeSidebarHoverCard({ left: 66, right: 410, top: 320, bottom: 385, width: 344, height: 65 }, rail, card, vp).arrow, 19.5)
+  assert.equal(placeSidebarHoverCard(rowAt({ left: 66, right: 410, top: 320, bottom: 385 }), rail, card, vp).arrow, 19.5)
 
   // Lifted off the window's foot, the card moves and the arrow stays with the row.
-  const low = placeSidebarHoverCard({ left: 66, right: 410, top: 830, bottom: 857, width: 344, height: 27 }, rail, card, vp)
+  const low = placeSidebarHoverCard(rowAt({ left: 66, right: 410, top: 830, bottom: 857 }), rail, card, vp)
   assert.deepEqual(low, { left: 422, top: 742, side: "right", arrow: 101.5 })
   // The sidebar's last row, scrolled to its foot (12px short of the window's), still has the arrow on its line.
-  const foot = placeSidebarHoverCard({ left: 66, right: 410, top: 861, bottom: 888, width: 344, height: 27 }, rail, card, vp)
+  const foot = placeSidebarHoverCard(rowAt({ left: 66, right: 410, top: 861, bottom: 888 }), rail, card, vp)
   assert.equal(foot.top + foot.arrow, 861 + 13.5)
   // …as far as the card's rounded corner lets it.
-  const last = placeSidebarHoverCard({ left: 66, right: 410, top: 873, bottom: 900, width: 344, height: 27 }, rail, card, vp)
+  const last = placeSidebarHoverCard(rowAt({ left: 66, right: 410, top: 873, bottom: 900 }), rail, card, vp)
   assert.deepEqual(last, { left: 422, top: 742, side: "right", arrow: 134 })
+
+  // A child thread's row is shorter, and the arrow is on its mark all the same.
+  const child = placeSidebarHoverCard({ left: 66, right: 410, top: 347, bottom: 367, width: 344, height: 20, mark: { x: 117, y: 357 } }, rail, card, vp)
+  assert.equal(child.top + child.arrow, 357)
 })
 
 test("a pointer crossing other rows toward the card keeps it, and one going down the list does not", () => {
@@ -67,10 +74,10 @@ test("placeSidebarHoverCard flips below or above on narrow stacked viewports", (
   const card = { width: 316, height: 140 }
   const vp = { width: 760, height: 900 }
 
-  const below = placeSidebarHoverCard({ left: 20, right: 740, top: 300, bottom: 327, width: 720, height: 27 }, rail, card, vp)
+  const below = placeSidebarHoverCard(rowAt({ left: 20, right: 740, top: 300, bottom: 327 }), rail, card, vp)
   assert.deepEqual(below, { left: 20, top: 336, side: "bottom", arrow: 28 })
 
-  const above = placeSidebarHoverCard({ left: 20, right: 740, top: 820, bottom: 847, width: 720, height: 27 }, rail, card, vp)
+  const above = placeSidebarHoverCard(rowAt({ left: 20, right: 740, top: 820, bottom: 847 }), rail, card, vp)
   assert.deepEqual(above, { left: 20, top: 671, side: "top", arrow: 28 })
 })
 
@@ -126,6 +133,11 @@ test("buildSidebarHoverCardData falls back to rowSecondLine for open questions a
   const snoozed = buildSidebarHoverCardData(snoozedThread, { indicatorTip: "Snoozed until tomorrow at 9:00 AM", nowMs: NOW })
   assert.equal(snoozed.headline, "Snoozed until tomorrow at 9:00 AM")
   assert.equal(snoozed.detailText, null)
+
+  // Nor may a wait name its PR twice.
+  const onPr = { ...base, needsYou: false, waitStatus: "watching", lastFence: { kind: "awaiting", hints: [{ kind: "pr", value: "acme/app#391" }] } } as unknown as ThreadView
+  assert.equal(buildSidebarHoverCardData(onPr, { indicatorTip: "Snoozed — waiting on acme/app#391", nowMs: NOW }).detailText, null)
+  assert.equal(buildSidebarHoverCardData(onPr, { indicatorTip: "At rest", nowMs: NOW }).detailText, "PR acme/app#391")
 })
 
 test("buildSidebarHoverCardData extracts project slug for Console threads", () => {

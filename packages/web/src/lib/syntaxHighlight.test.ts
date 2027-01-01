@@ -1,17 +1,72 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { renderCodeBody } from "./codeBody.ts"
+import { renderDiffFence } from "./codeDiff.ts"
+import { renderDiff } from "./diff/index.ts"
 import {
   renderHighlightedCode,
   resolveFenceLanguage,
   resolveFileLanguage,
   SUPPORTED_FENCE_LANGUAGES,
+  type SupportedFenceLanguage,
 } from "./syntaxHighlight.ts"
 
-test("first-cut fenced language set stays explicit and bundle-bounded", () => {
-  assert.deepEqual(Object.keys(SUPPORTED_FENCE_LANGUAGES), [
-    "bash", "css", "diff", "javascript", "json", "markdown",
-    "python", "rust", "sql", "typescript", "xml", "yaml",
-  ])
+// A real line or two per language. The record is typed over the table, so a language added there has no
+// passing test until it has code here.
+const SAMPLES: Record<SupportedFenceLanguage, string> = {
+  bash: 'for f in *.txt; do echo "$f"; done # list',
+  blood: 'pub fn Cart.total(c: Cart) -> u64 needs { std.sys.Clock } { c.qty * 3 } // sum',
+  c: '#include <stdio.h>\nint main(void) { return 0; } /* done */',
+  cpp: 'template <typename T> class Box { public: T value = 1; }; // boxed',
+  csharp: 'public async Task<int> CountAsync(string name) => await db.CountAsync($"{name}"); // rows',
+  css: '.card { color: "red"; } /* tone */',
+  diff: "-const a = 1\n+const a = 2",
+  go: 'func Total(items []Item) (int, error) {\n\tdefer mu.Unlock() // held\n\treturn len(items), nil\n}',
+  java: 'public final class Box { private int size = 1; } // boxed',
+  javascript: "const total = items.length // count",
+  json: '{ "retries": 3, "enabled": true }',
+  markdown: "# Title\n\n- **one**",
+  python: 'def total(items): return len(items)  # count',
+  rust: "pub fn total(items: &[u32]) -> usize { items.len() } // count",
+  sql: "SELECT name FROM users WHERE id = 1 -- one row",
+  toml: '[server]\nport = 8080 # http',
+  typescript: "const total: number = items.length // count",
+  xml: '<a href="/x">hi</a>',
+  yaml: "retries: 3 # tries",
+}
+const LANGUAGES = Object.keys(SUPPORTED_FENCE_LANGUAGES) as SupportedFenceLanguage[]
+// diff/highlight.ts says why each of these is plain in an Edit card.
+const PLAIN_IN_EDIT_CARDS = new Set<SupportedFenceLanguage>(["markdown", "diff"])
+
+// THE CLASS: a language colored on one code surface and gray on another. Go was, for months.
+test("every language, by every name it has, is colored on every code surface", () => {
+  for (const language of LANGUAGES) {
+    const code = SAMPLES[language]
+    for (const name of SUPPORTED_FENCE_LANGUAGES[language]) {
+      assert.equal(resolveFenceLanguage(name), language, `a \`\`\`${name} fence`)
+      assert.equal(resolveFileLanguage(`src/file.${name}`), language, `a .${name} file`)
+      assert.match(renderHighlightedCode(code, name), /<span class="hljs-/, `a \`\`\`${name} fence`)
+      assert.match(renderCodeBody(`1\t${code.replace(/\n/g, "\n2\t")}`, resolveFileLanguage(`file.${name}`)), /<span class="hljs-/, `a Read card of a .${name} file`)
+      if (language !== "diff") {
+        const rows = code.split("\n").map((line) => `+${line}`).join("\n")
+        assert.match(renderDiffFence(rows, { declared: name }).html, /<span class="hljs-/, `a ${name}-diff fence`)
+      }
+      const kinds = renderDiff("", code, `src/file.${name}`).hunks.flatMap((h) => h.lines).flatMap((l) => l.tokens).map((t) => t.kind)
+      const colored = kinds.some((kind) => !["plain", "punct", "op"].includes(kind))
+      assert.equal(colored, !PLAIN_IN_EDIT_CARDS.has(language), `an Edit card on a .${name} file`)
+    }
+  }
+})
+
+test("no name belongs to two languages", () => {
+  const names = LANGUAGES.flatMap((language) => [...SUPPORTED_FENCE_LANGUAGES[language]] as string[])
+  assert.deepEqual(names.filter((name, i) => names.indexOf(name) !== i), [])
+})
+
+test("a fence tagged text stays plain, whatever the code in it is", () => {
+  for (const name of ["text", "txt", "plain", "plaintext", ""]) {
+    for (const language of ["go", "csharp", "blood"] as const) assert.doesNotMatch(renderHighlightedCode(SAMPLES[language], name), /hljs-/, name)
+  }
 })
 
 test("fence aliases resolve without guessing unknown languages", () => {
@@ -42,7 +97,7 @@ test("extensionless and unrecognized files stay plaintext rather than guess", ()
   assert.equal(resolveFileLanguage("/home/me/.zshrc"), "bash")
   assert.equal(resolveFileLanguage("LICENSE"), "plaintext")
   assert.equal(resolveFileLanguage("build/output.bin"), "plaintext")
-  assert.equal(resolveFileLanguage("src/main.go"), "plaintext")
+  assert.equal(resolveFileLanguage("src/main.unknown"), "plaintext")
   assert.equal(resolveFileLanguage(), "plaintext")
   assert.equal(resolveFileLanguage(""), "plaintext")
   assert.equal(resolveFileLanguage("/some/dir/"), "plaintext")

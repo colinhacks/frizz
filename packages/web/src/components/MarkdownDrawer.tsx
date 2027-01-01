@@ -184,11 +184,9 @@ export function MarkdownDrawer({ id, path, title, depth, widthDepth }: { id: num
             )}
           </div>
           {/* The desktop-opener footer is not offered on the phone: its Open launches the file on the
-              machine Frizz runs on, not on the phone in the reader's hand. The safe-area pad it carried
-              moves to the page so the last line still clears the home indicator. */}
-          {phone ? (
-            <div aria-hidden className="shrink-0" style={{ height: "env(safe-area-inset-bottom)" }} />
-          ) : (
+              machine Frizz runs on, not on the phone in the reader's hand. The page then ends the sheet, and
+              clears the home indicator as any scroller there does (styles.css `.frizz-sheet-panel`). */}
+          {phone ? null : (
             <div
               className="shrink-0 flex items-center justify-end gap-1.5 border-t border-border/60 bg-panel px-5 pt-3"
               style={FOOTER_STYLE}

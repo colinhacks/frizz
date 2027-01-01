@@ -1,7 +1,7 @@
 import { join } from "node:path"
 import { readFileSync } from "node:fs"
 import { CODEX_MODELS_FALLBACK, type CodexModel } from "@frizz/shared"
-import { defaultCodexHome } from "./codex.ts"
+import { codexEffort, defaultCodexHome } from "./codex.ts"
 
 export { CODEX_MODELS_FALLBACK } from "@frizz/shared"
 
@@ -9,7 +9,8 @@ export { CODEX_MODELS_FALLBACK } from "@frizz/shared"
 // ~/.codex/models_cache.json written by Frizz's resolved runtime. Two live breakages proved a curated
 // primary list untenable: (1) a bare `gpt-5.6` id → Codex 400s (the real ids are
 // gpt-5.6-sol/terra/luna); (2) the effort set is PER-MODEL (sol/terra → low..ultra, luna → …max,
-// 5.5 → …xhigh). `client_version` still has to match because every Codex install shares this one file.
+// 5.5 → …xhigh). `client_version` still has to match because every Codex install shares this one file;
+// codex-models-refresh.ts asks our runtime to write it again when another one has, or when it is old.
 //
 // Schema (codex-cli 0.144.1): { fetched_at, etag, client_version, models: Model[] }. Each Model:
 //   slug (the `-m` id) · display_name · visibility ("list"|"hide" — offer only "list") · priority (int,
@@ -19,6 +20,13 @@ export { CODEX_MODELS_FALLBACK } from "@frizz/shared"
 
 function cachePath(codexHome: string): string {
   return join(codexHome, "models_cache.json")
+}
+
+// Codex hyphenates its own names, but not all of them: "GPT-6.2-Sol" was served beside "GPT-6.1 Terra", so
+// the menu listed both spellings. Every version is set off from its line by a space here, as the built-in
+// list spells them (codex-catalogue.mjs compares the two at each pin bump).
+function codexDisplayName(name: string): string {
+  return name.replace(/^(GPT-\d+(?:\.\d+)*)-(.+)$/, (_, version: string, line: string) => `${version} ${line.replaceAll("-", " ")}`)
 }
 
 // Map one raw cache entry → CodexModel, or undefined to SKIP it (hidden, or missing the fields a
@@ -33,9 +41,11 @@ function toCodexModel(raw: unknown): { model: CodexModel; priority: number } | u
   const levels = Array.isArray(m.supported_reasoning_levels) ? m.supported_reasoning_levels : []
   const efforts = levels
     .map((l) => (l && typeof l === "object" ? (l as Record<string, unknown>).effort : undefined))
-    .filter((e): e is string => typeof e === "string" && e.length > 0)
+    // Only a level Frizz passes on: codexEffort drops one it does not know, so offering it would run the
+    // model at its default instead of what was picked. gpt-6.3-astra brought one (`persistent`, 2026-12-12).
+    .filter((e): e is string => typeof e === "string" && codexEffort(e) !== undefined)
   if (efforts.length === 0) return undefined // a model with no reasoning levels can't be dispatched coherently
-  const displayName = typeof m.display_name === "string" && m.display_name ? m.display_name : slug
+  const displayName = typeof m.display_name === "string" && m.display_name ? codexDisplayName(m.display_name) : slug
   const def = typeof m.default_reasoning_level === "string" ? m.default_reasoning_level : ""
   // The default effort MUST be one the model actually supports (so the dropdown can select it); fall
   // back to the first supported level when the cache's default is absent/unsupported.
@@ -100,8 +110,18 @@ export function parseCodexModelsCache(
 // CODEX_HOMEs and clients never collide. TTL is short — the file is small and changes rarely, so a few
 // seconds of staleness is fine.
 const TTL_MS = 5_000
-const memo = new Map<string, { at: number; models: CodexModel[] }>()
+interface CatalogRead {
+  at: number
+  models: CodexModel[]
+  /** When the runtime Frizz launches fetched the file that is there now; undefined for anyone else's. */
+  fetchedAt?: number
+}
+const memo = new Map<string, CatalogRead>()
 const trusted = new Map<string, CodexModel[]>()
+
+function catalogKey(codexHome: string, clientVersion: string | undefined): string {
+  return `${cachePath(codexHome)}\0${clientVersion}`
+}
 
 // The selectable Codex models for the picker (RPC-facing). Reads the cache fresh (past TTL), degrades to
 // CODEX_MODELS_FALLBACK on any error, and NEVER throws.
@@ -110,20 +130,39 @@ export function readCodexModels(
   expectedClientVersion?: string,
   nowMs = Date.now(), // injectable clock: the live-reader retention contract is tested without a 5s sleep
 ): CodexModel[] {
-  const path = cachePath(codexHome)
-  const key = `${path}\0${expectedClientVersion}`
+  return readCatalog(codexHome, expectedClientVersion, nowMs).models
+}
+
+/** For codex-models-refresh.ts: when our runtime last fetched the file (undefined when the file there is
+ *  not ours), and whether a list of ours is held at all, from this file or the one before it. */
+export function codexModelsState(codexHome: string, expectedClientVersion: string | undefined, nowMs: number): { fetchedAt?: number; held: boolean } {
+  const { fetchedAt } = readCatalog(codexHome, expectedClientVersion, nowMs)
+  return { fetchedAt, held: trusted.has(catalogKey(codexHome, expectedClientVersion)) }
+}
+
+/** Drop the memo, so the next read opens the file: our runtime has just written it. */
+export function forgetCodexModelsRead(codexHome: string, expectedClientVersion: string | undefined): void {
+  memo.delete(catalogKey(codexHome, expectedClientVersion))
+}
+
+function readCatalog(codexHome: string, expectedClientVersion: string | undefined, nowMs: number): CatalogRead {
+  const key = catalogKey(codexHome, expectedClientVersion)
   const hit = memo.get(key)
-  if (hit && nowMs - hit.at < TTL_MS) return hit.models
-  let models: CodexModel[]
+  if (hit && nowMs - hit.at < TTL_MS) return hit
+  const read: CatalogRead = { at: nowMs, models: CODEX_MODELS_FALLBACK }
   try {
-    const raw = readFileSync(path, "utf8")
-    models = parseCodexModelsCache(raw, expectedClientVersion, trusted.get(key))
-    let writer: unknown
-    try { writer = (JSON.parse(raw) as Record<string, unknown>).client_version } catch { /* parsed above */ }
-    if (writer === expectedClientVersion) trusted.set(key, models)
+    const raw = readFileSync(cachePath(codexHome), "utf8")
+    read.models = parseCodexModelsCache(raw, expectedClientVersion, trusted.get(key))
+    let doc: Record<string, unknown> = {}
+    try { doc = JSON.parse(raw) as Record<string, unknown> } catch { /* parsed above */ }
+    if (expectedClientVersion === undefined || doc.client_version === expectedClientVersion) {
+      trusted.set(key, read.models)
+      const fetchedAt = typeof doc.fetched_at === "string" ? Date.parse(doc.fetched_at) : NaN
+      if (Number.isFinite(fetchedAt)) read.fetchedAt = fetchedAt
+    }
   } catch {
-    models = trusted.get(key) ?? CODEX_MODELS_FALLBACK // absent / unreadable cache
+    read.models = trusted.get(key) ?? CODEX_MODELS_FALLBACK // absent / unreadable cache
   }
-  memo.set(key, { at: nowMs, models })
-  return models
+  memo.set(key, read)
+  return read
 }

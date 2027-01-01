@@ -384,6 +384,7 @@ import { createGithubHovercardService } from "./github-hovercard.ts"
 import { cancelGithubSignIn, clearGithubCredential, githubAppClientId, githubCredentialStatus, githubSignInState, startGithubSignIn } from "./github-credential.ts"
 import { resolveLegacyThreadFile, openScratchFile, type ScratchFileHandle, scratchDirRelPath, claudeResumeOptions, type DispatchOptions, forkOrientation, forkTitle, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
 import { readCodexModels } from "./backend/codex-models.ts"
+import { refreshCodexModels } from "./backend/codex-models-refresh.ts"
 import { sharedChangelogReader } from "./changelog.ts"
 import { peekClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
 import { deliverableInputText } from "./backend/claude-agent-sdk-protocol.ts"
@@ -1246,6 +1247,14 @@ async function transcriptHitTitles(board: Pick<AppContext["board"], "snapshot">,
 /** An outside session as the palette is sent it. */
 const olderSessionView = (s: HistorySession) => ({ id: s.id, backend: s.backend, title: s.title, titleAuto: s.titleAuto, modifiedAt: new Date(s.modifiedMs).toISOString() })
 
+// What a Codex model menu lists, for the prompt box and for a running thread alike. The refresh has the
+// pinned runtime write the file again when it is old or another Codex wrote it, and holds the answer up only
+// while there is nothing but the fallback to give (codex-models-refresh.ts).
+async function currentCodexModels(ctx: AppContext) {
+  await refreshCodexModels({ codexBin: ctx.codexBin, codexVersion: ctx.codexVersion })
+  return readCodexModels(undefined, ctx.codexVersion)
+}
+
 export function createRouter(ctx: AppContext) {
   const frizzDir = projectFrizzDir(ctx.project.dir)
   // Roots for the file-OPEN action + the inline-code path classifier (see openableFileRoots): shared so
@@ -1451,6 +1460,7 @@ export function createRouter(ctx: AppContext) {
       : undefined
     const id = randomUUID()
     const fromParent = !sent.from.project && target.parent_slug === sent.from.slug
+    const parentWork = fromParent && !sent.roleChange
     const message = formatThreadMessage(sent.from, sent.message, { tighter, ask: sent.ask, inboxId: id, roleChange: sent.roleChange, fromParent })
     const label = sent.ask ? `${sent.ask.kind} ${sent.ask.id}: ` : ""
     const preview = tighter ? "Sender has tighter permissions; open for details" : deliverableInputText(sent.message).trim().replace(/\s+/g, " ").slice(0, 120)
@@ -1460,7 +1470,7 @@ export function createRouter(ctx: AppContext) {
     // holds it durably and sends it, under this inbox id.
     const deliverable = deliverableInputText(message)
     const held = delivery === "resting"
-      ? ctx.scheduler?.holdThreadMessage?.({ slug: target.slug, sessionId: target.session_id, id, message: deliverable, sender: peer.sender })
+      ? ctx.scheduler?.holdThreadMessage?.({ slug: target.slug, sessionId: target.session_id, id, message: deliverable, sender: peer.sender, ...(parentWork ? { fromParent: true } : {}) })
       : undefined
     if (held) {
       recordInboxMessage(ctx.storage, target, { ...peer, message: deliverable, receivedAt: Date.now() })
@@ -1471,7 +1481,7 @@ export function createRouter(ctx: AppContext) {
     // Marked before the send, whose reply can rest before the send returns (refileDoneAfterPeerReply).
     if (delivery === "reopened") reopenedByPeer.add(target.slug)
     try {
-      await deliverFollowUp({ slug: target.slug, sessionId: target.session_id, message }, { peer })
+      await deliverFollowUp({ slug: target.slug, sessionId: target.session_id, message }, { peer, ...(parentWork ? { fromParent: true } : {}) })
     } catch (err) {
       reopenedByPeer.delete(target.slug)
       finishInboxDelivery(ctx.storage, target, id, false)
@@ -2192,6 +2202,8 @@ export function createRouter(ctx: AppContext) {
   // would be a second set of runtime branches to keep in step.
   function deliverFollowUp(sent: z.infer<typeof FollowUpInput>, opts: {
     peer?: { id: string; sender: string; preview: string }
+    /** Verified by receiveThreadMessage: this child's parent sending it work (not a role change). */
+    fromParent?: boolean
     release?: boolean
     questions?: readonly string[]
     todos?: readonly { id: string; done: boolean }[]
@@ -2294,11 +2306,14 @@ export function createRouter(ctx: AppContext) {
       // Claude row and an app-server Codex row both return from their own branch below, so anything
       // that must hold for every runtime has to run before the split.
       //
-      // NOT FOR ANOTHER THREAD'S MESSAGE (2026-12-17). The un-park is the human's "now" outranking their own
-      // "not now"; a colleague's note is neither, and clearing the snooze on it brought a standing thread
-      // the human had parked back into their queue on every note it took. Its reply stays out of the queue
-      // anyway (board peerReplyRest), and the snooze still ends at its own deadline.
-      if (row && !fromThread) wakeParkedThreadForFollowUp(ctx, row)
+      // NOT FOR A COLLEAGUE'S MESSAGE (2026-12-17). The un-park is the operator's "now" outranking
+      // "not now": the human's for an ordinary thread, and the parent's for its child (`opts.fromParent`,
+      // 2026-12-29), whose sign-off goes straight back to that parent and would otherwise be held behind
+      // a stale snooze (such as `frizzctl snooze self --for 30d`). A colleague's note is neither, and
+      // clearing the snooze on it brought a standing thread the human had parked back into their queue
+      // on every note it took. Its reply stays out of the queue anyway (board peerReplyRest), and the
+      // snooze still ends at its own deadline.
+      if (row && (!fromThread || opts.fromParent)) wakeParkedThreadForFollowUp(ctx, row)
       // Authored by receiveThreadMessage, never inferred from a pasted envelope.
       if (row && opts.peer) recordInboxMessage(ctx.storage, row, { ...opts.peer, message: input.message, receivedAt: Date.now() })
       // Every Codex follow-up flows through the app-server bridge — no terminal composer, no queue, no
@@ -5700,7 +5715,7 @@ export function createRouter(ctx: AppContext) {
         const claudeModels = row.backend === "claude"
           ? await readClaudeModels({ claudeBin: ctx.claudeBin, cwd: ctx.project.dir })
           : undefined
-        return threadProfileOptions(row.backend, claudeModels, readCodexModels(undefined, ctx.codexVersion))
+        return threadProfileOptions(row.backend, claudeModels, row.backend === "codex" ? await currentCodexModels(ctx) : undefined)
       },
     }),
 
@@ -8012,11 +8027,11 @@ export function createRouter(ctx: AppContext) {
     }),
 
     // The selectable Codex models + PER-MODEL effort options, read fresh (short TTL) from the
-    // authoritative ~/.codex/models_cache.json so the picker tracks codex's own catalogue instead of a
+    // authoritative ~/.codex/models_cache.json so the picker tracks codex's own catalog instead of a
     // hand-maintained list. Degrades to a minimal fallback (never throws) when the cache is absent.
     codexModels: query({
       output: z.array(CodexModel),
-      handler: async () => readCodexModels(undefined, ctx.codexVersion),
+      handler: () => currentCodexModels(ctx),
     }),
 
     // Frizz's release notes, from its GitHub releases (changelog.ts). Machine-wide: every project's router

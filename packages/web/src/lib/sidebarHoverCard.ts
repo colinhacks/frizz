@@ -14,14 +14,10 @@ const EDGE_PX = 8
 export const ARROW_PX = 7
 /** The arrow's tip stops this short of the row it points at. */
 const TIP_GAP_PX = 2
-/** The row's first line, which the arrow points at: 4px of padding and half of the title's 19px line. */
-const ROW_LINE_PX = 13.5
 /** The card's top edge to its own first line: its border, its padding and half of a 16px line. */
 const CARD_LINE_PX = 20
 /** The arrow keeps this far from the card's corners, clear of their 9px radius. */
 const ARROW_INSET_PX = 16
-/** Below or above a row, the arrow points at its status mark. */
-const ROW_MARK_PX = 28
 
 export interface Rect {
   left: number
@@ -30,6 +26,13 @@ export interface Rect {
   bottom: number
   width: number
   height: number
+}
+
+/** A row, and the center of its status mark: level with its first line, and what the arrow points at. Measured,
+ *  because the rows are not one shape: a child thread's is shorter and indented under its parent's, and All
+ *  projects puts a project's square before the mark. */
+export interface HoverCardRow extends Rect {
+  mark: { x: number; y: number }
 }
 
 export interface HoverCardPlacement {
@@ -51,7 +54,7 @@ export interface HoverCardPlacement {
  * on a row must be able to reach.
  */
 export function placeSidebarHoverCard(
-  row: Rect,
+  row: HoverCardRow,
   rail: Rect | null,
   card: { width: number; height: number },
   viewport: { width: number; height: number },
@@ -60,12 +63,12 @@ export function placeSidebarHoverCard(
   const gap = TIP_GAP_PX + ARROW_PX
   const beside = Math.max(row.right + gap, rail ? rail.right + TIP_GAP_PX : 0)
   if (beside + card.width <= viewport.width - EDGE_PX) {
-    const line = row.top + ROW_LINE_PX
+    const line = row.mark.y
     const top = Math.round(clamp(line - CARD_LINE_PX, EDGE_PX, viewport.height - EDGE_PX - card.height))
     return { left: Math.round(beside), top, side: "right", arrow: clamp(line - top, ARROW_INSET_PX, card.height - ARROW_INSET_PX) }
   }
   const left = Math.round(clamp(row.left, EDGE_PX, viewport.width - EDGE_PX - card.width))
-  const arrow = clamp(row.left + ROW_MARK_PX - left, ARROW_INSET_PX, card.width - ARROW_INSET_PX)
+  const arrow = clamp(row.mark.x - left, ARROW_INSET_PX, card.width - ARROW_INSET_PX)
   const below = row.bottom + gap
   if (below + card.height <= viewport.height - EDGE_PX) {
     return { left, top: Math.round(below), side: "bottom", arrow }
@@ -158,10 +161,12 @@ function detailRepeatsHeadline(line: RowLine, headLines: readonly string[]): boo
   const combined = normalizeForDupCheck([line.lead, line.text].filter(Boolean).join(" "))
   if (!combined) return true
   if (combined === "snoozed by you" && headLines.some((h) => /snoozed/i.test(h))) return true
+  // A wait's line is what it waits on behind its kind ("PR acme/app#391"), and the headline names the same thing.
+  const named = combined.replace(/^(?:pr|issue|run|monitor) /, "")
   if (combined === "waiting on a timer" && headLines.some((h) => /waiting on a timer/i.test(h))) return true
   for (const h of headLines) {
     const nh = normalizeForDupCheck(h)
-    if (nh === combined || nh.includes(combined)) return true
+    if (nh.includes(named)) return true
   }
   return false
 }

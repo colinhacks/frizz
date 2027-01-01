@@ -67,6 +67,7 @@ import { useThreadSnapshot, type ChatMessage } from "../hooks.ts"
 import { coalesceToolActivityMessages } from "../lib/toolActivity.ts"
 import type { HidesAwaiting } from "../lib/fenceBlocks.ts"
 import { fitTextareaHeight } from "../lib/textareaHeight.ts"
+import { NO_AUTOFILL } from "../lib/autofill.ts"
 
 // INLINE COMMENTS, DRAWN. lib/transcriptComments.ts says what a comment is and what a send carries; this
 // draws them on a thread's surface: the Comment button over a selection in an agent message, the highlight
@@ -1184,7 +1185,7 @@ export function CommentCard({ saved, subject, onSave, onCancel, onDelete, onAskA
       rows={1}
       aria-label={isNew ? subject?.label ?? "Comment on this passage" : "Comment"}
       placeholder={isNew ? subject?.placeholder ?? "Comment on this passage…" : undefined}
-      data-1p-ignore
+      {...NO_AUTOFILL}
       // While an Ask aside is on its way the words are the question as sent: an edit then would be lost
       // when the server takes it and the card closes.
       readOnly={asking}

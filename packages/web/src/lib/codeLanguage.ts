@@ -6,16 +6,30 @@
 // highlighter in its entry chunk before it had drawn one code block. Split out 2026-11-10; the
 // highlighter itself (syntaxHighlight.ts) re-exports all of this, so its importers are unchanged.
 
+// EVERY LANGUAGE FRIZZ COLORS, and the words that name it: a fence's info string and a file's extension
+// alike. Fences, Read cards, the file viewer and the Edit card's diff all read this one table, and each
+// of the two engines behind them (syntaxHighlight.ts GRAMMARS, diff/highlight.ts LANGS) is typed as a
+// record over its keys, so a language added here does not compile until both have it.
+//
+// The Edit card kept a table of its own until 2026-12-29, and the two had drifted: a Go file was colored
+// in a diff and gray in a Read card and a fence, as were Java, C, C++ and TOML, and SQL was the reverse.
 export const SUPPORTED_FENCE_LANGUAGES = Object.freeze({
   bash: ["bash", "sh", "shell", "zsh"],
+  blood: ["blood"],
+  c: ["c", "h"],
+  cpp: ["cpp", "c++", "cc", "cxx", "hpp", "hxx"],
+  csharp: ["csharp", "c#", "cs", "csx"],
   css: ["css"],
   diff: ["diff", "patch"],
+  go: ["go", "golang"],
+  java: ["java"],
   javascript: ["javascript", "js", "jsx", "mjs", "cjs"],
   json: ["json", "jsonc"],
   markdown: ["markdown", "md", "mdx"],
   python: ["python", "py"],
   rust: ["rust", "rs"],
   sql: ["sql"],
+  toml: ["toml"],
   typescript: ["typescript", "ts", "tsx", "mts", "cts"],
   xml: ["xml", "html", "svg"],
   yaml: ["yaml", "yml"],
@@ -34,10 +48,10 @@ for (const [language, aliases] of Object.entries(SUPPORTED_FENCE_LANGUAGES)) {
 const PLAINTEXT_ALIASES = new Set(["", "text", "txt", "plain", "plaintext"])
 
 // Filename → grammar, for the surfaces that highlight a FILE rather than a declared fence: a Read
-// card's excerpt, a Write body. Deliberately derived from SUPPORTED_FENCE_LANGUAGES' own aliases —
-// most extensions already ARE the fence alias (`ts`, `py`, `rs`, `yml`) — with only the handful that
-// differ listed explicitly below. That way a grammar added to the set above reaches both surfaces at
-// once and the two can never drift into disagreeing about what `.ts` is.
+// card's excerpt, an Edit card's diff, the file viewer. Deliberately derived from
+// SUPPORTED_FENCE_LANGUAGES' own aliases — most extensions already ARE the fence alias (`ts`, `py`, `rs`,
+// `yml`) — with only the handful that differ listed explicitly below. That way a grammar added to the set
+// above reaches every surface at once and no two can drift into disagreeing about what `.ts` is.
 const EXTRA_EXTENSIONS: Readonly<Record<string, SupportedFenceLanguage>> = Object.freeze({
   htm: "xml",
   scss: "css",

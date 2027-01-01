@@ -9,7 +9,7 @@ import "./styles.css"
 // Browser QA for the SETTLED NATIVE ASK: an AskUserQuestion the operator steered past (or answered)
 // must keep rendering in the transcript as a read-only question card, through the REAL path — Message →
 // parts walk → ToolCardRouter → SettledAskBlock. States on this page:
-//   1. WITHDRAWN, unanswered — dim chips + the "Not answered" note.
+//   1. WITHDRAWN, unanswered — headed "Question not answered", folded to its question.
 //   2. ANSWERED single-select — the recorded choice in the quiet settled treatment.
 //   3. ANSWERED multi-select — two settled checks.
 //   4. ANSWERED with free text that names no option — the recessed answer row.

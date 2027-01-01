@@ -196,6 +196,9 @@ export function useThreadComposerControls(slug: string): { busy: boolean; footer
             ? { provider: backend, model: pendingModel, effort: pendingEffort }
             : undefined}
           onValueChange={({ model: nextModel, effort: nextEffort }) => changeProfile({ model: nextModel, effort: nextEffort })}
+          // As the new-thread menu does (useDispatchProfile recheckMenu): a thread left open for days would
+          // otherwise keep the Codex models it mounted with.
+          onOpen={backend === "codex" ? () => void profiles.refetch() : undefined}
           placeholder={profiles.isPending ? "Profile loading…" : "Profile unknown"}
           ariaLabel="Thread model and effort"
           menuAriaLabel={`Choose ${backend === "codex" ? "Codex" : "Claude Code"} model and effort`}
