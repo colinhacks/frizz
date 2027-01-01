@@ -6645,10 +6645,10 @@ export function createTailer(deps: TailerDeps): Tailer {
   // a transcript of its own), so a flush compares it with the one served now rather than waiting to be told.
   const readingsKept = new WeakMap<TailState, SessionTelemetry>()
   function noteMovedReadings(): void {
-    for (const row of deps.storage.allSessions()) {
-      if (!rereadWhole(row) || !finished(row)) continue
-      const state = states.get(row.slug)
-      if (state?.primed && currentRowAmong(state, row) && memoizedTelemetry(state, row) !== readingsKept.get(state)) cacheDirty.add(row.slug)
+    for (const [slug, state] of states) {
+      if (!state.primed || !(state.codexSubAgents || state.antigravitySubAgents)) continue
+      const row = deps.storage.getSession(slug)
+      if (row && finished(row) && currentRowAmong(state, row) && memoizedTelemetry(state, row) !== readingsKept.get(state)) cacheDirty.add(slug)
     }
   }
 
