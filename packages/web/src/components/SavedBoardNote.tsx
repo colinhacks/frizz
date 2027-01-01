@@ -38,7 +38,8 @@ function Note({ savedAt }: { savedAt: number }) {
       style={{ bottom: `calc(${BAR_PX + 16}px + env(safe-area-inset-bottom))`, paddingRight: FAB_CLEARANCE, animationDelay: `${AFTER_MS}ms` }}
     >
       <span aria-hidden style={{ width: FAB_CLEARANCE - 16 }} />
-      <span className="max-w-full shrink-0 rounded-[15px] border text-center text-balance border-border bg-elevated px-3 py-1 text-[13px] leading-5 text-muted tabular-nums shadow-md shadow-shadow-ink/20">
+      {/* The 0.4px is moved from the top padding to the bottom: even ones set the caps 0.42px low (sans, 13px). */}
+      <span className="max-w-full shrink-0 rounded-[15px] border text-center text-balance border-border bg-elevated px-3 pt-[3.6px] pb-[4.4px] text-[13px] leading-5 text-muted tabular-nums shadow-md shadow-shadow-ink/20">
         {connection === "closed" ? `Disconnected · Updated ${compactAge(new Date(savedAt).toISOString(), now)}` : "Updating…"}
       </span>
     </div>
