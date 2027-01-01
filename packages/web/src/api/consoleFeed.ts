@@ -15,7 +15,7 @@ import { rpcFor } from "./rpc.ts"
 import { writeTranscriptPush } from "./transcript-push.ts"
 import { cachedMessages, expandBoardDelta, serverTakes, TranscriptTails, WS_PATCH_QUERY, type ServerTakes } from "./wirePatch.ts"
 import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, readParentsOf, setDoneSource } from "../lib/doneHistory.ts"
-import { boardInPage, boardIsSaved, clearBoardSaved, keepBoard, markBoardSaved, readSavedBoard, stopKeepingBoard } from "../lib/savedBoards.ts"
+import { boardInPage, boardIsSaved, clearBoardSaved, keepBoard, letGoOfBoards, markBoardSaved, readSavedBoard, stopKeepingBoard } from "../lib/savedBoards.ts"
 import { setSessionSource } from "../lib/sessionHistory.ts"
 import { setMessageSource } from "../lib/messageSearch.ts"
 
@@ -959,6 +959,9 @@ export function startConsoleFeed(): void {
 /** Close every connection and forget the merged board. Leaving the Console for a project calls this. */
 export function stopConsoleFeed(): void {
   if (!active && feeds.size === 0) return
+  // Before anything here is dropped, for the Projects page, which takes the feed with no board to switch to. A
+  // move to a project has let go of them already (store.ts resetProjectState).
+  letGoOfBoards()
   active = false
   projectsKnown = false
   projectsUnread = false

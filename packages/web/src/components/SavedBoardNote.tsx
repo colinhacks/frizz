@@ -14,6 +14,9 @@ import { SkeletonExit } from "./Skeleton.tsx"
  * the list and above the bar, beside the + whose disc is taller, so a toast already stands clear of both. It is
  * centered while that leaves the + clear, then moves left, and only then wraps.
  *
+ * A PHONE'S ALONE. What it opens on can be days old. A computer only ever draws a board this page showed, asks for
+ * what changed in one round trip, and has never said so when a board on screen loses its connection.
+ *
  * It comes in after a second, not a placeholder's 250ms. The rows are there to read either way, and on mobile data
  * the live board lands within that second on most opens, which drew half a note over a row and took it away again.
  */

@@ -105,7 +105,7 @@ async function app() {
   /** Land there on a page that has shown no board, as an app just opened has not. */
   const open = (path: string) => go(path, true)
   const ids = () => store.board?.threads.map((t) => t.id).sort() ?? null
-  return { store, resolveRoutedThread, consoleFeed, saved, rpc, rpcFor, withDeliveryRetry, go, open, ids }
+  return { store, resolveRoutedThread, consoleFeed, saved, rpc, rpcFor, withDeliveryRetry, leaveConsole: socket.leaveConsole, go, open, ids }
 }
 
 before(async () => {
@@ -432,7 +432,7 @@ test("a board the server can't carry on, or from before it restarted, is read ag
 })
 
 test("All projects and a project hand each other their boards", async () => {
-  const { go, open, ids, consoleFeed, saved } = await app()
+  const { go, open, ids, consoleFeed, saved, leaveConsole } = await app()
   phone = false
   await open("/console")
   consoleFeed.setConsoleProjects(["acme", "globex"])
@@ -453,13 +453,19 @@ test("All projects and a project hand each other their boards", async () => {
   await answerMissed("acme", null)
   assert.deepEqual([saved.boardIsSaved("acme"), saved.boardIsSaved("globex")], [false, true])
 
-  await go("/project/acme")
+  // By way of the Projects page, which takes the feed from All projects and has no board of its own.
+  await answerMissed("globex", { seq: 4, from: 3, upserts: [thread("h")] })
+  here.pathname = "/"
+  leaveConsole()
+  await settle()
+  await go("/project/globex")
+  assert.deepEqual([ids(), inFlight("boardState", "globex").length], [["g", "h"], 0])
   await go("/console")
   consoleFeed.setConsoleProjects(["acme", "globex", "initech"])
   assert.equal(ids(), null, "a project this page has not shown is waited for, as before")
   await settle()
   await answerBoard("initech", ["i"], 1)
-  assert.deepEqual(ids(), ["acme~a", "acme~b", "globex~g", "initech~i"])
+  assert.deepEqual(ids(), ["acme~a", "acme~b", "globex~g", "globex~h", "initech~i"])
   phone = true
 })
 
