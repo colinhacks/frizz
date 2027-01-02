@@ -530,7 +530,8 @@ test("a launcher-source edit reloads the launcher with the command line its call
       childEntry,
       watchSubscribe: async (_root, callback) => {
         notify = callback
-        return { unsubscribe: async () => {} }
+        // One that never lets go, as a watcher on a held thread pool does not. The reload goes ahead without it.
+        return { unsubscribe: () => new Promise<void>(() => {}) }
       },
       reexec: (request) => { reexecs.push(request) },
       reloadArgv,
@@ -729,6 +730,58 @@ test("Update & Restart rolls back a promoted pointer when durable re-exec is una
   assert.equal(result.pointer, "old-artifact")
   assert.equal(result.observed, "old-artifact", "the healthy control plane remains available")
   assert.match(result.status.message, /requires a durable supervisor handoff/)
+})
+
+test("a stop during Update & Restart's drain waits for it, and nothing replaces the launcher or comes back", { timeout: 15_000 }, async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "frizz-update-stopped-"))
+  const stateDir = join(workspace, ".state")
+  const childEntry = join(workspace, "child.mjs")
+  const draining = join(stateDir, "draining")
+  mkdirSync(stateDir, { recursive: true })
+  writeFileSync(childEntry, `
+    import { writeFileSync } from "node:fs"
+    import { registerProjectLaunchDelegate, projectLaunchOwnerTokenFromEnvironment, projectLaunchTargetFromEnvironment } from ${JSON.stringify(projectLaunchUrl)}
+    const delegate = registerProjectLaunchDelegate(projectLaunchTargetFromEnvironment(process.env), projectLaunchOwnerTokenFromEnvironment(process.env))
+    process.send?.({ type: "frizz-ready", pid: delegate.pid, processStart: delegate.processStart, port: Number(process.env.FRIZZ_DEV_PORT), bootId: String(process.pid) })
+    process.once("disconnect", () => {
+      writeFileSync(${JSON.stringify(draining)}, "")
+      setTimeout(() => { delegate.release(); process.exit(0) }, 500)
+    })
+    setInterval(() => {}, 1000)
+  `)
+  const target = { projectId: randomUUID(), projectDir: workspace, stateDir }
+  const owner = acquireProjectLaunchOwner(target, "supervisor")
+  const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
+  let supervisor: DevSupervisor | undefined
+  let reexecCalls = 0
+  try {
+    supervisor = await startDevSupervisor({
+      port: await freeSupervisorPort(),
+      cwd: workspace,
+      stateDir,
+      launchTarget: target,
+      launchOwnerToken: owner.token,
+      watch: false,
+      childLaunchProvider: () => ({ entry: childEntry, environment: {} }),
+      updateRestart: async () => ({ state: "ready" }),
+      durableReexec: () => { reexecCalls++ },
+      log: () => {},
+      error: () => {},
+    })
+    const first = await supervisor.firstBoot
+    const origin = `http://127.0.0.1:${supervisor.port}`
+    assert.equal((await fetch(`${origin}/_frizz/control/update-restart`, { method: "POST", headers: { origin } })).status, 202)
+    await eventually(() => existsSync(draining) || undefined, "the update's drain")
+    await supervisor.close()
+    assert.equal(alive(first.pid), false, "the stop answers only once the control plane is gone")
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(reexecCalls, 0)
+    await assert.rejects(fetch(origin), "nothing is brought back")
+  } finally {
+    await supervisor?.close()
+    owner.release()
+    rmSync(workspace, { recursive: true, force: true })
+  }
 })
 
 test("Update & Restart restores the lease-owning supervisor after prepare fails", { timeout: 15_000 }, async () => {
@@ -2126,13 +2179,14 @@ test("the default subscriber loads the real watcher and reports a change in the 
   try {
     // The operating system reports a new directory's first change late: 0.6s to 8.3s here on a busy
     // machine, the same with the watcher imported statically. So the file is written until one write
-    // is reported.
+    // is reported; the directory's own creation can be reported before it.
+    const reported = () => seen.some((path) => path.endsWith("touched.ts"))
     const deadline = Date.now() + 90_000
-    for (let write = 0; seen.length === 0 && Date.now() < deadline; write++) {
+    for (let write = 0; !reported() && Date.now() < deadline; write++) {
       writeFileSync(join(root, "touched.ts"), `// ${write}\n`)
       await delay(50)
     }
-    assert.ok(seen.some((path) => path.endsWith("touched.ts")), `no change was reported; saw ${JSON.stringify(seen)}`)
+    assert.ok(reported(), `no change was reported; saw ${JSON.stringify(seen)}`)
   } finally {
     await subscription.unsubscribe()
     rmSync(root, { recursive: true, force: true })

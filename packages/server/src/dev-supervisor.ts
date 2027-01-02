@@ -57,6 +57,10 @@ const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".mjs", ".cjs", ".json"
 const CONFIG_NAMES = new Set(["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc"])
 const CHILD_RUNTIME_PACKAGES = new Set(["server", "shared", "rpc", "claude-agent-sdk-runtime"])
 const CHILD_PACKAGE_METADATA = new Set(["claude-agent-sdk-runtime"])
+/** How long a drain waits for the file watcher to let go. */
+const UNWATCH_TIMEOUT_MS = 2_000
+const STOPPED_IN_HANDOFF = "Frizz was stopped before its replacement took over"
+
 const GENERATED_DIRS = new Set([
   "node_modules",
   "dist",
@@ -707,6 +711,10 @@ class Supervisor implements DevSupervisor {
    * what a poll during those seconds should learn.
    */
   private handoffDraining = false
+  /** The drain of the last handoff to a replacement launcher. A stop that arrives during it waits for it. */
+  private handoffDrain: Promise<void> | null = null
+  /** A stop was asked for, so no handoff may replace this launcher or bring its control plane back. */
+  private stopAsked = false
 
   constructor(opts: DevSupervisorOptions) {
     const launchOwner = verifyProjectLaunchDelegate(opts.launchTarget, opts.launchOwnerToken)
@@ -1186,7 +1194,7 @@ class Supervisor implements DevSupervisor {
     let handoffPreparationStarted = false
     try {
       handoffPreparationStarted = true
-      await this.prepareDurableReexec()
+      if (!(await this.prepareDurableReexec())) return { state: "failed", message: STOPPED_IN_HANDOFF }
       await this.durableReexec()
       return this.failDurableUpdate("durable supervisor handoff returned unexpectedly", true)
     } catch (error) {
@@ -1460,13 +1468,30 @@ class Supervisor implements DevSupervisor {
 
   /** Restore this exact lease-owning supervisor after prepare/re-exec failed before replacement. */
   private async restoreAfterFailedDurableUpdate(): Promise<void> {
+    if (this.stopAsked) throw new Error(STOPPED_IN_HANDOFF)
     this.closed = false
     await this.publicProxy.listen()
     const ready = await this.spawnChild()
     if (!ready) throw new Error("the recovered control plane did not become ready")
   }
 
-  private async prepareDurableReexec(): Promise<void> {
+  /** Bounded, because the watcher ends its subscriptions on the thread pool, and a stop must not wait on one that is held. */
+  private async unwatch(): Promise<void> {
+    const ended = Promise.allSettled(this.subscriptions.map((sub) => sub.unsubscribe()))
+    this.subscriptions = []
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([ended, new Promise((resolveWait) => { timer = setTimeout(resolveWait, UNWATCH_TIMEOUT_MS) })])
+    clearTimeout(timer)
+  }
+
+  /** Drain everything a replacement launcher takes over. False when a stop arrived meanwhile: then nothing replaces this one. */
+  private async prepareDurableReexec(reason = "immutable artifact promoted; re-executing durable supervisor"): Promise<boolean> {
+    this.handoffDrain = this.drainForHandoff(reason)
+    await this.handoffDrain
+    return !this.stopAsked
+  }
+
+  private async drainForHandoff(reason: string): Promise<void> {
     // The drain starts HERE, not when the update was accepted: everything before this line left the
     // old child serving, and the status delegate reported it so.
     this.handoffDraining = true
@@ -1474,13 +1499,12 @@ class Supervisor implements DevSupervisor {
     this.clearCrashStability()
     if (this.debounce) clearTimeout(this.debounce)
     this.debounce = null
-    await Promise.allSettled(this.subscriptions.map((sub) => sub.unsubscribe()))
-    this.subscriptions = []
+    await this.unwatch()
     await this.stopChild()
     // Do not release the tokenized project lease or delete the owner status.  exec replaces this
     // PID; the successor proves and adopts that exact lease before it opens a replacement proxy.
     await this.publicProxy.close()
-    this.writeStatus("restarting", "immutable artifact promoted; re-executing durable supervisor", null)
+    this.writeStatus("restarting", reason, null)
   }
 
   private async spawnChild(options: { updateCandidate?: boolean; readinessTimeoutMs?: number; hardTimeoutMs?: number } = {}): Promise<boolean> {
@@ -1773,15 +1797,7 @@ class Supervisor implements DevSupervisor {
       return
     }
     this.logLine(`[frizz] dev launcher validated; reloading in place (pid ${process.pid})`)
-    this.closed = true
-    if (this.debounce) clearTimeout(this.debounce)
-    this.debounce = null
-    await Promise.allSettled(this.subscriptions.map((sub) => sub.unsubscribe()))
-    this.subscriptions = []
-    await this.stopChild()
-    // Keep the same-PID launch owner across execve. This replaceable status is only observability;
-    // the tokenized owner remains authoritative while the new executable validates and republishes.
-    this.writeStatus("restarting", "launcher validated; reloading parent in place", null)
+    if (!(await this.prepareDurableReexec("launcher validated; reloading parent in place"))) return
     try {
       this.reexec({ executable: process.execPath, argv: this.reloadArgv, env: devReexecEnv(this.parentEnv) })
     } catch (error) {
@@ -1791,9 +1807,6 @@ class Supervisor implements DevSupervisor {
     // shutdown path; otherwise this live but watcherless PID would strand the project indefinitely.
     this.removeStatus()
     this.errorLine("[frizz] dev launcher re-exec returned unexpectedly; restart Frizz once")
-    // close() returns early once `closed` is set above, so the public port is released here: a caller
-    // that outlives this stop request would otherwise keep it bound.
-    await this.publicProxy.close().catch(() => {})
     this.resolveStopRequested()
   }
 
@@ -1869,6 +1882,7 @@ class Supervisor implements DevSupervisor {
    * deliberately survive this.
    */
   forceStop(): void {
+    this.stopAsked = true
     this.closed = true
     const child = this.child
     if (!child) return
@@ -1881,13 +1895,17 @@ class Supervisor implements DevSupervisor {
   }
 
   async close(): Promise<void> {
-    if (this.closed) return
+    this.stopAsked = true
+    if (this.closed) {
+      await this.handoffDrain
+      this.removeStatus()
+      return
+    }
     this.closed = true
     this.clearCrashStability()
     if (this.debounce) clearTimeout(this.debounce)
     this.debounce = null
-    await Promise.allSettled(this.subscriptions.map((sub) => sub.unsubscribe()))
-    this.subscriptions = []
+    await this.unwatch()
     await this.stopChild()
     await this.publicProxy.close()
     this.removeStatus()
