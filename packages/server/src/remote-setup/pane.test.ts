@@ -529,13 +529,16 @@ test("each signed-in device is a row of its own under Devices, named by its brow
   assert.doesNotMatch(screen, /remote devices? signed in/, "no count standing in for the list")
 })
 
-test("a device whose last use is known says when that was, in its row and before it is signed out", () => {
+test("a device whose last use is known gives it beside its sign-in, in its row and before it is signed out", () => {
   const { pane, out } = withDevices([device("s1", "Safari on iPhone", 50, 3), device("s2", "Chrome on macOS", 50)])
   pane.open()
-  assert.match(lastScreen(out.text()), /Safari on iPhone {4}last used 3h ago\n {6}Chrome on macOS {5}signed in 2d ago\n/)
+  const agesIn = (text: string | undefined) => text?.match(/\d+[mhd] ago/g)
+  const rows = lastScreen(out.text()).split("\n")
+  assert.deepEqual(agesIn(rows.find((row) => row.includes("Safari on iPhone"))), ["3h ago", "2d ago"])
+  assert.deepEqual(agesIn(rows.find((row) => row.includes("Chrome on macOS"))), ["2d ago"], "no use recorded: its sign-in alone")
   pane.key("7")
   pane.key("\r")
-  assert.match(prose(lastScreen(out.text())), /^Sign out Safari on iPhone\? Last used 3h ago\./)
+  assert.deepEqual(agesIn(lastScreen(out.text())), ["3h ago", "2d ago"])
 })
 
 test("on the relay, what a device may do is a section of its own, apart from the devices", () => {

@@ -174,9 +174,13 @@ export function liveSessions(directory: Pick<SessionDirectory, "list">, now = Da
   return directory.list().filter((session) => session.revokedAt === undefined && (session.expiresAt === undefined || session.expiresAt > now))
 }
 
-/** What a device's row says to tell it from the others: when it was last used, or signed in if no use was recorded. */
+/**
+ * What a device's row says to tell it from the others, in the R menu and `frizz sessions` alike. Both times,
+ * because two sign-ins of one phone share a label and, while both are in use, a last use as well.
+ */
 export function deviceSeen({ createdAt, usedAt }: Pick<SessionRecord, "createdAt" | "usedAt">, now = Date.now()): string {
-  return usedAt === undefined ? `signed in ${signedInAgo(createdAt, now)}` : `last used ${signedInAgo(usedAt, now)}`
+  const signedIn = `signed in ${signedInAgo(createdAt, now)}`
+  return usedAt === undefined ? signedIn : `last used ${signedInAgo(usedAt, now)} · ${signedIn}`
 }
 
 /**

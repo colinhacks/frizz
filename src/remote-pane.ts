@@ -1,6 +1,6 @@
 import { isAnonymousClaimName } from "@frizz/shared/claim";
 import { type RelayAccess } from "@frizz/shared/relay-protocol";
-import { deviceSeen, type SessionRecord } from "@frizz/server/access-codes";
+import { signedInAgo, type SessionRecord } from "@frizz/server/access-codes";
 import { qrAreaOf, renderQrLines } from "@frizz/server/qr";
 import type { AccessLink } from "./access-pane.ts";
 import { ALT_SCREEN_OFF, ALT_SCREEN_ON, CLEAR, DIM, fitScreen, HIDE_CURSOR, type OptionalLine, RESET, SHOW_CURSOR } from "./access-pane.ts";
@@ -57,7 +57,7 @@ export interface RemotePaneOptions {
    * and the calls that sign one or all of them out. `signOut` is false when the device was already gone.
    */
   devices?: {
-    list: () => Array<Pick<SessionRecord, "id" | "label" | "createdAt" | "usedAt">>;
+    list: () => Array<Pick<SessionRecord, "id" | "label" | "createdAt">>;
     signOut: (id: string) => boolean;
     signOutAll: () => number;
   };
@@ -125,7 +125,7 @@ const sectionOf = (choice: Choice): string | null =>
  * current. Choosing that row then serves the saved name again, renewed by the keypair alone; it never
  * opens the claim form, because a new custom claim is exactly what is paused.
  */
-function choicesFor(current: CloudConfig | null, devices: Array<Pick<SessionRecord, "id" | "label" | "createdAt" | "usedAt">>, githubLogin?: string | null): Choice[] {
+function choicesFor(current: CloudConfig | null, devices: Array<Pick<SessionRecord, "id" | "label" | "createdAt">>, githubLogin?: string | null): Choice[] {
   // The Access and Devices sections, after the setups and drawn apart from them (sectionOf): these rows
   // change what signed-in devices may do and who is signed in, not how the board is reached. Access appears
   // only where there is a relay to ask about. Each signed-in device is a row of its own, named by the
@@ -136,7 +136,7 @@ function choicesFor(current: CloudConfig | null, devices: Array<Pick<SessionReco
     ...(current && isRelayConfig(current)
       ? [{ kind: "access" as const, title: "Signed-in devices", blurb: `${accessChoice(current.relayAccess).title}: ${accessChoice(current.relayAccess).blurb}` }]
       : []),
-    ...devices.map((device) => ({ kind: "device" as const, title: device.label, blurb: deviceSeen(device), id: device.id })),
+    ...devices.map((device) => ({ kind: "device" as const, title: device.label, blurb: `signed in ${signedInAgo(device.createdAt)}`, id: device.id })),
     ...(devices.length > 1 ? [{ kind: "sign-out-all" as const, title: "Sign out all", blurb: "" }] : []),
   ];
   if (customNamesOffered()) {
@@ -613,7 +613,7 @@ export function createRemotePane(options: RemotePaneOptions): Pane {
       lines: [
         `Sign out ${device.title}?`,
         "",
-        ...wrap(`${device.blurb.charAt(0).toUpperCase()}${device.blurb.slice(1)}. To get back in, it needs a new sign-in link from L.`),
+        ...wrap(`It ${device.blurb}. To get back in, it needs a new sign-in link from L.`),
       ],
       then: () => {
         try {

@@ -1,5 +1,5 @@
 import { SUPERVISOR_SESSIONS_PATH } from "@frizz/server/restart-supervisor";
-import { deviceSeen, signedInAgo, type SessionRecord } from "@frizz/server/access-codes";
+import { deviceSeen, type SessionRecord } from "@frizz/server/access-codes";
 
 /**
  * `--sessions` and `--sign-out`, for whichever launcher is asking.
@@ -43,8 +43,9 @@ export async function listSessions(port: number): Promise<never> {
   }
   // The id is what the operator types back into --sign-out, so it leads.
   const width = Math.max(...live.map((s) => s.id.length));
+  const labelWidth = Math.max(...live.map((s) => s.label.length));
   for (const session of live) {
-    console.log(`  ${session.id.padEnd(width)}  ${session.label}  ${[deviceSeen(session), session.usedAt !== undefined && `signed in ${signedInAgo(session.createdAt)}`].filter(Boolean).join(" · ")}`);
+    console.log(`  ${session.id.padEnd(width)}  ${session.label.padEnd(labelWidth)}  ${deviceSeen(session)}`);
   }
   console.log(`\n  frizz sign-out <id>   sign one out\n  frizz sign-out all    sign every device out`);
   process.exit(0);

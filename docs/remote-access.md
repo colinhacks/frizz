@@ -27,7 +27,7 @@ npx frizz sessions      # the devices holding a session, and when each was last 
 npx frizz sign-out all  # revoke them
 ```
 
-A device can sign itself out: **Sign out this device** in Settings ends that browser's session and nothing else. Signing out any other device happens on the host (SSH counts): `frizz sign-out`, or the **Devices** section of the **R** menu, which lists each signed-in device by its browser and system and when it signed in, and signs out one of them or all. A stolen phone cannot sign out the laptop.
+A device can sign itself out: **Sign out this device** in Settings ends that browser's session and nothing else. Signing out any other device happens on the host (SSH counts): `frizz sign-out`, or the **Devices** section of the **R** menu, which lists each signed-in device by its browser and system, when it was last used and when it signed in, and signs out one of them or all. A stolen phone cannot sign out the laptop.
 
 ## What a remote session can do
 
