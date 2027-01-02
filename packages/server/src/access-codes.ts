@@ -532,8 +532,22 @@ export function writePrivateAtomic(path: string, data: string | Buffer): void {
   renameSync(tmp, path)
 }
 
-function writeSessionKey(path: string, key: Buffer): void {
+function writeNewKey(path: string): Buffer {
+  const key = randomBytes(32)
   writePrivateAtomic(path, key)
+  return key
+}
+
+/** The 32-byte key this machine keeps at `path`, made on first use. */
+export function loadOrCreateKeyFile(path: string): Buffer {
+  try {
+    const existing = readFileSync(path)
+    // A truncated or empty file would silently produce a weak key; treat it as absent and rewrite.
+    if (existing.byteLength >= 32) return existing
+  } catch {
+    // Missing on first run, which is the ordinary path.
+  }
+  return writeNewKey(path)
 }
 
 /**
@@ -545,15 +559,7 @@ function writeSessionKey(path: string, key: Buffer): void {
  * fresh one.
  */
 export function loadOrCreateSessionKey(stateDir: string): Buffer {
-  const path = join(stateDir, SESSION_KEY_FILE)
-  try {
-    const existing = readFileSync(path)
-    // A truncated or empty file would silently produce a weak key; treat it as absent and rewrite.
-    if (existing.byteLength >= 32) return existing
-  } catch {
-    // Missing on first run, which is the ordinary path.
-  }
-  return rotateSessionKey(stateDir)
+  return loadOrCreateKeyFile(join(stateDir, SESSION_KEY_FILE))
 }
 
 /**
@@ -608,9 +614,7 @@ export function adoptSessionState(stateDir: string, others: readonly string[]): 
 
 /** Write a fresh session key over this board's old one. Every session signed by the old key dies. */
 export function rotateSessionKey(stateDir: string): Buffer {
-  const key = randomBytes(32)
-  writeSessionKey(join(stateDir, SESSION_KEY_FILE), key)
-  return key
+  return writeNewKey(join(stateDir, SESSION_KEY_FILE))
 }
 
 /** The session epoch this board last advanced to; 0 for a board that predates epochs. */

@@ -1,7 +1,7 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react"
-import { useQuery } from "@tanstack/react-query"
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Check, ChevronRight, Loader2 } from "lucide-react"
-import { antigravityModelId, type AccountList, type HelperAccount, type OpencodeUsage, type ProviderAuth, type ProviderQuota, type QuotaWindow } from "@frizz/shared"
+import { antigravityModelId, type AccountList, type HelperAccount, type UseAccountInput, type OpencodeUsage, type ProviderAuth, type ProviderQuota, type QuotaSnapshot, type QuotaWindow } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useBoardThreads } from "../hooks.ts"
 import { gaugeWindow, modelFamily, quotaTone, remainingPercent, scopedElsewhere, windowsMetering } from "../lib/quotaGauge.ts"
@@ -14,7 +14,11 @@ import {
   antigravityQuery, authQuery, lastUsedIn, mergeUse, opencodeQuery, quotaQuery, rememberUse, usageProviderOf, usageProviders,
   USAGE_LABEL, type UsageProvider,
 } from "../lib/usage.ts"
+import { switchedTo } from "../lib/accountSwitch.ts"
 import { ProviderLogo } from "./ProviderMark.tsx"
+import { SettingsAction } from "./SettingsParts.tsx"
+import { Fold } from "./ui/Fold.tsx"
+import { PendingLabel } from "./ui/PendingLabel.tsx"
 
 // THE USAGE CARD: what each provider the user works with has left, one block per provider. The phone's
 // Settings draws it as its Usage group and the desktop's usage gauge opens it as its panel, so the two read the
@@ -251,13 +255,15 @@ function LimitsBlock({ provider, phone, quota, checkedAt, signedIn, email, inact
   if (signedIn === "signed-out") body = <p className={`m-0 text-muted ${scale.note}`}>Signed out</p>
   else if (!quota) body = <Placeholder rows={2} note={scale.reserveNote} scale={scale} />
   else if (accounts) {
+    // Why the account in use has no reading is its row's to say.
+    const note = accounts.accounts.some((a) => a.id === accounts.active && a.problem) ? undefined : quota.detail
     body = (
       <>
-        <AccountsBlock list={accounts} family={modelFamily(provider, activeModel ?? defaultModel)} scale={scale} />
-        {(quota.detail || scale.reserveNote) && (
+        <AccountsBlock provider={provider as UseAccountInput["provider"]} list={accounts} family={modelFamily(provider, activeModel ?? defaultModel)} scale={scale} />
+        {(note || scale.reserveNote) && (
           <ul className={`m-0 grid list-none p-0 ${phone ? "mt-2.5" : "mt-1.5"} ${scale.grid}`}>
-            {quota.detail
-              ? <li data-quota-detail="" className={`col-span-4 truncate text-muted ${scale.note}`} title={quota.detail}>{quota.detail}</li>
+            {note
+              ? <li data-quota-detail="" className={`col-span-4 truncate text-muted ${scale.note}`} title={note}>{note}</li>
               : <CheckedLine at={checkedAt} scale={scale} />}
           </ul>
         )}
@@ -312,7 +318,7 @@ function LimitsBlock({ provider, phone, quota, checkedAt, signedIn, email, inact
  */
 function accountWord(account: HelperAccount, read: boolean): string | undefined {
   if (account.state === "needs-login") return "Needs sign-in"
-  if (account.state === "error") return "Unreadable"
+  if (account.state === "error") return account.problem === "no-plan" ? "No active plan" : "Unreadable"
   return account.state === "spent" && !read ? "Spent" : undefined
 }
 
@@ -356,8 +362,15 @@ export function accountCells(windows: readonly QuotaWindow[], family: string | u
  *
  * Each percentage carries its own countdown. A single Resets column used to silently switch which window
  * it described from one account to the next; now only the emphasis depends on which window binds.
+ *
+ * A HELPER THAT CAN SWITCH TO A CHOSEN ACCOUNT (`canUse`) MAKES EACH ROW OPEN, one at a time, onto the reason for
+ * its state and "Use this account". It is a control and not a sentence to an agent (AGENTS.md § Prompt first)
+ * because it is needed exactly when no agent can run: every request on the account in use is being refused.
  */
-function AccountsBlock({ list, family, scale }: { list: AccountList; family: string | undefined; scale: Scale }) {
+function AccountsBlock({ provider, list, family, scale }: { provider: UseAccountInput["provider"]; list: AccountList; family: string | undefined; scale: Scale }) {
+  const [open, setOpen] = useState<string>()
+  const foldId = useId()
+  const pick = useAccountPick(provider)
   const now = useNowMs()
   const phone = scale === PHONE
   const read = list.accounts.map((account) => accountCells(account.windows, family))
@@ -389,18 +402,40 @@ function AccountsBlock({ list, family, scale }: { list: AccountList; family: str
           const cells = read[i]!
           const binding = gaugeWindow(Object.values(cells), family)
           const word = accountWord(account, Object.keys(cells).length > 0)
+          const shown = open === account.id
+          const toggle = () => setOpen(shown ? undefined : account.id)
           return (
             <li
               key={account.id}
               data-helper-account={account.id}
               aria-current={active || undefined}
-              className={`col-span-full grid grid-cols-subgrid items-baseline ${phone ? "gap-y-1 py-[11px] first:pt-0 last:pb-0" : ""}`}
+              // The whole row takes the press, bar what it opens. Dragging across an address to copy it is no press.
+              onClick={list.canUse ? (event) => {
+                const selection = getSelection()
+                if ((event.target as Element).closest("[data-account-choice]") || selection?.isCollapsed === false) return
+                // Chrome drops the ellipsis of a cut address while the caret this press left stands in it.
+                selection?.removeAllRanges()
+                toggle()
+              } : undefined}
+              className={`group col-span-full grid grid-cols-subgrid items-baseline ${list.canUse ? "cursor-pointer" : ""} ${phone ? "gap-y-1 py-[11px] first:pt-0 last:pb-0" : ""}`}
             >
               {/* An address spanning the phone's readings must not widen their max-content tracks. */}
+              {/* A span with a button's role, since a real button's text cannot be selected. */}
               <span
-                className={`min-w-0 truncate select-text ${phone
+                {...(list.canUse ? {
+                  role: "button",
+                  tabIndex: 0,
+                  "aria-expanded": shown,
+                  "aria-controls": `${foldId}${i}`,
+                  onKeyDown: (event: KeyboardEvent) => {
+                    if (event.key !== "Enter" && event.key !== " ") return
+                    event.preventDefault()
+                    toggle()
+                  },
+                } : {})}
+                className={`min-w-0 truncate rounded-sm outline-none select-text focus-visible:ring-2 focus-visible:ring-focus ${phone
                   ? `col-span-full row-start-1 mb-0.5 [contain:inline-size] text-fg ${scale.row} ${active ? "pr-5 font-medium" : ""}`
-                  : active ? "text-fg" : "text-muted"}`}
+                  : active ? "text-fg" : list.canUse ? "text-muted group-hover:text-fg" : "text-muted"}`}
                 title={account.detail ? `${account.label} — ${account.detail}` : account.label}
               >{account.label}</span>
               {word
@@ -421,10 +456,62 @@ function AccountsBlock({ list, family, scale }: { list: AccountList; family: str
                   </>
                 )}
               </span>
+              {list.canUse && (
+                <div className="contents [&>*]:col-span-full">
+                  <Fold open={shown} id={`${foldId}${i}`} timing={ROW_FOLD}>
+                    <AccountChoice account={account} active={active} pick={pick} scale={scale} />
+                  </Fold>
+                </div>
+              )}
             </li>
           )
         })}
       </ul>
+    </div>
+  )
+}
+
+/** One row closes as another opens, so both run on one clock (ui/Fold.tsx § TWO FOLDS). */
+const ROW_FOLD = { duration: 240, easing: "cubic-bezier(0.2, 0, 0, 1)" }
+
+type AccountPick = ReturnType<typeof useAccountPick>
+
+/** Switching to one of the helper's accounts. Everything drawn from the quota shows the new account the moment the
+ *  helper answers, on the reading its row already has, and the fresh reading replaces it. */
+function useAccountPick(provider: UseAccountInput["provider"]) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => rpc.useAccount({ provider, id }),
+    onSuccess: async (result, id) => {
+      const key = provider === "antigravity" ? ["antigravityQuota"] : ["quota"]
+      if (result.outcome === "switched") {
+        // A poll asked before the switch would otherwise land after it, with the account it left.
+        await client.cancelQueries({ queryKey: key })
+        if (provider === "antigravity") client.setQueryData<ProviderQuota>(key, (quota) => quota && switchedTo(quota, id))
+        else client.setQueryData<QuotaSnapshot>(key, (snapshot) => snapshot && { ...snapshot, [provider]: switchedTo(snapshot[provider], id) })
+        void client.invalidateQueries({ queryKey: ["authStatus"] })
+      }
+      // After a refusal too: the helper has just looked at that account, and its row should say what it found.
+      void client.invalidateQueries({ queryKey: key })
+    },
+  })
+}
+
+/** What an account's row opens onto. The button is there on the account in use as well, grayed, so a switch turns
+ *  it in place rather than taking it away. */
+function AccountChoice({ account, active, pick, scale }: { account: HelperAccount; active: boolean; pick: AccountPick; scale: Scale }) {
+  const phone = scale === PHONE
+  const mine = pick.variables === account.id
+  const failure = !mine || active ? undefined : pick.error ? pick.error.message : pick.data?.outcome === "none" ? pick.data.reason : undefined
+  return (
+    <div data-account-choice="" className={`cursor-default whitespace-normal ${phone ? "pt-1.5" : "pb-1.5 pt-1"}`}>
+      {account.detail && <p className={`m-0 break-words text-muted ${phone ? "mb-2" : "mb-1.5"} ${scale.note}`}>{account.detail}</p>}
+      <div className="flex">
+        <SettingsAction phone={phone} disabled={active || pick.isPending} onClick={() => pick.mutate(account.id)} data="data-use-account">
+          <PendingLabel pending={mine && pick.isPending}>{active ? "In use" : "Use this account"}</PendingLabel>
+        </SettingsAction>
+      </div>
+      {failure && <p role="alert" data-use-account-failure="" className={`m-0 break-words text-danger ${phone ? "mt-2" : "mt-1.5"} ${scale.note}`}>{failure}</p>}
     </div>
   )
 }

@@ -6517,7 +6517,7 @@ export function LimitPauseCard({ slug, sessionId, pause }: { slug: string; sessi
           card (transcript.ts keeps every API error's bubble). So this
           card says only what THAT line cannot: what frizz is going to do about it. */}
       <span className={CARD_BODY}>
-        {when ? `Continuing automatically ${when}.` : "Continue it whenever you have capacity again."}
+        {when ? `Continuing automatically ${when}.` : pause.window === "plan" ? "Continue it once the plan is renewed or another account is in use." : "Continue it whenever you have capacity again."}
       </span>
       <ContinueNowButton slug={slug} />
     </TranscriptCard>

@@ -2,7 +2,7 @@ import { readFileSync, realpathSync, statSync, type Stats } from "node:fs"
 import { isAbsolute, join, resolve } from "node:path"
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
-import { doneAfter, doneMatching, threadsBySlug, threadsNamed, windowBoard } from "./board-window.ts"
+import { doneAfter, doneMatching, restingChildrenNamed, restingChildrenOf, threadsBySlug, threadsNamed, windowBoard } from "./board-window.ts"
 import { newestFirst, offBoardSessions, searchHistory, sessionHistoryOf, type HistorySession, type SessionHistory } from "./session-history.ts"
 import type { MessageHit } from "./transcript-search-index.ts"
 import { query, mutation, RpcRefusal } from "@frizz/rpc/server"
@@ -22,6 +22,8 @@ import {
   SearchTranscriptsResult,
   OpenSessionInput,
   OpenSessionResult,
+  BoardChildrenInput,
+  BoardChildrenPage,
   BoardThreadsInput,
   BoardThreadsResult,
   BoardDeltasResult,
@@ -189,6 +191,8 @@ import {
   ProviderQuota,
   OpencodeUsage,
   QuotaSnapshot,
+  UseAccountInput,
+  UseAccountResult,
   MachineStatus,
   AuthSnapshot,
   AccountLogoutInput,
@@ -386,7 +390,7 @@ import { resolveLegacyThreadFile, openScratchFile, type ScratchFileHandle, scrat
 import { readCodexModels } from "./backend/codex-models.ts"
 import { refreshCodexModels } from "./backend/codex-models-refresh.ts"
 import { sharedChangelogReader } from "./changelog.ts"
-import { peekClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
+import { confirmedClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
 import { deliverableInputText } from "./backend/claude-agent-sdk-protocol.ts"
 import { claudeModelStanding, claudeModelUpgradeBlock, claudeModelUpgradeDue, claudeModelUpgradeRefusal, claudeUpgradeCandidate, SERVER_STARTED_AT_MS } from "./backend/claude-model-upgrade.ts"
 import { log as frizzLog } from "./logging.ts"
@@ -2505,7 +2509,7 @@ export function createRouter(ctx: AppContext) {
         // undelivered send, so a steer never restarts anything.
         const upgradeCandidate = claudeUpgradeCandidate({ stateDir: ctx.project.stateDir, projectId: ctx.project.id, storage: ctx.storage, telemetry: ctx.tailer.get(input.slug), bridge: ctx.claudeBroker }, row)
         const upgrade = upgradeCandidate
-          ? claudeModelUpgradeDue(upgradeCandidate, { catalogue: peekClaudeModels(), nowMs: Date.now(), serverStartedAtMs: SERVER_STARTED_AT_MS })
+          ? claudeModelUpgradeDue(upgradeCandidate, { catalogue: confirmedClaudeModels(), nowMs: Date.now(), serverStartedAtMs: SERVER_STARTED_AT_MS })
           : undefined
         if (upgrade?.due) frizzLog.info("server", `${input.slug}: compacted on ${upgrade.from}; this follow-up starts a fresh worker on ${upgrade.to}`)
         // Another thread's message wakes a sleeping one as a timer does, so it compacts first on the same
@@ -4223,6 +4227,17 @@ export function createRouter(ctx: AppContext) {
       handler: async ({ input }) => ({ threads: threadsBySlug(await ctx.board.snapshot(), input.slugs) }),
     }),
 
+    // The resting children a page's board left out (BoardSnapshot.restingChildren): a thread's as it is
+    // shown, or the ones the command palette's search names.
+    boardChildren: query({
+      input: BoardChildrenInput,
+      output: BoardChildrenPage,
+      handler: async ({ input }) => {
+        const board = await ctx.board.snapshot()
+        return "query" in input ? restingChildrenNamed(board, input.query, 100, input.before) : { threads: restingChildrenOf(board, input.parents) }
+      },
+    }),
+
     // What changed after a board the client holds, as the catch-up a socket's resume sends — what the
     // Console polls for a project whose /ws never opened (@frizz/shared BoardDeltasResult has the why).
     boardDeltas: query({
@@ -5918,10 +5933,14 @@ export function createRouter(ctx: AppContext) {
       input: UpgradeThreadModelInput,
       output: UpgradeThreadModelResult,
       handler: async ({ input }) => {
+        // The offer may be drawn from the list the last server kept; taking it asks this server's runtime.
+        if (!confirmedClaudeModels()) await readClaudeModels({ claudeBin: ctx.claudeBin, cwd: ctx.project.dir })
         const row = currentOwnedSession(input.slug, input.sessionId)
         if (!row || !isBrokerClaudeRow(row)) throw new Error("Only a Claude thread Frizz runs can be upgraded")
         const telemetry = ctx.tailer.get(input.slug)
-        const newer = claudeModelStanding(telemetry?.model, peekClaudeModels())?.newer
+        const models = confirmedClaudeModels()
+        if (!models) throw new Error("Claude Code did not say which models it runs. Try again in a moment")
+        const newer = claudeModelStanding(telemetry?.model, models)?.newer
         if (!newer) throw new Error("This thread already runs the newest edition of its model")
         const candidate = claudeUpgradeCandidate({ stateDir: ctx.project.stateDir, projectId: ctx.project.id, storage: ctx.storage, telemetry, bridge: ctx.claudeBroker }, row)
         // No live worker: the next turn already forks from the current pin. Nothing to retire.
@@ -8159,6 +8178,17 @@ export function createRouter(ctx: AppContext) {
       input: z.object({ force: z.union([z.boolean(), z.enum(["claude", "codex"])]).optional() }).strict().optional(),
       output: QuotaSnapshot,
       handler: async ({ input }) => withHelperAccounts(await readQuota({ claudeBin: ctx.claudeBin, codexBin: ctx.codexBin, force: input?.force }), ctx.accountHelper),
+    }),
+
+    // "Use this account" on the usage card: the account helper makes the account the human picked active, and
+    // every thread the old one stopped continues on it. The one thing about an account the human cannot ask
+    // an agent for: with the account in use refused, no agent runs.
+    useAccount: mutation({
+      input: UseAccountInput,
+      output: UseAccountResult,
+      handler: async ({ input }) => ctx.accountHelper
+        ? ctx.accountHelper.use(input.provider, input.id)
+        : { outcome: "none" as const, reason: "No account helper is set up" },
     }),
 
     // This machine's disk, uptime, processor, memory and battery, for Settings' readings of it on the phone and the
