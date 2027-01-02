@@ -259,6 +259,21 @@ for (const keyboard of [true, false]) {
         document.querySelector<HTMLElement>("[data-fixture-open-new-thread]")!.click()
       }), keyboard)
       assert.deepEqual(seen, keyboard ? ["entering", "keyboard", "open"] : ["entering", "open"])
+      // Typed while the page is on its way, then once it has arrived: all of it reaches the prompt, in order.
+      const box = "[role=dialog] textarea"
+      assert.equal(await page.evaluate(() => document.activeElement?.hasAttribute("data-keyboard-hold")), true, "the stand-in still holds the keyboard")
+      await page.keyboard.type("Fix the")
+      await page.waitForFunction((box) => document.activeElement === document.querySelector(box), {}, box)
+      await page.keyboard.type(" search")
+      assert.equal(await page.$eval(box, (el) => (el as HTMLTextAreaElement).value), "Fix the search")
+      // Opened again on that draft, left with a word selected: what is typed early goes beside it.
+      await page.$eval(box, (el) => (el as HTMLTextAreaElement).setSelectionRange(0, 3))
+      await page.keyboard.press("Escape")
+      await page.waitForSelector("[role=dialog]", { hidden: true })
+      await page.evaluate(() => document.querySelector<HTMLElement>("[data-fixture-open-new-thread]")!.click())
+      await page.keyboard.type("up")
+      await page.waitForFunction((box) => document.activeElement === document.querySelector(box), {}, box)
+      assert.equal(await page.$eval(box, (el) => (el as HTMLTextAreaElement).value), "Fixup the search")
     } finally {
       await context.close()
     }

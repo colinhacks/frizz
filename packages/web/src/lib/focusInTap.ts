@@ -104,8 +104,17 @@ export function holdKeyboard(): void {
   release = setTimeout(dropStandIn, HOLD_MS)
 }
 
-/** Focus `el`, taking the keyboard from the stand-in if one holds it, and put the stand-in away. */
-export function handKeyboardTo(el: HTMLElement | null | undefined): void {
+/**
+ * Focus `el`, taking the keyboard from the stand-in if one holds it, and put the stand-in away. What was typed before
+ * the page arrived went into the stand-in, so it is typed into `el` at its caret: beside a draft it already holds, and
+ * never over a selection that draft was left with.
+ */
+export function handKeyboardTo(el: HTMLInputElement | HTMLTextAreaElement | null | undefined): void {
+  const typed = standIn?.value
   el?.focus({ preventScroll: true })
   dropStandIn()
+  if (!el || !typed) return
+  const caret = el.selectionEnd ?? el.value.length
+  el.setSelectionRange(caret, caret)
+  document.execCommand("insertText", false, typed)
 }
