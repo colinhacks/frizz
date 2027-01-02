@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useRef, useState } from "react"
 import { Plus } from "lucide-react"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { openNewThread } from "../store.ts"
@@ -28,9 +28,10 @@ export const FAB_CLEARANCE = FAB_PX + FAB_GAP_PX + FAB_HALO_PX
 /**
  * The phone's floating + button and its long-press attachment sheet (PhoneNewThreadSheet). Shared by every
  * phone list screen that starts a thread — the board (above its bottom bar) and the Projects page (over the
- * safe area) — so both keep the same tap, hold, hit halo and toast clearance.
+ * safe area) — so both keep the same tap, hold, hit halo and toast clearance. Memoized, so the board deltas that
+ * re-render the board do not draw it again.
  */
-export function PhoneNewThreadFab({ bottomOffset = 0 }: { bottomOffset?: number }) {
+export const PhoneNewThreadFab = memo(function PhoneNewThreadFab({ bottomOffset = 0 }: { bottomOffset?: number }) {
   const fabRef = useRef<HTMLButtonElement>(null)
   useEffect(() => (fabRef.current ? trackBottomFloat("phone-new-thread", fabRef.current) : undefined), [])
   // A HOLD ON THE + starts a thread with a picture (PhoneNewThreadSheet): a tap is still a blank one. Not on a
@@ -62,7 +63,7 @@ export function PhoneNewThreadFab({ bottomOffset = 0 }: { bottomOffset?: number 
       <SheetPresence>{attachSheet ? <PhoneNewThreadSheet onClose={() => setAttachSheet(false)} /> : null}</SheetPresence>
     </>
   )
-}
+})
 
 // A NEW THREAD THAT STARTS WITH A PICTURE — the sheet a long-press on the phone board's + opens (MobileBoard).
 // A thread about a screenshot took five taps: the +, the prompt box's attach, "Photos and files", iOS's Photo

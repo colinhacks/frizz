@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { clearOfClockTick, rendersPerDelta } from "../lib/boardPushRenders.ts"
 
 // WHAT A BOARD DELTA COSTS THE PAGE CHROME. The project rail (mounted on every page, hidden on a phone) and
 // the drawer stack read the whole board, so every delta to any thread re-rendered every rail square with
@@ -36,11 +37,9 @@ test("a board delta that moves no count re-renders no rail square, no drawer sta
     const renders = () => page.evaluate(() => {
       const records = (window as unknown as { __frizzScan: Scan }).__frizzScan.records
       const count = (name: string) => records.get(name)?.count ?? 0
-      return {
-        wrapper: count("ProjectRail"), column: count("RailColumn"), squares: count("RailLink"), stack: count("DrawerStack"),
-        sidebar: count("Sidebar"), statusRow: count("StatusRow"), breadcrumb: count("Breadcrumb"), projectMenu: count("ProjectMenu"), promptBox: count("DispatchForm"),
-      }
+      return { column: count("RailColumn"), squares: count("RailLink") }
     })
+    await clearOfClockTick()
     await page.evaluate(() => (window as unknown as { __frizzScan: Scan }).__frizzScan.reset())
     for (let i = 0; i < DELTAS; i++) {
       await page.evaluate(() => (window as unknown as { __railFixture: Fixture }).__railFixture.delta())
@@ -48,12 +47,8 @@ test("a board delta that moves no count re-renders no rail square, no drawer sta
     }
     // The scan reports a commit's renders after it, not inside it.
     await new Promise((resolve) => setTimeout(resolve, 500))
-    const quiet = await renders()
-    // Exact, not "at most": a scan that stopped seeing renders must fail here rather than pass the zeros.
-    assert.equal(quiet.wrapper, DELTAS, "the wrapper reads every delta")
-    assert.equal(quiet.sidebar, DELTAS, "the sidebar draws every delta")
-    const { wrapper: _wrapper, sidebar: _sidebar, ...chrome } = quiet
-    assert.deepEqual(chrome, { column: 0, squares: 0, stack: 0, statusRow: 0, breadcrumb: 0, projectMenu: 0, promptBox: 0 })
+    // The column's own render is in it: a scan that stopped seeing renders must fail here too.
+    assert.deepEqual(await rendersPerDelta(page, DELTAS), { ProjectRail: 1, Sidebar: 1 }, "the rail's wrapper and the sidebar read every delta, and nothing else draws")
 
     // And a count that moves still reaches the squares.
     await page.evaluate(() => (window as unknown as { __frizzScan: Scan }).__frizzScan.reset())

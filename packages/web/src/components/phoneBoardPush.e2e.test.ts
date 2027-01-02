@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { clearOfClockTick, rendersPerDelta } from "../lib/boardPushRenders.ts"
 
 // WHAT A BOARD DELTA COSTS THE PHONE'S LISTS. A running thread sends the board several deltas a second, and
 // each is a new threads array in which every thread it did not touch keeps its object (store.ts
@@ -10,6 +11,7 @@ import test from "node:test"
 // re-renders when its own thread does, a list when one of its rows does, a tab when its count does, and the
 // header and the Pinned and Queue heads not at all. This pins the class on both lists: a new read of the
 // board in a row, or a prop that changes every render (a fold's press written inline), puts a count here off.
+// So does any component the board draws around them (lib/boardPushRenders.ts).
 // The same for the board's other views: the Done tab's foot, a status list's rows (`/status/<status>`) and the
 // questions feed's cards, each of which re-rendered whole on every delta too.
 //
@@ -53,10 +55,7 @@ async function quiet(page: Page, board: (typeof COUNTED)[number]) {
   throw new Error("the board never stopped rendering")
 }
 async function measure(page: Page, act: () => Promise<void>, board: (typeof COUNTED)[number] = "MobileBoard") {
-  // Clear of the shared clock's tick (lib/liveClock.ts, every 30s on the wall clock's edge), which re-renders
-  // every row and the board on purpose, as it should.
-  const toTick = await page.evaluate(() => 30_000 - (Date.now() % 30_000))
-  if (toTick < 6_000) await settle(toTick + 300)
+  await clearOfClockTick()
   await quiet(page, board)
   await act()
   // The scan reports a commit's renders after it, not inside it.
@@ -114,13 +113,9 @@ for (const scope of ["project", "console"] as const) {
 
       // ON THE QUEUE, a running thread's deltas touch no row, no tab, no band head and the header: none of its
       // rows is that thread, and the lists are the same lists.
-      const offList = await measure(page, () => deltas(page, ids.running[0]!))
-      // Exact, not "at most": a scan that stopped seeing renders must fail here rather than pass the zeros.
-      assert.equal(offList.MobileBoard, DELTAS, "the board reads every delta")
-      assert.deepEqual(
-        { header: offList.PhoneBoardHeader, heads: offList.SectionHead, list: offList.ThreadRows, rows: offList.MobileThreadRow, swipes: offList.SwipeRow, marks: offList.MobileThreadMark, tabs: offList.BarTab, badges: offList.PhoneTabBadge },
-        { header: 0, heads: 0, list: 0, rows: 0, swipes: 0, marks: 0, tabs: 0, badges: 0 },
-      )
+      await measure(page, () => deltas(page, ids.running[0]!))
+      // The board's own render is in it: a scan that stopped seeing renders must fail here too.
+      assert.deepEqual(await rendersPerDelta(page, DELTAS), { MobileBoard: 1 }, "the board reads every delta, and nothing in it draws again")
 
       // Nor does the counts poll draw the header (every 5s here), whose answer changes nothing it shows.
       const polled = await measure(page, () => page.evaluate(() => (window as unknown as { __phoneFixture: Fixture }).__phoneFixture.poll()))
@@ -155,11 +150,8 @@ for (const scope of ["project", "console"] as const) {
       await page.waitForSelector(`[data-mobile-thread-row="${ids.done[0]}"]`)
       await page.waitForSelector("[data-mobile-done-more]")
       await settle(300)
-      const done = await measure(page, () => deltas(page, ids.running[0]!))
-      assert.deepEqual(
-        { list: done.ThreadRows, rows: done.MobileThreadRow, foot: done.DoneMore, tabs: done.BarTab },
-        { list: 0, rows: 0, foot: 0, tabs: 0 },
-      )
+      await measure(page, () => deltas(page, ids.running[0]!))
+      assert.deepEqual(await rendersPerDelta(page, DELTAS), { MobileBoard: 1 })
       // A thread marked done joins the list, and the foot reads the list it now ends.
       const finished = await measure(page, () => fixtureCall(page, "finish", ids.running[2]!))
       assert.equal(finished.DoneMore, 1, "the foot, once")
@@ -191,8 +183,8 @@ for (const scope of ["project", "console"] as const) {
     try {
       assert.equal(await page.$$eval("[data-questions-feed-card]", (els) => els.length), 2, "a card per question asked")
       // A running thread asks nothing: no card draws again.
-      const off = await measure(page, () => deltas(page, ids.running[0]!))
-      assert.deepEqual({ cards: off.FeedItem, card: off.FeedCard }, { cards: 0, card: 0 })
+      await measure(page, () => deltas(page, ids.running[0]!))
+      assert.deepEqual(await rendersPerDelta(page, DELTAS), { MobileBoard: 1, "Lazy(QuestionsFeed)": 1, QuestionsFeed: 1 }, "the board and the feed read every delta")
       // An asking thread's deltas draw its own card, once each.
       const on = await measure(page, () => deltas(page, ids.queued[0]!))
       assert.deepEqual({ cards: on.FeedItem, card: on.FeedCard }, { cards: DELTAS, card: DELTAS })
@@ -202,6 +194,20 @@ for (const scope of ["project", "console"] as const) {
     }
   })
 }
+
+// The parts the board draws only sometimes: the placeholder of the thread its page was opened on, which stays mounted
+// once the board lands (MobileBoard ThreadPlaceholder), and the Threads | Questions switch over the Queue.
+test("with a thread's placeholder and the questions switch in it, a delta re-renders nothing in the board", { skip: !baseUrl, timeout: 90_000 }, async () => {
+  const { browser, page, ids, errors } = await open("project", "", (ids) => `[data-mobile-thread-row="${ids.queued[0]}"]`, "&landing=1&questions=switch")
+  try {
+    assert.ok(await page.$("[data-mobile-queue-switch]"), "the switch is drawn")
+    await measure(page, () => deltas(page, ids.running[0]!))
+    assert.deepEqual(await rendersPerDelta(page, DELTAS), { MobileBoard: 1 })
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
 
 // THE DESKTOP'S ALL PROJECTS, the same class: its rows are memoized too (Sidebar.tsx ThreadRow), and each wears
 // its project's square, which a new element per row per render defeated, so every delta re-rendered every

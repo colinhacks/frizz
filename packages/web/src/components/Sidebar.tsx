@@ -16,6 +16,7 @@ import { sectionThreads, externalThreads, orderByInteraction, partitionActive, n
 import { ageSpan, relativeAge } from "../lib/activityTime.ts"
 import { limitPauseLabel, limitResumeWhen, networkBlockLabel, networkResumeWhen, stallReason } from "../lib/stopReason.ts"
 import { useNowMs } from "../lib/liveClock.ts"
+import { sameItems, sameListProps, useSameWhileEqual } from "../lib/sameWhileEqual.ts"
 import { BoxSpinner, STATUS_BOX } from "./BoxSpinner.tsx"
 import { ChildOpRow } from "./ChildOpRow.tsx"
 import { ChildThreadRows } from "./ChildThreadRows.tsx"
@@ -144,7 +145,8 @@ export function Sidebar() {
   const queueOrder = useSnapshot(prefs).queueOrder
   const sections = useMemo(() => sectionThreads(all, queueOrder), [all, queueOrder])
   // A drag in a filtered Pinned band deals the rows it shows back into their slots (dealShownOrder).
-  const pinnedOrder = useMemo(() => (filtering ? sectionThreads(unfiltered, queueOrder).pinned.map((t) => t.id) : []), [filtering, unfiltered, queueOrder])
+  // The same list until the order moves, so the reorder it makes does not draw the band again (PinnedBand).
+  const pinnedOrder = useSameWhileEqual(useMemo(() => (filtering ? sectionThreads(unfiltered, queueOrder).pinned.map((t) => t.id) : []), [filtering, unfiltered, queueOrder]), sameItems)
   const reorderFilteredPins = useCallback((ids: readonly string[]) => reorderBoardPins(dealShownOrder(pinnedOrder, ids)), [pinnedOrder])
   // Its own partition, deliberately NOT a SectionKey: sectionThreads drops external rows entirely, and
   // that stays true — an external session must never be able to land in Active, Snoozed or Done by
@@ -502,7 +504,9 @@ export function pinWearsQueueDot(t: ThreadView): boolean {
   return shelfOnly(t) && boardQueuedThread(t)
 }
 
-export function PinnedBand({ threads, railRef, activeId, leading, queueFolded = false, onReorder = reorderBoardPins }: {
+// Memoized on its rows, compared one by one (lib/sameWhileEqual.ts sameListProps), so a board delta that touches no
+// pin passes the band by.
+export const PinnedBand = memo(function PinnedBand({ threads, railRef, activeId, leading, queueFolded = false, onReorder = reorderBoardPins }: {
   threads: readonly ThreadView[]
   railRef: RefObject<HTMLDivElement | null>
   activeId: string | null
@@ -678,7 +682,7 @@ export function PinnedBand({ threads, railRef, activeId, leading, queueFolded = 
       })}
     </div>
   )
-}
+}, sameListProps)
 
 // A THREAD THAT IS STARTING — a dispatch from the prompt box whose row the board has not delivered yet
 // (lib/pendingDispatch), drawn as the row it is about to become: the Running band's spinner, the

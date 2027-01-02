@@ -9,6 +9,7 @@ import { plainArray, plainThreads, store, threadsWithDelta } from "./store.ts"
 import { threadKey } from "./lib/threadKey.ts"
 import { setConsoleGroup } from "./lib/consoleBoard.ts"
 import { noteBoardKeyframe } from "./lib/doneHistory.ts"
+import { prefs } from "./lib/prefs.ts"
 import "./styles.css"
 
 // THE PHONE'S TWO LISTS, under a board that keeps changing: the REAL phone board, on a project's address
@@ -114,6 +115,13 @@ store.board = {
 // DoneMore). Its read of the next page fails against a fixture vite, once, and the foot then offers to try
 // again: a foot that holds still, which is what a delta must leave alone.
 noteBoardKeyframe("", { olderDone: { before: { at: Date.UTC(2026, 0, 1), id: "older" }, count: 40 }, doneCount: 43 } as unknown as BoardSnapshot)
+// `&landing=1` opens the page on a thread's address, which the board places as soon as it has drawn.
+if (params.has("landing")) {
+  store.routeThreadSlug = ids.queued[0]!
+  setTimeout(() => { store.routeThreadSlug = null }, 100)
+}
+// `&questions=switch` draws the Threads | Questions switch over the Queue, as Settings' experiment does.
+if (params.get("questions") === "switch") prefs.questionsRow = true
 if (params.get("view") === "status") store.view = "status:active"
 if (params.get("view") === "questions") store.paneQuestions = true
 
