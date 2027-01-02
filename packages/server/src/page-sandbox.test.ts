@@ -4,12 +4,13 @@ import { buffer } from "node:stream/consumers"
 import { test } from "node:test"
 import { pageEtag, pageLength, pageScript, pageScriptInserter, pageScriptOffset, withPageScript } from "./page-sandbox.ts"
 
-const script = withPageScript(Buffer.alloc(0)).toString()
+const plain = pageScript()
+const script = plain.bytes.toString()
 const source = JSON.parse(script.slice("<script>(0, eval)(".length, -")</script>".length)) as string
 
 test("the script goes in before the page's first, and after whatever decides how the page is read", () => {
   const opens = (opening: string, rest: string) =>
-    assert.equal(withPageScript(Buffer.from(opening + rest)).toString(), opening + script + rest, opening.slice(0, 80))
+    assert.equal(withPageScript(Buffer.from(opening + rest), plain).toString(), opening + script + rest, opening.slice(0, 80))
   opens("<!doctype html>", "<div id=root></div><script>draw()</script>")
   opens("<!DOCTYPE html>\n<html lang=\"en\" data-a='>'>\n<head>", "\n<meta charset=utf-8>")
   opens("\ufeff<!doctype html>", "<p>a byte order mark is not text")
@@ -28,14 +29,14 @@ test("a page streamed in any pieces is the page read whole, at the length its he
     for (const piece of [7, 65_536, page.length]) {
       if (piece === 7 && size > 70_000) continue
       const pieces = Array.from({ length: Math.ceil(page.length / piece) }, (_, i) => page.subarray(i * piece, (i + 1) * piece))
-      const sent = await buffer(Readable.from(pieces).pipe(pageScriptInserter()))
-      assert.ok(sent.equals(withPageScript(page)), `${size} in ${piece}s`)
-      assert.equal(sent.length, pageLength(page.length))
+      const sent = await buffer(Readable.from(pieces).pipe(pageScriptInserter(plain)))
+      assert.ok(sent.equals(withPageScript(page, plain)), `${size} in ${piece}s`)
+      assert.equal(sent.length, pageLength(page.length, plain))
     }
   }
-  assert.equal(pageLength(0), 0, "an empty file is served empty")
-  assert.notEqual(pageEtag('W/"a-b"'), 'W/"a-b"')
-  assert.match(pageEtag('W/"a-b"'), /^W\/"a-b-[\w-]{8}"$/)
+  assert.equal(pageLength(0, plain), 0, "an empty file is served empty")
+  assert.notEqual(pageEtag('W/"a-b"', plain), 'W/"a-b"')
+  assert.match(pageEtag('W/"a-b"', plain), /^W\/"a-b-[\w-]{8}"$/)
 })
 
 /** The script in a window that refuses what a sandboxed one does, then the page's own code. */
@@ -90,12 +91,16 @@ test("a page with no icon of its own gets its project's, and one that has one ke
   assert.equal(added.indexOf("</script>"), added.length - "</script>".length, "nothing in the icon closes it early")
   assert.notEqual(sent.tag, pageScript().tag, "a new icon is a new entity")
   assert.equal(pageLength(10, sent), 10 + sent.bytes.length)
-  const iconsOf = (own: object[]) => {
-    const links = [...own]
-    const document = { currentScript: { remove() {} }, querySelector: () => links[0] ?? null, createElement: () => ({}), head: { append: (link: object) => links.push(link) } }
+  // What the script adds to a page that names these icons.
+  const addedTo = (...own: (string | null)[]) => {
+    const links: object[] = []
+    const document = { currentScript: { remove() {} }, querySelectorAll: () => own.map((href) => ({ getAttribute: () => href })), createElement: () => ({}), head: { append: (link: object) => links.push(link) } }
     new Function("document", "addEventListener", added.slice("<script>".length, -"</script>".length))(document, (_event: string, run: () => void) => run())
     return links
   }
-  assert.deepEqual(iconsOf([]), [{ rel: "icon", href: icon }])
-  assert.deepEqual(iconsOf([{ rel: "icon" }]), [{ rel: "icon" }])
+  const project = [{ rel: "icon", href: icon }]
+  assert.deepEqual(addedTo(), project)
+  for (const own of ["data:image/png,x", "https://example.com/icon.png", "data:,"]) assert.deepEqual(addedTo("/favicon.svg", own), [], own)
+  // The sandbox loads none of these, so the page has as good as named none.
+  assert.deepEqual(addedTo("/favicon.svg", "icon.png", "file:///tmp/icon.png", null), project)
 })

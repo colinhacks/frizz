@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { Script } from "node:vm"
 import { brotliDecompressSync } from "node:zlib"
 import { basename, dirname, join } from "node:path"
-import { withPageScript } from "./page-sandbox.ts"
+import { pageScript, withPageScript } from "./page-sandbox.ts"
 import { createApp, EVENTS_MAX_QUEUED_BYTES, resolveLocalImage, type AppOptions } from "./app.ts"
 import { encodePng } from "./raster.ts"
 import type { AppContext } from "./context.ts"
@@ -630,7 +630,7 @@ test("/_frizz/local-file serves a PDF inline, an HTML page as a sandboxed docume
 
   // The page is sent with the script that stands in for what the sandbox refuses it (page-sandbox.ts), and every
   // header speaks of that, not of the file.
-  const sent = withPageScript(Buffer.from("<script>parent.document.title = 'owned'</script>"))
+  const sent = withPageScript(Buffer.from("<script>parent.document.title = 'owned'</script>"), pageScript())
   assert.equal(page.headers.get("content-length"), String(sent.length))
   assert.equal((await get(join(dir, "page.html"), { method: "HEAD" })).headers.get("content-length"), String(sent.length))
 
@@ -735,7 +735,7 @@ test("/_frizz/local-file revalidates: an unchanged file is a bodiless 304, a rew
   assert.equal(first.headers.get("content-length"), null, "the file's length is not the compressed body's")
   const compressed = Buffer.from(await first.arrayBuffer())
   assert.ok(compressed.length < markup.length / 10, `${compressed.length} bytes for a ${markup.length}-byte page`)
-  assert.equal(brotliDecompressSync(compressed).toString(), withPageScript(Buffer.from(markup)).toString())
+  assert.equal(brotliDecompressSync(compressed).toString(), withPageScript(Buffer.from(markup), pageScript()).toString())
   // The sandbox and the rest of the page's headers ride along unchanged.
   assert.match(first.headers.get("content-security-policy") ?? "", /^sandbox allow-scripts /u)
   const etag = first.headers.get("etag") ?? ""

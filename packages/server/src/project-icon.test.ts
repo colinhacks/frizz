@@ -911,12 +911,14 @@ test("an Icon Composer bundle whose only layer is not an image draws nothing, an
   assert.equal(picked(root), join("ios", "App", "Assets.xcassets", "AppIcon.appiconset", "AppIcon.png"))
 })
 
-test("a page's tab icon is left out, not thrown, when the scan cannot save what it found (Pullfrog, on #375)", (t) => {
+test("a page's tab wears the project's monogram, and nothing is thrown, when the scan cannot save what it found (Pullfrog, on #375)", (t) => {
   const home = project(t, "home", { "code/acme/logo.svg": svg(64) })
   const id = "5b0c9a52-6f0e-4f0e-9a51-1f2f3a4b5c6d"
   registerProject({ dir: join(home, "code", "acme"), id }, home)
   assert.equal(projectIconDataUri(id, { home }), `data:image/svg+xml;base64,${Buffer.from(svg(64)).toString("base64")}`)
   clearProjectIcon(id, home)
   mkdirSync(`${registryPath(home)}.${process.pid}.tmp`)
-  assert.equal(projectIconDataUri(id, { home }), undefined)
+  const [type, monogram] = projectIconDataUri(id, { home })!.split(";base64,")
+  assert.equal(type, "data:image/svg+xml")
+  assert.match(Buffer.from(monogram!, "base64").toString(), />A<\/text>/u)
 })

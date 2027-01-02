@@ -5,10 +5,11 @@ import { rpc, rpcFor, type Api } from "../api/rpc.ts"
 import { isConsolePath } from "./base-path.ts"
 import { localFileHref } from "./markdownTargets.ts"
 import { consoleFeedActive, noteProjectsUnread, setConsoleProjects } from "../api/consoleFeed.ts"
-import { store } from "../store.ts"
+import { store, topThreadSlug } from "../store.ts"
 import { isMobileViewport } from "./mobile.ts"
 import { keptOpenProjects, keptProjectCards } from "./projectCardKept.ts"
 import { setProjectPathBases } from "./localPathBase.ts"
+import { keyProject } from "./threadKey.ts"
 import { useProjectCounts, useProjectsList } from "./projectsQueries.ts"
 
 // WHICH PROJECTS THE CONSOLE SHOWS — every project the server has OPEN, in the rail's order.
@@ -95,8 +96,8 @@ export function setFileProjects(projects: { slug: string; path: string }[]): voi
 /**
  * The API to read or open a local FILE with. A file names no project, and the reads are not React (a
  * query factory, a click interceptor, a batched resolver), so on the Console the project is the one
- * whose directory holds the path — the deepest, for a project nested in another — or the first open
- * project for a path outside them all. Every project's file gate is the same home-rooted one
+ * whose directory holds the path — the deepest, for a project nested in another — or, for a path outside
+ * them all, the open thread's, or the first open project. Every project's file gate is the same home-rooted one
  * (server/local-file.ts), so for an absolute path any of them answers alike; the owner is preferred
  * because it is also the one a RELATIVE path is resolved against. On a project's page it is plain `rpc`.
  */
@@ -110,7 +111,10 @@ function fileProject(path: string | undefined): { slug: string; path: string } |
   const owner = path
     ? fileProjects.filter((p) => path === p.path || path.startsWith(`${p.path}/`)).sort((a, b) => b.path.length - a.path.length)[0]
     : undefined
-  return owner ?? fileProjects[0]
+  if (owner) return owner
+  // A file outside them all is the open thread's: an HTML page wears the icon of the project it is asked of.
+  const thread = keyProject(topThreadSlug() ?? "")
+  return fileProjects.find((p) => p.slug === thread) ?? fileProjects[0]
 }
 
 /**

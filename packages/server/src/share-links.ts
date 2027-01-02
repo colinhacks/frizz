@@ -9,7 +9,7 @@ import { etagMatches } from "./compression.ts"
 import { HTML_PAGE_CSP, localFileEtag, localFileHeaders, type ServedLocalFile } from "./local-file.ts"
 import { DOCUMENT_ISOLATION_HEADERS } from "./local-origin.ts"
 import { normalizeLocalPath } from "./local-path.ts"
-import { pageScriptInserter } from "./page-sandbox.ts"
+import { pageScript, pageScriptInserter } from "./page-sandbox.ts"
 import { remoteReadablePath } from "./remote-reads.ts"
 import { LAUNCHER_SHARES_ENV, SHARE_ROUTE } from "./share-route.ts"
 import { shareGonePage } from "./supervisor-pages.ts"
@@ -62,6 +62,8 @@ export const SHARE_PAGE_CSP = HTML_PAGE_CSP.split("; ")
 export const MAX_SHARE_TTL_MS = 30 * 24 * 60 * 60_000
 export const DEFAULT_SHARE_TTL_MS = 24 * 60 * 60_000
 const TOKEN_BYTES = 32
+/** With no icon: whoever holds a link is not told which project the page came from. */
+const SHARE_PAGE_SCRIPT = pageScript()
 
 export interface ShareRecord {
   id: string
@@ -271,7 +273,7 @@ export function openShare(
 /** The answer's headers: the board's for a local file, with the stricter sandbox, and no Referer or index. */
 export function shareHeaders(file: ServedLocalFile): Record<string, string> {
   return {
-    ...localFileHeaders(file),
+    ...localFileHeaders(file, SHARE_PAGE_SCRIPT),
     ...(file.html ? { "content-security-policy": SHARE_PAGE_CSP } : {}),
     "referrer-policy": "no-referrer",
     "x-robots-tag": "noindex",
@@ -336,7 +338,7 @@ export function serveShare(
   // never come. The stream closes the descriptor.
   const body = createReadStream("", { fd, start: 0, end: file.size - 1 })
   // An HTML page passes through the script it is sent with (page-sandbox.ts), which ends after the file does.
-  const sent = file.html ? body.pipe(pageScriptInserter()) : body
+  const sent = file.html ? body.pipe(pageScriptInserter(SHARE_PAGE_SCRIPT)) : body
   sent.pipe(res, { end: false })
   sent.once("end", () => body.bytesRead < file.size ? res.destroy() : res.end())
   body.once("error", () => res.destroy())

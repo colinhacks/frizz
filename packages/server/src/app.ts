@@ -336,9 +336,9 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
     // Every page is sent with page-sandbox.ts's script at its start. `feedback=1` is the page inside Frizz's own frame (web PageFeedbackPage): the same bytes with the script
     // that reports selections and typed feedback appended, so an entity of its own, always read whole.
     const feedback = file.html && c.req.query("feedback") === "1"
-    const script = file.html ? pageScript(projectIconDataUri(ctx.project.id)) : undefined
+    const script = pageScript(file.html ? projectIconDataUri(ctx.project.id) : undefined)
     const compressible = file.html && file.size >= MIN_COMPRESS_BYTES && file.size <= LOCAL_FILE_COMPRESS_MAX_BYTES
-    const { "content-length": fileLength, ...common } = localFileHeaders(file, feedback, script)
+    const { "content-length": fileLength, ...common } = localFileHeaders(file, script, feedback)
     const headers: Record<string, string> = { ...common, ...(feedback ? { etag: pageBridgeEtag(common.etag!) } : { "content-length": fileLength! }), ...(compressible ? { vary: "Accept-Encoding" } : {}) }
     if (etagMatches(c.req.header("if-none-match"), headers.etag!)) {
       const { "content-length": _length, ...unchanged } = headers

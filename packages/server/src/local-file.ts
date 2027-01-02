@@ -304,7 +304,8 @@ export function localFileEtag(stat: { size: bigint; mtimeNs: bigint; ino: bigint
   return `W/"${stat.size.toString(36)}-${stat.mtimeNs.toString(36)}-${stat.ino.toString(36)}"`
 }
 
-export function localFileHeaders(file: ServedLocalFile, feedback = false, script?: PageScript): Record<string, string> {
+/** `script`: what an HTML page is sent with. Nothing else carries one. */
+export function localFileHeaders(file: ServedLocalFile, script: PageScript, feedback = false): Record<string, string> {
   // RFC 6266 / 5987: the name percent-encoded, plus the characters encodeURIComponent leaves alone.
   const name = encodeURIComponent(file.name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
   const inline = file.pdf || file.html
