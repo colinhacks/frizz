@@ -2488,6 +2488,11 @@ function signoffNudgeUnclosedLine(fence: UnclosedSignalFence): string {
   ].join("\n")
 }
 
+/** How a step carries a command, in the one wording both worker contracts and the sign-off reminder quote. Not a code
+ *  span in the step's line: that has no Copy button, and a click on the line ticks the step. "Indented" is what
+ *  keeps a three-backtick ```awaiting fence whole around it (signal-fence.ts). */
+export const STEP_COMMAND_RULE = "every command the human must run is a code block indented under the step, where it has a Copy button"
+
 function signoffNudgeText(needsInput: boolean, onGoal = false): string {
   return [
   `${SIGNOFF_NUDGE_MARKER} Nothing about your task has changed, and no new work is being asked of you.`,
@@ -2538,11 +2543,12 @@ function signoffNudgeText(needsInput: boolean, onGoal = false): string {
   ...(onGoal || !needsInput ? [] : ANSWERED_FENCE_LINES).map((line, i) => i === 0 ? `- ${line}` : line && `  ${line}`),
   "- `` ```awaiting `` with `steps:` — the human must PERFORM something you cannot: sign in, approve,",
   "  merge, press a button you may not. List each step as a `- ` line under `steps:`, written to be",
-  "  followed cold: a real Markdown link to every page and file it names, every command in a code span,",
-  "  every value the act needs written in. Frizz reads them verbatim. Detail the line cannot hold goes in",
-  "  a Markdown body indented under it after a blank line. Steps name the HUMAN as the wait,",
-  "  so the fence needs no other name and no `for:`, and the thread goes into their queue. Their Done",
-  "  comes back to you as their reply; anything else they need to say comes as a message of their own.",
+  "  followed cold: a real Markdown link to every page and file it names, every value the act needs",
+  `  written in, and ${STEP_COMMAND_RULE}.`,
+  "  Frizz reads them verbatim. Detail the line cannot hold goes in a Markdown body indented under it after",
+  "  a blank line. Steps name the HUMAN as the wait, so the fence needs no other name and no `for:`, and the",
+  "  thread goes into their queue. Their Done comes back to you as their reply; anything else they need to",
+  "  say comes as a message of their own.",
   "- A question you asked at an EARLIER rest and have not had answered: its card is still on screen",
   "  where you asked it, so leave it there. Only if the human has typed past it since, name it again",
   "  with a ```question fence carrying its `id:` alone under the paragraph it belongs to, which draws its",

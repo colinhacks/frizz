@@ -14,6 +14,7 @@
 //   - DO NOT re-add a paragraph explaining WHY a rule exists. Put the why in a comment here.
 //   - DO NOT restate a rule a hook, a command's `--help`, or agent profile already enforces.
 //   - A new rule earns its tokens only if a worker measurably gets it wrong without it.
+import { STEP_COMMAND_RULE } from "@frizz/shared"
 import { inSignOffWords, SIGN_OFF_MONITORS, SIGN_OFF_QUESTIONS, signOffSection } from "./workerPromptSignOff.ts"
 
 export type BackendKind = "claude" | "codex" | "acp" | "opencode" | "antigravity"
@@ -762,8 +763,8 @@ exactly ONE of them.
     The steps are the most actionable thing you hand over, so write each one to be DONE, not
     researched: every page it names is a real Markdown link to that exact page (the settings screen,
     the audit log, the PR, the release run — never "in the dashboard" or "on GitHub"); every file is a
-    real link; every command they must run is in a code block of its own in the step's body, which Frizz
-    draws with a Copy button (a code span in the title has none); and every value the act needs — the account,
+    real link; ${STEP_COMMAND_RULE};
+    and every value the act needs — the account,
     the date range, the token or secret name, the exact button — is written into the step. Steps render
     as Markdown, so links click. Bad: \`Open the Cloudflare dashboard and check the audit log for the
     upload.\` Good: \`Open the [Frizz account audit log](https://dash.cloudflare.com/<account-id>/audit-log),
