@@ -41,6 +41,13 @@ test("an older Done thread paged in while a dispatch is in flight does not land 
   assert.deepEqual(unlandedDispatches([entry(1)], dispatchMatchIds([thread("a", "active"), thread("old", "archived"), thread("new", "active")]), known), [])
 })
 
+test("a child thread read while a dispatch is in flight does not land it", () => {
+  const known = knownAs({ 1: ["a"] })
+  const thread = (id: string, parentSlug?: string) => ({ id, kind: "session", state: "open", runtime: "exited", dependsOn: [], ...(parentSlug ? { parentSlug } : {}) }) as unknown as ThreadView
+  // A finished thread was opened, and its resting children came with it.
+  assert.deepEqual(unlandedDispatches([entry(1)], dispatchMatchIds([thread("a"), thread("helper", "finished")]), known).map((e) => e.key), [1])
+})
+
 test("a thread that was already on the board when the dispatch was sent never lands it", () => {
   const known = knownAs({ 1: ["a", "b"] })
   assert.deepEqual(unlandedDispatches([entry(1)], board("b", "a"), known).map((e) => e.key), [1])

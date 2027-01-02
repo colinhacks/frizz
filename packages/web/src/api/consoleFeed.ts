@@ -14,7 +14,7 @@ import { invalidateInteractionQueries } from "./interaction-cache.ts"
 import { rpcFor } from "./rpc.ts"
 import { writeTranscriptPush } from "./transcript-push.ts"
 import { cachedMessages, expandBoardDelta, serverTakes, TranscriptTails, WS_PATCH_QUERY, type ServerTakes } from "./wirePatch.ts"
-import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, readParentsOf, setDoneSource } from "../lib/doneHistory.ts"
+import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, readFamiliesOf, readResting, setDoneSource } from "../lib/doneHistory.ts"
 import { setSessionSource } from "../lib/sessionHistory.ts"
 import { setMessageSource } from "../lib/messageSearch.ts"
 
@@ -255,10 +255,16 @@ class ProjectFeed {
     setDoneSource(project, {
       boardDone: (input) => rpcFor(project).boardDone(input),
       boardThreads: (input) => rpcFor(project).boardThreads(input),
+      boardChildren: (input) => rpcFor(project).boardChildren(input),
       hold: (threads) => {
         const board = store.board ?? staged
         if (board) holdProjectThreads(board, project, threads)
       },
+      put: (threads) => {
+        const board = store.board ?? staged
+        if (board) board.threads = threadsWithDelta(board.threads, threads.map((t) => keyThread(project, t)), [])
+      },
+      threads: () => (store.board ?? staged)?.threads ?? [],
       key: (slug) => threadKey(project, slug),
     })
     // Its older outside sessions, for the palette's search (lib/sessionHistory.ts). `openSession` answers
@@ -618,9 +624,10 @@ class ProjectFeed {
               this.resume.resync()
               return true
             }
-            noteBoardDelta(this.project, whole.removed.map((slug) => threadKey(this.project, slug)), whole.meta)
+            noteBoardDelta(this.project, whole)
             mergeDelta(board, this.project, whole)
-            readParentsOf(this.project, whole.upserts, (key) => board.threads.some((t) => t.id === key))
+            readFamiliesOf(this.project, whole.upserts, (key) => board.threads.some((t) => t.id === key))
+            readResting(this.project, whole.resting)
             this.seq = event.seq
             this.resume.progressed()
             return true

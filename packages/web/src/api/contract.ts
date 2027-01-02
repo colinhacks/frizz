@@ -49,6 +49,8 @@ import type {
   OpenSessionInput,
   OpenSessionResult,
   BoardDonePage,
+  BoardChildrenInput,
+  BoardChildrenPage,
   BoardThreadsInput,
   BoardThreadsResult,
   BoardDeltasResult,
@@ -306,6 +308,8 @@ export interface Api {
   boardDone(input: BoardDoneInput): Promise<BoardDonePage>
   // Threads by slug, whatever the board read held: a route or a link to a Done thread it left out.
   boardThreads(input: BoardThreadsInput): Promise<BoardThreadsResult>
+  // The resting children of Done threads the board read left out: a thread's as it is shown, or a search.
+  boardChildren(input: BoardChildrenInput): Promise<BoardChildrenPage>
   // The threads of every OTHER open project, by name: what the palette finds past a project page's board.
   searchThreads(input: ThreadSearchInput): Promise<ThreadSearchResult>
   // The outside sessions the board does not show, by title: the palette's older sessions.
@@ -680,6 +684,7 @@ export const PROCEDURES = {
   boardDeltas: "query",
   boardDone: "query",
   boardThreads: "query",
+  boardChildren: "query",
   searchThreads: "query",
   searchSessions: "query",
   searchMessages: "query",

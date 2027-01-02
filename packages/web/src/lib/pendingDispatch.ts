@@ -1,6 +1,6 @@
 import { useMemo } from "react"
 import { proxy, useSnapshot } from "valtio"
-import { windowableDone, type ThreadView } from "@frizz/shared"
+import { isChildThread, windowableDone, type ThreadView } from "@frizz/shared"
 import { createListeners } from "./listeners.ts"
 import { bareSlug, keyProject, splitThreadKey, threadKey } from "./threadKey.ts"
 
@@ -151,13 +151,14 @@ export function unlandedDispatches(
 }
 
 /**
- * The board ids a pending dispatch may be matched against: every thread but a settled Done one. A board
- * holds only its newest Done threads (lib/doneHistory.ts), so an older one arrives later, by a page, a
- * search hit or a lookup, and a dispatch still in flight would claim it as its own row and drop its
- * "Starting" row early. A thread just dispatched is never a settled Done thread.
+ * The board ids a pending dispatch may be matched against: every thread but a settled Done one and a child.
+ * A board holds only its newest Done threads, and a Done thread's resting children only once that thread is
+ * shown (lib/doneHistory.ts), so the rest arrive later, by a page, a search hit or a lookup, and a dispatch
+ * still in flight would claim one as its own row and drop its "Starting" row early. A thread just dispatched
+ * is neither: a child is started by another thread, never from here.
  */
 export function dispatchMatchIds(threads: readonly ThreadView[]): Set<string> {
-  return new Set(threads.flatMap((t) => (windowableDone(t) ? [] : [t.id])))
+  return new Set(threads.flatMap((t) => (windowableDone(t) || isChildThread(t) ? [] : [t.id])))
 }
 
 /** This surface's pending dispatches (`project` as useProjectScope gives it; `boardProject` scopes a project page). */
