@@ -4,7 +4,7 @@ import { deltaAction } from "@frizz/shared"
 import { store, setBoard, applyDelta, openThread } from "../store.ts"
 import { noteServerBootId } from "./boot.ts"
 import { clearBoardSaved, keepBoard, markBoardSaved } from "../lib/savedBoards.ts"
-import { readingChildren } from "../lib/doneHistory.ts"
+import { childrenLeftOut, readingChildren } from "../lib/doneHistory.ts"
 import { isConsolePath, projectSlug } from "../lib/base-path.ts"
 import { boardThreadHref } from "../lib/router.ts"
 import { expandBoardDelta } from "./wirePatch.ts"
@@ -28,6 +28,7 @@ export class BoardStream {
   // The boot the held board and its seq belong to. A seq means nothing across a server restart.
   private boot: string | null = null
   private readonly applied: () => void
+  private readonly behind: () => boolean
   private readonly resync: () => void
   private readonly interactionsInvalidated: (
     event: Extract<ServerEvent, { type: "interactions-invalidated" }>,
@@ -41,11 +42,13 @@ export class BoardStream {
     ) => void = () => {},
     projectsChanged: () => void = () => {},
     applied: () => void = () => {},
+    behind: () => boolean = () => false,
   ) {
     this.resync = resync
     this.interactionsInvalidated = interactionsInvalidated
     this.projectsChanged = projectsChanged
     this.applied = applied
+    this.behind = behind
   }
 
   // Forget the held board's seq — for a board that no longer applies (another project), so any stray
@@ -78,7 +81,7 @@ export class BoardStream {
   }
 
   /**
-   * Draw the board this phone kept from last time (lib/savedBoards.ts) while the live one is on its way. It
+   * Draw the board this page or this phone kept (lib/savedBoards.ts) while the live one is on its way. It
    * is a board whose connection dropped: the read replaces it, or a catch-up from its seq carries it on. Its
    * boot is not news of the server's, so `noteServerBootId` is not told.
    */
@@ -86,13 +89,13 @@ export class BoardStream {
     if (store.board !== null || !setBoard(state.board, true)) return
     this.boot = state.bootId
     this.currentSeq = state.seq
-    markBoardSaved("", savedAt)
+    markBoardSaved("", savedAt, state.board.projectId)
   }
 
   /** The server vouched for the board on the page: nothing waits on it any more, and it is kept for next time. */
-  private live(): void {
-    if (isConsolePath()) return
-    clearBoardSaved("")
+  live(): void {
+    if (isConsolePath() || this.behind()) return
+    clearBoardSaved("", store.board?.projectId)
     const named = store.board?.projectSlug
     const project = named ?? projectSlug()
     if (!project) return
@@ -100,7 +103,9 @@ export class BoardStream {
     keepBoard(project, () => {
       const held = this.held()
       const board = store.board
-      return held && board && board.projectSlug === named && !readingChildren("") ? { ...held, board: () => board } : null
+      if (!held || !board || board.projectSlug !== named || readingChildren("")) return null
+      const leftOut = childrenLeftOut("")
+      return { ...held, board: () => ({ ...board, ...leftOut }) }
     })
   }
 
