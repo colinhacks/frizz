@@ -3544,7 +3544,7 @@ export function createBoard(
         }
         pendingInteractionCache.set(row.slug, { sessionId: row.session_id, presence: interactionPresence })
       }
-      const tele = tailer.get(row.slug, row)
+      const tele = tailer.get(row.slug, row) ?? tailer.savedReading?.(row)
       const legacyTerminal = legacyTerminalCache.has(row.slug)
       const faults = questionFaults(row.slug)
       // THE ARCHIVED-VIEW MEMO. See ArchivedViewInputs for what a memoized view is keyed on and why a

@@ -65,7 +65,7 @@ import { sanitizeProviderChildEnvironment } from "./backend/claude-agent-sdk.ts"
 import { commandWatchEnvironment, createCommandWatchService, type CommandWatchService } from "./command-watch.ts"
 import { needsFreshProcessForLimit } from "./backend/usage-limit.ts"
 import { compactBeforeWake } from "./cold-wake-compaction.ts"
-import { onClaudeModelsResolved, peekClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
+import { confirmedClaudeModels, keepClaudeModels, onClaudeModelsResolved, peekClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
 import { claudeModelUpgradeDue, claudeUpgradeCandidate, SERVER_STARTED_AT_MS } from "./backend/claude-model-upgrade.ts"
 import { detectGithub, type GithubDetection } from "./github.ts"
 import { isRuntimeDeferred } from "./runtime-deferral.ts"
@@ -1343,6 +1343,8 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
   // frozen by a dead app-server reads "in-flight" forever on its own. Without this the board spins
   // such a thread on `running` and never queues it (live stall 2026-07-22).
   let queuePinnedThreads = getSettings(storage, home).queuePinnedThreads === true
+  // Before the first build, under the gate of the probe that writes it (below).
+  if (process.env.FRIZZ_WAKERS_OFF !== "1") keepClaudeModels(join(frizzRoots().cache, "claude-models.json"))
   board = createBoard(project, storage, bus, tailer, bootId, {
     queuePinnedThreads: () => queuePinnedThreads,
     questionFaults: (slug) => questionFaults.of(slug),
@@ -1574,7 +1576,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
         // wake is the first input after a compaction as often as an operator's message is.
         const upgradeCandidate = claudeUpgradeCandidate({ stateDir: project.stateDir, projectId: project.id, storage, telemetry: tailer.get(slug), bridge: claudeBroker }, row)
         const upgrade = upgradeCandidate
-          ? claudeModelUpgradeDue(upgradeCandidate, { catalogue: peekClaudeModels(), nowMs: Date.now(), serverStartedAtMs: SERVER_STARTED_AT_MS })
+          ? claudeModelUpgradeDue(upgradeCandidate, { catalogue: confirmedClaudeModels(), nowMs: Date.now(), serverStartedAtMs: SERVER_STARTED_AT_MS })
           : undefined
         if (upgrade?.due) frizzLog.info("server", `${slug}: compacted on ${upgrade.from}; this wake starts a fresh worker on ${upgrade.to}`)
         const settings = getSettings(storage, home)
