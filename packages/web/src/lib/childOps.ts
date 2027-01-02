@@ -94,6 +94,8 @@ export const CHILD_THREAD_BLOCKED_TITLE = "needs you — it stopped on something
 // A child resting on a wait of its OWN (a quiet `watching`/`working` park: its PR's CI, its timer). Its
 // rest is not a handoff yet, so its parent is still waiting on it; the row says so instead of "rested".
 export const CHILD_THREAD_WAITING = "waiting"
+/** What the placeholder of a child thread not read yet says, and its fade's clock. */
+export const CHILD_THREAD_LOADER_LABEL = "Loading child thread"
 export const CHILD_THREAD_WAITING_TITLE = "waiting on a wait of its own — it reports to this thread when that ends"
 
 // ── HOW MUCH the child has done — the quiet counter beside its current step ──────────────────────

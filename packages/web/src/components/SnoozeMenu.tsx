@@ -21,6 +21,7 @@ import { Dialog } from "./ui/Dialog.tsx"
 import { Menu, MenuContent, MenuItem, MenuItemIcon, MenuSeparator, MenuTrigger } from "./ui/Menu.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { sameFields, sameProps } from "../lib/sameWhileEqual.ts"
+import { NO_AUTOFILL } from "../lib/autofill.ts"
 
 // THE SNOOZE VERB: an alarm clock in the thread header's action strip whose click opens every preset.
 //
@@ -366,7 +367,7 @@ function CustomSnoozeDialog({ thread, onSnoozed, onClose }: { thread: ThreadView
             focused: the dialog exists to write one, and the time above already carries a sane default. */}
         <textarea
           id={promptInputId}
-          data-1p-ignore
+          {...NO_AUTOFILL}
           autoFocus
           rows={3}
           maxLength={SNOOZE_PROMPT_MAX}

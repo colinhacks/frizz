@@ -1,11 +1,11 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { activeBandThread, boardAskThread, boardQueuedThread, childHeldOnHuman, isChildThread, queuedThread, sectionOf, threadBandAt, type ThreadView } from "@frizz/shared"
+import { activeBandThread, boardAskThread, boardQueuedThread, childHeldOnHuman, childThreadWaiting, isChildThread, queuedThread, sectionOf, threadBandAt, type ThreadView } from "@frizz/shared"
 import { isPinned, queued, sectionThreads } from "../groups.ts"
 import { consoleDone, consolePinned, consoleQueue, consoleRunning, consoleSnoozed } from "./consoleBoard.ts"
 import { phoneBands } from "./mobileTriage.ts"
 import { settledThread } from "./boardPartition.ts"
-import { childThreadIndex, childThreadsOf, childThreadStartedAt, childThreadState, childThreadWaiting, heldChildState, railChildThread } from "./childThreads.ts"
+import { childThreadIndex, childThreadsOf, childThreadStartedAt, childThreadState, heldChildState, keepPlaces, missingChildThreads, railChildThread } from "./childThreads.ts"
 import { queueOpsCounts } from "./queueOpsCounts.ts"
 import { threadOps } from "./threadOps.ts"
 
@@ -205,4 +205,19 @@ test("the sidebar draws a child only while it has something going on of its own"
   assert.deepEqual(ids([...childShapes, gated].filter(childThreadWaiting)), ["c-quiet-park"], "only the child parked on a wait of its own reads waiting")
   // The parent's own surfaces still list every open child, resting on a handoff or not.
   assert.ok(ids(childThreadsOf([parent, ...childShapes], "parent")).includes("c-handoff"))
+})
+
+test("a parent says how many children a board left out, and reading them moves no row already drawn", () => {
+  const working = thread("c-late", { parentSlug: "parent", runtime: "running", spawnedAt: "2026-11-04T10:30:00.000Z" })
+  const early = thread("c-early", { parentSlug: "parent", spawnedAt: "2026-11-04T10:10:00.000Z" })
+  const family = thread("parent", { openChildren: 2 })
+  assert.equal(missingChildThreads([family, working], family), 1)
+  assert.equal(missingChildThreads([family, working, early], family), 0)
+  assert.equal(missingChildThreads([family], undefined), 0)
+  const before = childThreadsOf([family, working], "parent")
+  const after = childThreadsOf([family, working, early], "parent")
+  assert.deepEqual(ids(after), ["c-early", "c-late"])
+  assert.deepEqual(ids(keepPlaces(before, after)), ["c-late", "c-early"])
+  assert.deepEqual(ids(keepPlaces(after, before)), ["c-late"], "a child that is gone leaves no row")
+  assert.deepEqual(queueOpsCounts(family, [], before, 1).map(({ key, n, states }) => ({ key, n, states })), [{ key: "child", n: 2, states: ["running", "rested"] }])
 })

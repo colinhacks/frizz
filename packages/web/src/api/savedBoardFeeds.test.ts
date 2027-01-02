@@ -305,6 +305,12 @@ test("a thread the kept board lacks is asked for, not called missing", async () 
   assert.equal(store.routeThreadSlug, "started-since")
   assert.equal(inFlight("boardThreads", "acme").length, 1)
   store.routeThreadSlug = null
+
+  // Nor does it say how many resting children the server leaves out by now, so the palette asks for those too.
+  const { searchDone } = await import("../lib/doneHistory.ts")
+  const search = searchDone("old")
+  assert.equal(inFlight("boardChildren", "acme").length, 1)
+  search.cancel()
 })
 
 test("the Console draws each project's kept board, connects to the ones the server names, and marks each until it answers", async () => {

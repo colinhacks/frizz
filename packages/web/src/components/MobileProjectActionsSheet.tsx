@@ -8,7 +8,6 @@ import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_SOLID, SheetKeyboardFoote
 import { shortPath } from "./MobileProjectRows.tsx"
 import {
   DELETE_THREADS_LABEL,
-  NAME_FIELD_PROPS,
   REMOVE_SUMMARY,
   RENAME_FOLDER_LABEL,
   RenameAddress,
@@ -18,6 +17,7 @@ import {
   removeLabel,
   renameLabel,
   useMayChangeProjects,
+  useNameFieldProps,
   useProjectActions,
   useRemoveProject,
   useRenameProject,
@@ -367,6 +367,7 @@ function RenamePage({ project, home, rename, fieldRef, back }: {
   fieldRef: RefObject<HTMLInputElement | null>
   back: () => void
 }) {
+  const nameField = useNameFieldProps()
   return (
     <form
       id="mobile-project-rename"
@@ -385,7 +386,7 @@ function RenamePage({ project, home, rename, fieldRef, back }: {
           // Read-only while saving, never disabled: a disabled field loses the focus, and the keyboard with it,
           // so an error would come back with nothing to type into.
           readOnly={rename.pending}
-          {...NAME_FIELD_PROPS}
+          {...nameField}
           // The sheet, not the page under it, owns this Escape (see ThreadSheet's data-claims-escape).
           data-claims-escape
           // 16px, or iOS zooms the page into the field and leaves it zoomed after the sheet closes.

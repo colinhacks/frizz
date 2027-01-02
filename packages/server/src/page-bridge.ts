@@ -18,6 +18,7 @@ import { createHash } from "node:crypto"
 const BRIDGE = String.raw`(() => {
   "use strict"
   if (window.parent === window) return
+  const began = performance.now()
   const CONTEXT = 32
   const SKIP = "script, style, noscript, template, textarea, select, option, [hidden]"
   const HEADINGS = "h1, h2, h3, h4, h5, h6"
@@ -257,12 +258,21 @@ const BRIDGE = String.raw`(() => {
     post({ type: "rects", draft: draft ? at("") : null, focus: focus ? at(focus) : null, selection: selection ? box(selection.range.getBoundingClientRect()) : null })
   }
 
+  // Said once a frame as well as on "hashchange", which "history.replaceState" does not fire.
+  let toldHash = null
+  function tellHash() {
+    if (location.hash === toldHash) return
+    toldHash = location.hash
+    post({ type: "hash", hash: toldHash })
+  }
+
   let queued = 0
   let painted = false
   const repaint = () => {
     if (queued) return
     queued = requestAnimationFrame(() => {
       queued = 0
+      tellHash()
       // A page with nothing on it to follow is left alone, whatever it animates.
       const any = comments.length > 0 || draft !== null || picking || readSelection() !== null
       if (any || painted) paint()
@@ -486,6 +496,9 @@ const BRIDGE = String.raw`(() => {
           try { if (field) writeField(field, JSON.parse(state)) } catch {}
         }
         if (message.scroll) scrollTo({ left: message.scroll.x, top: message.scroll.y, behavior: "instant" })
+        // What it said while it waited behind the page being read was not taken.
+        toldHash = null
+        tellHash()
       }
     }
   }
@@ -505,6 +518,15 @@ const BRIDGE = String.raw`(() => {
       if (at && isField(at)) at.scrollIntoView({ block: "nearest" })
     })
     addEventListener("load", repaint)
+    addEventListener("hashchange", tellHash)
+    // A page that reloads itself ("Start over") asks as another site and is refused, so the board loads it afresh. One
+    // that leaves the moment it has loaded would do so again on every load, so it is let go.
+    addEventListener("pagehide", (event) => {
+      if (event.persisted || !(navigator.userActivation?.hasBeenActive || performance.now() - began > 1000)) return
+      // A hash set on the way out has not been heard of yet.
+      tellHash()
+      post({ type: "leaving" })
+    })
     new MutationObserver((records) => {
       if (records.every((r) => host.contains(r.target))) return
       if (records.some((r) => r.type !== "attributes" || r.attributeName === "hidden")) {

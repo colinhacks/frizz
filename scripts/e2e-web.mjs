@@ -96,6 +96,7 @@ const NEEDS_REAL_STACK = [
   "packages/web/src/components/projectGridReorder.e2e.test.ts",
   "packages/web/src/components/transcriptComments.e2e.test.ts",
   "packages/web/src/components/diffComments.e2e.test.ts",
+  "packages/web/src/components/diagramEdits.e2e.test.ts",
   "packages/web/src/components/turnChanges.e2e.test.ts",
   "packages/web/src/components/touchReturn.e2e.test.ts",
   "packages/web/src/components/dispatchedPromptFirst.e2e.test.ts",

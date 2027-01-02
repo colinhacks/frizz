@@ -11,6 +11,7 @@ import type { AwaitingItemKind, BoardDelta, BoardSnapshot, ClaudeModel, ThreadVi
 import { standingQuestions, type QuestionFenceFault } from "./question-fences.ts"
 import { keepsSignOffFile } from "./sign-off-mode.ts"
 import { AskedQuestionSchema, BoardDiffer, boardLabelCatalog, childHeldOnHuman, normalizeThreadLabel, sortThreadLabels, catchUpDeltas, activeBandThreadAt, doneBandThread, githubReadingStale, PermissionMode, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, restsOnOwedSteps, isDirectSubAgent, hasLiveSubAgents, splitDoneFrontmatter, standingSnooze, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, signOffFirstLine, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
+import { countOpenChildren, pageDelta } from "./board-window.ts"
 import type { Bus } from "./bus.ts"
 import type { Project } from "./project.ts"
 import { isHeadlessRow, isBrokerClaudeRow, sessionTitleLocked, type ThreadQuestionRow } from "./storage.ts"
@@ -3544,7 +3545,7 @@ export function createBoard(
         }
         pendingInteractionCache.set(row.slug, { sessionId: row.session_id, presence: interactionPresence })
       }
-      const tele = tailer.get(row.slug, row)
+      const tele = tailer.get(row.slug, row) ?? tailer.savedReading?.(row)
       const legacyTerminal = legacyTerminalCache.has(row.slug)
       const faults = questionFaults(row.slug)
       // THE ARCHIVED-VIEW MEMO. See ArchivedViewInputs for what a memoized view is keyed on and why a
@@ -3683,6 +3684,7 @@ export function createBoard(
     armSnoozeWake(sessionThreads, assembledAtMs)
     if (!unread) notifyNeedsYou(sessionThreads)
     const threads = [...sessionThreads, ...buildForeignThreads()]
+    countOpenChildren(threads, shippedViewOr)
     // What this build ships, whatever it ships: a thread that left the board leaves this too.
     const shipped = new Map<string, ThreadView>()
     for (const t of threads) shipped.set(t.id, t)
@@ -3762,7 +3764,7 @@ export function createBoard(
     const d = differ.diff(snapshot)
     if (!d) return
     const event: BoardDelta = { type: "board-delta", seq: d.seq, bootId, upserts: d.upserts, removed: d.removed, ...(d.meta ? { meta: d.meta } : {}) }
-    bus.publish(event)
+    bus.publish(pageDelta(event, snapshot.threads))
   }
 
   // A RESUME FROM ANY SEQ OF THIS BOOT, as one squashed delta (BoardDiffer.since). Until 2026-12-04 this
@@ -3772,7 +3774,8 @@ export function createBoard(
   // a 470-thread board, per project. The differ already holds every thread's current view; all a resume
   // adds is a seq per thread and a tombstone per removal, so it reaches back the whole boot at the cost
   // of the threads that changed, and holds no superseded view at all.
-  const deltasSince = (seq: number): BoardDelta[] | null => catchUpDeltas(differ, seq, bootId)
+  const deltasSince = (seq: number): BoardDelta[] | null =>
+    catchUpDeltas(differ, seq, bootId)?.map((event) => pageDelta(event, cached?.threads ?? [])) ?? null
 
   // FULL rebuild: recompute registered-file migration metadata, then assemble.
   async function rebuildOnce(): Promise<BoardSnapshot> {

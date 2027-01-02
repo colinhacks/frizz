@@ -46,6 +46,29 @@ export function Bone({ className, style }: { className: string; style?: CSSPrope
   return <span aria-hidden className={`skeleton-bone block ${className}`} style={{ ...style, animationDelay: `${phase}ms` }} />
 }
 
+const LINE_WIDTHS = ["64%", "47%", "72%", "55%"]
+
+/** A name still on its way, in a row whose other parts are known: a bone on the row's own line of text, `index`
+ *  picking its width so a stack of them reads as names. `label` is what the wait is, said to a screen reader.
+ *  `wrapped`: a full line above that one, for a name that takes two. */
+export function LineBone({ label, index, wrapped = false }: { label: string; index: number; wrapped?: boolean }) {
+  const reveal = useSkeletonReveal(label)
+  const last = LINE_WIDTHS[index % LINE_WIDTHS.length]!
+  return (
+    <>
+      <span className="sr-only">{label}</span>
+      {(wrapped ? ["94%", last] : [last]).map((width, line) => (
+        <span key={line} className="relative block">
+          &nbsp;
+          <span className="skeleton-reveal" style={reveal}>
+            <Bone className="absolute inset-y-0 left-0 my-auto h-2 rounded-full" style={{ width }} />
+          </span>
+        </span>
+      ))}
+    </>
+  )
+}
+
 /** How long a placeholder takes to fade out once what it waited for has landed. Matches styles.css `.skeleton-exit`. */
 const SKELETON_EXIT_MS = 160
 

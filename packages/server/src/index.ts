@@ -57,6 +57,7 @@ import {
   safeSameOriginTarget,
   VOUCHED_HEADER,
 } from "./local-origin.ts"
+import { pageKeyHolds } from "./page-key.ts"
 import { refuseOrigin } from "./supervisor-pages.ts"
 import { auditRemoteRefusal, callerAccess, isRemoteCaller } from "./remote-gate.ts"
 import { remoteRefusedMessage } from "./remote-refusal.ts"
@@ -1546,6 +1547,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
           fetchDest: firstValue(req.headers["sec-fetch-dest"]),
           vouched: req.headers[VOUCHED_HEADER] !== undefined,
           rpcCall: req.headers[RPC_CALL_HEADER] !== undefined,
+          pageKey: pageKeyHolds(ctx!.project.stateDir, url.slice(reqPath.length)),
         })
         if (!isTrustedLocalHttpRequest(req.headers, port, allowMissingOrigin)) {
           refuseOrigin(req, res)

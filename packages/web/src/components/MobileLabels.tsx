@@ -4,6 +4,7 @@ import type { BoardLabel, ThreadView } from "@frizz/shared"
 import { useBackDismiss } from "../lib/backDismiss.ts"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { setLabelFilter, useLabelFilterControl, useLabelStyle } from "../lib/threadLabels.ts"
+import { NO_AUTOFILL } from "../lib/autofill.ts"
 import { MobileBottomSheet, SheetPageTitle } from "./MobileBottomSheet.tsx"
 import { PHONE_HEADER_HIT_SPLIT, PHONE_HEADER_HIT_Y } from "./PhoneSettingsButton.tsx"
 import { editThreadLabel, LabelDotStack, useLabelChoices } from "./ThreadLabels.tsx"
@@ -69,7 +70,7 @@ export function ThreadLabelsPage({ thread, back }: { thread: ThreadView; back: (
           aria-label="Filter or create a label"
           data-phone-label-input
           spellCheck={false}
-          autoComplete="off"
+          {...NO_AUTOFILL}
           autoCapitalize="none"
           autoCorrect="off"
           enterKeyHint="done"

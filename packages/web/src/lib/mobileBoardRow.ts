@@ -3,7 +3,7 @@ import type { SessionIndicatorKind } from "../groups.ts"
 import { awaitingProse, awaitingWaitClause, hintGloss } from "./awaitingPresentation.ts"
 import { snoozeState } from "./snooze.ts"
 import { toolActivityLabel } from "./toolActivity.ts"
-import { limitResumeWhen, limitWindowName, networkBlockShortLabel, networkResumeWhen, stallReason } from "./stopReason.ts"
+import { limitPauseLabel, limitResumeWhen, limitWindowName, networkBlockShortLabel, networkResumeWhen, stallReason } from "./stopReason.ts"
 
 // THE PHONE BOARD ROW'S SECOND LINE — what the thread wants, in one line.
 //
@@ -248,7 +248,7 @@ function ownLine(
   // (maintainer: no label that narrates state).
   if (kind === "limit") {
     const when = limitResumeWhen(t.limitPause)
-    const which = limitWindowName(t.limitPause?.window)
+    const which = t.limitPause?.window === "plan" ? limitPauseLabel(t.limitPause) : limitWindowName(t.limitPause?.window)
     return { text: `${which.charAt(0).toUpperCase()}${which.slice(1)} — ${when ? `continues ${when}` : "Retry to continue"}` }
   }
   if (kind === "network") {
