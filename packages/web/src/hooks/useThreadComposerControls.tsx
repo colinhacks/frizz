@@ -59,6 +59,7 @@ function controlsView(thread: ThreadView) {
     profilePendingEffort: thread.profilePendingEffort,
     permissionMode: thread.permissionMode,
     runningModelLabel: thread.runningModelLabel,
+    account: thread.account,
     modelUpgrade: thread.modelUpgrade,
     followUpBlocked: threadFollowUpBlocked(thread),
     permissionBlocked: threadPermissionBlockedReason(thread),
@@ -212,6 +213,8 @@ export function useThreadComposerControls(slug: string): { busy: boolean; footer
           side="top"
           className="max-w-[20rem]"
           runningModelLabel={thread.runningModelLabel}
+          // A named account is for good (server account-helper.ts), so the menu states it and offers no other.
+          accounts={thread.account ? { list: [], picked: { id: thread.account, name: thread.account } } : undefined}
           upgrade={thread.modelUpgrade && thread.runningModelLabel
             ? {
                 latest: thread.modelUpgrade.label,

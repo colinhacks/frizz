@@ -263,6 +263,9 @@ function shortHash(text: string): string {
 export const draftKey = {
   dispatch: (projectDir: string | undefined) => `dispatch:${projectDraftScope(projectDir)}:new`,
   dispatchProject: () => DISPATCH_PROJECT_DRAFT_KEY,
+  // The account picked for that thread (lib/threadAccounts.ts), beside its words: the two are sent, cleared and
+  // put back together. The prefix comes first, so whatever key it is handed, the pick is shared with the words.
+  dispatchAccount: (promptKey: string) => `dispatch:account:${promptKey}`,
   followUp: (projectDir: string | undefined, slug: string, sessionId?: string) => `followup:${threadDraftScope(projectDir, slug)}:${encodeURIComponent(sessionId ?? "unowned")}`,
   adopt: (projectDir: string | undefined, slug: string) => `adopt:${threadDraftScope(projectDir, slug)}`,
   // The ⌘I excerpts staged in that box (store.composerContext), as JSON beside its text. Under the box's own

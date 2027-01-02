@@ -2,7 +2,8 @@ import { proxy } from "valtio"
 import type { AccountBackend, DispatchInput } from "@frizz/shared"
 import { rpcFor } from "../api/rpc.ts"
 import { showToast, store } from "../store.ts"
-import { draftStore } from "./drafts.ts"
+import { draftKey, draftStore } from "./drafts.ts"
+import { encodeAccountPick, type AccountPick } from "./threadAccounts.ts"
 import { rememberDispatchedPrompt } from "./dispatchedPrompt.ts"
 import { openStartedThread, openStartedThreadOnProject, screenNow } from "./openStartedThread.ts"
 import { beginDispatch, dispatchAnswered, dispatchedThreadId, dispatchFailed } from "./pendingDispatch.ts"
@@ -25,6 +26,7 @@ export interface StashedDispatchAuth {
   promptKey: string
   input: DispatchInput
   submittedDraft: string
+  submittedAccount?: AccountPick
   openOnSuccess: boolean
 }
 
@@ -75,6 +77,8 @@ export interface RunThreadDispatchOptions {
   promptKey: string
   input: DispatchInput
   submittedDraft: string
+  /** The account picked for this thread, which goes back beside the words when the start fails. */
+  submittedAccount?: AccountPick
   /** Open the started thread automatically once the board holds it (desktop: true; phone: false). */
   openOnSuccess: boolean
   /** Called once the RPC settles (success or error), for forms that stay mounted (Sidebar, FirstTaskView). */
@@ -92,7 +96,7 @@ export interface RunThreadDispatchOptions {
  * The caller clears the draft before calling (or lets this clear it) and may unmount immediately after.
  */
 export function runThreadDispatch(opts: RunThreadDispatchOptions): Promise<void> {
-  const { project, promptKey, input, submittedDraft, openOnSuccess, onSettled, onError, onAuthRequired } = opts
+  const { project, promptKey, input, submittedDraft, submittedAccount, openOnSuccess, onSettled, onError, onAuthRequired } = opts
   const client = opts.rpcClient ?? rpcFor(project)
   const backend = input.backend ?? "claude"
   const fromProjects = isProjectsPage()
@@ -136,7 +140,12 @@ export function runThreadDispatch(opts: RunThreadDispatchOptions): Promise<void>
       dispatchFailed(pendingKey)
       // A submit clears before the RPC starts. Restore only into a still-empty field so retry is
       // effortless without overwriting text typed during the failed request.
-      if (!draftStore.get(promptKey)) draftStore.set(promptKey, submittedDraft || input.prompt)
+      if (!draftStore.get(promptKey)) {
+        draftStore.set(promptKey, submittedDraft || input.prompt)
+        // And the account it was to start on: a retry that quietly went to the signed-in one is the mistake the
+        // pick was made to prevent.
+        if (submittedAccount) draftStore.set(draftKey.dispatchAccount(promptKey), encodeAccountPick(submittedAccount))
+      }
       onSettled?.()
       const error = err instanceof Error ? err : new Error(String(err))
       // Server-side auth preflight rejection (the client gate can miss on a stale snapshot): open the
@@ -153,6 +162,7 @@ export function runThreadDispatch(opts: RunThreadDispatchOptions): Promise<void>
             promptKey,
             input,
             submittedDraft,
+            submittedAccount,
             openOnSuccess,
           }
         }

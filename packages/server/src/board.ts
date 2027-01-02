@@ -2837,6 +2837,8 @@ function sessionThreadView(
     deliveryInFlight: deliveryInFlight || undefined,
     lastUserAt: tele?.lastUserAt,
     lastHumanAt: tele?.restFromSpawner ? undefined : tele?.restFromAt,
+    // The named account it runs on. Absent on a thread that follows whichever account is signed in.
+    account: row.account_id ? row.account_name || row.account_id : undefined,
     // Runtime provider-auth rejection (claude-auth plan): only the typed category travels — the raw
     // error/provider text never leaves the server. Drives the trusted sign-in recovery card in ChatView.
     providerFault: tele?.authFault

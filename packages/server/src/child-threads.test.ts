@@ -18,7 +18,7 @@ import type { DispatchOptions } from "./dispatch.ts"
 import type { Project } from "./project.ts"
 import { parentTimeline, syncQuestionFences } from "./question-fences.ts"
 import { createRouter } from "./router.ts"
-import { createScheduler } from "./scheduler.ts"
+import { createLimitWallBook, createScheduler } from "./scheduler.ts"
 import { createStorage, type SessionRow, type Storage } from "./storage.ts"
 import { createTailer, type SessionTelemetry, type Tailer } from "./tailer.ts"
 import { buildWorkerPrompt } from "./workerPrompt.ts"
@@ -436,7 +436,7 @@ test("a parent resting on a working child can be snoozed until activity, and the
 })
 
 /** A router over one real storage whose dispatcher records what it is asked to start. */
-function routerHarness(t: { after: (fn: () => void) => void }, childThreads: boolean) {
+function routerHarness(t: { after: (fn: () => void) => void }, childThreads: boolean, over: Partial<AppContext> = {}) {
   const { storage, project } = sandbox(t)
   const snapshot = { threads: [] } as unknown as BoardSnapshot
   const dispatched: { input: DispatchInput; opts: DispatchOptions | undefined }[] = []
@@ -454,6 +454,7 @@ function routerHarness(t: { after: (fn: () => void) => void }, childThreads: boo
       },
     },
     audit: { append: (_record: AuditRecord) => {} },
+    ...over,
   } as unknown as AppContext
   return { storage, router: createRouter(ctx), dispatched }
 }
@@ -489,6 +490,28 @@ test("spawn-child links the child, tells it whose it is, and starts it in its pa
   await h.router.spawnChild.handler({ input: { prompt: "Check with OpenCode", model: "opencode:anthropic/claude-opus-4", from: "parent" } })
   assert.deepEqual(h.dispatched[3]!.opts, { backend: "opencode", parentSlug: "parent" }, "prefixed `opencode:` infers OpenCode backend")
   assert.equal(h.dispatched[3]!.input.model, "opencode:anthropic/claude-opus-4")
+})
+
+test("spawn-child reads the quota of the account the child would run on: its parent's, or the one named for it", async (t) => {
+  const read: (string | undefined)[] = []
+  const accounts: Record<string, { id: string; name: string }> = { work: { id: "a", name: "work@example.com" } }
+  const h = routerHarness(t, true, {
+    accountHelper: { threadAccount: async (named: string) => accounts[named] ?? Promise.reject(new Error(`No account is called ${named}`)) } as never,
+    spawnQuota: { walls: createLimitWallBook(), read: async (_backend, account) => { read.push(account?.id); return undefined } },
+  })
+  h.storage.upsertSession(row("parent"))
+  h.storage.setAccount("parent", { id: "b", name: "research@example.com" })
+  h.storage.upsertSession(row("plain"))
+
+  await h.router.spawnChild.handler({ input: { ...ask, from: "parent" } })
+  await h.router.spawnChild.handler({ input: { ...ask, from: "parent", account: "work" } })
+  await h.router.spawnChild.handler({ input: { ...ask, from: "plain" } })
+  assert.deepEqual(read, ["b", "a", undefined])
+  assert.deepEqual(h.dispatched.map((d) => d.input.account), [undefined, "work", undefined], "a name is passed on; the parent's is the dispatcher's to inherit")
+
+  await assert.rejects(async () => h.router.spawnChild.handler({ input: { ...ask, from: "parent", account: "nobody" } }), /No account is called nobody/)
+  await assert.rejects(async () => h.router.spawnChild.handler({ input: { ...ask, model: "gpt-5.6-sol", backend: "codex", from: "parent", account: "work" } }), /Claude/)
+  assert.equal(h.dispatched.length, 3)
 })
 
 test("a child cannot start children of its own", async (t) => {

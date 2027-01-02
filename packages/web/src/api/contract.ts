@@ -177,6 +177,7 @@ import type {
   AcpAgent,
   OpencodeModels,
   AntigravityModels,
+  ThreadAccounts,
   AntigravityModelsInput,
   AntigravityQuotaInput,
   AcpAgentModels,
@@ -571,6 +572,7 @@ export interface Api {
   // Antigravity's models and each one's thinking levels. Answering it starts `agy`, so only a picker
   // showing Antigravity asks; `installedOnly` asks just whether `agy` is on the server's PATH.
   antigravityModels(input?: AntigravityModelsInput): Promise<AntigravityModels>
+  threadAccounts(): Promise<ThreadAccounts>
   antigravityQuota(input?: AntigravityQuotaInput, opts?: RpcCallOpts): Promise<ProviderQuota>
   opencodeUsage(input?: { force?: boolean }, opts?: RpcCallOpts): Promise<OpencodeUsage>
   // Provider subscription quota (5h + weekly windows) for the sidebar status bar. `force` names the
@@ -824,6 +826,7 @@ export const PROCEDURES = {
   acpAgentModels: "query",
   opencodeModels: "query",
   antigravityModels: "query",
+  threadAccounts: "query",
   antigravityQuota: "query",
   opencodeUsage: "query",
   quota: "query",

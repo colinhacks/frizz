@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import type { ProviderQuota } from "@frizz/shared"
-import { ACCOUNT_HELPER_CONFIG_KEY, accountHelper, createAccountHelper, onAccountSwitch, runHelperCommand, type AccountHelperConfig } from "./account-helper.ts"
+import { ACCOUNT_HELPER_CONFIG_KEY, AccountSignInError, THREAD_ACCOUNTS_OFF, accountHelper, createAccountHelper, onAccountSwitch, runHelperCommand, type AccountHelperConfig } from "./account-helper.ts"
 import { frizzRoots, resetFrizzRoots } from "./frizz-paths.ts"
 import { writeMachineConfig } from "./machine-config.ts"
 import { withHelperAccounts } from "./quota.ts"
@@ -508,6 +508,84 @@ test("the server's helper ages out the provider's cached quota reading when it s
     }
     resetFrizzRoots()
     rmSync(root, { recursive: true, force: true })
+    f.done()
+  }
+})
+
+const NAMED = {
+  active: "a",
+  accounts: [
+    { id: "a", label: "Work", email: "work@example.com", state: "ok", windows: [{ key: "weekly", label: "Weekly", usedPercent: 96 }] },
+    { id: "b", label: "Research", email: "research@example.com", state: "ok", windows: [{ key: "weekly", label: "Weekly", usedPercent: 12 }] },
+    { id: "c", label: "Shared", state: "error", windows: [{ key: "weekly", label: "Weekly", usedPercent: 1 }] },
+    { id: "d", label: "Shared", state: "needs-login", windows: [] },
+  ],
+}
+const SESSIONS = { ...DESCRIBE, ops: ["accounts", "handover", "session"] }
+
+test("a thread's account is offered only when the operator turned it on and the helper can sign one in", async () => {
+  const f = fixture({ describe: SESSIONS, "accounts:claude": NAMED })
+  try {
+    const helperFor = (config: AccountHelperConfig | undefined) => createAccountHelper({ readConfig: () => config, log: () => {} })
+    const off = helperFor(f.config)
+    assert.equal(await off.threadAccounts!(), undefined)
+    await assert.rejects(off.threadAccount!("research@example.com"), { message: THREAD_ACCOUNTS_OFF })
+    assert.deepEqual(f.requests(), [], "off, the helper is not even asked")
+
+    const on = { ...f.config, threadAccounts: true }
+    const helper = helperFor(on)
+    assert.deepEqual((await helper.threadAccounts!())?.accounts.map((a) => a.id), ["a", "b", "c", "d"])
+    for (const named of ["b", "Research", " research@EXAMPLE.com "]) {
+      assert.deepEqual(await helper.threadAccount!(named), { id: "b", name: "research@example.com" }, named)
+    }
+    await assert.rejects(helper.threadAccount!("nobody@example.com"), /nobody@example\.com/)
+    await assert.rejects(helper.threadAccount!("shared"), /c, d/, "two accounts of one name are told apart by id, never guessed between")
+    assert.equal((await helper.threadAccount!("d")).id, "d")
+
+    f.set({ describe: DESCRIBE, "accounts:claude": NAMED })
+    const older = helperFor(on)
+    assert.equal(await older.threadAccounts!(), undefined, "a helper that does not list `session` offers nothing")
+    await assert.rejects(older.threadAccount!("b"))
+  } finally {
+    f.done()
+  }
+})
+
+test("an account's sign-in is asked at every start, needs no opt-in, and is never another account's", async () => {
+  const ready = (id: string, credentialDir = "/accounts/b") => ({ outcome: "ready", account: { id, label: "Research" }, credentialDir })
+  const f = fixture({ describe: SESSIONS, session: ready("b") })
+  const account = { id: "b", name: "research@example.com" }
+  try {
+    const helper = createAccountHelper({ readConfig: () => f.config, log: () => {} })
+    assert.deepEqual(await Promise.all([helper.credentialDir!(account), helper.credentialDir!(account)]), ["/accounts/b", "/accounts/b"])
+    assert.deepEqual(f.requests(), [{ op: "session", provider: "claude", id: "b", protocol: 1 }], "two starts at once share one run")
+    await helper.credentialDir!(account)
+    assert.equal(f.requests().length, 2, "a later start asks again: the sign-in may have been renewed since")
+
+    for (const answer of [
+      { outcome: "none", reason: "sign in again" },
+      ready("a"),
+      ready("b", "relative/dir"),
+      "fail",
+      "garbage",
+    ]) {
+      f.set({ describe: SESSIONS, session: answer })
+      await assert.rejects(helper.credentialDir!(account), (error: Error) => error instanceof AccountSignInError && error.message.includes(account.name), JSON.stringify(answer))
+    }
+    await assert.rejects(createAccountHelper({ readConfig: () => undefined, log: () => {} }).credentialDir!(account), AccountSignInError)
+  } finally {
+    f.done()
+  }
+})
+
+test("a named account's usage is its own row, and a row the helper could not read is no reading", async () => {
+  const f = fixture({ describe: SESSIONS, "accounts:claude": NAMED })
+  try {
+    const helper = createAccountHelper({ readConfig: () => f.config, log: () => {} })
+    const quota = (id: string) => helper.accountQuota!({ id, name: id })
+    assert.deepEqual((await quota("b"))?.windows.map((w) => w.usedPercent), [12])
+    for (const id of ["c", "d", "gone"]) assert.equal(await quota(id), undefined, id)
+  } finally {
     f.done()
   }
 })

@@ -32,8 +32,8 @@ import { getDispatchPreferences, hasSavedDispatchPreferences, setDispatchPrefere
 import { cachedSpawnQuota, readQuota } from "./quota.ts"
 import type { SpawnQuota } from "./spawn-quota.ts"
 import { sharedAnthropicProbe, workerRouteUnverifiable } from "./backend/network-block.ts"
-import { accountHelper, onAccountSwitch, type AccountHelper } from "./account-helper.ts"
-import { refreshClaudeQuotaInBackground } from "./backend/claude-quota.ts"
+import { accountHelper, onAccountSwitch, threadAccountOf, type AccountHelper, type ThreadAccount } from "./account-helper.ts"
+import { namedClaudeQuota, refreshClaudeQuotaInBackground } from "./backend/claude-quota.ts"
 import { createBoard, resolveSessionTitle, type BoardManager } from "./board.ts"
 import { createSessionPeerResolver, type SessionPeerThread } from "./session-peer.ts"
 import { auditLogPathForStateDir, fileAuditLog, type AuditLog } from "./audit.ts"
@@ -1107,6 +1107,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
   // and the only claude transport. FRIZZ_CLAUDE_BROKER_BRIDGE="0" turns it off, which leaves a claude
   // dispatch with nothing to run on rather than a second path. Permissions auto-allow for
   // now (matching today's `--permission-mode auto`); dashboard approval routing is the next slice.
+  const namedAccountQuota = async (account: ThreadAccount) => namedClaudeQuota(account.name, await accountHelper(home).accountQuota?.(account))
   const claudeBroker = claudeBrokerBridgeEnabled()
     ? createClaudeAgentBrokerBridge({
         onEvent: (slug, sessionId, event) => claudeRuntimeIngest?.onEvent(slug, sessionId, event),
@@ -1115,6 +1116,12 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
         onCompactionWindow: (sessionId, window) => claudeRuntimeIngest?.noteCompactionWindow(sessionId, window),
         requestedPermissionMode: (slug) => storage.getSession(slug)?.permission_mode,
         keepsSignOffFile: (slug, sessionId) => threadKeepsSignOffFile(storage, slug, sessionId),
+        // The account a thread was started on, and that account's sign-in, for the threads that have one.
+        threadAccount: (slug, sessionId) => {
+          const row = storage.getSession(slug)
+          return row?.session_id === sessionId ? threadAccountOf(row) : undefined
+        },
+        credentialDir: accountHelper(home).credentialDir,
         stateDir: project.stateDir,
         // Read at each fork, not now: a server that moves to a newer Claude Code (claude-float.ts) starts
         // new daemons on it, and opts.claudeBin is a live getter for that reason (index.ts).
@@ -1398,6 +1405,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
         kind === "codex"
           ? Promise.resolve(readCodexAuthState())
           : readClaudePreflightAuth({ claudeBin: opts.claudeBin, cwd: project.dir })),
+    threadAccount: accountHelper(home).threadAccount,
     preflightCodexBinary: () => readCodexBinaryState(opts.codexBin ?? "codex"),
   })
 
@@ -1498,6 +1506,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     // The operator's account helper, shared by every project so one wall asks for one handover. With
     // none configured it answers nothing and asks nothing, and limits wait out their windows as before.
     accountHandover: accountHelper(home),
+    readAccountQuota: namedAccountQuota,
     codexTurnLiveness: (slug, sessionId) => codexAppServer?.turnLiveness(slug, sessionId),
     // The restart resume (scheduler evalCutOffs): a turn whose newest record predates this boot was cut
     // off by the machine going down.
@@ -1718,7 +1727,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     spawnQuota: {
       walls: sharedLimitWallBook,
       helper: accountHelper(home),
-      read: async (backend) => backend === "antigravity" ? antigravityBridge.cachedQuota() : cachedSpawnQuota(backend),
+      read: async (backend, account) => account ? namedAccountQuota(account) : backend === "antigravity" ? antigravityBridge.cachedQuota() : cachedSpawnQuota(backend),
     },
     acpBridge,
     opencodeBridge,

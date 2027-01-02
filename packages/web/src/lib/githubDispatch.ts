@@ -57,11 +57,14 @@ export function dispatchProfileError(
 export function buildGithubBatchInput(
   profile: DispatchProfileSnapshot,
   items: GithubBatchInput["items"],
+  account?: string,
 ): GithubBatchInput {
   return {
     items: items.map((item) => ({ ...item })),
     backend: profile.backend,
     model: profile.model,
     effort: profile.effort,
+    // Claude's alone, as in the prompt box: a pick made for Claude is not another agent's.
+    ...(account && profile.backend === "claude" ? { account } : {}),
   }
 }

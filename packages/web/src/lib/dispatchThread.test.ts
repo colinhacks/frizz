@@ -2,8 +2,9 @@ import assert from "node:assert/strict"
 import { beforeEach, test } from "node:test"
 import type { BoardSnapshot, ThreadView } from "@frizz/shared"
 import { store, topThreadSlug } from "../store.ts"
-import { draftStore } from "./drafts.ts"
+import { draftKey, draftStore } from "./drafts.ts"
 import { dispatchAuthStore, runThreadDispatch } from "./dispatchThread.ts"
+import { parseAccountPick } from "./threadAccounts.ts"
 
 function setBoard(projectSlug: string, ...ids: string[]): void {
   store.board = {
@@ -129,6 +130,32 @@ test("a failed dispatch restores the draft only when empty and raises a failure 
   assert.equal(draftStore.get("dispatch:acme"), "  Trimmed task  ")
   assert.equal(errorSeen, "broker unavailable")
   assert.equal(store.toast?.text, "Dispatch failed: broker unavailable")
+})
+
+test("a failed start gives back the account with the words, and never onto a draft typed since", async () => {
+  const picked = { id: "b", name: "research@example.com" }
+  const key = draftKey.dispatchAccount("dispatch:acme")
+  const fail = async (typedSince: string) => {
+    draftStore.clear("dispatch:acme")
+    draftStore.clear(key)
+    const rpc = deferred<{ slug: string; sessionId: string }>()
+    const done = runThreadDispatch({
+      project: undefined,
+      promptKey: "dispatch:acme",
+      input: { prompt: "Audit the parser", backend: "claude", model: "opus", account: picked.id },
+      submittedDraft: "Audit the parser",
+      submittedAccount: picked,
+      openOnSuccess: false,
+      rpcClient: { dispatch: () => rpc.promise, runtimeDownloads: async () => ({}) },
+    })
+    if (typedSince) draftStore.set("dispatch:acme", typedSince)
+    rpc.reject(new Error("Could not sign in"))
+    await done
+    return [draftStore.get("dispatch:acme"), parseAccountPick(draftStore.get(key))]
+  }
+  assert.deepEqual(await fail(""), ["Audit the parser", picked])
+  assert.deepEqual(await fail("Something else"), ["Something else", undefined])
+  draftStore.clear(key)
 })
 
 test("a server-side AUTH_REQUIRED after the modal unmounted stashes the dispatch for DispatchSignInHost", async () => {

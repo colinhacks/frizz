@@ -1,6 +1,6 @@
 import { setTimeout, clearTimeout } from "node:timers"
 import { antigravityModelId, opencodeModelRef, type Backend, type ProviderQuota, type QuotaWindow } from "@frizz/shared"
-import type { AccountHelper } from "./account-helper.ts"
+import type { AccountHelper, ThreadAccount } from "./account-helper.ts"
 import { claudeModelFromLimitName } from "./backend/thread-profiles.ts"
 import { faultResetInstant, limitFaultIsStale, quotaWindowKeyFor, quotaWindowRecovered, scopedQuotaWindowRecovered } from "./backend/usage-limit.ts"
 import type { LimitWallBook } from "./scheduler.ts"
@@ -10,7 +10,8 @@ import type { LimitWallBook } from "./scheduler.ts"
 export interface SpawnQuota {
   walls: LimitWallBook
   helper?: Pick<AccountHelper, "switchedSince">
-  read(backend: "claude" | "codex" | "antigravity"): Promise<ProviderQuota | undefined>
+  /** The signed-in account's reading, or a named account's (account-helper.ts). */
+  read(backend: "claude" | "codex" | "antigravity", account?: ThreadAccount): Promise<ProviderQuota | undefined>
 }
 
 function recent(at: number | undefined, now: number, age = 120_000): boolean {
@@ -30,15 +31,18 @@ function refused(scope: string, resetMs?: number): string {
   return `${scope} quota exhausted. ${retry} or choose a target with available quota.`
 }
 
-async function check(deps: SpawnQuota, backend: Backend, model: string | undefined, clock: () => number) {
+async function check(deps: SpawnQuota, backend: Backend, model: string | undefined, clock: () => number, account: ThreadAccount | undefined) {
   if (backend === "acp") return
-  const q = backend === "opencode" ? undefined : await deps.read(backend)
+  const q = backend === "opencode" ? undefined : await deps.read(backend, account)
   const now = clock()
-  const walls = deps.walls.faults().filter(({ backend: provider, fault }) => {
+  const walls = deps.walls.faults().filter(({ backend: provider, fault, account: on }) => {
+    // A wall is its own account's: one on a named account says nothing about the signed-in one, or the reverse.
+    if (on?.id !== account?.id) return false
     if (backend !== provider || !(Date.parse(fault.at) <= now) || limitFaultIsStale(fault, now)) return false
     const until = faultResetInstant(fault)
     if (until !== undefined && until <= now) return false
-    return provider === "opencode" || !deps.helper?.switchedSince(provider, fault)
+    // A switch moved the signed-in account, never a named one.
+    return provider === "opencode" || on !== undefined || !deps.helper?.switchedSince(provider, fault)
   })
 
   if (backend === "opencode") {
@@ -108,12 +112,12 @@ async function check(deps: SpawnQuota, backend: Backend, model: string | undefin
 }
 
 /** A missing reading, a broken cache or a server going away must never disable delegation. */
-export async function spawnQuotaRefusal(deps: SpawnQuota | undefined, backend: Backend, model?: string, clock = Date.now): Promise<string | undefined> {
+export async function spawnQuotaRefusal(deps: SpawnQuota | undefined, backend: Backend, model?: string, clock = Date.now, account?: ThreadAccount): Promise<string | undefined> {
   if (!deps) return
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([
-      check(deps, backend, model, clock),
+      check(deps, backend, model, clock, account),
       new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), 750) }),
     ])
   } catch {

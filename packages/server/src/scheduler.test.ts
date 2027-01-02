@@ -2644,6 +2644,96 @@ test("an ended plan nobody can take over from: the thread waits for a reading ta
   h.storage.close()
 })
 
+const NAMED_ACCOUNT = { id: "b", name: "research@example.com" }
+
+test("a thread on a named account is never moved by the helper: it waits for its own account's reset", async () => {
+  const h = limitHarness()
+  for (const slug of ["named", "plain"]) {
+    h.storage.upsertSession(row(slug))
+    h.tele.set(slug, limitTele(sessionFault()))
+  }
+  h.storage.setAccount("named", NAMED_ACCOUNT)
+  const { helper, asked } = helperFor(h, SWITCHED)
+  // Plenty of room is read on both accounts. On the signed-in one that is a fresh sign-in; here it may be old.
+  const room = async () => quotaReading(5, SESSION_RESET_MS)
+  const s = h.make({ accountHandover: helper, readQuota: room, readAccountQuota: async () => (await room()).claude })
+  await s.tick()
+  await helper.idle()
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["plain"], "the switch answered the signed-in account's thread alone")
+  assert.equal(asked.length, 1)
+  h.clock.ms += 30 * 60_000
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  h.clock.ms = SESSION_RESET_MS + 61_000
+  await s.tick()
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["plain", "named"])
+  assert.deepEqual(parseLimitResumeWake(h.resumes[1].message)?.window, "session", "told its window reset, not that it changed account")
+  h.storage.close()
+})
+
+test("a named account whose only thread is stopped never asks for a handover", async () => {
+  const h = limitHarness()
+  h.storage.upsertSession(row("named"))
+  h.storage.setAccount("named", NAMED_ACCOUNT)
+  h.tele.set("named", limitTele(weeklyFault(iso(h.clock.ms - 1000))))
+  const { helper, asked } = helperFor(h, SWITCHED)
+  const s = h.make({ accountHandover: helper })
+  for (let i = 0; i < 3; i++) {
+    await s.tick()
+    await helper.idle()
+    h.clock.ms += 10 * 60_000
+  }
+  assert.deepEqual([asked, h.resumes], [[], []])
+  h.storage.close()
+})
+
+test("wall hold: an account's stop holds the threads on that account, and no thread on another", async () => {
+  for (const walled of ["named", "signed-in"]) {
+    const h = limitHarness()
+    const on: Record<string, typeof NAMED_ACCOUNT | undefined> = { "b-stopped": NAMED_ACCOUNT, "b-resting": NAMED_ACCOUNT, "stopped": undefined, "resting": undefined }
+    for (const [slug, account] of Object.entries(on)) {
+      h.storage.upsertSession(row(slug))
+      h.storage.setAccount(slug, account)
+      h.tele.set(slug, tele())
+    }
+    h.tele.set(walled === "named" ? "b-stopped" : "stopped", limitTele(sessionFault()))
+    for (const slug of ["b-resting", "resting"]) armTimer(h, slug, h.clock.ms - 1)
+    const full = quotaReading(100, SESSION_RESET_MS)
+    const open = quotaReading(5, SESSION_RESET_MS)
+    const s = h.make({
+      readQuota: async () => (walled === "named" ? open : full),
+      readAccountQuota: async (account) => { assert.deepEqual(account, NAMED_ACCOUNT); return (walled === "named" ? full : open).claude },
+    })
+    await s.tick()
+    await s.tick()
+    assert.deepEqual(h.resumes.map((r) => r.slug), [walled === "named" ? "resting" : "b-resting"], walled)
+    await s.stop()
+    h.storage.close()
+  }
+})
+
+test("an ended plan on a named account: only a reading of that account since the stop continues it", async () => {
+  const h = limitHarness()
+  const at = iso(h.clock.ms - 1000)
+  h.storage.upsertSession(row("named"))
+  h.storage.setAccount("named", NAMED_ACCOUNT)
+  h.tele.set("named", limitTele({ window: "plan", at }))
+  let own: QuotaSnapshot["claude"] | undefined
+  const s = h.make({ readQuota: async () => claudeReading({ readAt: h.clock.ms }), readAccountQuota: async () => own })
+  await s.tick()
+  h.clock.ms += 10 * 60_000
+  await s.tick()
+  own = claudeReading({ readAt: Date.parse(at) - 60_000 }).claude
+  await s.tick()
+  assert.equal(h.resumes.length, 0, "neither the signed-in account's reading nor an old one of its own")
+  own = claudeReading({ readAt: h.clock.ms }).claude
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["named"])
+  h.storage.close()
+})
+
 test("an ended plan holds back what Frizz would send the thread it stopped, and no other thread", async () => {
   const h = limitHarness()
   h.storage.upsertSession(row("stopped"))

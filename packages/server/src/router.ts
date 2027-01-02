@@ -190,6 +190,7 @@ import {
   CodexModel,
   ProviderQuota,
   OpencodeUsage,
+  ThreadAccounts,
   QuotaSnapshot,
   UseAccountInput,
   UseAccountResult,
@@ -404,6 +405,7 @@ import { claudeLiveWorkHold, hibernationVerdict } from "./thread-hibernation.ts"
 import type { CodexSandboxMode } from "./backend/codex-app-server.ts"
 import { readQuota, withHelperAccounts } from "./quota.ts"
 import { spawnQuotaRefusal } from "./spawn-quota.ts"
+import { threadAccountOf, type ThreadAccount } from "./account-helper.ts"
 import { readAuthSnapshot } from "./backend/auth-status.ts"
 import { liveThreadsForBackend, runProviderLogout } from "./backend/account-actions.ts"
 import { accountLogins } from "./backend/account-login.ts"
@@ -539,6 +541,7 @@ export function githubDispatcherRequest(
       backend: input.backend,
       model: input.model,
       effort: input.effort,
+      ...(input.account ? { account: input.account } : {}),
     },
     options: { backend: input.backend, sessionId: item.sessionId },
   }
@@ -1637,9 +1640,22 @@ export function createRouter(ctx: AppContext) {
 
   // A project launch prefix may supply a different account. As with the sign-in
   // preflight, the local account says nothing about that worker.
-  function quotaRefusal(backend: Backend, model?: string) {
+  function quotaRefusal(backend: Backend, model?: string, account?: ThreadAccount) {
     if (hasLaunchPrefix(ctx.getSettings(), backend)) return
-    return spawnQuotaRefusal(ctx.spawnQuota, backend, model)
+    return spawnQuotaRefusal(ctx.spawnQuota, backend, model, undefined, account)
+  }
+
+  /** The account `--account` names, or a refusal a worker can act on. dispatch.ts startingAccount has the rule
+   *  for a thread nobody named one for; this is only the lookup, made early enough to read its quota. */
+  async function spawnAccount(backend: Backend, named: string | undefined): Promise<ThreadAccount | undefined> {
+    if (!named) return undefined
+    if (backend !== "claude") throw new RpcRefusal("only a Claude thread can be started on a named account")
+    if (!ctx.accountHelper?.threadAccount) throw new RpcRefusal("no account helper is configured on this machine")
+    try {
+      return await ctx.accountHelper.threadAccount(named)
+    } catch (error) {
+      throw new RpcRefusal(error instanceof Error ? error.message : String(error))
+    }
   }
 
   /** Who wrote the prompt a new thread opens on: the human, or a thread that asked for it. */
@@ -1674,7 +1690,8 @@ export function createRouter(ctx: AppContext) {
         },
       },
       async () => {
-        const refusal = await quotaRefusal(resolvedBackend, input.model ?? ctx.getSettings().model)
+        const account = await spawnAccount(resolvedBackend, input.account)
+        const refusal = await quotaRefusal(resolvedBackend, input.model ?? ctx.getSettings().model, account)
         if (refusal) throw new RpcRefusal(refusal)
         const made = await startThread({ thread: from }, input, { backend: input.backend ?? inferred, permissionMode })
         if (pin) {
@@ -5139,7 +5156,7 @@ export function createRouter(ctx: AppContext) {
         if (!parent || (parent.backend ?? "claude") !== input.backend) return {}
         const inherit = input.model === "inherit" || (!input.model && input.backend === "codex")
         const model = inherit ? parent.model ?? undefined : input.model
-        return { refused: await quotaRefusal(input.backend, model) }
+        return { refused: await quotaRefusal(input.backend, model, threadAccountOf(parent)) }
       },
     }),
 
@@ -5175,7 +5192,8 @@ export function createRouter(ctx: AppContext) {
           const target = resolveSpawnTarget(input)
           await validateSpawnTarget(target.backend, target.model, input.effort)
           const kind = target.backend
-          const refused = await quotaRefusal(kind, target.model ?? ctx.getSettings().model)
+          const account = await spawnAccount(kind, input.account) ?? (kind === "claude" ? threadAccountOf(sender) : undefined)
+          const refused = await quotaRefusal(kind, target.model ?? ctx.getSettings().model, account)
           if (refused) return { refused }
           const inherited = kind === (sender.backend ?? "claude")
             ? PermissionMode.safeParse(sender.permission_pending ?? sender.permission_mode)
@@ -5331,6 +5349,16 @@ export function createRouter(ctx: AppContext) {
         } catch (error) {
           throw new RpcRefusal(error instanceof Error ? error.message : String(error))
         }
+        const account = threadAccountOf(row)
+        let credentialDir: string | undefined
+        if (account) {
+          try {
+            credentialDir = await ctx.accountHelper?.credentialDir?.(account)
+          } catch (error) {
+            throw new RpcRefusal(error instanceof Error ? error.message : String(error))
+          }
+          if (!credentialDir) throw new RpcRefusal(`no account helper can sign in as ${account.name}`)
+        }
         const id = randomUUID()
         ctx.storage.addThreadAside({ id, slug: input.slug, question: input.question, askedAtMs: Date.now() }, ASIDE_KEEP)
         asides.start({
@@ -5342,6 +5370,7 @@ export function createRouter(ctx: AppContext) {
           cwd: ctx.project.dir,
           executable: resolveClaudeExecutableAbsolute(ctx.claudeBin ?? "claude"),
           ...(launchPrefix.length ? { launchPrefix } : {}),
+          ...(credentialDir ? { credentialDir } : {}),
           question: input.question,
           ...(row.model ? { model: row.model } : {}),
           onChange: (p: AsideProgress) => void ctx.storage.updateThreadAside(id, { status: p.status, answer: p.answer, steps: JSON.stringify(p.steps), error: p.error ?? null }),
@@ -8133,6 +8162,15 @@ export function createRouter(ctx: AppContext) {
         if (!ctx.antigravityBridge) return { available: false, models: [], error: "The Antigravity bridge is unavailable" }
         if (input?.installedOnly) return { available: ctx.antigravityBridge.available(), command: ctx.antigravityBridge.command(), models: [] }
         return ctx.antigravityBridge.models(ctx.project.dir, { refresh: input?.refresh === true })
+      },
+    }),
+    // The accounts a new Claude thread may be started on (account-helper.ts): none, and so no control for
+    // them, unless the operator turned the choice on.
+    threadAccounts: query({
+      output: ThreadAccounts,
+      handler: async () => {
+        const list = await ctx.accountHelper?.threadAccounts?.()
+        return list ? { list } : {}
       },
     }),
     // What the Antigravity account has left, from `agy`'s own `/usage` report (held in the bridge). Not in

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process"
 import { z } from "zod"
-import { AccountList, HelperAccount, type UseAccountResult } from "@frizz/shared"
+import { isAbsolute } from "node:path"
+import { AccountList, HelperAccount, type ProviderQuota, type UseAccountResult } from "@frizz/shared"
 import { readMachineConfig } from "./machine-config.ts"
 import { inheritWorkerEnvironment } from "./backend/worker-env.ts"
 import type { LimitFault } from "./backend/types.ts"
@@ -33,11 +34,21 @@ import { forgetCodexQuota } from "./backend/codex-quota.ts"
 //    | {"outcome":"none","refusals":[{"id":"<id>","label":"…","reason":"…"}]}
 //   → {"op":"use","protocol":1,"provider":"claude","id":"<id>"}
 //   ← {"outcome":"switched","active":{"id":"<id>","label":"…"}} | {"outcome":"none","reason":"…"}
+//   → {"op":"session","protocol":1,"provider":"claude","id":"<id>"}
+//   ← {"outcome":"ready","account":{"id":"<id>","label":"…"},"credentialDir":"/abs/dir"}
+//    | {"outcome":"none","reason":"…"}
 //
 // `use` is the human's own pick, "Use this account" on the usage card, offered only by a helper whose `ops`
 // lists it. A handover's reason is {"kind":"plan","at":"…"} when the provider refused the account because
 // its plan ended, sent only to a helper that lists "plan" in `handoverReasons`: an older one knows limits
 // alone, and may read a kind it does not know as a limit that will reset.
+//
+// A THREAD ON AN ACCOUNT OF ITS OWN (`session`, 2027-01-01). Every other thread runs on whichever account the
+// helper has signed in. One started on a named account stays on it, so each start of its process asks the
+// helper for a directory holding that account's sign-in, and Claude Code reads its sign-in there instead
+// (worker-env.ts onNamedAccount). Frizz never opens the directory. Offering a choice of account is opt-in, by
+// the operator writing `"threadAccounts": true` beside the command. The key only offers: a thread already on a
+// named account keeps it with the key gone, because the alternative is moving it to another account unasked.
 //
 // An account's `email` is optional and is the one thing Frizz matches on: it is how Frizz's own reading of
 // the provider, taken for whichever account the CLI was signed in as, finds that account's row
@@ -53,6 +64,8 @@ export const ACCOUNT_HELPER_CONFIG_KEY = "accountHelper"
 export const AccountHelperConfig = z.object({
   command: z.array(z.string().min(1)).min(1),
   timeoutMs: z.number().int().positive().max(120_000).optional(),
+  /** Offer a choice of account when a Claude thread starts. Off unless the operator turns it on. */
+  threadAccounts: z.boolean().optional(),
 })
 export type AccountHelperConfig = z.infer<typeof AccountHelperConfig>
 
@@ -82,6 +95,28 @@ const HandoverAnswer = z.discriminatedUnion("outcome", [
   }),
 ])
 export type HandoverAnswer = z.infer<typeof HandoverAnswer>
+
+const SessionAnswer = z.discriminatedUnion("outcome", [
+  z.object({ outcome: z.literal("ready"), account: z.object({ id: z.string().min(1), label: z.string() }), credentialDir: z.string().refine((dir) => isAbsolute(dir), "must be an absolute path") }),
+  z.object({ outcome: z.literal("none"), reason: z.string() }),
+])
+
+/** The account a thread was started on, as its row keeps it: the helper's id, and the name people know it by
+ *  (its email when the helper gives one), which is also what its usage reports are filed under. */
+export interface ThreadAccount {
+  id: string
+  name: string
+}
+
+/** The helper could not sign the thread's account in. Its message is whole as it stands, so nothing wraps it. */
+export class AccountSignInError extends Error {}
+
+/** The account a thread was started on, or undefined for one that runs on whichever account is signed in. */
+export function threadAccountOf(row: { account_id?: string | null; account_name?: string | null } | undefined | null): ThreadAccount | undefined {
+  return row?.account_id ? { id: row.account_id, name: row.account_name || row.account_id } : undefined
+}
+
+export const THREAD_ACCOUNTS_OFF = "Choosing a thread's account is off. Turn it on with \"threadAccounts\": true beside the account helper's command in Frizz's config.json."
 
 const UseAnswer = z.discriminatedUnion("outcome", [
   z.object({ outcome: z.literal("switched"), active: z.object({ id: z.string().min(1), label: z.string() }) }),
@@ -215,6 +250,16 @@ export interface AccountHelper {
    * or another did); false when nothing is asked: no helper, a recent refusal, or the hourly bound.
    */
   requestHandover(provider: HelperProvider, fault: HandoverFault): boolean
+  /** The accounts a new Claude thread may be started on, or undefined when the choice is not offered: the
+   *  operator has not turned it on, or the helper cannot sign one process in. Never throws. */
+  threadAccounts?(): Promise<AccountList | undefined>
+  /** The account somebody named, by id, email or label. Throws with the reason when it cannot be used. */
+  threadAccount?(named: string): Promise<ThreadAccount>
+  /** The directory holding this account's sign-in, asked at every start of its process. Throws with the
+   *  helper's reason: a thread whose account cannot be signed in does not start on another one. */
+  credentialDir?(account: ThreadAccount): Promise<string>
+  /** This account's usage as the helper last read it, or undefined. Never throws. */
+  accountQuota?(account: ThreadAccount): Promise<ProviderQuota | undefined>
   /** Make the account the human picked active. Waits for the helper, and for a handover already under way.
    *  Neither the hourly bound nor a recent refusal applies: those bound Frizz asking by itself. Never throws. */
   use(provider: HelperProvider, id: string): Promise<UseAccountResult>
@@ -420,6 +465,15 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
     return true
   }
 
+  // Two threads starting on one account at once share one run of the helper.
+  const sessions = new Map<string, Promise<string>>()
+
+  async function threadAccounts(): Promise<AccountList | undefined> {
+    if (readConfig()?.threadAccounts !== true) return undefined
+    if (!(await serving("claude", "session"))) return undefined
+    return accounts("claude")
+  }
+
   async function use(provider: HelperProvider, id: string): Promise<UseAccountResult> {
     // Another switch under way decides which account is active first; this pick then has the last word.
     while (inflight.has(provider)) await inflight.get(provider)
@@ -460,6 +514,48 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
 
   return {
     use,
+    threadAccounts,
+    async threadAccount(named) {
+      const list = await threadAccounts()
+      if (!list) {
+        if (readConfig()?.threadAccounts !== true) throw new Error(THREAD_ACCOUNTS_OFF)
+        throw new Error("The account helper cannot start a thread on a named account")
+      }
+      const wanted = named.trim().toLowerCase()
+      const names = (a: HelperAccount) => [a.email, a.label].map((n) => n?.trim().toLowerCase())
+      const byId = list.accounts.filter((a) => a.id === named.trim())
+      const found = byId.length ? byId : list.accounts.filter((a) => names(a).includes(wanted))
+      if (found.length === 1) return { id: found[0]!.id, name: accountName(found[0]!) }
+      if (found.length > 1) throw new Error(`More than one account is called ${named.trim()}. Name it by id: ${found.map((a) => a.id).join(", ")}`)
+      throw new Error(`No account is called ${named.trim()}. ${list.helper} has ${list.accounts.map(accountName).join(", ") || "none"}`)
+    },
+    credentialDir(account) {
+      const pending = sessions.get(account.id)
+      if (pending) return pending
+      const work = (async () => {
+        // Asked straight out, without the `describe` the other operations check first: that answer is held
+        // for ten minutes, and one failed read of it must not keep a thread from starting for as long.
+        const config = readConfig()
+        if (!config) throw new Error("no account helper is configured")
+        const answer = SessionAnswer.safeParse(await call(config, { op: "session", provider: "claude", id: account.id }))
+        if (!answer.success) throw new Error("the account helper's answer does not match the protocol")
+        if (answer.data.outcome === "none") throw new Error(answer.data.reason)
+        // Another account's sign-in must never stand in for the one the thread was put on.
+        if (answer.data.account.id !== account.id) throw new Error("the account helper answered for another account")
+        return answer.data.credentialDir
+      })()
+        .catch((error) => { throw new AccountSignInError(`Could not sign in as ${account.name}: ${message(error)}`) })
+        .finally(() => sessions.delete(account.id))
+      sessions.set(account.id, work)
+      return work
+    },
+    async accountQuota(account) {
+      const list = await accounts("claude")
+      const row = list?.accounts.find((a) => a.id === account.id)
+      // `error` is the helper saying it could not read this account, so its numbers are from some earlier time.
+      if (!list || !row || row.state === "error" || !row.windows.length) return undefined
+      return { status: "ok", windows: row.windows, account: account.name, ...(list.readAt === undefined ? {} : { readAt: list.readAt }) }
+    },
     async antigravityProfile(previous) {
       const serves = await serving("antigravity", "profile")
       if (!serves) return undefined
@@ -480,6 +576,11 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
       while (inflight.size > 0) await Promise.all(inflight.values())
     },
   }
+}
+
+/** What people call the account: its email when the helper gives one, else its label. */
+export function accountName(account: Pick<HelperAccount, "id" | "label" | "email">): string {
+  return account.email?.trim() || account.label.trim() || account.id
 }
 
 function message(error: unknown): string {

@@ -171,6 +171,7 @@ export const REMOTE_ACCESS = {
   acpAgentModels: "full",
   opencodeModels: "full",
   antigravityModels: "full",
+  threadAccounts: "full",
   antigravityQuota: "full",
 
   // MCP, provider and GitHub sign-ins.

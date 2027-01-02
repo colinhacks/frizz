@@ -5187,6 +5187,9 @@ export const ThreadView = z.object({
   // its credential (Claude: synthetic isApiErrorMessage 401 record, or the 401/login text on a
   // boot-failed pane). Bounded by design — only the typed category travels, never raw provider/pane
   // text. Drives the trusted sign-in recovery card. Optional so old snapshots/servers parse.
+  /** The named account this Claude thread runs on (server account-helper.ts). Absent ⇒ whichever account is
+   *  signed in, as nearly every thread is. */
+  account: z.string().optional(),
   providerFault: z.object({
     backend: z.enum(["claude", "codex"]),
     category: z.enum(["authentication_required", "authentication_rejected"]),
@@ -6448,6 +6451,10 @@ export const AccountList = z.object({
 })
 export type AccountList = z.infer<typeof AccountList>
 
+/** The accounts a new Claude thread may be started on. No `list` ⇒ the choice is not offered. */
+export const ThreadAccounts = z.object({ list: AccountList.optional() })
+export type ThreadAccounts = z.infer<typeof ThreadAccounts>
+
 // "Use this account": the account the human picked, and what came of it. `reason` is the helper's own words.
 export const UseAccountInput = z.object({
   provider: z.enum(["claude", "codex", "antigravity"]),
@@ -6921,6 +6928,10 @@ export const DispatchInput = z.object({
   backend: Backend.optional(),
   effort: Settings.shape.effort,
   pin: z.boolean().optional(),
+  // The account a CLAUDE thread runs on, by the id, email or label the operator's account helper gives it
+  // (server account-helper.ts). Omitted ⇒ whichever account is signed in. Refused unless the operator has
+  // turned the choice on.
+  account: z.string().trim().min(1).max(500).optional(),
 })
 export type DispatchInput = z.infer<typeof DispatchInput>
 
@@ -7150,7 +7161,7 @@ export type TakeoverThreadResult = z.infer<typeof TakeoverThreadResult>
 // the new thread how to steer back. `project` is the target's URL slug or registry id; left out, or
 // naming the caller's own project, it is an ordinary same-project spawn, which comes here too so that the
 // server knows who asked (router.ts spawnThread).
-export const SpawnThreadInput = DispatchInput.pick({ title: true, prompt: true, model: true, backend: true, effort: true, pin: true }).extend({
+export const SpawnThreadInput = DispatchInput.pick({ title: true, prompt: true, model: true, backend: true, effort: true, pin: true, account: true }).extend({
   from: ThreadSlug,
   project: z.string().min(1).max(200).optional(),
 }).strict()
@@ -7166,8 +7177,9 @@ export type SpawnThreadResult = z.infer<typeof SpawnThreadResult>
 // CHILD THREADS (Settings.childThreads, 2026-11-04) — `frizzctl spawn-child`: a new thread on THIS board,
 // on either harness, linked to the calling thread, whose rests that would have queued for the human are
 // handed to the caller instead. Same fields as a spawn, minus `project`: a child is always a neighbour,
-// because its parent has to be able to read it and answer it.
-export const SpawnChildInput = DispatchInput.pick({ title: true, prompt: true, model: true, backend: true, effort: true }).extend({
+// because its parent has to be able to read it and answer it. A Claude child of a thread on a named account
+// runs on that account unless `account` names another.
+export const SpawnChildInput = DispatchInput.pick({ title: true, prompt: true, model: true, backend: true, effort: true, account: true }).extend({
   from: ThreadSlug,
 }).strict()
 export type SpawnChildInput = z.infer<typeof SpawnChildInput>
@@ -7891,6 +7903,8 @@ export const ThreadReading = z.object({
   steps: z.array(z.object({ id: z.string(), text: z.string(), body: z.string().optional(), done: z.boolean() }).strict()),
   /** Current model effort / thinking level, when the thread carries one. */
   effort: z.string().optional(),
+  /** The named account it runs on. Absent ⇒ whichever account is signed in. */
+  account: z.string().optional(),
   /** Current permission mode, when recorded on the thread. */
   permissionMode: PermissionMode.optional(),
   /** Current armed Goal (recurring prompt), when one is set. */
@@ -10173,6 +10187,8 @@ export type GithubListResult = z.infer<typeof GithubListResult>
 // human may well want every issue on a page (or several pages' worth) investigated at once. The
 // server dispatches them SEQUENTIALLY, so a large batch is a long request, never a spawn burst.
 export const GithubBatchInput = DispatchProfileSnapshotShape.extend({
+  /** The account every thread of the batch starts on. */
+  account: DispatchInput.shape.account,
   items: z.array(z.object({ kind: z.enum(["issue", "pr"]), number: z.number().int().positive() })).min(1),
 }).strict().superRefine(requireEffortOutsideAcp)
 export type GithubBatchInput = z.infer<typeof GithubBatchInput>

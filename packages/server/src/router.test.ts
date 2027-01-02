@@ -120,6 +120,8 @@ test("GitHub dispatch payload preserves the exact captured backend profile (no p
       options: { backend: "codex", sessionId: "first-session-id" },
     },
   )
+  const onAccount = githubDispatcherRequest({ ...batch, backend: "claude", model: "opus", effort: "high", account: "b" }, { prompt: "review", title: "Review owner/repo#91", sessionId: "first-session-id" })
+  assert.equal(onAccount.payload.account, "b")
 })
 
 test("GitHub dispatch validation rejects invalid pairs visibly and ignores permission entirely", () => {

@@ -18,7 +18,7 @@
 import { query as sdkQuery } from "@frizz/claude-agent-sdk-runtime"
 import { questionFenceBlocks, signalFenceBlocks, type AsideStatus } from "@frizz/shared"
 import { claudeSpawn, sanitizeProviderChildEnvironment } from "./backend/claude-agent-sdk.ts"
-import { inheritWorkerEnvironment } from "./backend/worker-env.ts"
+import { inheritWorkerEnvironment, onNamedAccount } from "./backend/worker-env.ts"
 
 /** The tools an aside may use: reading the checkout, never changing it or anything else. */
 export const ASIDE_TOOLS = ["Read", "Grep", "Glob"] as const
@@ -81,6 +81,9 @@ export interface StartAsideOptions {
   /** The project's Claude launch prefix (Settings.launchPrefix.claude, as words): a secret injector or a
    *  sandbox a thread's worker runs under, which an aside runs under too. */
   launchPrefix?: readonly string[]
+  /** Where the thread's named account keeps its sign-in (account-helper.ts): the copy holds the thread's
+   *  conversation, so it is asked on the thread's account. */
+  credentialDir?: string
   /** As the prompt box sent it: the typed words, with any pending comments quoted above them. */
   question: string
   model?: string
@@ -153,7 +156,7 @@ export function createAsideRunner({ query = sdkQuery, limits = ASIDE_LIMITS, tim
         prompt: options.question.trim(),
         options: {
           cwd: options.cwd,
-          env: sanitizeProviderChildEnvironment(inheritWorkerEnvironment()),
+          env: sanitizeProviderChildEnvironment(options.credentialDir ? onNamedAccount(inheritWorkerEnvironment(), options.credentialDir) : inheritWorkerEnvironment()),
           pathToClaudeCodeExecutable: options.executable,
           ...(options.launchPrefix?.length ? { spawnClaudeCodeProcess: claudeSpawn(options.launchPrefix, () => {}) } : {}),
           resume: options.transcriptId,

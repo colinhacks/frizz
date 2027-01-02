@@ -1078,6 +1078,21 @@ export async function cachedClaudeQuota(deps: ClaudeQuotaDeps = {}): Promise<Pro
   return windows.size ? { status: "ok", windows: [...windows.values()] } : undefined
 }
 
+/** A named account's windows (account-helper.ts): what the helper last read, and what the account's own
+ *  sessions have reported since. Frizz's own read is the signed-in account's, and has no part in it. */
+export async function namedClaudeQuota(account: string, read: ProviderQuota | undefined, deps: Pick<ClaudeQuotaDeps, "cacheDir" | "now"> = {}): Promise<ProviderQuota | undefined> {
+  const observed = await readObservedClaudeQuota(deps.cacheDir ?? join(frizzRoots().cache, "quota-cache"), claudeConfigDir(), (deps.now ?? Date.now)(), account)
+  const windows = new Map((read?.windows ?? []).map((w): [string, QuotaWindow] => [w.key, { ...w, readAt: w.readAt ?? read?.readAt }]))
+  // A refusal the helper has not read past yet: its reading carries no instant of its own, so a window a
+  // session was refused on stays spent until that window resets or a later session reports room.
+  for (const { at, ...w } of observed?.windows ?? []) {
+    if (w.rejected || at >= (windows.get(w.key)?.readAt ?? 0)) windows.set(w.key, { ...w, readAt: at })
+  }
+  // `readAt` is the helper's reading alone: an answer since a plan ended says the account is served again, which
+  // a session's report from before it does not (scheduler.ts servedSince).
+  return windows.size ? { status: "ok", windows: [...windows.values()], account, ...(read?.readAt === undefined ? {} : { readAt: read.readAt }) } : undefined
+}
+
 // THE READING EVERY CALLER GETS: the endpoint's (readEndpointQuota, above — every bound on what a read
 // may cost lives there, untouched), then the sessions' own reports over it. The overlay costs one small
 // local file read and can only ever add a reading or freshen one.

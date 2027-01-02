@@ -17,6 +17,8 @@ import {
 } from "../lib/profileGrid.ts"
 import { CLAUDE_LAUNCH_PERMISSION_LINE, effortLabel } from "../lib/options.ts"
 import { OTHER_AGENTS_LABEL, type NotInstalledAgent } from "../lib/notInstalledAgents.ts"
+import { accountWord } from "../lib/accountWord.ts"
+import { SIGNED_IN_ACCOUNT_LABEL, profileGridChipAccount, type ProfileGridAccounts } from "../lib/threadAccounts.ts"
 import type { ProfileGridUpgrade } from "./ProfileGridSelector.tsx"
 import { PhoneBarHoldContext } from "./Composer.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
@@ -109,6 +111,7 @@ export function MobileModelSheet({
   upgrade,
   notInstalled = [],
   claudePermission,
+  accounts,
 }: {
   groups: readonly ProfileGridGroup[]
   value?: Partial<ProfileGridSelection>
@@ -117,6 +120,7 @@ export function MobileModelSheet({
   upgrade?: ProfileGridUpgrade
   notInstalled?: readonly NotInstalledAgent[]
   claudePermission?: ClaudePermission
+  accounts?: ProfileGridAccounts
 }) {
   const [draft, setDraft] = useState<Partial<ProfileGridSelection>>(() => ({ ...value }))
   // Which groups are open: a grid group's "Other models", a dropdown group's whole list. Each opens on
@@ -488,6 +492,7 @@ export function MobileModelSheet({
                     </>
                   )}
                   {status}
+                  {group.id === "claude" && accounts && <AccountSection accounts={accounts} chosen={draft.provider === "claude"} />}
                 </div>
               )
             })}
@@ -566,6 +571,60 @@ function NotInstalledSection({ agents }: { agents: readonly NotInstalledAgent[] 
   )
 }
 
+// WHICH ACCOUNT THE THREAD RUNS ON, the desktop menu's row (ProfileGridSelector AccountRow): one quiet line at the
+// foot of the Claude group, folded like its "Other models", naming the account on the right once there is one. A
+// pick is kept as it is tapped, where a model waits for Done: it is the draft's own, and writes nothing.
+function AccountSection({ accounts, chosen }: { accounts: ProfileGridAccounts; chosen: boolean }) {
+  const { list, picked, onPick } = accounts
+  const [open, setOpen] = useState(false)
+  const shown = open && chosen && onPick !== undefined
+  const line = "flex min-w-0 flex-1 items-baseline gap-3 text-[14px] text-muted"
+  const name = picked && <span className={`min-w-0 truncate [font-variant-caps:normal] ${onPick && chosen ? "text-fg" : ""}`}>{picked.name}</span>
+  if (!onPick) {
+    return picked ? (
+      <div data-mobile-model-account="" className="flex min-h-[44px] w-full items-center px-[18px]">
+        <span className={line}><span className="flex-1 shrink-0">Account</span>{name}</span>
+      </div>
+    ) : null
+  }
+  const gone = picked && !list.some((account) => account.id === picked.id) ? picked : undefined
+  const type = "text-[15px] text-fg/90 [font-variant-caps:normal]"
+  return (
+    <>
+      <button
+        type="button"
+        aria-expanded={shown}
+        // Another agent's thread has no such choice, and its row stays where it is, grayed.
+        disabled={!chosen}
+        data-mobile-model-account=""
+        onClick={() => setOpen((was) => !was)}
+        className="flex min-h-[44px] w-full items-center px-[18px] text-left active:bg-hover disabled:opacity-45"
+      >
+        <span className={line}>
+          <span className="flex-1 shrink-0">Account</span>
+          {name}
+          <ChevronDown aria-hidden size={16} style={onCapBand(16)} className={`${CHEVRON_TRIM} shrink-0 transition-transform ${shown ? "rotate-180" : ""}`} />
+        </span>
+      </button>
+      {shown && (
+        <div role="radiogroup" aria-label="Claude account">
+          <CheckRow checked={!picked} onSelect={() => onPick(undefined)} className={type}>{SIGNED_IN_ACCOUNT_LABEL}</CheckRow>
+          {list.map((account) => {
+            const word = accountWord(account, false)
+            return (
+              <CheckRow key={account.id} checked={picked?.id === account.id} onSelect={() => onPick({ id: account.id, name: account.label })} className={type} data={{ "data-mobile-account": account.id }}>
+                {account.label}
+                {word && <span className="pl-3 text-[13px] text-muted">{word}</span>}
+              </CheckRow>
+            )
+          })}
+          {gone && <CheckRow checked onSelect={() => onPick(gone)} className={type}>{gone.name}</CheckRow>}
+        </div>
+      )}
+    </>
+  )
+}
+
 type ClaudePermission = "auto" | "bypassPermissions"
 
 // What the desktop menu writes beside the provider's name, on the group's heading here. Under the group's last
@@ -611,6 +670,7 @@ export function PhoneProfileSelector({
   notInstalled,
   onOpen,
   claudePermission,
+  accounts,
 }: {
   groups: readonly ProfileGridGroup[]
   value?: Partial<ProfileGridSelection>
@@ -625,6 +685,7 @@ export function PhoneProfileSelector({
   notInstalled?: readonly NotInstalledAgent[]
   onOpen?: () => void
   claudePermission?: ClaudePermission
+  accounts?: ProfileGridAccounts
 }) {
   const [open, setOpenState] = useState(false)
   const groups = useSteadyCodexRows(currentGroups, open)
@@ -640,6 +701,7 @@ export function PhoneProfileSelector({
   useEffect(() => () => hold?.(false), [hold])
   const { name, edition, effort } = profileGridDisplayParts(groups, value, placeholder, runningModelLabel)
   const isPending = Boolean(pending?.model || pending?.effort)
+  const chipAccount = profileGridChipAccount(accounts, value)
   return (
     <>
       <button
@@ -667,6 +729,7 @@ export function PhoneProfileSelector({
           {name}
           {edition && <> <span className="text-edition">{edition}</span></>}
           {effort && ` · ${effort}`}
+          {chipAccount && <span data-profile-account="" className="text-edition"> · {chipAccount}</span>}
         </span>
         {isPending
           ? <Loader2 aria-hidden size={14} className="shrink-0 animate-spin text-muted" />
@@ -682,6 +745,7 @@ export function PhoneProfileSelector({
             upgrade={upgrade}
             notInstalled={notInstalled}
             claudePermission={claudePermission}
+            accounts={accounts}
           />
         )}
       </SheetPresence>

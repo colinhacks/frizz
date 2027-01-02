@@ -165,6 +165,7 @@ export const PROJECT_SCOPED_PROCEDURES: ReadonlySet<string> = new Set([
   "acpAgentModels",
   "opencodeModels",
   "antigravityModels",
+  "threadAccounts",
   // Names its threads in a list, not by a keyed `slug`, so the key cannot route it: All projects makes
   // one call per project through `rpcFor` (ConsoleSidebar.tsx useConsolePinReorder).
   "placePinnedThreads",

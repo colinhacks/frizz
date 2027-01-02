@@ -19,8 +19,10 @@ import { PromptControlGroup } from "./ui/PromptControlGroup.tsx"
 import { dispatchProfileGroups, dispatchProfileUpdate, dispatchProfileValue } from "../lib/dispatchPreferences.ts"
 import { CLAUDE_DISPATCH_PERMISSION_OPTIONS, CLAUDE_LAUNCH_PERMISSION_HELP } from "../lib/options.ts"
 import { useDispatchProfile } from "../hooks/useDispatchProfile.ts"
+import { useThreadAccounts } from "../hooks/useThreadAccounts.ts"
+import { encodeAccountPick, parseAccountPick, type AccountPick } from "../lib/threadAccounts.ts"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
-import { draftKey, draftStore, useDraftHasText, useProjectDir } from "../lib/drafts.ts"
+import { draftKey, draftStore, useDraft, useDraftHasText, useProjectDir } from "../lib/drafts.ts"
 import { agentCommand, agentSignInNote, parseAccountAlias } from "../lib/signIn.ts"
 import { PROMPT_CONTROL_TYPOGRAPHY_CLASS } from "../lib/promptControlTypography.ts"
 import { useIsMobile } from "../lib/mobile.ts"
@@ -67,6 +69,15 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
   // The box reads and writes the words itself (Composer, `draftKey` without a `value`), so a keystroke
   // renders the box and not the form: this hook reads them where it acts on them, at submit.
   const clearPrompt = useCallback(() => draftStore.clear(promptKey), [promptKey])
+  // The account this one thread starts on, where the operator turned that choice on (lib/threadAccounts.ts).
+  const accountKey = draftKey.dispatchAccount(promptKey)
+  const [accountDraft] = useDraft(accountKey)
+  const accountPick = useMemo(() => parseAccountPick(accountDraft), [accountDraft])
+  const pickAccount = useCallback(
+    (account: AccountPick | undefined) => (account ? draftStore.set(accountKey, encodeAccountPick(account)) : draftStore.clear(accountKey)),
+    [accountKey],
+  )
+  const accounts = useThreadAccounts(project, accountPick, pickAccount)
   const [pendingDispatch, setPendingDispatch] = useState<string | null>(null)
   const [busyCount, setBusyCount] = useState(0)
   const [dispatchError, setDispatchError] = useState<string | null>(null)
@@ -136,8 +147,10 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
   // from, and can tap the toast notification to jump into the thread.
   function runDispatch(input: DispatchInput) {
     const submittedDraft = draftStore.get(promptKey)
+    const submittedAccount = parseAccountPick(draftStore.get(accountKey))
     setDispatches((count) => count + 1)
     clearPrompt()
+    draftStore.clear(accountKey)
     setDispatchError(null)
     const closesOptimistically = onDispatched !== undefined
     if (!closesOptimistically) {
@@ -149,6 +162,7 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
       promptKey,
       input,
       submittedDraft,
+      submittedAccount,
       openOnSuccess: !isMobile,
       onSettled: () => {
         if (!mountedRef.current || closesOptimistically) return
@@ -212,11 +226,14 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
       // An ACP profile resolves to effort "" (no effort axis); the RPC's enum takes that as ABSENT.
       // Sending "" failed every ACP dispatch from the composer with "Invalid enum value" (2026-09-16).
       effort: (resolved.effort || undefined) as DispatchInput["effort"],
+      // A pick made for Claude stays with the draft while another agent is chosen, and is not that agent's.
+      ...(accountPick && resolved.backend === "claude" ? { account: accountPick.id } : {}),
     }
     // Auth gate: block ONLY on a positive "signed-out" for this dispatch's backend. Loading/unknown/
     // authed all fall through (fail open) so a flaky or slow read never blocks a logged-in user. An ACP
-    // agent has no account here at all — its own CLI reports a missing login on the first prompt.
-    if (resolved.backend !== "acp" && resolved.backend !== "opencode" && resolved.backend !== "antigravity" && authStatus.data?.[resolved.backend] === "signed-out" && !settings.data?.launchPrefix?.[resolved.backend]?.trim()) {
+    // agent has no account here at all — its own CLI reports a missing login on the first prompt. A thread on
+    // an account of its own does not use the sign-in this reads.
+    if (!input.account && resolved.backend !== "acp" && resolved.backend !== "opencode" && resolved.backend !== "antigravity" && authStatus.data?.[resolved.backend] === "signed-out" && !settings.data?.launchPrefix?.[resolved.backend]?.trim()) {
       gatedInputRef.current = input
       setSignInFor(resolved.backend)
       return
@@ -270,6 +287,7 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
               ariaLabel="Model and effort"
               // A phone has no selector beside the chip: its sheet names the mode beside the Claude heading.
               claudePermission={permissionMode ?? undefined}
+              accounts={accounts}
               title={resolved.modelAvailable && resolved.effortAvailable
                 ? "Model and reasoning effort"
                 : "Saved model or reasoning effort unavailable — choose a supported pair"}
@@ -296,7 +314,7 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
         </div>
       </div>
     )
-  }, [resolved, codexList, claudeList, acpList, firstGroup, signedOut, opencode, acp, antigravity, notInstalled, recheckMenu, profileLoadError, saveProfile, agentMarks, permissionMode, isMobile, changePermission])
+  }, [resolved, codexList, claudeList, acpList, firstGroup, signedOut, opencode, acp, antigravity, notInstalled, recheckMenu, profileLoadError, saveProfile, agentMarks, permissionMode, isMobile, changePermission, accounts])
 
   const accountModals = (
     <>
@@ -319,7 +337,7 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
               setSignInFor(null)
               const { backend, model } = opencodeProfile
               saveProfile({ field: "profile", backend, model, effort: undefined })
-              if (input) runDispatch({ ...input, backend, model, effort: undefined })
+              if (input) runDispatch({ ...input, backend, model, effort: undefined, account: undefined })
             } : undefined}
           />
         )}
@@ -690,11 +708,13 @@ function DispatchSignInModal({ pending }: { pending: StashedDispatchAuth }) {
     dispatchAuthStore.pending = null
     if (!current) return
     draftStore.clear(current.promptKey)
+    draftStore.clear(draftKey.dispatchAccount(current.promptKey))
     void runThreadDispatch({
       project: current.project,
       promptKey: current.promptKey,
       input,
       submittedDraft: current.submittedDraft,
+      submittedAccount: current.submittedAccount,
       openOnSuccess: current.openOnSuccess,
     })
   }

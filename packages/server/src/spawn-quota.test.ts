@@ -102,3 +102,26 @@ test("Antigravity meters groups, Go only the recently refused explicit provider/
   assert.equal(await check(model), undefined)
   assert.equal(await harness("acp").check("acp:alpha"), undefined)
 })
+
+test("Claude: each account's stop refuses only what would start on that account", async () => {
+  const { deps } = harness("claude")
+  const named = { id: "b", name: "research@example.com" }
+  const check = (account?: typeof named) => spawnQuotaRefusal(deps, "claude", "opus", () => now, account)
+  const fault = { window: "session" as const, at, resetAt }
+  deps.walls.report("p", [{ backend: "claude", slug: "peer", fault, account: named }])
+  assert.ok(await check(named))
+  assert.equal(await check(), undefined, "a named account's stop says nothing about the signed-in one")
+  assert.equal(await check({ id: "c", name: "other@example.com" }), undefined)
+  deps.helper = { switchedSince: () => ({ atMs: now, wall: "session", active: { id: "z", label: "Second" } }) }
+  assert.ok(await check(named), "a switch moved the signed-in account, not this one")
+  deps.helper = undefined
+  deps.walls.report("p", [{ backend: "claude", slug: "peer", fault }])
+  assert.ok(await check())
+  assert.equal(await check(named), undefined)
+
+  const read: (string | undefined)[] = []
+  deps.read = async (_backend, account) => { read.push(account?.id); return quota }
+  await check(named)
+  await check()
+  assert.deepEqual(read, ["b", undefined], "and the reading is the account's own")
+})

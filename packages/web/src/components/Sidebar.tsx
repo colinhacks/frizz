@@ -1755,7 +1755,7 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
     // The auto-resume promise is the server's word (resolveLimitPause keeps it truthful — an unknown
     // window has no wake), so the tip splits on it: a promised wake names its clock, an unpromised one
     // says plainly that Retry is the way back. The facts are lib/stopReason's, shared with the phone row.
-    const when = limitResumeWhen(p)
+    const when = limitResumeWhen(p, t.account)
     const resume = when ? `continuing automatically ${when}` : "won't resume by itself — Retry to continue"
     return {
       node: stoppedMark,

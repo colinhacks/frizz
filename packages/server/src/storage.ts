@@ -242,6 +242,11 @@ export interface SessionRow {
   // Either way it must go on being given them (workerTaughtMcp). A Claude thread is handed the current
   // contract at every fork and never reads this.
   worker_surface?: string | null
+  // The account this Claude thread runs on (2027-01-01, account-helper.ts): the account helper's id for it,
+  // and the name people know it by. Set as the thread starts and never changed after. NULL on every thread
+  // that runs on whichever account is signed in, which is all of them unless somebody named one.
+  account_id?: string | null
+  account_name?: string | null
   // CHILD THREADS (2026-11-04, behind Settings.childThreads). The thread this one is a child of, in the same
   // project: the one that spawned it with `frizzctl spawn-child`, or took it with `frizzctl adopt`
   // (2026-12-22). A child's rests that would have queued for the human go to that thread instead (board.ts
@@ -1534,6 +1539,8 @@ export interface Storage {
   setAcpAgent(slug: string, agentId: string): void
   /** Record which worker surface this thread's contract taught it — see SessionRow.worker_surface. */
   setWorkerSurface(slug: string, surface: "cli"): void
+  /** The account a thread starts on, or none — see SessionRow.account_id. */
+  setAccount(slug: string, account: { id: string; name: string } | undefined): void
   /** Link a child thread to the thread that spawned it, as it starts — see SessionRow.parent_slug. */
   setParentSlug(slug: string, parentSlug: string): void
   /** Give a thread that already exists another parent, or none, and record the change
@@ -1690,6 +1697,9 @@ export const STORAGE_SCHEMA = `
       -- 'cli' = this thread's contract taught the frizzctl command line; NULL = it predates that and
       -- was taught the MCP tools (SessionRow.worker_surface). Also in the ALTER list below.
       worker_surface TEXT,
+      -- The account the thread runs on (SessionRow.account_id). Both in the ALTER list below.
+      account_id TEXT,
+      account_name TEXT,
       -- The Console's own pin (SessionRow.console_pinned_at). Also in the ALTER list below.
       console_pinned_at TEXT,
       -- The Done and Running bands' order keys (SessionRow.archived_at / running_since). Both in the
@@ -2221,7 +2231,7 @@ export function ensureStorageSchema(db: Database): void {
   // a file that already exists, and every live install predates any column below — so each rides one
   // additive ALTER here, exactly the stack the schema comment above says the unified file was born
   // without. Keep the list append-only; the try/catch is the "already there" case.
-  for (const column of ["pinned_at TEXT", "acp_agent TEXT", "worker_surface TEXT", "console_pinned_at TEXT", "archived_at TEXT", "running_since TEXT", "parent_slug TEXT", "child_reported_at TEXT", "held_releases TEXT", "leave_pinned_at TEXT", "forked_from_slug TEXT", "forked_at TEXT", "fork_cut_at TEXT", "continued_from_slug TEXT", "continued_at TEXT", "continued_moves TEXT", "labels TEXT", "parent_changes TEXT", "child_handoff_at TEXT", "indefinite_snooze_at TEXT", "indefinite_snooze_crashed INTEGER NOT NULL DEFAULT 0", "sign_off_file INTEGER", "sign_off_rest TEXT"]) {
+  for (const column of ["pinned_at TEXT", "acp_agent TEXT", "worker_surface TEXT", "console_pinned_at TEXT", "archived_at TEXT", "running_since TEXT", "parent_slug TEXT", "child_reported_at TEXT", "held_releases TEXT", "leave_pinned_at TEXT", "forked_from_slug TEXT", "forked_at TEXT", "fork_cut_at TEXT", "continued_from_slug TEXT", "continued_at TEXT", "continued_moves TEXT", "labels TEXT", "parent_changes TEXT", "child_handoff_at TEXT", "indefinite_snooze_at TEXT", "indefinite_snooze_crashed INTEGER NOT NULL DEFAULT 0", "sign_off_file INTEGER", "sign_off_rest TEXT", "account_id TEXT", "account_name TEXT"]) {
     try {
       db.exec(`ALTER TABLE session ADD COLUMN ${column}`)
     } catch {
@@ -3427,6 +3437,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
   const claudeRuntimeStmt = scope.prepare("UPDATE session SET claude_runtime = ? WHERE project_id = @project_id AND slug = ?")
   const acpAgentStmt = scope.prepare("UPDATE session SET acp_agent = ? WHERE project_id = @project_id AND slug = ?")
   const workerSurfaceStmt = scope.prepare("UPDATE session SET worker_surface = ? WHERE project_id = @project_id AND slug = ?")
+  const accountStmt = scope.prepare("UPDATE session SET account_id = ?, account_name = ? WHERE project_id = @project_id AND slug = ?")
   const signOffFileStmt = scope.prepare("UPDATE session SET sign_off_file = 1 WHERE project_id = @project_id AND slug = ?")
   const signOffRestStmt = scope.prepare("UPDATE session SET sign_off_rest = ? WHERE project_id = @project_id AND slug = ?")
   const parentSlugStmt = scope.prepare("UPDATE session SET parent_slug = ? WHERE project_id = @project_id AND slug = ?")
@@ -3960,6 +3971,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
     claude_runtime: row.claude_runtime ?? null,
     acp_agent: row.acp_agent ?? null,
     worker_surface: row.worker_surface ?? null,
+    account_id: row.account_id ?? null,
+    account_name: row.account_name ?? null,
     parent_slug: row.parent_slug ?? null,
     forked_from_slug: row.forked_from_slug ?? null,
     forked_at: row.forked_at ?? null,
@@ -4604,6 +4617,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     setClaudeRuntime: (slug, runtime) => void claudeRuntimeStmt.run(runtime, slug),
     setAcpAgent: (slug, agentId) => void acpAgentStmt.run(agentId, slug),
     setWorkerSurface: (slug, surface) => void workerSurfaceStmt.run(surface, slug),
+    setAccount: (slug, account) => void accountStmt.run(account?.id ?? null, account?.name ?? null, slug),
     setParentSlug: (slug, parentSlug) => void parentSlugStmt.run(parentSlug, slug),
     changeParent,
     setForkedFrom: (slug, fromSlug, at, cutAt) => void forkedFromStmt.run(fromSlug, at, cutAt, slug),

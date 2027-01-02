@@ -56,8 +56,9 @@ export function useDispatchProfile(): {
   // The ACP agents Frizz can run that are not on the server's PATH, which the model menu names at its foot.
   notInstalled: readonly NotInstalledAgent[]
   // Asks the server again what the menu lists, for a model menu that has just opened: which agents are on its
-  // PATH, and the Codex models. These reads stay cached while the prompt box is mounted, which in a tab left
-  // open is for days, so a CLI installed since would stay "Not installed" and a new model would never show.
+  // PATH, the Codex models, and the accounts a thread may start on. These reads stay cached while the prompt box
+  // is mounted, which in a tab left open is for days, so a CLI installed since would stay "Not installed" and a
+  // new model would never show.
   recheckMenu: () => void
   loadError: boolean
   saveProfile: (update: SetDispatchPreferenceInput) => void
@@ -168,6 +169,7 @@ export function useDispatchProfile(): {
     void queryClient.invalidateQueries({ queryKey: ["codexModels"] })
     void queryClient.invalidateQueries({ queryKey: scopedKey(["acpAgents"], project) })
     void queryClient.invalidateQueries({ queryKey: scopedKey(["antigravityInstalled"], project) })
+    void queryClient.invalidateQueries({ queryKey: scopedKey(["threadAccounts"], project) })
   }, [queryClient, project])
 
   return {

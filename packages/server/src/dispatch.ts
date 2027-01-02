@@ -41,6 +41,7 @@ import { ACP_MODEL_PREFIX, ANTIGRAVITY_MODEL_PREFIX, OPENCODE_MODEL_PREFIX, acpM
 import { claudeBrokerBridgeEnabled, type ClaudeAgentBrokerBridge } from "./backend/claude-agent-broker-bridge.ts"
 import { claudeUltracodeFlags, resolveClaudeEffort } from "./backend/claude-effort.ts"
 import { ProviderAuthRequiredError } from "./backend/auth-status.ts"
+import { AccountSignInError, threadAccountOf, type ThreadAccount } from "./account-helper.ts"
 import { readBoard, type FrizzBoard, type FrizzThread } from "./frizz.ts"
 import { SYSTEM_PROMPT_DIR, cleanupAdoptionSessionFiles, systemPromptPath, writeMcpConfigFile } from "./session-files.ts"
 import { ensureRuntime } from "./runtime-deferral.ts"
@@ -1279,6 +1280,9 @@ export interface DispatchDeps {
   // --json` for Claude, the local auth.json read for Codex). Absent (tests) ⇒ no preflight, so unit
   // tests never shell out or depend on the developer's real credential state.
   preflightAuth?: (kind: BackendKind) => Promise<ProviderAuth>
+  // The account somebody named for a new Claude thread, looked up at the operator's account helper
+  // (account-helper.ts). Rejects with why it cannot be used. Absent ⇒ no helper, so naming one is refused.
+  threadAccount?: (named: string) => Promise<ThreadAccount>
   // Codex-only: is the `codex` executable actually runnable? Auth says a credential EXISTS; this says
   // whether the binary the dispatch needs is installed. "missing" (a positive ENOENT) rejects EARLY,
   // before any thread state, with a message that names the real problem instead of the deep
@@ -1301,6 +1305,20 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
   // Slugs a dispatch has resolved but not yet written a row for (see dispatch()). One dispatcher per
   // project, and slugs are unique per project, so a per-dispatcher set is exactly the right scope.
   const inFlightSlugs = new Set<string>()
+
+  // WHICH ACCOUNT A NEW THREAD RUNS ON. The one named for it. A fork goes on with its source's conversation,
+  // so on its source's account, and a child works for its parent, so on its parent's unless one is named for
+  // it. Everything else runs on whichever account is signed in. Settled before any thread state exists, so a
+  // name nobody has leaves no trace.
+  async function startingAccount(kind: BackendKind, input: DispatchInput, opts: DispatchOptions | undefined): Promise<ThreadAccount | undefined> {
+    if (opts?.fork) return threadAccountOf(deps.storage.getSession(opts.fork.fromSlug))
+    if (input.account) {
+      if (kind !== "claude") throw new Error("Only a Claude thread can be started on a named account")
+      if (!deps.threadAccount) throw new Error("No account helper is configured")
+      return deps.threadAccount(input.account)
+    }
+    return kind === "claude" && opts?.parentSlug ? threadAccountOf(deps.storage.getSession(opts.parentSlug)) : undefined
+  }
 
   // Build the detached-spawn command through the backend seam for the chosen `kind` (falling back to
   // the local Claude builder when no resolver is injected — identical argv). Returns argv + prewrites.
@@ -1343,6 +1361,7 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
             ? "acp"
             : undefined
       const kind: BackendKind = opts?.backend ?? inferredKind ?? "claude"
+      const account = await startingAccount(kind, input, opts)
       // Auth preflight (Slice A): block ONLY on a positive "signed-out" — "unknown" (flaky read,
       // missing binary, timeout) fails OPEN so a network blip never traps a logged-in user. Runs
       // before the scratchpad/spawn/registry so a rejected dispatch leaves zero trace; the browser
@@ -1351,7 +1370,9 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
       // session/new, and the bridge turns that refusal into an actionable dispatch error.
       // OpenCode is the same: its logins are its own CLI's, and a thread on a free model needs none.
       // Antigravity too: `agy` keeps its Google sign-in in the system keyring, and `session/new` says so.
-      if (kind !== "acp" && kind !== "opencode" && kind !== "antigravity" && deps.preflightAuth && (await deps.preflightAuth(kind).catch((): ProviderAuth => "unknown")) === "signed-out") {
+      // A thread on a named account does not use the signed-in one, and its own sign-in is asked for as its
+      // process starts.
+      if (kind !== "acp" && kind !== "opencode" && kind !== "antigravity" && !account && deps.preflightAuth && (await deps.preflightAuth(kind).catch((): ProviderAuth => "unknown")) === "signed-out") {
         throw new ProviderAuthRequiredError(kind)
       }
       // A runtime that waited for its first thread comes down here, past the sign-in check and before
@@ -1701,6 +1722,7 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
               model,
               effort,
               ...(opts?.fork ? { fork: { from: opts.fork.fromSessionId, at: opts.fork.at } } : {}),
+              ...(account ? { account } : {}),
             })
             deps.storage.upsertSession({
               slug,
@@ -1732,6 +1754,7 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
             deps.storage.setBackend(slug, "claude")
             deps.storage.setClaudeRuntime(slug, "broker")
             deps.storage.setWorkerSurface(slug, "cli")
+            deps.storage.setAccount(slug, account)
             if (signOffFile) deps.storage.setSignOffFile(slug)
             if (opts?.parentSlug) deps.storage.setParentSlug(slug, opts.parentSlug)
             if (opts?.fork) deps.storage.setForkedFrom(slug, opts.fork.fromSlug, opts.fork.atRest, opts.fork.cutAt)
@@ -1742,6 +1765,7 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
             // no trace. Release any partial daemon binding and roll back the scratchpad.
             try { bridge.releaseSession(slug, sessionId, "session-deleted") } catch { /* best-effort */ }
             cleanupDispatchFiles(scratchRel, { argv: [], env: {}, prewrite: [] }, sessionId)
+            if (err instanceof AccountSignInError) throw err
             throw new Error(`Claude session broker could not start this thread: ${(err as Error).message}.`)
           }
         }

@@ -1033,11 +1033,11 @@ export function RuntimeStatusLadder({
   const thread = state.thread
   switch (runtimeStatusRung(state)) {
     case "provider-fault":
-      return <ProviderFaultCard slug={slug} sessionId={thread!.sessionId} fault={thread!.providerFault!} />
+      return <ProviderFaultCard slug={slug} sessionId={thread!.sessionId} fault={thread!.providerFault!} account={thread!.account} />
     case "provider-error":
       return <ThreadProviderErrorCard error={thread!.providerError!} />
     case "limit-pause":
-      return <LimitPauseCard slug={slug} sessionId={thread!.sessionId} pause={thread!.limitPause!} />
+      return <LimitPauseCard slug={slug} sessionId={thread!.sessionId} pause={thread!.limitPause!} account={thread!.account} />
     case "network-block":
       return <NetworkBlockCard slug={slug} block={thread!.networkBlock!} />
     case "pending-ask":
@@ -6433,10 +6433,13 @@ export function ProviderFaultCard({
   slug,
   sessionId,
   fault,
+  account,
 }: {
   slug: string
   sessionId: string | undefined
   fault: NonNullable<ThreadViewData["providerFault"]>
+  /** The account the thread was started on, whose sign-in the operator's account helper holds and Frizz does not. */
+  account?: string
 }) {
   const [signIn, setSignIn] = useState(false)
   const { continuing, continueNow } = useContinue(slug)
@@ -6444,7 +6447,9 @@ export function ProviderFaultCard({
   return (
     <TranscriptCard data-provider-fault tone="danger" icon={KeyRound} label={`${label} sign-in required`}>
       <span className={CARD_BODY}>
-        The provider rejected this session's credential. Sign in, then continue.
+        {account
+          ? `The provider rejected ${account}'s credential. Sign that account in again with the account helper, then continue.`
+          : "The provider rejected this session's credential. Sign in, then continue."}
       </span>
       <CardActions>
         <button
@@ -6460,14 +6465,17 @@ export function ProviderFaultCard({
         </button>
         {/* The card's verb, so it wears the same white fill as every other card action. The accent
             fill it used to have made it the one saturated button in the transcript — and the red kind
-            header + red border already carry the alarm, so the button did not need to repeat it. */}
-        <button
-          onClick={() => setSignIn(true)}
-          onMouseDown={(e) => e.preventDefault()}
-          className={CARD_PRIMARY_ACTION}
-        >
-          Sign in
-        </button>
+            header + red border already carry the alarm, so the button did not need to repeat it.
+            Not for a thread on an account of its own: this signs the CLI in, which that thread does not use. */}
+        {!account && (
+          <button
+            onClick={() => setSignIn(true)}
+            onMouseDown={(e) => e.preventDefault()}
+            className={CARD_PRIMARY_ACTION}
+          >
+            Sign in
+          </button>
+        )}
       </CardActions>
       <SheetPresence>
         {signIn && (
@@ -6508,16 +6516,16 @@ export function NetworkBlockCard({ slug, block }: { slug: string; block: NonNull
 // credential is fine and the recovery is TIME, not an action. So the card leads with information —
 // when the window comes back, and that frizz will pick the thread up itself — and keeps a manual
 // continue as the secondary, for the operator who has capacity elsewhere and doesn't want to wait.
-export function LimitPauseCard({ slug, sessionId, pause }: { slug: string; sessionId: string | undefined; pause: NonNullable<ThreadViewData["limitPause"]> }) {
+export function LimitPauseCard({ slug, sessionId, pause, account }: { slug: string; sessionId: string | undefined; pause: NonNullable<ThreadViewData["limitPause"]>; account?: string }) {
   // The label and the resume clock are lib/stopReason's, shared with the rail's tooltip and the phone row.
-  const when = limitResumeWhen(pause)
+  const when = limitResumeWhen(pause, account)
   return (
     <TranscriptCard data-limit-pause tone="caution" icon={Hourglass} label={limitPauseLabel(pause)}>
       {/* The provider's own "You've hit your 5-hour limit · resets …" line sits directly above this
           card (transcript.ts keeps every API error's bubble). So this
           card says only what THAT line cannot: what frizz is going to do about it. */}
       <span className={CARD_BODY}>
-        {when ? `Continuing automatically ${when}.` : pause.window === "plan" ? "Continue it once the plan is renewed or another account is in use." : "Continue it whenever you have capacity again."}
+        {when ? `Continuing automatically ${when}.` : pause.window === "plan" ? `Continue it once the plan is renewed${account ? "" : " or another account is in use"}.` : "Continue it whenever you have capacity again."}
       </span>
       <ContinueNowButton slug={slug} />
     </TranscriptCard>

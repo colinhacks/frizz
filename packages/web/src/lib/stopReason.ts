@@ -50,11 +50,11 @@ export function limitPauseLabel(p: Pick<LimitPause, "backend" | "window"> | unde
  * limitResumeClock), "once the window resets" when it will but no clock is known, what an ended plan waits
  * on instead (nothing about it resets), and null when it
  * will not, which is the server's word (resolveLimitPause keeps `autoResume` truthful) and means Retry
- * is the way back.
+ * is the way back. `account` is the one the thread was started on, if any, which no other takes over from.
  */
-export function limitResumeWhen(p: Pick<LimitPause, "autoResume" | "resumesAt" | "window"> | undefined): string | null {
+export function limitResumeWhen(p: Pick<LimitPause, "autoResume" | "resumesAt" | "window"> | undefined, account?: string): string | null {
   if (!p?.autoResume) return null
-  if (p.window === "plan") return "once another account takes over or the plan is renewed"
+  if (p.window === "plan") return account ? "once the plan is renewed" : "once another account takes over or the plan is renewed"
   return p.resumesAt ? `at ${limitResumeClock(p.resumesAt)}` : "once the window resets"
 }
 

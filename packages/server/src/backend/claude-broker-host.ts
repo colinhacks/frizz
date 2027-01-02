@@ -13,6 +13,7 @@ import { endAgentWithoutHost, endDaemonTree, type EndDaemonTreeDeps } from "./da
 import { frizzIpcPath } from "./ipc-path.ts"
 import type { WorkerMcpServers } from "./project-mcp-servers.ts"
 import { ensureRuntime } from "../runtime-deferral.ts"
+import { onNamedAccount } from "./worker-env.ts"
 
 // The Claude Agent SDK REQUIRES an absolute `pathToClaudeCodeExecutable` (validateExecutablePath rejects
 // a bare name), unlike an execvp of the CLI, which resolves "claude" on PATH itself. When the dispatch layer
@@ -345,6 +346,10 @@ export interface ForkBrokerOptions {
   /** The launch prefix's words, resolved only when this call STARTS a session — adopting a live daemon never asks,
    *  so a prefix that no longer parses fails a new worker and never a reattach. May throw. */
   launchPrefix?: () => string[]
+  /** The named account the session runs as, resolved like the prefix only when this call STARTS one, since the
+   *  helper is asked for it each time. Undefined ⇒ whichever account is signed in. May reject, and then
+   *  nothing starts: a thread never falls back to another account (account-helper.ts). */
+  account?: () => Promise<{ name: string; credentialDir: string } | undefined>
   /** How the agent host is started (tests). */
   host?: AgentHostOptions
 }
@@ -358,9 +363,14 @@ export async function forkBroker(options: ForkBrokerOptions): Promise<BrokerReco
   const recordPath = claudeBrokerRecordPath(options.stateDir, options.sessionId)
   mkdirSync(dirname(recordPath), { recursive: true })
   const launchPrefix = options.launchPrefix?.() ?? []
+  const account = await options.account?.()
+  // In the environment the session is handed, not worked out by the agent host, so a host older than the
+  // server still runs the thread on its own account.
+  const env = account ? onNamedAccount(options.env, account.credentialDir) : options.env
   const config = {
     socketPath, cwd: options.cwd, sessionId: options.sessionId, executablePath: options.executablePath,
-    permissionMode: options.permissionMode, env: options.env, recordPath, generation,
+    permissionMode: options.permissionMode, env, recordPath, generation,
+    ...(account ? { account: account.name } : {}),
     // The session writes its own death forensics here. Same dir as the record, so a session's
     // record and diagnostics stay together and a project teardown removes both.
     diagnosticLogPath: claudeBrokerDiagnosticLogPath(options.stateDir, options.sessionId),

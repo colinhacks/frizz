@@ -161,7 +161,7 @@ The command gets the worker's environment, and must run the command after it wit
 
 ### Account helper
 
-If you keep multiple Claude Code or Codex accounts behind a local switcher tool, Frizz can call it to list accounts in the quota gauge and switch accounts at a usage limit — see [Account helper](docs/account-helper.md).
+If you keep multiple Claude Code or Codex accounts behind a local switcher tool, Frizz can call it to list accounts in the quota gauge, switch accounts at a usage limit, and start a Claude thread on an account you pick — see [Account helper](docs/account-helper.md).
 
 <br/>
 

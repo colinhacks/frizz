@@ -121,6 +121,7 @@ export function threadReading(
     })),
     steps: (view.humanTodos ?? []).map((s) => ({ id: s.id, text: s.text, ...(s.body ? { body: s.body } : {}), done: s.done })),
     ...(view.effort ? { effort: view.effort } : {}),
+    ...(view.account ? { account: view.account } : {}),
     ...(view.permissionMode ? { permissionMode: view.permissionMode } : {}),
     ...(view.recurringPrompt ? { goal: view.recurringPrompt } : {}),
     ...(interactions.length ? { interactions } : {}),
