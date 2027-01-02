@@ -12,7 +12,7 @@ import type { AppContext } from "./context.ts"
 import { HTML_PAGE_CSP } from "./local-file.ts"
 import { withPageScript } from "./page-sandbox.ts"
 import { createRouter } from "./router.ts"
-import { fileShareDirectory, MAX_SHARE_TTL_MS, memoryShareDirectory, openShare, serveShare, SHARE_PAGE_CSP, shareablePath, sharesPathForStateDir, type ShareRecord } from "./share-links.ts"
+import { fileShareDirectory, MAX_SHARE_TTL_MS, memoryShareDirectory, openShare, serveShare, SHARE_PAGE_CSP, shareHeaders, shareablePath, sharesPathForStateDir, type ShareRecord } from "./share-links.ts"
 import { launcherPublicOrigin, receiveLauncherMessage, setLauncherPublicOrigin } from "./share-origin.ts"
 import { LAUNCHER_SHARES_ENV, PUBLIC_ORIGIN_MESSAGE, shareTokenOf } from "./share-route.ts"
 import { createStorage } from "./storage.ts"
@@ -228,6 +228,18 @@ test("a shared page loads nothing from the network, unlike the board's own previ
   assert.doesNotMatch(SHARE_PAGE_CSP, /allow-same-origin/)
   assert.match(SHARE_PAGE_CSP, /connect-src 'none'/)
   assert.match(SHARE_PAGE_CSP, /default-src data: blob: 'unsafe-inline' 'unsafe-eval'/)
+})
+
+test("a shared picture is sent as one, and an SVG, which can carry script, as a download", () => {
+  const sent = (name: string) => shareHeaders({ path: `/app/${name}`, name, size: 1, etag: 'W/"1"', pdf: false, html: false })
+  const picture = sent("attachment card.PNG")
+  assert.equal(picture["content-type"], "image/png")
+  assert.equal(picture["content-disposition"], "inline; filename*=UTF-8''attachment%20card.PNG")
+  assert.equal(picture["content-security-policy"], "default-src 'none'; sandbox")
+  for (const name of ["logo.svg", "notes.txt"]) {
+    assert.equal(sent(name)["content-type"], "application/octet-stream", name)
+    assert.match(sent(name)["content-disposition"]!, /^attachment; /, name)
+  }
 })
 
 test("the list is one file for the machine, and a new link points where the launcher last said it serves", () => {

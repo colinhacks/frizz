@@ -7,6 +7,7 @@ import { writePrivateAtomic } from "./access-codes.ts"
 import { CALLER_HEADER, recordAudit, requestOriginFrom, withRequestOrigin, type AuditLog } from "./audit.ts"
 import { etagMatches } from "./compression.ts"
 import { HTML_PAGE_CSP, localFileEtag, localFileHeaders, type ServedLocalFile } from "./local-file.ts"
+import { imageContentType } from "./local-image.ts"
 import { DOCUMENT_ISOLATION_HEADERS } from "./local-origin.ts"
 import { normalizeLocalPath } from "./local-path.ts"
 import { pageScriptInserter } from "./page-sandbox.ts"
@@ -268,10 +269,17 @@ export function openShare(
   }
 }
 
-/** The answer's headers: the board's for a local file, with the stricter sandbox, and no Referer or index. */
+/**
+ * The answer's headers: the board's for a local file, with the stricter sandbox, and no Referer or index.
+ * A picture goes out as one, where the board sends a download: a chat previewing a shared page fetches its
+ * `og:image` from a share link too, and shows no picture that is not sent as `image/*`.
+ */
 export function shareHeaders(file: ServedLocalFile): Record<string, string> {
+  const headers = localFileHeaders(file)
+  const image = imageContentType(file.path)
   return {
-    ...localFileHeaders(file),
+    ...headers,
+    ...(image ? { "content-type": image, "content-disposition": headers["content-disposition"]!.replace(/^attachment/, "inline") } : {}),
     ...(file.html ? { "content-security-policy": SHARE_PAGE_CSP } : {}),
     "referrer-policy": "no-referrer",
     "x-robots-tag": "noindex",
