@@ -95,7 +95,11 @@ export const SheetPresence = memo(function SheetPresence({ children, onPresenceC
  * The phase a sheet draws as `data-sheet-phase`, and the handler its panel calls when a transition ends.
  * `animated: false` (the desktop's new-thread dialog, which does not move) leaves at once.
  */
-export function useSheetPhase({ animated = true }: { animated?: boolean } = {}): {
+export function useSheetPhase({ animated = true, after }: {
+  animated?: boolean
+  /** What the entrance waits for, read once as the panel mounts: nothing, when it returns undefined. */
+  after?: () => Promise<void> | undefined
+} = {}): {
   phase: SheetPhase
   /** The entrance has finished: the panel is where it rests, and what is measured or focused in it is
    *  where it will stay. */
@@ -106,9 +110,20 @@ export function useSheetPhase({ animated = true }: { animated?: boolean } = {}):
   const leaving = exit?.leaving ?? false
   // Open on the next frame: a sheet mounted already open would skip its entrance.
   const [entered, setEntered] = useState(false)
+  const afterRef = useRef(after)
   useEffect(() => {
-    const raf = requestAnimationFrame(() => setEntered(true))
-    return () => cancelAnimationFrame(raf)
+    let raf = 0
+    let gone = false
+    const enter = () => {
+      if (!gone) raf = requestAnimationFrame(() => setEntered(true))
+    }
+    const first = afterRef.current?.()
+    if (first) void first.then(enter)
+    else enter()
+    return () => {
+      gone = true
+      cancelAnimationFrame(raf)
+    }
   }, [])
   // Settled on the panel's own transition ending, or, for one that does not move or whose transition never
   // reports, a beat after the longest entrance.

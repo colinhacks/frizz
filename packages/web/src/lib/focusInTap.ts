@@ -1,4 +1,5 @@
 import { flushSync } from "react-dom"
+import { isIOSWebKit } from "./iosWebKit.ts"
 
 // A FIELD PUT UP FOR TYPING IS FOCUSED INSIDE THE TAP THAT ASKED FOR IT.
 //
@@ -48,9 +49,34 @@ let release: ReturnType<typeof setTimeout> | undefined
 /** Longer than any page's entrance (lib/sheetMotion PAGE_IN_MS), so a slow frame never drops the keyboard before the handoff. */
 const HOLD_MS = 1500
 
+// SAFARI DRAWS NOTHING WHILE IT RAISES THE KEYBOARD: 120 to 250ms, and about a second the first time after it
+// launches (real taps, iOS 27 simulator, 2027-01-02). A slide begun by then stood frozen partway, or was over
+// before it was seen. The visual viewport's resize arrives as that ends, so the slide waits for it.
+let rising: Promise<void> | undefined
+/** Past this the slide goes without it: a hardware keyboard raises none on screen. */
+const RISE_MS = 350
+
+/** The keyboard the last tap asked for, settled once it is coming up. Undefined when nothing is waiting on one. */
+export const keyboardRising = (): Promise<void> | undefined => rising
+
+function awaitRise(): Promise<void> | undefined {
+  const viewport = window.visualViewport
+  if (!viewport || !isIOSWebKit()) return undefined
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer)
+      viewport.removeEventListener("resize", done)
+      resolve()
+    }
+    const timer = setTimeout(done, RISE_MS)
+    viewport.addEventListener("resize", done)
+  })
+}
+
 function dropStandIn(): void {
   clearTimeout(release)
   release = undefined
+  rising = undefined
   const held = standIn
   standIn = null
   if (!held) return
@@ -72,6 +98,7 @@ export function holdKeyboard(): void {
   // the page into it.
   input.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;margin:0;padding:0;border:0;opacity:0;font-size:16px;pointer-events:none;caret-color:transparent;"
   document.body.appendChild(input)
+  rising = awaitRise()
   input.focus({ preventScroll: true })
   standIn = input
   release = setTimeout(dropStandIn, HOLD_MS)

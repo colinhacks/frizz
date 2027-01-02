@@ -6,6 +6,7 @@ import { LightboxHost } from "./components/Lightbox.tsx"
 import { DispatchForm, NewThreadDialog } from "./components/NewThreadModal.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
 import { SheetPresence } from "./lib/sheetMotion.tsx"
+import { holdKeyboard } from "./lib/focusInTap.ts"
 import { useTapsSurviveDrift } from "./lib/tapDrift.ts"
 import { useKeyboardPanGuard } from "./lib/touchPanGuard.ts"
 import { store } from "./store.ts"
@@ -157,7 +158,7 @@ function PhonePage() {
   const [open, setOpen] = useState(!sidebar)
   return (
     <main className="min-h-screen bg-bg p-6">
-      <button type="button" data-fixture-open-new-thread onClick={() => setOpen(true)} className="rounded-md border border-border px-3 py-1.5 text-[14px] text-fg">
+      <button type="button" data-fixture-open-new-thread onClick={() => { holdKeyboard(); setOpen(true) }} className="rounded-md border border-border px-3 py-1.5 text-[14px] text-fg">
         New
       </button>
       {sidebar && (

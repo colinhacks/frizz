@@ -40,7 +40,7 @@ import { useKeyboardInset } from "../lib/keyboardInset.ts"
 import { Z_MODAL } from "../lib/layers.ts"
 import { SheetPresence, releaseFocusFrom, useSheetPhase } from "../lib/sheetMotion.tsx"
 import { useBackClosesLayer } from "../lib/backDismiss.ts"
-import { handKeyboardTo } from "../lib/focusInTap.ts"
+import { handKeyboardTo, keyboardRising } from "../lib/focusInTap.ts"
 
 // One element for every desktop form, so it never invalidates the footer's memo below.
 const NEW_THREAD_MARKS = <NewThreadAgentMarks />
@@ -591,7 +591,7 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
   // than after it, over the board. The desktop's dialog does not move, and goes at once: it is the step
   // between ⌘K's Enter and typing, and a 180ms fade in measured 210ms more before it could be read (review of
   // colinhacks/frizz#234, painted frames). It still hands the focus back to its opener as it goes.
-  const { phase, settled, onTransitionEnd } = useSheetPhase({ animated: isMobile })
+  const { phase, settled, onTransitionEnd } = useSheetPhase({ animated: isMobile, after: isMobile ? keyboardRising : undefined })
   // BACK CLOSES A PHONE'S PAGE, and leaves the board under it (lib/backDismiss): with no entry of its own, a
   // swipe in from the left edge went Back past the board. The desktop's dialog takes none.
   useBackClosesLayer(isMobile, phase === "leaving", onClose)

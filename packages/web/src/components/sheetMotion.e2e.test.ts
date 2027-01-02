@@ -221,6 +221,50 @@ test("a field tapped while the phone's new-thread page slides away keeps the foc
   }
 })
 
+// Safari draws nothing while it raises the keyboard, so on an iPhone the page starts its slide once the keyboard is
+// coming up (lib/focusInTap keyboardRising). Headless Chrome raises none: this says it is iOS, and sends the
+// visual viewport's resize itself, or never does, as with a hardware keyboard.
+for (const keyboard of [true, false]) {
+  test(`an iPhone's new-thread page ${keyboard ? "slides once the keyboard is coming up" : "slides without a keyboard that never comes"}`, { skip: !baseUrl, timeout: 60_000 }, async () => {
+    if (!sharedBrowser) {
+      const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+      sharedBrowser = await launchHeadless({ protocolTimeout: 30_000 })
+    }
+    const context = await sharedBrowser.createBrowserContext()
+    const page = await context.newPage()
+    try {
+      // isIOSWebKit's other sign, a Mac with a touch screen: headless Chrome hangs on this page under an iPhone's name.
+      await page.evaluateOnNewDocument(() => {
+        Object.defineProperty(navigator, "platform", { get: () => "MacIntel" })
+        Object.defineProperty(navigator, "maxTouchPoints", { get: () => 5 })
+      })
+      await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+      await page.goto(`${baseUrl}/dispatch-composer-profile-fixture.html?phone&sidebar`, { waitUntil: "networkidle0" })
+      await page.waitForSelector("[data-fixture-sidebar] textarea")
+      const seen = await page.evaluate((keyboard) => new Promise<string[]>((resolve) => {
+        const order: string[] = []
+        const watch = new MutationObserver(() => {
+          const phase = document.querySelector("[role=dialog]")?.getAttribute("data-sheet-phase")
+          if (!phase || order.at(-1) === phase) return
+          order.push(phase)
+          if (phase === "entering" && keyboard) setTimeout(() => {
+            order.push("keyboard")
+            window.visualViewport!.dispatchEvent(new Event("resize"))
+          }, 100)
+          if (phase !== "open") return
+          watch.disconnect()
+          resolve(order)
+        })
+        watch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-sheet-phase"] })
+        document.querySelector<HTMLElement>("[data-fixture-open-new-thread]")!.click()
+      }), keyboard)
+      assert.deepEqual(seen, keyboard ? ["entering", "keyboard", "open"] : ["entering", "open"])
+    } finally {
+      await context.close()
+    }
+  })
+}
+
 // Press, and stop the page crossing it starts at 90ms, for as many readings as a test wants. A sleep and then a
 // round trip per reading raced the fade, and lost on a busy machine: the old page was gone before it was looked at.
 // The old page's arrival is heard in the commit that draws it, before a frame of the crossing has run.
