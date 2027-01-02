@@ -7,6 +7,9 @@ import { appPushedCurrentEntry, applyLocation, boardThreadHref, isGridAddress, o
 import { columnsWhenFolded, columnsWithRail, paneProto, paneRailWanted, setPaneFolded, setPaneRailShown } from "./threadPane.ts"
 import { labelFilter } from "./labelFilter.ts"
 
+/** No Done thread of these boards has a resting child. */
+const NO_CHILDREN = { boardChildren: async () => ({ threads: [] }), put: () => {}, threads: () => [] }
+
 // A stubbed address bar for a URL the router wrote: its path and its query, as the browser splits them.
 function at(url: string): Location {
   const query = url.indexOf("?")
@@ -275,6 +278,7 @@ test("on a windowed board a routed slug waits for the server: an older thread op
   globals.location = { pathname: "/", search: "", replace: (url: string) => replaced.push(url) } as unknown as Location
   const older = { id: "older-done", kind: "session", state: "archived", runtime: "exited", needsYou: false, dependsOn: [] } as unknown as ThreadView
   setDoneSource("", {
+    ...NO_CHILDREN,
     boardDone: async () => ({ threads: [] }),
     boardThreads: async ({ slugs }) => ({ threads: slugs.includes(older.id) ? [older] : [] }),
     hold: (threads) => void holdThreads(threads),

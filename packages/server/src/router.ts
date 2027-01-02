@@ -2,7 +2,7 @@ import { readFileSync, realpathSync, statSync, type Stats } from "node:fs"
 import { isAbsolute, join, resolve } from "node:path"
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
-import { doneAfter, doneMatching, threadsBySlug, threadsNamed, windowBoard } from "./board-window.ts"
+import { doneAfter, doneMatching, restingChildrenNamed, restingChildrenOf, threadsBySlug, threadsNamed, windowBoard } from "./board-window.ts"
 import { newestFirst, offBoardSessions, searchHistory, sessionHistoryOf, type HistorySession, type SessionHistory } from "./session-history.ts"
 import type { MessageHit } from "./transcript-search-index.ts"
 import { query, mutation, RpcRefusal } from "@frizz/rpc/server"
@@ -22,6 +22,8 @@ import {
   SearchTranscriptsResult,
   OpenSessionInput,
   OpenSessionResult,
+  BoardChildrenInput,
+  BoardChildrenPage,
   BoardThreadsInput,
   BoardThreadsResult,
   BoardDeltasResult,
@@ -4223,6 +4225,17 @@ export function createRouter(ctx: AppContext) {
       input: BoardThreadsInput,
       output: BoardThreadsResult,
       handler: async ({ input }) => ({ threads: threadsBySlug(await ctx.board.snapshot(), input.slugs) }),
+    }),
+
+    // The resting children a page's board left out (BoardSnapshot.restingChildren): a thread's as it is
+    // shown, or the ones the command palette's search names.
+    boardChildren: query({
+      input: BoardChildrenInput,
+      output: BoardChildrenPage,
+      handler: async ({ input }) => {
+        const board = await ctx.board.snapshot()
+        return "query" in input ? restingChildrenNamed(board, input.query, 100, input.before) : { threads: restingChildrenOf(board, input.parents) }
+      },
     }),
 
     // What changed after a board the client holds, as the catch-up a socket's resume sends — what the

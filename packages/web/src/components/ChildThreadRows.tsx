@@ -1,10 +1,11 @@
 import type { ThreadView } from "@frizz/shared"
-import { displayTitle } from "@frizz/shared"
-import { CHILD_THREAD_NEEDS_YOU, CHILD_THREAD_WAITING, CHILD_THREAD_WAITING_TITLE } from "../lib/childOps.ts"
-import { childThreadStartedAt, childThreadState, childThreadWaiting, heldChildState } from "../lib/childThreads.ts"
+import { childThreadWaiting, displayTitle } from "@frizz/shared"
+import { CHILD_RESTED_DOT_CLASS, CHILD_THREAD_LOADER_LABEL, CHILD_THREAD_NEEDS_YOU, CHILD_THREAD_WAITING, CHILD_THREAD_WAITING_TITLE, PANEL_ROW_BOX_CLASS, PANEL_ROW_MARK_SLOT_CLASS } from "../lib/childOps.ts"
+import { childThreadStartedAt, childThreadState, heldChildState } from "../lib/childThreads.ts"
 import { openThread } from "../store.ts"
 import { heldCallback, heldKey } from "../lib/heldCallback.ts"
 import { ChildOpRow, type ChildOpDensity } from "./ChildOpRow.tsx"
+import { LineBone } from "./Skeleton.tsx"
 import { threadLinkHref } from "./AppLink.tsx"
 
 // A THREAD'S CHILD THREADS, as rows under it — the rail's indented rows (Sidebar SubAgentRows, "rail")
@@ -52,4 +53,15 @@ export function ChildThreadRows({ parent, childThreads, density }: { parent: str
       })}
     </>
   )
+}
+
+/** The panel's rows for children the page knows are there and has not read yet (hooks.ts useMissingChildThreads):
+ *  at rest, every one, so the mark is real and only the name is a placeholder. */
+export function MissingChildThreadRows({ count }: { count: number }) {
+  return Array.from({ length: count }, (_, i) => (
+    <div key={i} data-child-thread-placeholder className={`flex min-w-0 items-baseline gap-2 ${PANEL_ROW_BOX_CLASS}`}>
+      <span className={PANEL_ROW_MARK_SLOT_CLASS}><span className="absolute inset-0 flex items-center justify-center"><span className={CHILD_RESTED_DOT_CLASS} /></span></span>
+      <span className="min-w-0 flex-1"><LineBone label={CHILD_THREAD_LOADER_LABEL} index={i} /></span>
+    </div>
+  ))
 }

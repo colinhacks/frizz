@@ -30,6 +30,8 @@ export function queueOpsCounts(
   thread: ThreadView,
   transcriptShells: readonly (BgShellView & TranscriptShellRecord)[] = [],
   childThreads: readonly ThreadView[] = [],
+  /** Children the board left out, all at rest (hooks.ts useMissingChildThreads): counted before they are read. */
+  missingChildren = 0,
 ): QueueOpsCount[] {
   const { todos, agents, children, shells, prs, issues, runs, commands, timers, files, links } = threadOps(thread, transcriptShells, childThreads)
   const open = todos.filter((todo) => !todo.done).length
@@ -46,7 +48,7 @@ export function queueOpsCounts(
     // CHILD THREADS, beside the sub-agents they resemble: work this thread handed to an agent of its own.
     // Their own count rather than more "agents", because each is a whole thread — it opens a drawer, not
     // a sub-agent transcript — and the panel says which threads (lib/childThreads).
-    { key: "child", n: children.length, one: "child thread", many: "child threads", states: children.map(childThreadState) },
+    { key: "child", n: children.length + missingChildren, one: "child thread", many: "child threads", states: [...children.map(childThreadState), ...Array<"rested">(missingChildren).fill("rested")] },
     { key: "shell", n: shells.length, one: "shell", many: "shells", states: shells.map((shell) => shell.state) },
     { key: "pr", n: prs.length, one: "PR", many: "PRs", states: ["running"] },
     { key: "issue", n: issues.length, one: "issue", many: "issues", states: ["running"] },

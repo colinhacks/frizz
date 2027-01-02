@@ -1,5 +1,5 @@
 import type { ThreadView } from "@frizz/shared"
-import { childHeldOnHuman, isActivelyRunning, isChildThread } from "@frizz/shared"
+import { childHeldOnHuman, childThreadWaiting, isActivelyRunning, isChildThread, listedChildThread } from "@frizz/shared"
 import { sessionIndicatorKind } from "../groups.ts"
 import { partitionBoard } from "./boardPartition.ts"
 
@@ -42,23 +42,10 @@ export function heldChildState(states: readonly (string | undefined)[]): HeldChi
   return states.includes("asking") ? "asking" : states.includes("blocked") ? "blocked" : undefined
 }
 
-/** Is this child still listed under its parent? */
-export function listedChildThread(t: ThreadView): boolean {
-  return t.state !== "archived" || isActivelyRunning(t)
-}
-
 /** Is this listed child also drawn on the SIDEBAR, under its parent's row? Only while it is working, has
  *  crashed, is held on the human, or rests on a wait of its own (its PR's CI, its timer: `waitStatus`). */
 export function railChildThread(t: ThreadView): boolean {
   return childThreadState(t) !== "rested" || childThreadWaiting(t)
-}
-
-/** Is this child at rest on a wait of its OWN — a quiet `working`/`watching` park on its PR's CI or its
- *  timer — rather than on a handoff? Its rows read "waiting" (childOps CHILD_THREAD_WAITING). The server
- *  parks a child that has only answered another thread too (`peerReply`), which waits on nothing unless
- *  something of its own will still wake it. */
-export function childThreadWaiting(t: ThreadView): boolean {
-  return childThreadState(t) === "rested" && t.waitStatus !== undefined && (t.peerReply !== true || t.wakesOnItsOwn === true)
 }
 
 /** A child's row state, in the child-row vocabulary (ChildOpRow): `asking` or `blocked` while it is held on
@@ -105,4 +92,23 @@ const NONE: readonly ThreadView[] = Object.freeze([]) as readonly ThreadView[]
 /** The listed children of `parent` on this board, oldest first. */
 export function childThreadsOf(threads: readonly ThreadView[], parent: string): readonly ThreadView[] {
   return childThreadIndex(threads).get(parent) ?? NONE
+}
+
+/** How many listed children of `parent` these threads lack: the ones a board left out (ThreadView.openChildren),
+ *  which are all at rest, until they are read (lib/doneHistory.ts). */
+export function missingChildThreads(threads: readonly ThreadView[], parent: ThreadView | undefined): number {
+  return parent?.openChildren ? Math.max(0, parent.openChildren - childThreadsOf(threads, parent.id).length) : 0
+}
+
+/** `next` with the children `prev` listed in the places they had, and any other after them, so reading the
+ *  ones a board left out never moves a row that is already drawn. */
+export function keepPlaces(prev: readonly ThreadView[] | undefined, next: readonly ThreadView[]): readonly ThreadView[] {
+  if (!prev?.length) return next
+  const rest = new Map(next.map((t) => [t.id, t]))
+  const kept: ThreadView[] = []
+  for (const { id } of prev) {
+    const t = rest.get(id)
+    if (t && rest.delete(id)) kept.push(t)
+  }
+  return [...kept, ...rest.values()]
 }
