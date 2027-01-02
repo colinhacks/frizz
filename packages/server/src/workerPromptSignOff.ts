@@ -15,6 +15,7 @@
 //   - "It covers the whole thread": a live Codex wrote each turn's result over the one before, and by the end its file
 //     said a flag had been added and nothing of the bug it was sent to fix.
 
+import { STEP_COMMAND_RULE } from "@frizz/shared"
 import { turnEndsAtSignOff } from "./sign-off-mode.ts"
 import type { BackendKind } from "./workerPrompt.ts"
 
@@ -134,9 +135,9 @@ step out once it is done.
   API does as well as the page. A step is what needs the human's body or identity: a fingerprint, a 2FA prompt, a sign-in,
   a button behind a session you do not hold. Try before you conclude you cannot. Do everything up to the first such act,
   and what follows it yourself once they have done it.
-- **EVERY STEP IS CLICKABLE AND COMPLETE, AND HOLDS ONE ACT.** Every page it names is a real link to that exact page, every
-  command a code span ready to paste, and every value it needs (the account, the dates, the token's name, the button) is
-  written into it.
+- **EVERY STEP IS CLICKABLE AND COMPLETE, AND HOLDS ONE ACT.** Every page it names is a real link to that exact page,
+  ${STEP_COMMAND_RULE}, and every value
+  it needs (the account, the dates, the token's name, the button) is written into it.
 - **A value only the human holds is not a step** but a \`kind: secret\` question (below). A command that waits on the human
   in a browser is still yours to run: keep it running and hand over only the link and the code it shows.
 - Whether to do it is a decision, and a decision is a question.
