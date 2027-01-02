@@ -71,9 +71,11 @@ const SCRIPT_TEXT = "<script>(0, eval)(" + SOURCE + ")</script>"
 // THE TAB OF A PAGE THAT NAMES NO ICON WEARS ITS PROJECT'S. Few pages an agent writes carry one, so their tabs had
 // nothing to tell one project's page from another's. Once the page is parsed, so its own icon is always the one
 // shown, and as a `data:` URI because the sandbox lets the page load nothing from the board. For the same reason a
-// page that names `/favicon.svg` or a file beside itself has named none: most that name one do (2027-01-01).
+// page that names `/favicon.svg` or a file beside itself has named none: most that name one do (2027-01-01). Asked of
+// the address the browser makes of it, so `//cdn.example.com/icon.svg` is the page's own on a board served over `https:`,
+// the only kind it loads on.
 // One line for the reason SOURCE is, and short enough to be written as one.
-const ICON_SCRIPT = `((icon) => { document.currentScript.remove(); addEventListener("DOMContentLoaded", () => { if ([...document.querySelectorAll('link[rel~="icon" i]')].some((link) => /^\\s*(data|blob|https):/i.test(link.getAttribute("href")))) return; const link = document.createElement("link"); link.rel = "icon"; link.href = icon; document.head?.append(link) }) })`
+const ICON_SCRIPT = `((icon) => { document.currentScript.remove(); addEventListener("DOMContentLoaded", () => { if ([...document.querySelectorAll('link[rel~="icon" i]')].some(({ href }) => /^(data|blob|https):/.test(href) && !href.startsWith(location.origin + "/"))) return; const link = document.createElement("link"); link.rel = "icon"; link.href = icon; document.head?.append(link) }) })`
 
 /**
  * What a page is sent with at its start, and the name of those bytes. Every function below asks for it: a page's length,

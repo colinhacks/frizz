@@ -92,15 +92,21 @@ test("a page with no icon of its own gets its project's, and one that has one ke
   assert.notEqual(sent.tag, pageScript().tag, "a new icon is a new entity")
   assert.equal(pageLength(10, sent), 10 + sent.bytes.length)
   // What the script adds to a page that names these icons.
-  const addedTo = (...own: (string | null)[]) => {
+  const addedOn = (board: string, ...own: (string | null)[]) => {
+    const page = new URL("/_frizz/acme/local-file?path=/tmp/page.html", board)
     const links: object[] = []
-    const document = { currentScript: { remove() {} }, querySelectorAll: () => own.map((href) => ({ getAttribute: () => href })), createElement: () => ({}), head: { append: (link: object) => links.push(link) } }
-    new Function("document", "addEventListener", added.slice("<script>".length, -"</script>".length))(document, (_event: string, run: () => void) => run())
+    const document = { currentScript: { remove() {} }, querySelectorAll: () => own.map((href) => ({ href: href === null ? "" : new URL(href, page).href })), createElement: () => ({}), head: { append: (link: object) => links.push(link) } }
+    new Function("document", "location", "addEventListener", added.slice("<script>".length, -"</script>".length))(document, page, (_event: string, run: () => void) => run())
     return links
   }
+  const addedTo = (...own: (string | null)[]) => addedOn("http://127.0.0.1:4400", ...own)
   const project = [{ rel: "icon", href: icon }]
   assert.deepEqual(addedTo(), project)
   for (const own of ["data:image/png,x", "https://example.com/icon.png", "data:,"]) assert.deepEqual(addedTo("/favicon.svg", own), [], own)
   // The sandbox loads none of these, so the page has as good as named none.
-  assert.deepEqual(addedTo("/favicon.svg", "icon.png", "file:///tmp/icon.png", null), project)
+  const unloadable = ["/favicon.svg", "icon.png", "file:///tmp/icon.png", null]
+  assert.deepEqual(addedTo(...unloadable, "//cdn.example.com/icon.svg"), project)
+  // Over `https:` the board's own files still answer a sandboxed page nothing, and a CDN's address takes its scheme.
+  assert.deepEqual(addedOn("https://board.example.com", ...unloadable, "https://board.example.com/icon.svg"), project)
+  assert.deepEqual(addedOn("https://board.example.com", "//cdn.example.com/icon.svg"), [])
 })
