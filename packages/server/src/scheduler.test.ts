@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { formatThreadMessage, networkResumeSteer, restartResumeSteer, wakeDeliveryToken, type QuotaSnapshot } from "@frizz/shared"
+import { formatThreadMessage, networkResumeSteer, parseLimitAccountSwitchWake, parseLimitResumeWake, restartResumeSteer, wakeDeliveryToken, type QuotaSnapshot } from "@frizz/shared"
 import { NETWORK_BLOCK_MAX_BOUNCES } from "./backend/network-block.ts"
 import { createStorage, type Storage, type SessionRow } from "./storage.ts"
 import { ANSWER_REOFFER_BACKOFF_MS, createLimitWallBook, createRestartPacer, createScheduler, LIMIT_WALL_HOLD, enqueueInterruptEndedWake, parsePrRef, ghPrViewArgs, evalRollup, parseGithubReviewActivities, isBotGithubActor, MID_TURN_HOLD_MAX_MS, type GithubReviewActivity, type PrRef, type PrStatus } from "./scheduler.ts"
@@ -2455,14 +2455,14 @@ test("wall hold: one project's stopped thread holds another project's resting th
 // these pin the scheduler and the helper together: the background ask, the tick that reads its outcome,
 // and every limit path that must still behave as before when the helper says no.
 
-function helperFor(h: Harness, handover: Record<string, unknown>) {
+function helperFor(h: Harness, handover: Record<string, unknown>, handoverReasons?: string[]) {
   const asked: Record<string, unknown>[] = []
   const helper = createAccountHelper({
     readConfig: () => ({ command: ["accounts-helper"] }),
     now: () => h.clock.ms,
     log: () => {},
     run: async (_command, request) => {
-      if (request.op === "describe") return { protocol: 1, name: "accounts-helper", providers: ["claude", "codex"], ops: ["accounts", "handover"] }
+      if (request.op === "describe") return { protocol: 1, name: "accounts-helper", providers: ["claude", "codex"], ops: ["accounts", "handover"], ...(handoverReasons ? { handoverReasons } : {}) }
       asked.push(request)
       return handover
     },
@@ -2585,6 +2585,166 @@ test("account helper: a walled-off thread asks for a handover, and resumes on th
   await s.tick()
   assert.equal(h.resumes.length, 1, "one wake per interruption")
   assert.equal(asked.length, 1, "and one handover for it")
+  h.storage.close()
+})
+
+const claudeReading = (over: Partial<QuotaSnapshot["claude"]>): QuotaSnapshot => ({ claude: { status: "ok", windows: [{ key: "weekly", label: "Weekly", usedPercent: 10 }], ...over }, codex: { status: "unavailable", windows: [] } })
+
+test("an ended plan: the helper switches, and every thread it stopped continues once", async () => {
+  const h = limitHarness()
+  const at = iso(h.clock.ms - 1000)
+  for (const slug of ["a", "b"]) {
+    h.storage.upsertSession(row(slug))
+    h.tele.set(slug, limitTele({ window: "plan", at }))
+  }
+  const { helper, asked } = helperFor(h, SWITCHED, ["limit", "plan"])
+  const s = h.make({ accountHandover: helper, readQuota: async () => claudeReading({ status: "unavailable", windows: [] }) })
+  await s.tick()
+  await helper.idle()
+  await s.tick()
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug).sort(), ["a", "b"])
+  assert.deepEqual(parseLimitAccountSwitchWake(h.resumes[0].message), { window: "plan" })
+  assert.deepEqual(asked.map((r) => r.reason), [{ kind: "plan", at }], "one request for both")
+  h.storage.close()
+})
+
+test("an ended plan nobody can take over from: the thread waits for a reading taken since, then continues once", async () => {
+  const h = limitHarness()
+  const at = iso(h.clock.ms - 1000)
+  h.storage.upsertSession(row("p"))
+  h.tele.set("p", limitTele({ window: "plan", at }))
+  let quota = claudeReading({ readAt: Date.parse(at) - 60_000 })
+  const s = h.make({ readQuota: async () => quota })
+  await s.tick()
+  h.clock.ms += 10 * 60_000
+  await s.tick()
+  assert.equal(h.resumes.length, 0, "the reading held from before the stop says nothing")
+  quota = claudeReading({ readAt: h.clock.ms })
+  h.clock.ms += 60_000
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["p"])
+  assert.deepEqual(parseLimitResumeWake(h.resumes[0].message), { window: "plan" })
+  // Refused again although the reading answered: one continue, not one per tick.
+  for (let i = 0; i < 3; i++) {
+    h.clock.ms += 10 * 60_000
+    h.tele.set("p", limitTele({ window: "plan", at: iso(h.clock.ms - 5 * 60_000) }))
+    quota = claudeReading({ readAt: h.clock.ms - 1000 })
+    await s.tick()
+  }
+  assert.equal(h.resumes.length, 1)
+  // It answered, so a plan that ends again is a new stop.
+  h.tele.set("p", tele())
+  await s.tick()
+  h.tele.set("p", limitTele({ window: "plan", at: iso(h.clock.ms) }))
+  h.clock.ms += 10 * 60_000
+  quota = claudeReading({ readAt: h.clock.ms - 1000 })
+  await s.tick()
+  assert.equal(h.resumes.length, 2)
+  h.storage.close()
+})
+
+const NAMED_ACCOUNT = { id: "b", name: "research@example.com" }
+
+test("a thread on a named account is never moved by the helper: it waits for its own account's reset", async () => {
+  const h = limitHarness()
+  for (const slug of ["named", "plain"]) {
+    h.storage.upsertSession(row(slug))
+    h.tele.set(slug, limitTele(sessionFault()))
+  }
+  h.storage.setAccount("named", NAMED_ACCOUNT)
+  const { helper, asked } = helperFor(h, SWITCHED)
+  // Plenty of room is read on both accounts. On the signed-in one that is a fresh sign-in; here it may be old.
+  const room = async () => quotaReading(5, SESSION_RESET_MS)
+  const s = h.make({ accountHandover: helper, readQuota: room, readAccountQuota: async () => (await room()).claude })
+  await s.tick()
+  await helper.idle()
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["plain"], "the switch answered the signed-in account's thread alone")
+  assert.equal(asked.length, 1)
+  h.clock.ms += 30 * 60_000
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  h.clock.ms = SESSION_RESET_MS + 61_000
+  await s.tick()
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["plain", "named"])
+  assert.deepEqual(parseLimitResumeWake(h.resumes[1].message)?.window, "session", "told its window reset, not that it changed account")
+  h.storage.close()
+})
+
+test("a named account whose only thread is stopped never asks for a handover", async () => {
+  const h = limitHarness()
+  h.storage.upsertSession(row("named"))
+  h.storage.setAccount("named", NAMED_ACCOUNT)
+  h.tele.set("named", limitTele(weeklyFault(iso(h.clock.ms - 1000))))
+  const { helper, asked } = helperFor(h, SWITCHED)
+  const s = h.make({ accountHandover: helper })
+  for (let i = 0; i < 3; i++) {
+    await s.tick()
+    await helper.idle()
+    h.clock.ms += 10 * 60_000
+  }
+  assert.deepEqual([asked, h.resumes], [[], []])
+  h.storage.close()
+})
+
+test("wall hold: an account's stop holds the threads on that account, and no thread on another", async () => {
+  for (const walled of ["named", "signed-in"]) {
+    const h = limitHarness()
+    const on: Record<string, typeof NAMED_ACCOUNT | undefined> = { "b-stopped": NAMED_ACCOUNT, "b-resting": NAMED_ACCOUNT, "stopped": undefined, "resting": undefined }
+    for (const [slug, account] of Object.entries(on)) {
+      h.storage.upsertSession(row(slug))
+      h.storage.setAccount(slug, account)
+      h.tele.set(slug, tele())
+    }
+    h.tele.set(walled === "named" ? "b-stopped" : "stopped", limitTele(sessionFault()))
+    for (const slug of ["b-resting", "resting"]) armTimer(h, slug, h.clock.ms - 1)
+    const full = quotaReading(100, SESSION_RESET_MS)
+    const open = quotaReading(5, SESSION_RESET_MS)
+    const s = h.make({
+      readQuota: async () => (walled === "named" ? open : full),
+      readAccountQuota: async (account) => { assert.deepEqual(account, NAMED_ACCOUNT); return (walled === "named" ? full : open).claude },
+    })
+    await s.tick()
+    await s.tick()
+    assert.deepEqual(h.resumes.map((r) => r.slug), [walled === "named" ? "resting" : "b-resting"], walled)
+    await s.stop()
+    h.storage.close()
+  }
+})
+
+test("an ended plan on a named account: only a reading of that account since the stop continues it", async () => {
+  const h = limitHarness()
+  const at = iso(h.clock.ms - 1000)
+  h.storage.upsertSession(row("named"))
+  h.storage.setAccount("named", NAMED_ACCOUNT)
+  h.tele.set("named", limitTele({ window: "plan", at }))
+  let own: QuotaSnapshot["claude"] | undefined
+  const s = h.make({ readQuota: async () => claudeReading({ readAt: h.clock.ms }), readAccountQuota: async () => own })
+  await s.tick()
+  h.clock.ms += 10 * 60_000
+  await s.tick()
+  own = claudeReading({ readAt: Date.parse(at) - 60_000 }).claude
+  await s.tick()
+  assert.equal(h.resumes.length, 0, "neither the signed-in account's reading nor an old one of its own")
+  own = claudeReading({ readAt: h.clock.ms }).claude
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["named"])
+  h.storage.close()
+})
+
+test("an ended plan holds back what Frizz would send the thread it stopped, and no other thread", async () => {
+  const h = limitHarness()
+  h.storage.upsertSession(row("stopped"))
+  h.tele.set("stopped", limitTele({ window: "plan", at: iso(h.clock.ms - 1000) }))
+  h.storage.upsertSession(row("other"))
+  h.tele.set("other", tele())
+  for (const slug of ["stopped", "other"]) armTimer(h, slug, h.clock.ms - 1)
+  const s = h.make({ readQuota: async () => claudeReading({ status: "unavailable", windows: [] }) })
+  await s.tick()
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["other"])
   h.storage.close()
 })
 

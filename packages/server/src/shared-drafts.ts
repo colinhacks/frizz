@@ -1,4 +1,4 @@
-import type { SharedDraft } from "@frizz/shared"
+import { DISPATCH_PROJECT_DRAFT_KEY, type SharedDraft } from "@frizz/shared"
 
 // THE PROMPT BOXES' DRAFTS, HELD FOR EVERY DEVICE (@frizz/shared SharedDraft says why).
 //
@@ -67,11 +67,12 @@ export class SharedDraftStore {
     return draft
   }
 
-  /** Drop the draft with the oldest date other than `keep`: one that holds words, or one that is a clear. */
+  /** Drop the draft with the oldest date other than `keep`: one that holds words, or one that is a clear. Never
+   *  the new-thread box's project, which nobody touches again once it is picked and so is always the oldest. */
   private dropStalest(keep: string, words: boolean): boolean {
     let stalest: SharedDraft | undefined
     for (const row of this.drafts.values()) {
-      if (row.key === keep || !row.value === words) continue
+      if (row.key === keep || row.key === DISPATCH_PROJECT_DRAFT_KEY || !row.value === words) continue
       if (!stalest || row.updatedAt < stalest.updatedAt) stalest = row
     }
     if (!stalest) return false

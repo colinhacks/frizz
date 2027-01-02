@@ -154,6 +154,14 @@ try {
     options: el.querySelectorAll("[data-question-option]").length,
     greyed: Number(getComputedStyle(el).opacity) < 1,
   }))), Array(3).fill({ alpha: true, options: 2, greyed: false }))
+  // A question that closed without an answer is folded to its ask, and opens on a click: its options are
+  // drawn then and not before (QuestionBlockCard FoldedQuestionCard).
+  const closedOptions = () => page.$$eval("article[data-question-closed]", (els) => els.map((el) => el.querySelectorAll("[data-question-option]").length))
+  assert.deepEqual(await closedOptions(), [0, 0])
+  await (await page.$("article[data-question-closed] [data-question-text]")).click()
+  await until("the withdrawn question to open", async () => (await closedOptions()).join() === "2,0", 5_000)
+  await (await page.$("article[data-question-closed] [data-question-fold]")).click()
+  await until("the withdrawn question to fold again", async () => (await closedOptions()).join() === "0,0", 5_000)
   if (flags.shots) {
     mkdirSync(flags.shots, { recursive: true })
     const column = await page.$("[data-question-copy]")

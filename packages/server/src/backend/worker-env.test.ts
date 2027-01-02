@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { inheritWorkerEnvironment, isFrizzInternalEnvKey } from "./worker-env.ts"
+import { inheritWorkerEnvironment, isFrizzInternalEnvKey, onNamedAccount } from "./worker-env.ts"
 
 // The rule is a PREFIX, not a list, and that is the point: the three allowlists this replaced drifted
 // apart precisely because each was hand-kept. A prefix cannot drift — a new FRIZZ_ variable is denied
@@ -65,4 +65,16 @@ test("a caller's per-thread overrides restore the frizz vars a worker needs", ()
   assert.equal(merged.FRIZZ_THREAD, "my-thread", "the thread's own identity, never the server's")
   assert.equal(merged.FRIZZ_PERM_DIR, "/my/perm")
   assert.equal(merged.PATH, "/usr/bin")
+})
+
+test("a process on a named account signs in from its directory, and nothing the operator exported outranks it", () => {
+  const env = { PATH: "/usr/bin", ANTHROPIC_API_KEY: "k", ANTHROPIC_AUTH_TOKEN: "t", CLAUDE_CODE_OAUTH_TOKEN: "o", GITHUB_TOKEN: "g" }
+  assert.deepEqual(onNamedAccount(env, "/accounts/b"), { PATH: "/usr/bin", GITHUB_TOKEN: "g", CLAUDE_SECURESTORAGE_CONFIG_DIR: "/accounts/b" })
+  assert.equal(env.ANTHROPIC_API_KEY, "k", "the environment every other thread starts from is untouched")
+})
+
+test("a server started from a named-account thread's shell does not put its own threads on that account", () => {
+  const dir = { CLAUDE_SECURESTORAGE_CONFIG_DIR: "/accounts/b" }
+  assert.deepEqual(inheritWorkerEnvironment({ ...dir, FRIZZ_THREAD: "fix-the-resolver" }), {})
+  assert.deepEqual(inheritWorkerEnvironment(dir), dir, "the operator's own setting passes through")
 })

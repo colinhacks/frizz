@@ -178,7 +178,6 @@ const COPY: Record<RelayUnavailableKind, { headline: string; detail: string; ret
 /** The page for `kind` at `host`, the hostname the visitor asked for. Serve it with relayUnavailableHeaders(). */
 export function relayUnavailablePage(kind: RelayUnavailableKind, host: string): string {
   const copy = COPY[kind]
-  const name = escapeHtml(host)
   // The countdown and the note that the checks have run out share one slot beside the button.
   const retry = copy.retries
     ? `<div class="status"><button type="button" id="retry">Check now</button>` +
@@ -189,18 +188,37 @@ export function relayUnavailablePage(kind: RelayUnavailableKind, host: string): 
     ? `<details><summary>Is this address yours?</summary><p>Start Frizz on the computer that claimed it:</p>` +
       `<pre>npx frizz</pre></details>`
     : ""
+  return frizzAddressPage({
+    host,
+    title: copy.headline,
+    kind,
+    body: `<h1>${escapeHtml(copy.headline)}</h1><p>${escapeHtml(copy.detail)}</p>${retry}${hint}`,
+    script: SCRIPT,
+  })
+}
+
+/**
+ * The frame every page at a frizz.sh address is drawn in: the logo, the address, a heading, and frizz.sh at
+ * the foot. The relay draws the three above, and the launcher the one a browser that is not signed in gets
+ * (server supervisor-pages.ts signedOutPage), so they are one page to whoever reloads from one to the other.
+ *
+ * `style` follows STYLE in the same element, so the relay's pages, whose policy names STYLE by hash, pass none.
+ * `body` is markup, escaped by whoever wrote it.
+ */
+export function frizzAddressPage(page: { host: string; title: string; body: string; script: string; style?: string; kind?: RelayUnavailableKind }): string {
+  const name = escapeHtml(page.host)
   return (
     `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
     `<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">` +
     `<meta name="color-scheme" content="dark light"><meta name="referrer" content="no-referrer">` +
     `<meta name="theme-color" content="#0d0e10" media="(prefers-color-scheme: dark)">` +
     `<meta name="theme-color" content="#f7f7f7" media="(prefers-color-scheme: light)">` +
-    `<title>${escapeHtml(copy.headline)} · ${name}</title><link rel="icon" href="${LOGO}"><style>${STYLE}</style></head>` +
-    `<body data-kind="${kind}"><main>` +
+    `<title>${escapeHtml(page.title)} · ${name}</title><link rel="icon" href="${LOGO}"><style>${STYLE}${page.style ?? ""}</style></head>` +
+    `<body${page.kind ? ` data-kind="${page.kind}"` : ""}><main>` +
     `<img class="mark" src="${LOGO}" alt="Frizz" width="44" height="44">` +
     `<div class="host"><span class="dot" aria-hidden="true"></span><span>${name}</span></div>` +
-    `<h1>${escapeHtml(copy.headline)}</h1><p>${escapeHtml(copy.detail)}</p>${retry}${hint}</main>` +
+    `${page.body}</main>` +
     `<footer><a href="https://frizz.sh">frizz.sh</a></footer>` +
-    `<script>${SCRIPT}</script></body></html>`
+    `<script>${page.script}</script></body></html>`
   )
 }

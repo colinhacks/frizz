@@ -97,6 +97,8 @@ import {
   type ProjectLaunchLease,
   type ProjectLaunchTarget,
 } from "@frizz/server/project-launch";
+import { exitWithCode } from "@frizz/server/stop-budget";
+import { keepThreadPoolAwake } from "@frizz/server/thread-pool";
 import { frizzPaths } from "@frizz/server/frizz-paths";
 import { findById, registerProject } from "@frizz/server/project-registry";
 import { ProjectServedElsewhereError, servingRecordElsewhere } from "@frizz/server/project-serving";
@@ -350,6 +352,7 @@ async function runSupervisor(
   // Keep build/promote/status/stop usable for repair on a partially provisioned machine, but never
   // let a control-plane server start when its mandatory local tools are unavailable.
   assertLaunchPrerequisites();
+  keepThreadPoolAwake({ warn: (message) => logger.warn("launcher", message) });
   const target = workspaceLaunchTarget(workspace);
   const token =
     inheritedToken ?? projectLaunchOwnerTokenFromEnvironment(process.env);
@@ -550,6 +553,7 @@ async function runSupervisor(
       port,
       host: LOOPBACK_BIND_HOST,
       allowedHosts: [],
+      command: sourceCommand,
       // A spent code repaints the open QR pane as stale, so nobody photographs a dead link.
       onCodeConsumed: () => accessPane?.markConsumed(),
       onDeviceSignedIn: ({ label, devices }) => activityReadout?.notice("done", "Remote", `${label} signed in · ${remoteDevicesLine(devices)}`),
@@ -579,6 +583,44 @@ async function runSupervisor(
       // before the keyboard went raw — so without this R stopped working after the first restart.
       onChildExit: () => paneHost?.reclaim(),
     });
+    // Before the saved remote setup, which can wait on the network or on the thread pool: until these are in, a
+    // signal ends this launcher without draining the control plane.
+    const stop = createSupervisorShutdownHandler({
+      close: () => supervisor.close(),
+      force: () => supervisor.forceStop(),
+      release: () => {
+        launchOwner.release();
+      },
+      // The first signal answers on the spot. A drain can take seconds (the child gets a bounded stop,
+      // then the proxy closes), and until 2026-08-25 nothing printed during it — so an operator whose
+      // Ctrl-C had been received saw exactly what one whose Ctrl-C had been lost saw, and mashed the key.
+      // The log line stamps when the stop actually arrived, which is the one fact a later report needs.
+      onStop: (restart) => {
+        logger.info("launcher", stopLogLine(restart));
+        activityReadout?.notice("progress", "Stopping", "draining the control plane — press ctrl-c again to force");
+      },
+      exit: (code, restart) => {
+        // Say the board stopped, and where the complete record of the run it just ended can be read.
+        logger.info("launcher", `stopped with code ${code}`);
+        // Before the farewell, or the operator's shell is left in raw mode echoing nothing.
+        paneHost?.dispose();
+        // Down with the board: leaving cloudflared running would keep the hostname resolving to a 530.
+        remote?.stop();
+        process.stdout.write(farewell({ code, restart, command: sourceCommand, ...(logger.file ? { log: tildePath(logger.file, homedir()) } : {}) }));
+        exitWithCode(code);
+      },
+      error: (line) =>
+        logger.error("supervisor", line.startsWith("[frizz] ") ? line.slice(10) : line),
+    });
+    // SIGHUP is what closing a terminal sends, and Node's default action for it is to die on the spot —
+    // so without this the launcher was killed WITHOUT running `stop`, and the control-plane child (which
+    // sits in its own process group, so the tty never signals it directly) was orphaned still holding the
+    // port. That is the whole reason an "always foreground" board could outlive its terminal and need
+    // `--stop` to reach. Verified on a live board: launcher pgid 31700, child pgid 31704, same tty.
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
+    process.on("SIGHUP", stop);
+    void supervisor.stopRequested.then(stop);
     // A saved setup comes back, but no sign-in link is minted with it: one is minted only when asked for,
     // with L or --link (src/production.ts says why).
     remote = createRemoteController({ host: supervisor, port, log: logger, say: (message) => console.error(`frizz: ${message}`) });
@@ -616,42 +658,6 @@ async function runSupervisor(
     launchOwner.release();
     throw error;
   }
-  const stop = createSupervisorShutdownHandler({
-    close: () => supervisor.close(),
-    force: () => supervisor.forceStop(),
-    release: () => {
-      launchOwner.release();
-    },
-    // The first signal answers on the spot. A drain can take seconds (the child gets a bounded stop,
-    // then the proxy closes), and until 2026-08-25 nothing printed during it — so an operator whose
-    // Ctrl-C had been received saw exactly what one whose Ctrl-C had been lost saw, and mashed the key.
-    // The log line stamps when the stop actually arrived, which is the one fact a later report needs.
-    onStop: (restart) => {
-      logger.info("launcher", stopLogLine(restart));
-      activityReadout?.notice("progress", "Stopping", "draining the control plane — press ctrl-c again to force");
-    },
-    exit: (code, restart) => {
-      // Say the board stopped, and where the complete record of the run it just ended can be read.
-      logger.info("launcher", `stopped with code ${code}`);
-      // Before the farewell, or the operator's shell is left in raw mode echoing nothing.
-      paneHost?.dispose();
-      // Down with the board: leaving cloudflared running would keep the hostname resolving to a 530.
-      remote?.stop();
-      process.stdout.write(farewell({ code, restart, command: sourceCommand, ...(logger.file ? { log: tildePath(logger.file, homedir()) } : {}) }));
-      process.exit(code);
-    },
-    error: (line) =>
-      logger.error("supervisor", line.startsWith("[frizz] ") ? line.slice(10) : line),
-  });
-  // SIGHUP is what closing a terminal sends, and Node's default action for it is to die on the spot —
-  // so without this the launcher was killed WITHOUT running `stop`, and the control-plane child (which
-  // sits in its own process group, so the tty never signals it directly) was orphaned still holding the
-  // port. That is the whole reason an "always foreground" board could outlive its terminal and need
-  // `--stop` to reach. Verified on a live board: launcher pgid 31700, child pgid 31704, same tty.
-  process.on("SIGINT", stop);
-  process.on("SIGTERM", stop);
-  process.on("SIGHUP", stop);
-  void supervisor.stopRequested.then(stop);
   await supervisor.firstBoot;
   // A cold launch that fell back to this build handed its port over still reserved, and printed no
   // address: the launcher that would have printed it was replaced before the board was up. An older

@@ -14,7 +14,7 @@ import { PageFrame } from "./components/PageFrame.tsx"
 import { PageHosts } from "./components/PageHosts.tsx"
 import { applyLocation, isGridAddress, registerNavigate, routerSettled, threadParam } from "./lib/router.ts"
 import { CONSOLE_PATH, innerPath } from "./lib/base-path.ts"
-import { bindConsole, feedIsBoundTo, feedIsConsole, leaveConsole, rebindProject } from "./api/socket.ts"
+import { bindConsole, feedIsBoundTo, feedIsConsole, leaveConsole, rebindProject, stayHome } from "./api/socket.ts"
 import { keepConsoleFeedOn } from "./api/consoleFeed.ts"
 import { noteStandaloneThreadRender, primeFullscreenReturn, resetProjectState, store } from "./store.ts"
 import { RAIL_WIDTH_QUERY, useProjectRailAddress, useProjectRailOnPage, useProjectRailServerAnswer, useProjectRailStyle, useProjectRailVisible } from "./lib/projectRail.ts"
@@ -22,7 +22,8 @@ import { ownedByThisPage } from "./lib/projectOwnership.ts"
 import { choseProjects, PROJECTS_HREF, setHomeView, useHomeView, withoutProjectsChoice } from "./lib/homeView.ts"
 import { useConsoleFeedProjects, useKeptConsoleFeedProjects } from "./lib/consoleProjects.ts"
 import { useConsoleGroupAddress } from "./lib/consoleBoard.ts"
-import { useIsMobile } from "./lib/mobile.ts"
+import { isMobileViewport, useIsMobile } from "./lib/mobile.ts"
+import { keptProjectCards } from "./lib/projectCardKept.ts"
 import { useMediaQuery } from "./lib/mediaQuery.ts"
 import { opensLastBoard, phoneHome, projectsPageFrom, projectsPageState, rememberedPhoneScope } from "./lib/phoneScope.ts"
 import { useProjectsList } from "./lib/projectsQueries.ts"
@@ -287,8 +288,12 @@ function GridArrival({ railShown }: { railShown: boolean }) {
 function LastBoardHome() {
   const registry = useProjectsList()
   const [remembered] = useState(rememberedPhoneScope)
-  if (registry.data === undefined && !registry.isError) return null
-  const to = registry.data ? phoneHome(registry.data, remembered) : null
+  // A phone goes by the list it kept, whose board it kept too (lib/savedBoards.ts). A project removed since is
+  // found out by its own board's read (api/project-address.ts).
+  const [kept] = useState(() => (isMobileViewport() ? keptProjectCards() : undefined))
+  const projects = registry.data ?? kept
+  if (projects === undefined && !registry.isError) return null
+  const to = projects ? phoneHome(projects, remembered) : null
   return to ? <Navigate to={to} replace /> : <GridPage chose={false} />
 }
 
@@ -312,6 +317,8 @@ function GridPage({ chose, keepFeed = false }: { chose: boolean; keepFeed?: bool
   // as it was left. A layout effect, so no message lands between the commit and the keep.
   const [keep] = useState(keepFeed)
   useLayoutEffect(() => (keep ? keepConsoleFeedOn(location.pathname) : leaveConsole()), [keep])
+  // A document that loaded on `/` has no feed until the page here says it stays (api/socket.ts stayHome).
+  useEffect(stayHome, [])
   // And while it is kept, it follows the projects: one removed or renamed here drops its connection now.
   useKeptConsoleFeedProjects(keep)
   // The title a cold load of the grid has (index.html). Reached in place, the tab kept naming the board it

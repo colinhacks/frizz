@@ -173,7 +173,8 @@ import { markSmoothScroll, smoothScrollInFlight } from "../lib/smoothScroll.ts"
 import { buildVirtualTranscriptMessageRows, earlierLoadGate, initialTranscriptOffset, NO_READER_SCROLL, nextReaderScroll, nextTailFollow, readerMovement, TAIL_FOLLOW_PX, tailFollowBand, tailHold, type ReaderScroll, type VirtualTranscriptMessageRow } from "../lib/virtualTranscript.ts"
 import { withoutRedundantRestDividers } from "../lib/restDividers.ts"
 import { coalesceToolActivityMessages, editedFileCount, historicalToolActivityMessages, isPictureTool, isSettledAsk, isToolActivityException, liveRuntimeStartedAt, liveToolActivityRun, liveToolActivityTail, settledToolActivityLabel, thinkingToolActivityLabel, toolActivityLabel, type ListedLive, type ToolActivityMessage } from "../lib/toolActivity.ts"
-import { CodexDirectiveCard, MermaidDiagram } from "./CodexRichOutput.tsx"
+import { CodexDirectiveCard } from "./CodexRichOutput.tsx"
+import { TranscriptDiagram } from "./TranscriptDiagram.tsx"
 import { LightboxGallery } from "./Lightbox.tsx"
 import { lightboxEntryForPath } from "../lib/lightbox.ts"
 import { TranscriptSkeleton } from "./ThreadSkeleton.tsx"
@@ -1032,11 +1033,11 @@ export function RuntimeStatusLadder({
   const thread = state.thread
   switch (runtimeStatusRung(state)) {
     case "provider-fault":
-      return <ProviderFaultCard slug={slug} sessionId={thread!.sessionId} fault={thread!.providerFault!} />
+      return <ProviderFaultCard slug={slug} sessionId={thread!.sessionId} fault={thread!.providerFault!} account={thread!.account} />
     case "provider-error":
       return <ThreadProviderErrorCard error={thread!.providerError!} />
     case "limit-pause":
-      return <LimitPauseCard slug={slug} sessionId={thread!.sessionId} pause={thread!.limitPause!} />
+      return <LimitPauseCard slug={slug} sessionId={thread!.sessionId} pause={thread!.limitPause!} account={thread!.account} />
     case "network-block":
       return <NetworkBlockCard slug={slug} block={thread!.networkBlock!} />
     case "pending-ask":
@@ -1669,7 +1670,7 @@ function VirtualizedThreadTranscript({
   // WHERE THE READER LEFT THIS THREAD, if they moved in it and it has not moved since (lib/transcriptScrollMemory).
   // Only a thread at rest opens there: one whose turn is in flight opens on its tail, where the live line or
   // the prompt waiting on the human is, wherever the reader was.
-  const rememberedPlace = () => (openAtRest && transcriptKey ? resolveRememberedTranscriptScroll(slug, epochRef.current, rows) : null)
+  const rememberedPlace = () => (openAtRest && transcriptKey ? resolveRememberedTranscriptScroll(slug, epochRef.current, rows, messages) : null)
   // A thread at rest is still being put where it opens (lib/openLanding, or the reader's remembered row):
   // from the first render until the initial-scroll effect below lets go. State, because the virtualizer
   // reads it as an option. A thread that goes back to its tail is not held.
@@ -2851,13 +2852,17 @@ function VirtualizedThreadTranscript({
     // is the landing's to find again.
     if (tailReadyRef.current && readerMovedRef.current) {
       const place = readerAnchorRef.current
+      const rows = rowsRef.current
+      const at = next.following ? rows.length : rows.findIndex((row) => row.key === place?.rowKey)
+      const message = rows.findLast((row, i) => i <= at && row.kind === "message") as Extract<VirtualThreadRow, { kind: "message" }> | undefined
       rememberTranscriptScroll(slug, {
         epoch: epochRef.current,
         followingTail: next.following,
         anchor: next.following || !place ? null : { rowKey: place.rowKey, viewportTop: place.viewportTop },
         openFolds: openFoldsRef.current,
         // The last message the reader has under them: what arrives below it while they are away is new.
-        tailKey: next.following ? rowsRef.current.findLast((row) => row.kind === "message")?.key : undefined,
+        tailKey: next.following ? message?.key : undefined,
+        message: message?.message.sourceId,
       })
     }
   }, [captureReaderAnchor, signOffElement, slug, transcriptRef, virtualizer])
@@ -4297,8 +4302,8 @@ export function ToolCardRouter({ t, startedAt }: { t: CollapsedTool; startedAt?:
 // This is what keeps a question the human saw from vanishing — a follow-up sent instead of an answer
 // retires the pending card, and until 2026-08-30 the transcript then held only a generic tool line
 // inside a "Ran N tool calls" disclosure (maintainer). An answered ask is headed
-// "Answered" and shows the recorded choice, the rest behind "other options"; an unanswered one says "Not
-// answered".
+// "Answered" and shows the recorded choice, the rest behind "other options"; an unanswered one is headed
+// "Question not answered" and folds to its question.
 function SettledAskBlock({ ask, askAnswers }: { ask: AskQuestion[]; askAnswers?: (string | null)[] }) {
   return (
     <div data-settled-ask className="flex flex-col gap-1.5">
@@ -5772,6 +5777,13 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
   // message, as the placement is (lib/questionShadow placeQuestions), and only once a follow-up asks.
   let claimedParents: Set<string> | undefined
   const followUpParents = () => (claimedParents ??= new Set(followUpParentsIn(m.text, m.refusedFences)))
+  // How many diagrams each source has drawn so far: two drawn from the same one take their own changes.
+  const diagramCopies = new Map<string, number>()
+  const nextCopy = (source: string) => {
+    const copy = diagramCopies.get(source) ?? 0
+    diagramCopies.set(source, copy + 1)
+    return copy
+  }
   const renderText = (text: string, keyBase: string) => {
     // Split SIGNAL fences (```done / ```awaiting) out first — each renders as a card in place of the
     // raw block — then run the remaining prose runs through the question/image pipeline. Fences never
@@ -5817,7 +5829,7 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
               : p.kind === "file" ? <BlockFile key={partKey} path={p.path} />
               : p.kind === "visualization" ? <InlineVisualization key={partKey} file={p.file} />
               : p.kind === "directive" ? <CodexDirectiveCard key={partKey} directive={p.directive} />
-              : p.kind === "mermaid" ? <MermaidDiagram key={partKey} source={p.source} />
+              : p.kind === "mermaid" ? <TranscriptDiagram key={partKey} source={p.source} copy={nextCopy(p.source)} />
               : p.kind === "lightbox" ? <LightboxGallery key={partKey} entries={p.entries} />
               : <ProseHtml key={partKey} md={p.text} />,
             )
@@ -6421,10 +6433,13 @@ export function ProviderFaultCard({
   slug,
   sessionId,
   fault,
+  account,
 }: {
   slug: string
   sessionId: string | undefined
   fault: NonNullable<ThreadViewData["providerFault"]>
+  /** The account the thread was started on, whose sign-in the operator's account helper holds and Frizz does not. */
+  account?: string
 }) {
   const [signIn, setSignIn] = useState(false)
   const { continuing, continueNow } = useContinue(slug)
@@ -6432,7 +6447,9 @@ export function ProviderFaultCard({
   return (
     <TranscriptCard data-provider-fault tone="danger" icon={KeyRound} label={`${label} sign-in required`}>
       <span className={CARD_BODY}>
-        The provider rejected this session's credential. Sign in, then continue.
+        {account
+          ? `The provider rejected ${account}'s credential. Sign that account in again with the account helper, then continue.`
+          : "The provider rejected this session's credential. Sign in, then continue."}
       </span>
       <CardActions>
         <button
@@ -6448,14 +6465,17 @@ export function ProviderFaultCard({
         </button>
         {/* The card's verb, so it wears the same white fill as every other card action. The accent
             fill it used to have made it the one saturated button in the transcript — and the red kind
-            header + red border already carry the alarm, so the button did not need to repeat it. */}
-        <button
-          onClick={() => setSignIn(true)}
-          onMouseDown={(e) => e.preventDefault()}
-          className={CARD_PRIMARY_ACTION}
-        >
-          Sign in
-        </button>
+            header + red border already carry the alarm, so the button did not need to repeat it.
+            Not for a thread on an account of its own: this signs the CLI in, which that thread does not use. */}
+        {!account && (
+          <button
+            onClick={() => setSignIn(true)}
+            onMouseDown={(e) => e.preventDefault()}
+            className={CARD_PRIMARY_ACTION}
+          >
+            Sign in
+          </button>
+        )}
       </CardActions>
       <SheetPresence>
         {signIn && (
@@ -6496,16 +6516,16 @@ export function NetworkBlockCard({ slug, block }: { slug: string; block: NonNull
 // credential is fine and the recovery is TIME, not an action. So the card leads with information —
 // when the window comes back, and that frizz will pick the thread up itself — and keeps a manual
 // continue as the secondary, for the operator who has capacity elsewhere and doesn't want to wait.
-export function LimitPauseCard({ slug, sessionId, pause }: { slug: string; sessionId: string | undefined; pause: NonNullable<ThreadViewData["limitPause"]> }) {
+export function LimitPauseCard({ slug, sessionId, pause, account }: { slug: string; sessionId: string | undefined; pause: NonNullable<ThreadViewData["limitPause"]>; account?: string }) {
   // The label and the resume clock are lib/stopReason's, shared with the rail's tooltip and the phone row.
-  const when = limitResumeWhen(pause)
+  const when = limitResumeWhen(pause, account)
   return (
     <TranscriptCard data-limit-pause tone="caution" icon={Hourglass} label={limitPauseLabel(pause)}>
       {/* The provider's own "You've hit your 5-hour limit · resets …" line sits directly above this
           card (transcript.ts keeps every API error's bubble). So this
           card says only what THAT line cannot: what frizz is going to do about it. */}
       <span className={CARD_BODY}>
-        {when ? `Continuing automatically ${when}.` : "Continue it whenever you have capacity again."}
+        {when ? `Continuing automatically ${when}.` : pause.window === "plan" ? `Continue it once the plan is renewed${account ? "" : " or another account is in use"}.` : "Continue it whenever you have capacity again."}
       </span>
       <ContinueNowButton slug={slug} />
     </TranscriptCard>

@@ -3,7 +3,7 @@ import { QueryClientContext, useQueryClient } from "@tanstack/react-query"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { useSnapshot } from "valtio"
 import { AlarmClock, Check, ChevronRight, CircleDashed, Ellipsis, Github, Hourglass, Loader2, Pin, PinOff, Radio, Reply, RotateCcw, Timer } from "lucide-react"
-import { boardQueuedThread, hasLiveSubAgents, hasOpenAsk, standingSnooze, type BoardSnapshot, type ThreadView } from "@frizz/shared"
+import { boardQueuedThread, hasLiveSubAgents, hasOpenAsk, isChildThread, standingSnooze, type BoardSnapshot, type ThreadView } from "@frizz/shared"
 import { store, pushSubAgentDrawer, showToast } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
 import { useBoardThreads, useChildThreads, warmTranscript } from "../hooks.ts"
@@ -982,8 +982,6 @@ function RowTitleEditor({ rename, trailers }: { rename: ThreadRename<HTMLTextAre
         {...rename.editorProps}
         rows={1}
         spellCheck={false}
-        // A title is never a credential; 1Password reads a bare textarea as a place for an SSH key.
-        data-1p-ignore
         // The pinned band starts a drag on a press anywhere in its row; a press here selects text.
         onPointerDown={(e) => e.stopPropagation()}
         className="col-start-1 row-start-1 w-full min-w-0 resize-none overflow-hidden whitespace-pre-wrap break-words bg-transparent px-[3px] py-0 outline-none"
@@ -1069,6 +1067,7 @@ export const ThreadRow = memo(function ThreadRow({
   return (
     <div
       data-sidebar-item={t.id}
+      data-hover-card-thread={t.id}
       data-sidebar-legacy={legacy || undefined}
       data-sidebar-editing={editing || undefined}
       className={`group relative flex min-w-0 items-start rounded-md transition-[color,opacity] after:pointer-events-none after:absolute after:inset-0 after:bg-hover after:transition-[opacity,background-color] hover:after:opacity-100 data-card-open:after:opacity-100 ${FOCUSED_ROW} ${active ? "after:rounded-r-md after:opacity-100" : "after:rounded-md after:opacity-0"} ${legacy ? "opacity-80" : dim ? "sidebar-row-dim" : ""}`}
@@ -1129,7 +1128,7 @@ export const ThreadRow = memo(function ThreadRow({
         {showsQueueDot && <span className="sr-only">In the queue. </span>}
         {leading}
         {/* h-[19px] so the indicator centers on the title's FIRST line, not the middle of a wrapped row. */}
-        <span className="w-4 h-[19px] shrink-0 flex items-center justify-center">
+        <span data-hover-card-mark="" className="w-4 h-[19px] shrink-0 flex items-center justify-center">
           <ThreadIndicator t={t} legacy={legacy} tooltip={false} />
         </span>
         <span className="min-w-0 flex-1 flex flex-col">
@@ -1756,7 +1755,7 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
     // The auto-resume promise is the server's word (resolveLimitPause keeps it truthful — an unknown
     // window has no wake), so the tip splits on it: a promised wake names its clock, an unpromised one
     // says plainly that Retry is the way back. The facts are lib/stopReason's, shared with the phone row.
-    const when = limitResumeWhen(p)
+    const when = limitResumeWhen(p, t.account)
     const resume = when ? `continuing automatically ${when}` : "won't resume by itself — Retry to continue"
     return {
       node: stoppedMark,
@@ -1840,6 +1839,9 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
     // A usage-limit park is NOT in this family any more (2026-08-31): a limit kill queues as a failed
     // thread and wears the yellow "limit" mark above. What still reaches this arm with a limitPause set
     // is only a row the OPERATOR also snoozed, and their park is the story the row tells.
+    // A CHILD THREAD parked on a wait of its own is in no Snoozed band (it is drawn under its parent, reading
+    // "waiting"), so its card does not call it snoozed.
+    const parked = isChildThread(t) ? "At rest" : "Snoozed"
     // Canonical blocked+timer status can arrive from an older/pre-session snapshot without a fence.
     if (t.lastFence?.kind !== "awaiting") {
       // A REPLY TO ANOTHER THREAD (2026-12-17): parked by the board, with no watch of its own to show.
@@ -1848,7 +1850,7 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
       // registered, which the board reads as a watcher. The mark is the watch's own, as above.
       if (t.waitStatus === "watching") {
         const shell = (t.bgShells ?? []).some((s) => s.state === "running")
-        return { node: waitNamesPr(t) ? github : awaitingMonitor(t) ? monitorMark : shell ? restingShellDot : hourglass, tip: "Snoozed until its watch reports back" }
+        return { node: waitNamesPr(t) ? github : awaitingMonitor(t) ? monitorMark : shell ? restingShellDot : hourglass, tip: `${parked} until its watch reports back` }
       }
       const timed = typeof t.revalidate === "string" ? formatAutoSnoozedUntil(t.revalidate) : null
       return { node: hourglass, tip: timed ?? "Auto-snoozed until a scheduled check" }
@@ -1881,7 +1883,7 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
         : hk === "shell" || hk === "agent"
           ? restingShellDot
           : hourglass
-    return { node: mark, tip: popover(t, "Snoozed", hk === "timer" ? timerWake(t) : null) }
+    return { node: mark, tip: popover(t, parked, hk === "timer" ? timerWake(t) : null) }
   }
   // At rest (no fence, nothing pending) with the process still ALIVE — a worker that came to rest
   // WITHOUT declaring done or a machine-wait, and with NOTHING it launched still running (that is the

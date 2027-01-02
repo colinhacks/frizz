@@ -545,6 +545,14 @@ test("`spawn-thread --project` asks our own project, with the raw prompt, and li
     assert.deepEqual(fake.seen, [{ url: "/_frizz/proj-1/rpc/spawnThread", body: { model: "opus", effort: "high", prompt: "x", from: "the-caller" } }])
     assert.match(local.stdout, /\(\/thread\/spawned-child\)/)
 
+    // `--account` is passed on as it was typed: the server knows the accounts.
+    for (const command of ["spawn-thread", "spawn-child"]) {
+      fake.seen.length = 0
+      const on = await run([command, "--account", "research@example.com", "--model", "opus", "--effort", "high", "--prompt", "x"], { env: worker(fake, "the-caller") })
+      assert.equal(on.code, 0, on.stderr)
+      assert.deepEqual(fake.seen.map((s) => s.body), [{ model: "opus", effort: "high", prompt: "x", account: "research@example.com", from: "the-caller" }])
+    }
+
     // `--pin` pins the spawned thread atomically on the server (same project, cross-project, and terminal).
     fake.seen.length = 0
     const pinned = await run(["spawn-thread", "--pin", "--model", "opus", "--title", "Copywriter", "--prompt", "x"], { env: worker(fake, "the-caller") })

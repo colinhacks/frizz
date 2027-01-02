@@ -1,4 +1,4 @@
-import type { BoardState } from "@frizz/shared"
+import type { BoardDelta, BoardDeltasResult, BoardState } from "@frizz/shared"
 
 // THE BOARD IS READ OVER HTTP AND KEPT CURRENT OVER THE SOCKET.
 //
@@ -33,6 +33,12 @@ export interface BoardResumeFeed {
   held(): { bootId: string; seq: number } | null
   /** Name a (boot, seq) on the live socket. Called only between `hello` and `dropped`. */
   send(bootId: string, seq: number): void
+  /** Ask over HTTP what the board held has missed (the `boardDeltas` query). */
+  missed(bootId: string, seq: number): Promise<BoardDeltasResult>
+  /** A delta that answer carried. */
+  apply(event: BoardDelta): void
+  /** It carried none: the server has answered for the board held as it stands. */
+  current(): void
 }
 
 // Reads past the second in a row without the socket making progress wait, doubling from this, so a
@@ -46,6 +52,8 @@ export class BoardResume {
   private retryTimer: ReturnType<typeof setTimeout> | null = null
   // The boot the live socket's hello named; null while there is no live socket to resume on.
   private serverBoot: string | null = null
+  // The seq that hello named. What the board held lacks up to there, the socket is already sending.
+  private serverSeq = -1
   // Reads since the socket last made progress (a hello, or a delta applied).
   private reads = 0
   // Bumped by reset(): a read started for what the feed showed before must not land on what it shows now.
@@ -58,9 +66,39 @@ export class BoardResume {
     this.read()
   }
 
+  /**
+   * Ask what the board held has missed, before the socket opens. Over HTTP because the connection is already
+   * open, which makes it one round trip; a new socket's first answer takes three, and writes wait for it.
+   */
+  catchUp(): void {
+    const held = this.feed.held()
+    if (!held) return this.read()
+    const generation = this.generation
+    this.feed.missed(held.bootId, held.seq).then(
+      (out) => void (generation === this.generation && this.caughtUp(held.bootId, out)),
+      () => void (generation === this.generation && this.read()),
+    )
+  }
+
+  /**
+   * What `missed` answered about a board of `bootId`. One read since is newer than what was asked about, and an
+   * answer that stops short of the live socket's hello is left to the socket: writes waiting for it would go out
+   * off a board the server has already said is behind.
+   */
+  caughtUp(bootId: string, out: BoardDeltasResult): void {
+    const held = this.feed.held()
+    if (held?.bootId !== bootId || !this.fromLiveServer(bootId)) return
+    if ("resync" in out) return this.resync()
+    const upTo = out.deltas.at(-1)?.seq ?? held.seq
+    if (this.serverBoot !== null && upTo < this.serverSeq) return
+    if (out.deltas.length === 0) this.feed.current()
+    else for (const event of out.deltas) this.feed.apply(event)
+  }
+
   /** A socket said hello: name the board held, or read one first. */
-  hello(bootId: string): void {
+  hello(bootId: string, seq: number): void {
     this.serverBoot = bootId
+    this.serverSeq = seq
     this.reads = 0
     this.resume()
   }
@@ -90,6 +128,20 @@ export class BoardResume {
     this.retryTimer = null
   }
 
+  /** Not an answer sent just before a restart, which would pass for the live board and let waiting writes go. */
+  private fromLiveServer(bootId: string): boolean {
+    return this.serverBoot === null || this.serverBoot === bootId
+  }
+
+  /**
+   * Is the board held older than the one the live socket's hello named? A whole board read over HTTP can land after
+   * that hello too. It is drawn, and is live once the socket has sent the rest.
+   */
+  behind(): boolean {
+    const held = this.feed.held()
+    return this.serverBoot !== null && (held?.bootId !== this.serverBoot || held.seq < this.serverSeq)
+  }
+
   private resume(): void {
     if (this.serverBoot === null || this.reading || this.retryTimer) return
     const held = this.feed.held()
@@ -109,7 +161,7 @@ export class BoardResume {
       let failed = false
       this.feed.read().then(
         (state) => {
-          if (generation === this.generation) this.feed.adopt(state)
+          if (generation === this.generation && this.fromLiveServer(state.bootId)) this.feed.adopt(state)
         },
         () => {
           failed = true

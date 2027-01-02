@@ -1,18 +1,19 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { sharedDraftSync } from "./sharedDraftSync.ts"
 import type { ProjectCard, SocketClientMsg, SocketServerMsg } from "@frizz/shared"
-import { holdThreads, store } from "../store.ts"
+import { holdThreads, putThreads, store } from "../store.ts"
 import { setDoneSource } from "../lib/doneHistory.ts"
 import { setSessionSource } from "../lib/sessionHistory.ts"
 import { setMessageSource } from "../lib/messageSearch.ts"
 import { ELSEWHERE } from "../lib/searchScopes.ts"
 import { BoardStream, refreshProjectList } from "./board-stream.ts"
 import { BoardResume } from "./board-resume.ts"
+import { boardInPage, readSavedBoard } from "../lib/savedBoards.ts"
 import { noteServerBootId } from "./boot.ts"
 import { rpc, rpcFor } from "./rpc.ts"
 import { connectSSE, rebindSSEProject, suspendSSE } from "./sse.ts"
 import { writeTranscriptPush } from "./transcript-push.ts"
-import { cachedMessages, TranscriptTails, WS_PATCH_QUERY } from "./wirePatch.ts"
+import { cachedMessages, serverTakes, TranscriptTails, WS_PATCH_QUERY, type ServerTakes } from "./wirePatch.ts"
 import { invalidateInteractionQueries } from "./interaction-cache.ts"
 import { FRIZZ_ROUTE_PREFIX } from "@frizz/shared"
 import { apiBase, isConsolePath, projectSlug } from "../lib/base-path.ts"
@@ -92,6 +93,7 @@ const stream = new BoardStream(
   },
   () => refreshProjectList(qc),
   () => resume.progressed(),
+  () => resume.behind(),
 )
 
 // The list the address check read is the registry as it stands: the rail draws from it at once, rather
@@ -113,14 +115,39 @@ const resume = new BoardResume({
   send: (bootId, seq) => {
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "board", bootId, seq } satisfies SocketClientMsg))
   },
+  missed: (bootId, seq) => rpc.boardDeltas({ bootId, seq }),
+  apply: (event) => stream.handle(event),
+  current: () => stream.live(),
 })
+
+/**
+ * Draw the board this page last showed of its project, and say whether it had one: it needs only what changed
+ * since. A phone that has just opened has none, and draws the one it kept on disk, if it is still on that
+ * project with no board by then.
+ */
+function restoreSavedBoard(): boolean {
+  const project = projectSlug()
+  if (!project) return false
+  const held = boardInPage(project)
+  if (held) {
+    stream.restore(held.state, held.savedAt)
+    return stream.held() !== null
+  }
+  void readSavedBoard(project).then((saved) => {
+    if (saved && feedIsBoundTo(project) && projectSlug() === project) stream.restore(saved.state, saved.savedAt)
+  })
+  return false
+}
 
 // The Done threads the page's board read left out are read from the page's own project, and land on its
 // board (lib/doneHistory.ts).
 setDoneSource("", {
   boardDone: (input) => rpc.boardDone(input),
   boardThreads: (input) => rpc.boardThreads(input),
+  boardChildren: (input) => rpc.boardChildren(input),
   hold: (threads) => void holdThreads(threads),
+  put: putThreads,
+  threads: () => store.board?.threads ?? [],
   key: (slug) => slug,
 })
 
@@ -161,17 +188,13 @@ function wsUrl(): string {
 // the window it names as held (`transcriptSub`), or from a whole window.
 const tails = new TranscriptTails()
 
-// What the server said it takes in its hello: a `sub` naming the window held, and a `ping`. A server from
-// before either would close the socket on the field or the message, so neither is sent to one.
-let serverTakesHeld = false
+// What the server said it takes in its hello: the fields of a transcript `sub`, and a `ping`. A server from
+// before any of them would close the socket on the field or the message, so none is sent to one.
+let subTakes: ServerTakes = { held: false, recent: false }
 let serverTakesPing = false
 
-// A transcript subscription, naming the window the cache already holds when the server takes that — an
-// HTTP read as the thread opened, or what the last socket left before the page slept — so the server
-// answers with only the tail it lacks (app-socket.ts `claimedTranscripts`).
-function transcriptSub(slug: string): SocketClientMsg {
-  const held = serverTakesHeld ? tails.claim(slug, cachedMessages(qc, slug)) : undefined
-  return held ? { t: "sub", topic: "transcript", slug, held } : { t: "sub", topic: "transcript", slug }
+function transcriptSub(slug: string, takes = subTakes): SocketClientMsg {
+  return tails.sub(slug, qc, slug, takes)
 }
 
 // WHICH PROJECT THE LIVE FEED IS ON — one copy of that fact, kept by the module that actually holds the
@@ -252,7 +275,7 @@ function connect(): void {
         // `projects-changed` published while this tab had no socket is caught up here instead. Not on
         // the first generation: the rail's own mount read is at most seconds old.
         if (liveGenerations > 1) refreshProjectList(qc)
-        resume.hello(msg.bootId)
+        resume.hello(msg.bootId, msg.seq)
       }
     } catch (err) {
       console.error("bad /ws message", err)
@@ -471,7 +494,7 @@ function handle(msg: SocketServerMsg): boolean {
       noteServerBootId(msg.bootId)
       // A (re)connect may have missed draft pushes: settle the shared drafts (lib/sharedDrafts.ts).
       void sharedDraftSync.reconcile()
-      serverTakesHeld = msg.transcriptHeld === true
+      subTakes = serverTakes(msg)
       serverTakesPing = msg.ping === true
       return true
     case "board-resync":
@@ -496,7 +519,7 @@ function handle(msg: SocketServerMsg): boolean {
         // Not made against the window held (never expected): ask for the window whole again.
         if (subs.has(msg.slug)) {
           send({ t: "unsub", topic: "transcript", slug: msg.slug })
-          send({ t: "sub", topic: "transcript", slug: msg.slug })
+          send(transcriptSub(msg.slug, { ...subTakes, held: false }))
         }
         return true
       }
@@ -731,10 +754,14 @@ export function rebindProject(): void {
   // written for this and never wired up: it sat exported with no caller in the repo, so on any server
   // without `/ws` a project switch left the board fed by the project you just left. Same bug as
   // `0fb8574`, second instance, found while auditing the first.
+  const restored = restoreSavedBoard()
+  // The stream opens with the whole board, which answers for a restored one.
   if (fellBack) rebindSSEProject()
   else {
-    // Read the new project's board now rather than when its socket says hello: the read is the long pole.
-    resume.prefetch()
+    // Asked for now rather than when the new project's socket says hello: the board is the long pole. One the
+    // page already has needs only what changed since.
+    if (restored) resume.catchUp()
+    else resume.prefetch()
     connect()
   }
 }
@@ -798,8 +825,25 @@ export function connectSync(queryClient: QueryClient): void {
   // socket only resumes from it. This read is also the page's first paint of the board — there is no
   // separate startup seed any more (App.tsx and StandaloneThreadPage each fetched one until 2026-10-14,
   // which with the socket's keyframe meant every load read the board twice).
-  if (!isConsolePath()) resume.prefetch()
+  if (!isConsolePath()) {
+    resume.prefetch()
+    restoreSavedBoard()
+  }
   const go = () => connect()
   if (document.readyState === "complete") go()
   else window.addEventListener("load", go, { once: true })
+}
+
+/**
+ * `connectSync` for a page that loads on a bare `/`, which usually forwards to a board (routes.tsx). It names no
+ * project, so a feed started there is the launching project's: a board read and a socket for a page about to be left,
+ * and the board it forwards to read again at its own address. The board it lands on binds the feed, or `stayHome` does.
+ */
+export function connectSyncOnceSettled(queryClient: QueryClient): void {
+  qc = queryClient
+}
+
+/** The page at `/` is staying, so it takes the launching project's feed, unless a board has bound one already. */
+export function stayHome(): void {
+  if (qc && !feedBound) connectSync(qc)
 }

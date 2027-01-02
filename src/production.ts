@@ -70,6 +70,8 @@ import {
   readProjectLaunchOwner,
   tryAcquireProjectLaunchOwner,
 } from "@frizz/server/project-launch";
+import { exitWithCode } from "@frizz/server/stop-budget";
+import { keepThreadPoolAwake } from "@frizz/server/thread-pool";
 import { createSupervisorShutdownHandler, startDevSupervisor, UPDATE_PROBATION_MS, type UpdatePrepareProgress } from "@frizz/server/dev-supervisor";
 import { planRegistryUpdate, PRODUCTION_PRINT_LAUNCHER_FLAG, PRODUCTION_REEXEC_FLAG, reexecArgv } from "./production-update.ts";
 import { describeGenerationSweep, npmServerPackageInstaller, prepareGenerationRuntimes, resumeProbation, serverGenerationLaunch, serverReleaseMinimum, serverReleaseSpec, ServerReleaseStore, type ServerGeneration } from "./server-release.ts";
@@ -587,6 +589,7 @@ async function openOrPrint(port: number, reused: boolean, landing: LaunchRoute, 
 
 async function runSupervisor(port: number, token: string, onPrepared: () => void = () => {}): Promise<never> {
   assertLaunchPrerequisites();
+  keepThreadPoolAwake({ warn: (message) => logger.warn("launcher", message) });
   if (!serverOwner) throw new Error("stable server launch is missing global ownership");
   const owner = adoptProjectLaunchOwner(target, token, "supervisor");
   const env = projectLaunchEnvironment(
@@ -779,6 +782,7 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
     port,
     host: LOOPBACK_BIND_HOST,
     allowedHosts: [],
+    command: launcherCommand,
       // A spent code repaints the open QR pane as stale, so nobody photographs a dead link.
       onCodeConsumed: () => accessPane?.markConsumed(),
     onDeviceSignedIn: ({ label, devices }) => activityReadout?.notice("done", "Remote", `${label} signed in · ${remoteDevicesLine(devices)}`),
@@ -931,6 +935,37 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
     launcherUpdate: () => launcherUpdate,
   });
   publishStableServerAddress(serverOwner, port);
+  // Before the saved remote setup, which can wait on the network or on the thread pool: until these are in, a
+  // signal ends this launcher without draining the control plane.
+  const stop = createSupervisorShutdownHandler({
+    close: () => supervisor.close(),
+    force: () => supervisor.forceStop(),
+    release: () => { owner.release(); if (serverOwner) releaseStableServerOwner(serverOwner); },
+    // Acknowledge the first signal on the spot; the drain that follows is bounded but not instant.
+    onStop: (restart) => {
+      logger.info("launcher", stopLogLine(restart));
+      activityReadout?.notice("progress", "Stopping", "draining the control plane — press ctrl-c again to force");
+    },
+    exit: (code, restart) => {
+      logger.info("launcher", `stopped with code ${code}`);
+      // Before the farewell, or the operator's shell is left in raw mode echoing nothing.
+      paneHost?.dispose();
+      // Down with the board: a surviving cloudflared keeps the hostname resolving to a 530.
+      remote?.stop();
+      process.stdout.write(farewell({ code, restart, command: launcherCommand, ...(logger.file ? { log: tildePath(logger.file, homedir()) } : {}) }));
+      exitWithCode(code);
+    },
+    error: (line) => logger.error("supervisor", line.startsWith("[frizz] ") ? line.slice(10) : line),
+  });
+  // SIGHUP is what closing a terminal sends, and Node's default action for it is to die on the spot —
+  // so without this the launcher was killed WITHOUT running `stop`, and the control-plane child (which
+  // sits in its own process group, so the tty never signals it directly) was orphaned still holding the
+  // port. That is the whole reason an "always foreground" board could outlive its terminal and need
+  // `--stop` to reach. Verified on a live board: launcher pgid 31700, child pgid 31704, same tty.
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+  process.on("SIGHUP", stop);
+  void supervisor.stopRequested.then(stop);
   // A saved setup comes back, but no sign-in link is minted with it: one is minted only when asked for,
   // with L or --link. Until 2026-11-09 every public launch printed a fresh single-use link and its QR,
   // so a launch the maintainer did not mean to be public put a working way in on his screen and in the
@@ -968,35 +1003,6 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
     onClose: () => activityReadout?.release(),
   });
 
-  const stop = createSupervisorShutdownHandler({
-    close: () => supervisor.close(),
-    force: () => supervisor.forceStop(),
-    release: () => { owner.release(); if (serverOwner) releaseStableServerOwner(serverOwner); },
-    // Acknowledge the first signal on the spot; the drain that follows is bounded but not instant.
-    onStop: (restart) => {
-      logger.info("launcher", stopLogLine(restart));
-      activityReadout?.notice("progress", "Stopping", "draining the control plane — press ctrl-c again to force");
-    },
-    exit: (code, restart) => {
-      logger.info("launcher", `stopped with code ${code}`);
-      // Before the farewell, or the operator's shell is left in raw mode echoing nothing.
-      paneHost?.dispose();
-      // Down with the board: a surviving cloudflared keeps the hostname resolving to a 530.
-      remote?.stop();
-      process.stdout.write(farewell({ code, restart, command: launcherCommand, ...(logger.file ? { log: tildePath(logger.file, homedir()) } : {}) }));
-      process.exit(code);
-    },
-    error: (line) => logger.error("supervisor", line.startsWith("[frizz] ") ? line.slice(10) : line),
-  });
-  // SIGHUP is what closing a terminal sends, and Node's default action for it is to die on the spot —
-  // so without this the launcher was killed WITHOUT running `stop`, and the control-plane child (which
-  // sits in its own process group, so the tty never signals it directly) was orphaned still holding the
-  // port. That is the whole reason an "always foreground" board could outlive its terminal and need
-  // `--stop` to reach. Verified on a live board: launcher pgid 31700, child pgid 31704, same tty.
-  process.on("SIGINT", stop);
-  process.on("SIGTERM", stop);
-  process.on("SIGHUP", stop);
-  void supervisor.stopRequested.then(stop);
   await supervisor.firstBoot;
   store.commit(active);
   try { store.endRejectionAt(active.version); } catch { /* ended again at the next commit */ }

@@ -114,7 +114,7 @@ Main answers "has this landed?". [`release`](../.github/workflows/release.yml) a
 
 ### The sequence
 
-1. **Cut the server version on main.** Raise `version` in [`packages/server-release/package.json`](../packages/server-release/package.json) and commit as `chore(release): frizz-server X.Y.Z`. Provider pins, frontend and server changes ship together there. Leave the root shell version alone unless its launcher changes; a new shell's `frizzServer.version` names its exact bootstrap server. Patch bumps remain the default.
+1. **Cut the server version on main.** Raise `version` in [`packages/server-release/package.json`](../packages/server-release/package.json) and commit as `chore(release): frizz-server X.Y.Z`. Provider pins, frontend and server changes ship together there. Leave the root shell version alone unless its launcher changes; a new shell's `frizzServer.version` names its exact bootstrap server. Minor bumps are the default for `frizz-server` (`0.16.0`, `0.17.0`, …; maintainer 2026-12-30).
 2. **Look at what ships with you.** `git log release..HEAD` is the exact set. Anything there you have not verified either gets verified now or gets left behind by pointing `release` at an earlier commit — that choice is the whole reason the branch exists.
 3. **Verify the commit you are about to publish, not "the tree".** `nub run test` and `nub run typecheck` against that sha. Typecheck is the release workflow's own gate, deliberately not the full suite. The `test` job in `ci.yml` runs the suite on a push to `main`, and the release does not wait for it.
 4. **Push main, then fast-forward and push `release`.** `git push origin main`, then `git branch -f release <sha> && git push origin release`. This chooses the commit that will ship; it starts nothing.

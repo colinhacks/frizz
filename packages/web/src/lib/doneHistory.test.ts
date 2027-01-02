@@ -2,9 +2,12 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { BoardDonePage, BoardSnapshot, ThreadView } from "@frizz/shared"
 import { compareDone, doneCursorOf } from "@frizz/shared"
-import { applyDelta, holdThreads, resetProjectState, setBoard, store } from "../store.ts"
+import { applyDelta, holdThreads, putThreads, resetProjectState, setBoard, store } from "../store.ts"
 import { orderDone } from "../groups.ts"
-import { doneHistory, doneListMore, doneRowsCounted, doneRowsShown, loadMoreDone, requestThread, searchDone, setDoneSource, threadLookupState } from "./doneHistory.ts"
+import { doneHistory, doneListMore, doneRowsCounted, doneRowsShown, loadMoreDone, requestThread, requestRestingChildren, searchDone, setDoneSource, threadLookupState } from "./doneHistory.ts"
+
+/** No Done thread of these boards has a resting child. */
+const NO_CHILDREN = { boardChildren: async () => ({ threads: [] }), put: () => {}, threads: () => store.board?.threads ?? [] }
 
 // A PAGE'S BOARD HOLDS ONLY THE NEWEST DONE THREADS (server board-window.ts), and lib/doneHistory.ts reads
 // the rest as they are needed. These pin the client's half of that contract: the Done list never draws a
@@ -51,6 +54,7 @@ function page(before: { at: number; id: string } | undefined, limit: number): Bo
 
 function source(pages: { calls: number }, limit = 7, slugRead?: (slugs: string[]) => ThreadView[]) {
   setDoneSource("", {
+    ...NO_CHILDREN,
     boardDone: async ({ before }) => {
       pages.calls++
       return page(before, limit)
@@ -120,9 +124,9 @@ test("a read that raced the stream never overwrites a thread the board holds, no
   // The read answers with a stale copy of `old` and with `removed`, which a delta deleted meanwhile.
   source({ calls: 0 }, 7, () => [{ ...old, title: "stale" }, removed])
   setBoard(serverBoard(10))
-  applyDelta({ type: "board-delta", seq: 1, bootId: "b", upserts: [{ ...old, title: "fresh" }], removed: [removed.id] })
   requestThread(old.id)
   requestThread(removed.id)
+  applyDelta({ type: "board-delta", seq: 1, bootId: "b", upserts: [{ ...old, title: "fresh" }], removed: [removed.id] })
   await settle()
   assert.equal(store.board!.threads.find((t) => t.id === old.id)?.title, "fresh")
   assert.ok(!store.board!.threads.some((t) => t.id === removed.id))
@@ -224,6 +228,7 @@ test("a new board read drops a lookup in flight, and the same id is asked of the
   const calls: string[][] = []
   const old = NEWEST_FIRST[20]!
   setDoneSource("", {
+    ...NO_CHILDREN,
     boardDone: async () => ({ threads: [] }),
     boardThreads: async ({ slugs }) => (calls.push(slugs), { threads: [old] }),
     hold: (threads) => void holdThreads(threads),
@@ -244,6 +249,7 @@ test("a palette search reads one page from the window's edge, then each next pag
   resetProjectState()
   const asked: { before?: string; query?: string }[] = []
   setDoneSource("", {
+    ...NO_CHILDREN,
     // Every thread matches the query: the window holds the newest 10, and the search must reach the other 20.
     boardDone: async ({ before, query, limit }) => {
       asked.push({ before: before?.id, query })
@@ -282,6 +288,7 @@ test("a palette search reaches every match of a query broader than any cap", asy
   const newest = [...many].sort((a, b) => compareDone(doneCursorOf(a), doneCursorOf(b)))
   let reads = 0
   setDoneSource("", {
+    ...NO_CHILDREN,
     boardDone: async ({ before, limit }) => {
       reads++
       const from = before ? newest.findIndex((t) => compareDone(doneCursorOf(t), before) > 0) : 0
@@ -310,6 +317,7 @@ test("a palette search starts over from the new edge when its board is read agai
   resetProjectState()
   const asked: (string | undefined)[] = []
   setDoneSource("", {
+    ...NO_CHILDREN,
     boardDone: async ({ before, limit }) => (asked.push(before?.id), page(before, Math.min(limit, 7))),
     boardThreads: async () => ({ threads: [] }),
     hold: (threads) => void holdThreads(threads),
@@ -341,6 +349,7 @@ test("a palette query typed over stops reading its pages", async () => {
   resetProjectState()
   let reads = 0
   setDoneSource("", {
+    ...NO_CHILDREN,
     boardDone: async ({ before }) => (reads++, page(before, 3)),
     boardThreads: async () => ({ threads: [] }),
     hold: (threads) => void holdThreads(threads),
@@ -365,6 +374,7 @@ test("a lookup asked again after a new board read, while the old read is still o
   const old = NEWEST_FIRST[20]!
   const pending: (() => void)[] = []
   setDoneSource("", {
+    ...NO_CHILDREN,
     boardDone: async () => ({ threads: [] }),
     boardThreads: () => new Promise((resolve) => pending.push(() => resolve({ threads: [old] }))),
     hold: (threads) => void holdThreads(threads),
@@ -406,4 +416,113 @@ test("a row only this page has marked done does not count toward the list's end"
   const justMarked = { ...done("fresh", 59), id: "fresh" } as ThreadView
   const heldAsRunning = { ...justMarked, state: "running" } as unknown as ThreadView
   assert.equal(doneRowsCounted([justMarked, ...held], [heldAsRunning, ...held]), 3)
+})
+
+// THE RESTING CHILDREN OF FINISHED THREADS, which a page's board counts (ThreadView.openChildren) and leaves out.
+
+const FINISHED = { ...done("finished", 40), openChildren: 2 } as ThreadView
+const child = (id: string, over: Partial<ThreadView> = {}) =>
+  ({ ...done(id, 0), state: "open", archivedAt: undefined, runtime: "turn-idle", parentSlug: FINISHED.id, spawnedAt: "2026-12-01T09:00:00.000Z", ...over }) as ThreadView
+// A new one each time: the store writes into the board it is given.
+const childless = (): BoardSnapshot => ({ ...serverBoard(30), olderDone: undefined, threads: [{ ...FINISHED }], restingChildren: 2 })
+const held = (id: string) => store.board!.threads.find((t) => t.id === id)
+
+function childSource(boardChildren: Parameters<typeof setDoneSource>[1]["boardChildren"]) {
+  setDoneSource("", {
+    boardDone: async () => ({ threads: [] }),
+    boardThreads: async () => ({ threads: [] }),
+    boardChildren,
+    hold: (threads) => void holdThreads(threads),
+    put: (threads) => void putThreads(threads),
+    threads: () => store.board?.threads ?? [],
+    key: (slug) => slug,
+  })
+}
+
+// Pullfrog on #366: the read compared the finished thread's children alone, so a child a delta had made an
+// ordinary thread meanwhile looked like one the page had never had, and the older answer put it back.
+test("a read of a finished thread's children never undoes what a delta said of one meanwhile", async () => {
+  resetProjectState()
+  let answer = () => {}
+  childSource(() => new Promise((resolve) => (answer = () => resolve({ threads: [child("a"), child("b")] }))))
+  setBoard(childless())
+  requestRestingChildren(FINISHED.id)
+  applyDelta({ type: "board-delta", seq: 1, bootId: "b", upserts: [child("a", { parentSlug: undefined, title: "promoted" })], removed: [] })
+  answer()
+  await settle()
+  assert.equal(held("a")?.title, "promoted")
+  assert.equal(held("a")?.parentSlug, undefined)
+  assert.ok(held("b"), "the other child is read")
+})
+
+// Pullfrog on #366: a slow read of a finished thread put a renamed child's old title over the one a search had
+// brought since, until the parent was read again.
+test("an older read never lands over a child a later one brought", async () => {
+  resetProjectState()
+  const answers: ((threads: ThreadView[]) => void)[] = []
+  childSource((input) =>
+    "parents" in input
+      ? new Promise((resolve) => answers.push((threads) => resolve({ threads })))
+      : Promise.resolve({ threads: [child("a", { title: "renamed" })] }))
+  setBoard(childless())
+  requestRestingChildren(FINISHED.id)
+  applyDelta({ type: "board-delta", seq: 1, bootId: "b", upserts: [], removed: [], resting: { [FINISHED.id]: ["a"] } })
+  searchDone("renamed")
+  await settle()
+  answers[0]!([child("a", { title: "before" }), child("b")])
+  await settle()
+  assert.equal(held("a")?.title, "renamed")
+  assert.ok(held("b"), "the other child is read")
+  answers[1]!([child("a", { title: "renamed again" }), child("b")])
+  await settle()
+  assert.equal(held("a")?.title, "renamed again", "the read after the delta")
+})
+
+// Pullfrog on #366: a search that matched more children than one answer holds lost the rest.
+test("a palette search reads every page of the resting children that match", async () => {
+  resetProjectState()
+  const all = Array.from({ length: 5 }, (_, i) => child(`kid-${i}`))
+  const asked: (string | undefined)[] = []
+  childSource(async (input) => {
+    if (!("query" in input)) return { threads: [] }
+    asked.push(input.before?.id)
+    const from = input.before ? all.findIndex((t) => t.id === input.before!.id) + 1 : 0
+    const threads = all.slice(from, from + 2)
+    return from + 2 < all.length ? { threads, next: { at: 0, id: threads.at(-1)!.id } } : { threads }
+  })
+  setBoard(childless())
+  const search = searchDone("kid")
+  for (let guard = 0; search.hasMore() && guard < 10; guard++) {
+    await settle()
+    search.more()
+  }
+  assert.deepEqual(asked, [undefined, "kid-1", "kid-3"])
+  assert.ok(all.every((t) => held(t.id)))
+})
+
+// A delta names each resting child that speaks. Read again for every match a delta had ever named, one typed
+// word cost a read of every finished parent whose children the search had just brought.
+test("a palette search reads a child again only when a delta named it while the search was out", async () => {
+  resetProjectState()
+  const all = Array.from({ length: 4 }, (_, i) => child(`kid-${i}`, { parentSlug: `finished-${i}` }))
+  const board = (): BoardSnapshot => ({ ...childless(), threads: all.map((t) => ({ ...FINISHED, id: t.parentSlug!, slug: t.parentSlug! }) as ThreadView) })
+  const named = (seq: number, threads: ThreadView[]) =>
+    applyDelta({ type: "board-delta", seq, bootId: "b", upserts: [], removed: [], resting: Object.fromEntries(threads.map((t) => [t.parentSlug!, [t.id]])) })
+  const read: string[] = []
+  childSource(async (input) => {
+    if ("parents" in input) return (read.push(...input.parents), { threads: all.filter((t) => input.parents.includes(t.parentSlug!)) })
+    return { threads: all }
+  })
+  setBoard(board())
+  named(1, all)
+  const search = searchDone("kid")
+  await settle()
+  assert.ok(all.every((t) => held(t.id)), "every match is on the board")
+  assert.deepEqual(read, [], "read after they were named")
+  search.cancel()
+  setBoard(board())
+  searchDone("kid")
+  named(2, [all[2]!])
+  for (let i = 0; i < 3; i++) await settle()
+  assert.deepEqual(read, ["finished-2"])
 })

@@ -67,6 +67,15 @@ test("multi-select builds one exact RPC payload with the live tuple for every it
   assert.throws(() => GithubBatchInput.parse({ ...input, extraDefault: "opus" }), /unrecognized/i)
 })
 
+test("an account rides with a batch of Claude threads, and with no other agent's", () => {
+  const items = [{ kind: "issue" as const, number: 17 }]
+  const account = "b"
+  const claude = buildGithubBatchInput({ backend: "claude", model: "opus", effort: "high" }, items, account)
+  assert.equal(GithubBatchInput.parse(claude).account, "b")
+  assert.equal("account" in buildGithubBatchInput({ backend: "codex", model: codexModel.slug, effort: "ultra" }, items, account), false)
+  assert.equal("account" in buildGithubBatchInput({ backend: "claude", model: "opus", effort: "high" }, items), false)
+})
+
 test("opening the picker carries no profile state — the modal reads the live preference itself", () => {
   try {
     openGithubPicker()

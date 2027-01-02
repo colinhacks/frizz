@@ -378,7 +378,9 @@ const ALLOWED_ATTRS = new Set(["href", "src", "alt", "title", "type"])
 // wrapper's class cannot drift out of the pattern that has to admit it — a stripped class silently
 // costs the block its `position: relative` and drops the copy button somewhere else.
 const ALLOWED_CLASS = new RegExp(
-  `^(?:hljs(?:-[a-z0-9_-]+)?|ansi-[a-z-]+|language-[a-z0-9-]+|md-task(?:-(?:checked|in-progress|cancelled|blocked|text))?`
+  // `[a-z]+_+` is highlight.js's second class (`hljs-variable language_`, `hljs-title class_ inherited__`), and
+  // the palette keys on it. Stripped, `this` in a fence was a different color from `this` in a Read card.
+  `^(?:hljs(?:-[a-z0-9_-]+)?|[a-z]+_+|ansi-[a-z-]+|language-[a-z0-9-]+|md-task(?:-(?:checked|in-progress|cancelled|blocked|text))?`
   // A rendered diff's rows, columns and header counts (codeDiff.ts, codeBlock.ts).
   + `|md-diff-(?:row|add|del|ctx|hunk|file|meta|num|sign|text|stat|adds|dels)`
   + `|${[

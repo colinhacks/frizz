@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import { createServer as createTcpServer, type AddressInfo, type Socket } from "node:net";
 import { generateClaimIdentity, importClaimPublicKey, importPostQuantumPublicKey, parseFrame, postQuantumFingerprint, RELAY_KEEPALIVE_PING, RELAY_REPLACED_BY_PARAM, relayHandshakeInput, relayHybridHandshakeInput, relayReplacedReason, serializeFrame, verifyEd25519, verifyPostQuantum } from "@frizz/shared";
-import { connectRelay, defaultBackoff, RELAY_MAX_OPEN_REQUESTS, RELAY_MAX_OPEN_SOCKETS, RELAY_NEWS, signRelayHandshake, type RelaySocket } from "./relay-connection.ts";
+import { connectRelay, defaultBackoff, RELAY_CONNECT_TIMEOUT_MS, RELAY_MAX_OPEN_REQUESTS, RELAY_MAX_OPEN_SOCKETS, RELAY_NEWS, signRelayHandshake, type RelaySocket } from "./relay-connection.ts";
 import { RelayDials } from "./relay-dials.ts";
 
 /** A socket a test drives by hand: it records what was sent and fires events on demand. */
@@ -128,10 +129,10 @@ test("a dropped connection comes back by itself", async () => {
     h.sockets[0]!.fire("close");
     assert.ok(h.status.some((s) => s.startsWith("disconnected")));
     assert.ok(h.status.some((s) => s.startsWith("retrying")));
-    // Three timers are armed by now: the keepalive beat and the settle timer that `open` schedules
-    // (the settle is what resets the backoff only once a connection has LASTED), then the retry.
-    // The retry is the latest of the three.
-    assert.equal(h.timers.length, 3, "the keepalive, the settle timer and the retry were not all scheduled");
+    // Four timers are armed by now: the dial's deadline, the keepalive beat and the settle timer that
+    // `open` schedules (the settle is what resets the backoff only once a connection has LASTED), then the
+    // retry. The retry is the latest of the four.
+    assert.equal(h.timers.length, 4, "the dial's deadline, the keepalive, the settle timer and the retry were not all scheduled");
 
     h.timers[h.timers.length - 1]!();
     await h.socketAt(1);
@@ -144,8 +145,10 @@ test("stop() ends it for good — no reconnect after a deliberate shutdown", asy
   const h = harness();
   const conn = await h.start(identity);
   conn.stop();
+  const armed = h.timers.length;
   h.sockets[0]!.fire("close");
-  assert.equal(h.timers.length, 0, "a stopped connection scheduled a retry");
+  h.timers[0]!(); // the dial's deadline
+  assert.equal(h.timers.length, armed, "a stopped connection scheduled a retry");
   assert.equal(h.sockets[0]!.closed, true);
 });
 
@@ -155,12 +158,117 @@ test("a socket that was already replaced cannot tear down the live one", async (
   const conn = await h.start(identity);
   try {
     h.sockets[0]!.fire("close");
-    h.timers[0]!();
+    h.timers.at(-1)!();
     await h.socketAt(1);
     const retriesBefore = h.timers.length;
     h.sockets[0]!.fire("close"); // the stale socket, closing late
     assert.equal(h.timers.length, retriesBefore, "a stale close scheduled another retry");
   } finally { conn.stop(); }
+});
+
+test("a dial the relay never answers is given up at its deadline and dialed again", async () => {
+  // A network that changes over mid-handshake drops the answer without a word: no open, no error, no close.
+  const identity = await generateClaimIdentity();
+  const delays: number[] = [];
+  const h = harness({ backoff: (attempt) => { delays.push(attempt); return 1; } });
+  const conn = await h.start(identity);
+  try {
+    h.timers.at(-1)!(); // the first dial's deadline
+    assert.match(h.status.at(-1)!, /^retrying:the Frizz relay did not answer within 10s/);
+    assert.equal(h.sockets[0]!.closed, true, "the dial it gave up on was left open");
+    h.timers.at(-1)!(); // the retry
+    await h.socketAt(1);
+    const secondDeadline = h.timers.at(-1)!;
+    secondDeadline();
+    h.timers.at(-1)!();
+    const third = await h.socketAt(2);
+    assert.deepEqual(delays, [0, 1], "a relay that never answers must be backed off from");
+
+    const deadline = h.timers.at(-1)!;
+    const armed = h.timers.length;
+    h.sockets[0]!.fire("open"); // an answer nobody is waiting for any more
+    assert.equal(h.timers.length, armed, "a dial already given up on armed timers for the live one");
+    third.fire("open");
+    assert.equal(h.status.at(-1), "connected");
+    deadline(); // one that fires after its dial was answered
+    assert.equal(h.status.at(-1), "connected", "an answered dial was dropped at its deadline");
+    assert.equal(third.closed, false);
+  } finally { conn.stop(); }
+});
+
+test("a handshake that is never signed is given up at the dial's deadline and signed again", async () => {
+  // A frozen thread pool (thread-pool.ts) leaves the signature pending for good: no socket, no error, no retry.
+  const identity = await generateClaimIdentity();
+  const signatures: Array<(signature: Uint8Array) => void> = [];
+  const pending = Object.assign({}, identity, {
+    pq: { publicKey: "AAAA", sign: () => new Promise<Uint8Array>((resolve) => { signatures.push(resolve); }) },
+  });
+  const h = harness();
+  const starting = h.start(pending as unknown as CryptoKeyPair);
+  const signing = async (count: number) => {
+    const deadline = Date.now() + 5_000;
+    while (signatures.length < count && Date.now() < deadline) await new Promise((r) => setTimeout(r, 1));
+    assert.equal(signatures.length, count);
+  };
+  await signing(1);
+  h.timers.at(-1)!(); // the dial's deadline
+  assert.match(h.status.at(-1)!, /^retrying:the relay handshake was not signed within 10s/);
+  h.timers.at(-1)!(); // the retry
+  await signing(2);
+  signatures[0]!(new Uint8Array(3309)); // the first signature, long given up on
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(h.sockets.length, 0, "a signature past its deadline opened a socket beside the retry's");
+  signatures[1]!(new Uint8Array(3309));
+  const conn = await starting;
+  assert.equal(h.sockets.length, 1);
+  conn.stop();
+});
+
+test("a real socket left unanswered is closed at the deadline, and the next dial goes out", async () => {
+  // Node's own WebSocket, against a server that takes the TCP connection and never says a word.
+  const identity = await generateClaimIdentity();
+  const accepted: Socket[] = [];
+  /** Those a handshake arrived on. Some Node 22 and 24 releases open one more, empty, when a dial is given up. */
+  const dialed: Socket[] = [];
+  const server = createTcpServer((socket) => {
+    accepted.push(socket);
+    socket.on("error", () => {});
+    socket.once("data", () => dialed.push(socket));
+    socket.resume(); // unread input would hide the client hanging up
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const until = async (what: string, held: () => boolean) => {
+    const deadline = Date.now() + 5_000;
+    while (!held()) {
+      if (Date.now() > deadline) throw new Error(`never happened: ${what}`);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+  };
+  const armed: Array<{ fn: () => void; ms: number }> = [];
+  const conn = connectRelay({
+    name: "ada",
+    identity,
+    relayOrigin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    boardOrigin: "http://127.0.0.1:1",
+    publicOrigin: "https://ada.frizz.sh",
+    setTimer: (fn, ms) => armed.push({ fn, ms }),
+    clearTimer: () => {},
+    backoff: () => 1,
+  });
+  try {
+    await until("the first dial", () => dialed.length === 1);
+    assert.deepEqual(armed.map(({ ms }) => ms), [RELAY_CONNECT_TIMEOUT_MS]);
+    armed[0]!.fn();
+    await until("the unanswered socket ending", () => dialed[0]!.destroyed);
+    assert.equal(armed.length, 2, "one dropped dial schedules one retry");
+    armed[1]!.fn();
+    await until("the second dial", () => dialed.length === 2);
+  } finally {
+    conn.stop();
+    for (const socket of accepted) socket.destroy();
+    server.close();
+  }
 });
 
 test("backoff climbs, stops climbing, and is jittered", () => {

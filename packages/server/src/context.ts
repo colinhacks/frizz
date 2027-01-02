@@ -32,8 +32,8 @@ import { getDispatchPreferences, hasSavedDispatchPreferences, setDispatchPrefere
 import { cachedSpawnQuota, readQuota } from "./quota.ts"
 import type { SpawnQuota } from "./spawn-quota.ts"
 import { sharedAnthropicProbe, workerRouteUnverifiable } from "./backend/network-block.ts"
-import { accountHelper, onAccountSwitch, type AccountHelper } from "./account-helper.ts"
-import { refreshClaudeQuotaInBackground } from "./backend/claude-quota.ts"
+import { accountHelper, onAccountSwitch, threadAccountOf, type AccountHelper, type ThreadAccount } from "./account-helper.ts"
+import { namedClaudeQuota, refreshClaudeQuotaInBackground } from "./backend/claude-quota.ts"
 import { createBoard, resolveSessionTitle, type BoardManager } from "./board.ts"
 import { createSessionPeerResolver, type SessionPeerThread } from "./session-peer.ts"
 import { auditLogPathForStateDir, fileAuditLog, type AuditLog } from "./audit.ts"
@@ -47,6 +47,7 @@ resumeThread,
 import { createClaudeBackend } from "./backend/claude.ts"
 import { createCodexBackend, codexSandbox } from "./backend/codex.ts"
 import { readCodexModels } from "./backend/codex-models.ts"
+import { refreshCodexModels } from "./backend/codex-models-refresh.ts"
 import { createAcpBackend } from "./backend/acp-transcript.ts"
 import { createOpencodeBackend } from "./backend/opencode-transcript.ts"
 import { createAntigravityBackend } from "./backend/antigravity-transcript.ts"
@@ -64,7 +65,7 @@ import { sanitizeProviderChildEnvironment } from "./backend/claude-agent-sdk.ts"
 import { commandWatchEnvironment, createCommandWatchService, type CommandWatchService } from "./command-watch.ts"
 import { needsFreshProcessForLimit } from "./backend/usage-limit.ts"
 import { compactBeforeWake } from "./cold-wake-compaction.ts"
-import { onClaudeModelsResolved, peekClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
+import { confirmedClaudeModels, keepClaudeModels, onClaudeModelsResolved, peekClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
 import { claudeModelUpgradeDue, claudeUpgradeCandidate, SERVER_STARTED_AT_MS } from "./backend/claude-model-upgrade.ts"
 import { detectGithub, type GithubDetection } from "./github.ts"
 import { isRuntimeDeferred } from "./runtime-deferral.ts"
@@ -1106,6 +1107,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
   // and the only claude transport. FRIZZ_CLAUDE_BROKER_BRIDGE="0" turns it off, which leaves a claude
   // dispatch with nothing to run on rather than a second path. Permissions auto-allow for
   // now (matching today's `--permission-mode auto`); dashboard approval routing is the next slice.
+  const namedAccountQuota = async (account: ThreadAccount) => namedClaudeQuota(account.name, await accountHelper(home).accountQuota?.(account))
   const claudeBroker = claudeBrokerBridgeEnabled()
     ? createClaudeAgentBrokerBridge({
         onEvent: (slug, sessionId, event) => claudeRuntimeIngest?.onEvent(slug, sessionId, event),
@@ -1114,6 +1116,12 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
         onCompactionWindow: (sessionId, window) => claudeRuntimeIngest?.noteCompactionWindow(sessionId, window),
         requestedPermissionMode: (slug) => storage.getSession(slug)?.permission_mode,
         keepsSignOffFile: (slug, sessionId) => threadKeepsSignOffFile(storage, slug, sessionId),
+        // The account a thread was started on, and that account's sign-in, for the threads that have one.
+        threadAccount: (slug, sessionId) => {
+          const row = storage.getSession(slug)
+          return row?.session_id === sessionId ? threadAccountOf(row) : undefined
+        },
+        credentialDir: accountHelper(home).credentialDir,
         stateDir: project.stateDir,
         // Read at each fork, not now: a server that moves to a newer Claude Code (claude-float.ts) starts
         // new daemons on it, and opts.claudeBin is a live getter for that reason (index.ts).
@@ -1342,6 +1350,8 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
   // frozen by a dead app-server reads "in-flight" forever on its own. Without this the board spins
   // such a thread on `running` and never queues it (live stall 2026-07-22).
   let queuePinnedThreads = getSettings(storage, home).queuePinnedThreads === true
+  // Before the first build, under the gate of the probe that writes it (below).
+  if (process.env.FRIZZ_WAKERS_OFF !== "1") keepClaudeModels(join(frizzRoots().cache, "claude-models.json"))
   board = createBoard(project, storage, bus, tailer, bootId, {
     queuePinnedThreads: () => queuePinnedThreads,
     questionFaults: (slug) => questionFaults.of(slug),
@@ -1369,6 +1379,8 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
   contextUnsubscribers.push(attachTranscriptSearch(home, projectTranscriptSources({ project, storage, backendFor, tailer })))
   if (process.env.FRIZZ_WAKERS_OFF !== "1") {
     void readClaudeModels({ claudeBin: opts.claudeBin, cwd: project.dir, log: (message) => frizzLog.warn("server", message) })
+    // The same for Codex, so the first picker opened finds a list its pinned runtime wrote.
+    void refreshCodexModels({ codexBin: opts.codexBin, codexVersion: opts.codexVersion })
   }
   opts.startup?.afterPhase?.("board watcher")
   const dispatcher = createDispatcher({
@@ -1393,6 +1405,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
         kind === "codex"
           ? Promise.resolve(readCodexAuthState())
           : readClaudePreflightAuth({ claudeBin: opts.claudeBin, cwd: project.dir })),
+    threadAccount: accountHelper(home).threadAccount,
     preflightCodexBinary: () => readCodexBinaryState(opts.codexBin ?? "codex"),
   })
 
@@ -1493,6 +1506,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     // The operator's account helper, shared by every project so one wall asks for one handover. With
     // none configured it answers nothing and asks nothing, and limits wait out their windows as before.
     accountHandover: accountHelper(home),
+    readAccountQuota: namedAccountQuota,
     codexTurnLiveness: (slug, sessionId) => codexAppServer?.turnLiveness(slug, sessionId),
     // The restart resume (scheduler evalCutOffs): a turn whose newest record predates this boot was cut
     // off by the machine going down.
@@ -1571,7 +1585,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
         // wake is the first input after a compaction as often as an operator's message is.
         const upgradeCandidate = claudeUpgradeCandidate({ stateDir: project.stateDir, projectId: project.id, storage, telemetry: tailer.get(slug), bridge: claudeBroker }, row)
         const upgrade = upgradeCandidate
-          ? claudeModelUpgradeDue(upgradeCandidate, { catalogue: peekClaudeModels(), nowMs: Date.now(), serverStartedAtMs: SERVER_STARTED_AT_MS })
+          ? claudeModelUpgradeDue(upgradeCandidate, { catalogue: confirmedClaudeModels(), nowMs: Date.now(), serverStartedAtMs: SERVER_STARTED_AT_MS })
           : undefined
         if (upgrade?.due) frizzLog.info("server", `${slug}: compacted on ${upgrade.from}; this wake starts a fresh worker on ${upgrade.to}`)
         const settings = getSettings(storage, home)
@@ -1713,7 +1727,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     spawnQuota: {
       walls: sharedLimitWallBook,
       helper: accountHelper(home),
-      read: async (backend) => backend === "antigravity" ? antigravityBridge.cachedQuota() : cachedSpawnQuota(backend),
+      read: async (backend, account) => account ? namedAccountQuota(account) : backend === "antigravity" ? antigravityBridge.cachedQuota() : cachedSpawnQuota(backend),
     },
     acpBridge,
     opencodeBridge,

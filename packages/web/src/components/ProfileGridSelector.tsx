@@ -34,8 +34,11 @@ import { AgentSettingsPopover } from "./AgentSettingsPopover.tsx"
 import { PhoneProfileSelector } from "./MobileModelSheet.tsx"
 import { PROMPT_CONTROL_CELL, usePromptControlCell } from "./ui/PromptControlGroup.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
+import { useSteadyCodexRows } from "../hooks/useSteadyCodexRows.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { OTHER_AGENTS_LABEL, type NotInstalledAgent } from "../lib/notInstalledAgents.ts"
+import { accountWord } from "../lib/accountWord.ts"
+import { SIGNED_IN_ACCOUNT_LABEL, profileGridChipAccount, type ProfileGridAccounts } from "../lib/threadAccounts.ts"
 
 // The model column's label: the family word, then its version one step dimmer (maintainer 2026-09-24,
 // picking candidate A of the version mockups). A label that does not END in its edition renders whole — never a guess.
@@ -112,6 +115,9 @@ type ProfileGridSelectorProps = {
   // The mode a new Claude thread in this project starts in, which the phone's sheet writes beside the Claude
   // heading. The new-thread box passes it; the desktop draws its own selector beside the chip and reads nothing here.
   claudePermission?: "auto" | "bypassPermissions"
+  // Which Claude account the thread runs on: one quiet row at the foot of the Claude group. Absent, and so nowhere
+  // on screen, unless the operator turned that choice on (lib/threadAccounts.ts) or the thread has one.
+  accounts?: ProfileGridAccounts
 }
 
 // ONE selector, two presentations. Below the phone breakpoint the grid popover gives way to a chip and
@@ -123,7 +129,7 @@ export function ProfileGridSelector(props: ProfileGridSelectorProps) {
 }
 
 function DesktopProfileGridSelector({
-  groups,
+  groups: currentGroups,
   value,
   pending,
   onValueChange,
@@ -142,9 +148,11 @@ function DesktopProfileGridSelector({
   field = false,
   notInstalled = [],
   onOpen,
+  accounts,
 }: ProfileGridSelectorProps) {
   const joined = usePromptControlCell()
   const [open, setOpen] = useState(false)
+  const groups = useSteadyCodexRows(currentGroups, open)
   const [settingsGroup, setSettingsGroup] = useState<string | null>(null)
   const settingsGroupRef = useRef(settingsGroup)
   settingsGroupRef.current = settingsGroup
@@ -172,6 +180,7 @@ function DesktopProfileGridSelector({
   // Follows an alias (e.g. bare `antigravity:`) to its listed row and maps an omitted default effort onto
   // that row's `defaultEffort` so the model's running cell wears the selection ring.
   const currentKey = profileGridActiveKey(groups, value)
+  const chipAccount = profileGridChipAccount(accounts, value)
   const pendingLabel = pending?.model || pending?.effort
     ? profileGridDisplayLabel(groups, pending, "Pending profile")
     : undefined
@@ -275,9 +284,10 @@ function DesktopProfileGridSelector({
               baseline, so their ink rode 1.2px below the caret and the marks on this line. The cap band it was once
               measured against is 8.7px tall where these letters are 7.5px. Standalone, its 3px box gap paints 6.69px
               of ink to the chevron; in a PromptControlGroup there is no chevron, and the gap is the spinner's. */}
-          <span className={`profile-grid-value relative -top-px min-w-0 flex-1 truncate text-left ${typography}`}>
+          <span className={`profile-grid-value relative -top-px min-w-0 truncate text-left ${chipAccount ? "" : "flex-1"} ${typography}`}>
             <TriggerLabel {...profileGridDisplayParts(groups, value, placeholder, runningModelLabel)} />
           </span>
+          {chipAccount && <AccountReadout name={chipAccount} />}
           {pendingLabel && <Loader2 aria-hidden="true" size={compact ? 10 : 11} className="shrink-0 animate-spin text-muted-65" />}
           {!joined && <ChevronDown aria-hidden="true" size={compact ? 11 : 13} className="shrink-0 text-fg/65 transition-transform group-data-[state=open]:rotate-180" />}
         </button>
@@ -501,6 +511,18 @@ function DesktopProfileGridSelector({
                 </>
                 )
               })()}
+              {group.id === "claude" && !group.install && accounts && (
+                <AccountRow
+                  accounts={accounts}
+                  chosen={value?.provider === "claude"}
+                  typography={typography}
+                  menuZClass={menuZClass}
+                  onDone={() => {
+                    unregisterOpenRef.current?.()
+                    closeFromRegistry()
+                  }}
+                />
+              )}
               {group !== groups.at(-1) && <RadixMenu.Separator className="my-1 h-px bg-border" />}
             </RadixMenu.Group>
           ))}
@@ -773,6 +795,109 @@ function ProfileGridMoreRow({ group, options, value, typography, menuZClass, onP
           </RadixMenu.Portal>
         </RadixMenu.Sub>
       )}
+    </div>
+  )
+}
+
+// An account's name is an email as often as not, so it is never set in the menu's petite caps. This goes on the text
+// itself: on the element that also carries the menu's type class, that class wins.
+const AS_WRITTEN = "[font-variant-caps:normal]"
+
+// The account picked for this thread, after the model and effort on the trigger: only when there is one, so a
+// trigger without it reads exactly as it always has. It gives way before the model does, down to a few
+// letters, because in a narrow sidebar the model and effort are what the trigger is for: it takes the room the
+// label otherwise grows into, and nearly all of the shrinking.
+function AccountReadout({ name }: { name: string }) {
+  return (
+    <span data-profile-account="" title={`Starts on ${name}`} className={`relative -top-px min-w-[3ch] flex-[1_1000_auto] truncate pl-1 text-left text-edition ${AS_WRITTEN}`}>
+      {name}
+    </span>
+  )
+}
+
+// WHICH ACCOUNT THE THREAD RUNS ON (lib/threadAccounts.ts): one quiet cell at the foot of the Claude group, in
+// the shape of "Other models" above it, opening onto the accounts the operator's account helper holds. It says
+// "Account" until one is picked, then wears that account's name and the chosen cell's ring. Grayed while
+// another agent is chosen, whose threads have no such choice. On a running thread it is a line of text: a thread
+// stays on the account it started on.
+function AccountRow({ accounts, chosen, typography, menuZClass, onDone }: {
+  accounts: ProfileGridAccounts
+  /** A Claude model is what the thread would start on. */
+  chosen: boolean
+  typography: string
+  menuZClass: string
+  onDone: () => void
+}) {
+  const { list, picked, signedIn, onPick } = accounts
+  if (!onPick) {
+    return picked ? (
+      <div data-profile-grid-account="" title="A thread stays on the account it started on" className={`${PROFILE_GRID_CELL_CLASS} my-0.5 ml-[1px] w-max max-w-full !cursor-default gap-2 !text-muted-65`}>
+        <span className="shrink-0">Account</span>
+        <span className={`min-w-0 truncate text-muted ${AS_WRITTEN}`}>{picked.name}</span>
+      </div>
+    ) : null
+  }
+  const item = `relative flex w-full min-w-0 cursor-pointer select-none items-baseline gap-3 overflow-hidden rounded-md py-1 pl-2 pr-7 text-left text-muted outline-none data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg data-[state=checked]:font-medium data-[state=checked]:text-fg ${typography}`
+  const indicator = (
+    <RadixMenu.ItemIndicator className="pointer-events-none absolute right-2 top-1/2 inline-flex -translate-y-1/2 items-center text-accent">
+      <Check size={13} />
+    </RadixMenu.ItemIndicator>
+  )
+  // A pick whose account the list no longer has is still what the thread would start on, so it is still listed.
+  const gone = picked && !list.some((account) => account.id === picked.id) ? picked : undefined
+  const pick = (next: typeof picked) => (event: Event) => {
+    event.preventDefault()
+    onPick(next)
+    onDone()
+  }
+  return (
+    <div data-profile-grid-account="" className="flex w-max max-w-full items-center py-0.5 pl-[1px]">
+      <RadixMenu.Sub>
+        <RadixMenu.SubTrigger
+          aria-label={picked ? `Claude account, ${picked.name}` : "Claude account"}
+          disabled={!chosen}
+          {...(picked && chosen ? { "data-chosen": "" } : {})}
+          title={chosen ? "The Claude account this thread starts on, and stays on" : "Choose a Claude model to pick its account"}
+          className={`profile-grid-dropdown ${PROFILE_GRID_CELL_CLASS} max-w-[15rem] gap-[3px] data-[disabled]:cursor-not-allowed data-[disabled]:opacity-45 data-[state=open]:border-border data-[state=open]:bg-panel-2 data-[state=open]:text-fg data-[chosen]:border-accent/70 data-[chosen]:bg-accent/10 data-[chosen]:font-medium data-[chosen]:text-fg data-[chosen]:inset-ring data-[chosen]:inset-ring-accent/90 ${picked ? "" : "text-muted-65"}`}
+        >
+          <span className={`min-w-0 truncate ${picked ? AS_WRITTEN : ""}`}>{picked?.name ?? "Account"}</span>
+          <ChevronDown aria-hidden="true" size={12} className="shrink-0 translate-y-[0.5px] text-fg/55" />
+        </RadixMenu.SubTrigger>
+        <RadixMenu.Portal>
+          <RadixMenu.SubContent data-scroll-view="one" sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label="Claude accounts" className={`profile-grid-submenu ${menuZClass} ${OPAQUE_SURFACE_BASE} max-h-[min(320px,var(--radix-dropdown-menu-content-available-height))] min-w-[11rem] max-w-[min(22rem,calc(100vw-1rem))] overflow-y-auto rounded-lg p-1 ${typography}`}>
+            <RadixMenu.RadioGroup value={picked?.id ?? ""}>
+              <RadixMenu.RadioItem value="" title={signedIn ? `${signedIn} now, and whichever account is signed in later` : undefined} onSelect={pick(undefined)} className={item}>
+                <span className={`min-w-0 truncate ${AS_WRITTEN}`}>{SIGNED_IN_ACCOUNT_LABEL}</span>
+                {indicator}
+              </RadixMenu.RadioItem>
+              <RadixMenu.Separator className="mx-1 my-1 h-px bg-border" />
+              {list.map((account) => {
+                const word = accountWord(account, false)
+                return (
+                  <RadixMenu.RadioItem
+                    key={account.id}
+                    value={account.id}
+                    textValue={account.label}
+                    title={account.detail ? `${account.label}: ${account.detail}` : account.label}
+                    onSelect={pick({ id: account.id, name: account.label })}
+                    className={item}
+                  >
+                    <span className={`min-w-0 flex-1 truncate ${AS_WRITTEN}`}>{account.label}</span>
+                    {word && <span className={`shrink-0 font-normal text-muted-65 ${AS_WRITTEN}`}>{word}</span>}
+                    {indicator}
+                  </RadixMenu.RadioItem>
+                )
+              })}
+              {gone && (
+                <RadixMenu.RadioItem value={gone.id} title={gone.name} onSelect={pick(gone)} className={item}>
+                  <span className={`min-w-0 truncate ${AS_WRITTEN}`}>{gone.name}</span>
+                  {indicator}
+                </RadixMenu.RadioItem>
+              )}
+            </RadixMenu.RadioGroup>
+          </RadixMenu.SubContent>
+        </RadixMenu.Portal>
+      </RadixMenu.Sub>
     </div>
   )
 }

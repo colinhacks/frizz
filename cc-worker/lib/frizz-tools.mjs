@@ -128,6 +128,14 @@ const SPAWN_THREAD = {
           "its backend automatically.",
       },
       title: { type: "string", description: "Optional short title for the new thread (else derived from the prompt)." },
+      account: {
+        type: "string",
+        description:
+          "Optional, Claude only: run the thread on one of this machine's Claude accounts, by its email, label or " +
+          "id, whichever account is signed in. Omitted ⇒ the signed-in account. Refused unless the human has turned " +
+          "the choice on, and `frizzctl models claude` lists the accounts when they have. Name one only when the " +
+          "human, or the instructions you were given, say which account the work belongs on.",
+      },
       project: {
         type: "string",
         description:
@@ -185,6 +193,12 @@ const SPAWN_CHILD = {
           "current permission mode; one on another starts in that harness's default.",
       },
       title: { type: "string", description: "Optional short title for the child (else derived from the prompt)." },
+      account: {
+        type: "string",
+        description:
+          "Optional, Claude only: the Claude account the child runs on, as for `spawn-thread`. Omitted ⇒ your own " +
+          "account when you were started on a named one, else whichever account is signed in.",
+      },
     },
     required: ["prompt", "model"],
   },
@@ -2327,8 +2341,8 @@ function arrival(delivery) {
   if (delivery === "reopened") return "It had been marked done; this reopened it and started a turn."
   // The server's wall hold (scheduler.ts THE WALL HOLD): queued, not sent.
   if (delivery === "held") {
-    return "A usage limit has stopped it, so this was queued instead of restarting it into another refusal. " +
-      "It arrives with the turn that resumes it once the limit comes down."
+    return "Its account is refusing requests (a usage limit, or no active plan), so this was queued instead of restarting it into another refusal. " +
+      "It arrives with the turn that resumes it."
   }
   return "It was resting; this woke it and started a turn."
 }
@@ -2688,6 +2702,7 @@ const plural = (/** @type {number} */ n, /** @type {string} */ one, many = `${on
 function limitReading(t) {
   if (t.unconfirmedLimitResume) return "task notification after a usage limit; resume unconfirmed"
   const pause = t.limitPause
+  if (pause?.window === "plan") return `stopped on an account with no active plan (${pause.backend}; ${pause.autoResume ? "auto-resume armed" : "no auto-resume"})`
   if (pause) {
     const scope = pause.window === "unknown" ? "" : ` ${pause.window}`
     const reset = pause.resumesAt ? `; resets ${new Date(pause.resumesAt * 1000).toISOString()}` : ""
@@ -2858,7 +2873,7 @@ function threadReport(r, nowMs) {
         : r.queue.waitStatus === "watching"
           ? "Out of the queue: parked on something outside the thread."
           : "Not in the human's queue."
-  const profile = [t.backend, t.model ? `${t.model}${r.effort ? ` (${r.effort})` : ""}` : "", r.permissionMode].filter(Boolean).join(" ")
+  const profile = [t.backend, t.model ? `${t.model}${r.effort ? ` (${r.effort})` : ""}` : "", r.permissionMode, r.account ? `on ${r.account}` : ""].filter(Boolean).join(" ")
   const lines = [
     `«${t.title}» (\`${t.slug}\`)${where} — ${t.band}, runtime ${t.runtime}${profile ? `, ${profile}` : ""}${t.pinned ? ", pinned" : ""}.`,
     queue,
@@ -3670,6 +3685,7 @@ function parseSpawnArgs(args, role) {
     ...(wireEffort ? { effort: wireEffort } : {}),
     ...(title ? { title } : {}),
     ...(backend ? { backend } : {}),
+    ...(typeof args.account === "string" && args.account.trim() ? { account: args.account.trim() } : {}),
   })
   return { body, title }
 }
@@ -3840,11 +3856,13 @@ async function models(args) {
     return `${formatOpencodeModels(data)}\n\nSpawn with \`frizzctl spawn-thread --backend opencode --model <provider>/<id>[#<variant>] --prompt-file <file>\` (or \`--model opencode:\` for its default). \`--json\` prints raw JSON.`
   }
 
-  const [claude, codex, antigravity, acpAgents] = await Promise.all([
+  const [claude, codex, antigravity, acpAgents, accounts] = await Promise.all([
     want("claude") ? queryRpc("claudeModels").then((p) => p?.result) : Promise.resolve(undefined),
     want("codex") ? queryRpc("codexModels").then((p) => p?.result) : Promise.resolve(undefined),
     want("antigravity") ? queryRpc("antigravityModels", refresh ? { refresh: true } : undefined).then((p) => p?.result) : Promise.resolve(undefined),
     (want("acp") || !only) ? queryRpc("acpAgents").then((p) => p?.result) : Promise.resolve(undefined),
+    // Only asked for by name, and absent on a server too old to answer.
+    only === "claude" ? queryRpc("threadAccounts").then((p) => p?.result?.list, () => undefined) : Promise.resolve(undefined),
   ])
   if (args.json === true) {
     const out = only === "claude" ? claude : only === "codex" ? codex : only === "antigravity" ? antigravity : only === "acp" ? acpAgents : { claude, codex, antigravity, acpAgents }
@@ -3860,6 +3878,10 @@ async function models(args) {
       return `  ${String(m.alias).padEnd(10)}${String(m.label ?? m.alias).padEnd(14)}efforts: ${efforts}${note}`
     })
     sections.push(`Claude Code (\`--backend claude\`, default)\n${rows.length ? rows.join("\n") : "  (none reported)"}`)
+    if (accounts?.accounts.length) {
+      const named = accounts.accounts.map((a) => `  ${a.email ?? a.label}${a.id === accounts.active ? "  [signed in]" : a.state === "ok" ? "" : `  (${a.detail ?? a.state})`}`)
+      sections.push(`Accounts (\`--account <account>\`, default: the one signed in)\n${named.join("\n")}`)
+    }
   }
   if (want("codex")) {
     const list = Array.isArray(codex) ? codex : []

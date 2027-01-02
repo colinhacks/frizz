@@ -18,8 +18,8 @@ import { HumanTodoList } from "./AwaitingSteps.tsx"
 import { BackgroundOpsStrip } from "./ChatView.tsx"
 import { ChildOpRow } from "./ChildOpRow.tsx"
 import { LiveDot } from "./LiveDot.tsx"
-import { ChildThreadRows } from "./ChildThreadRows.tsx"
-import { useChildThreads, useThreadSnapshot } from "../hooks.ts"
+import { ChildThreadRows, MissingChildThreadRows } from "./ChildThreadRows.tsx"
+import { useChildThreads, useMissingChildThreads, useThreadSnapshot } from "../hooks.ts"
 import { useShared } from "../lib/sameWhileEqual.ts"
 import { heldCallback, heldKey } from "../lib/heldCallback.ts"
 import { QueueSubAgentLines } from "./QueueSubAgentLines.tsx"
@@ -125,6 +125,7 @@ export function QueueOpsSummary({ thread: given, transcriptShells = NO_SHELLS, o
   // The thread's CHILD THREADS are other rows of the board, read here rather than off the thread (they
   // are not held with the transcript the way its Agent rows are: a child is not drawn in this transcript).
   const childThreads = useChildThreads(thread.id)
+  const missingChildren = useMissingChildThreads(thread.id)
   const [openKind, setOpenKind] = useState<QueueOpsKind | null>(null)
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const swapTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -134,7 +135,7 @@ export function QueueOpsSummary({ thread: given, transcriptShells = NO_SHELLS, o
   }, [])
   // Each count keeps its identity while it says the same, so the memoized OpsCount skips a board delta that
   // moved none of them (see OpsCount).
-  const groups = useShared(queueOpsCounts(thread, transcriptShells, childThreads).filter((group) => !only || only.includes(group.key)), replaceEqualDeep)
+  const groups = useShared(queueOpsCounts(thread, transcriptShells, childThreads, missingChildren).filter((group) => !only || only.includes(group.key)), replaceEqualDeep)
   // The watched PRs' and issues' cards, asked for while the line is on screen, so the first hover on a row
   // opens a card rather than a "Loading…" box. One batch per change in the set; the store drops a ref it
   // already holds.
@@ -443,12 +444,13 @@ function OpsPanelRows({ kind, slug, transcriptShells }: { kind: QueueOpsKind; sl
 function OpsPanelRowsOf({ kind, given, transcriptShells }: { kind: QueueOpsKind; given: ThreadView; transcriptShells: readonly (BgShellView & TranscriptShellRecord)[] }) {
   const thread = useSurfaceOpsThread(given)
   const childThreads = useChildThreads(thread.id)
+  const missingChildren = useMissingChildThreads(thread.id)
   return kind === "todo"
     ? <div className="px-2 py-1.5"><HumanTodoList thread={thread} /></div>
     : kind === "agent"
     ? <QueueSubAgentLines slug={thread.id} subAgents={thread.subAgents ?? []} className="" density="panel" />
     : kind === "child"
-    ? <div data-queue-child-threads className="flex min-w-0 flex-col"><ChildThreadRows parent={thread.id} childThreads={childThreads} density="panel" /></div>
+    ? <div data-queue-child-threads className="flex min-w-0 flex-col"><ChildThreadRows parent={thread.id} childThreads={childThreads} density="panel" /><MissingChildThreadRows count={missingChildren} /></div>
     : kind === "command" || kind === "timer"
     ? <WaitPanelRows thread={thread} kind={kind} />
     : <BackgroundOpsStrip slug={thread.id} includeAgents={false} only={kind} transcriptShells={transcriptShells} className="" density="panel" />

@@ -26,14 +26,14 @@
 import { Fragment, memo, useContext, useEffect, useState, type ReactNode } from "react"
 import { Bot, Check, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleSlash, CircleX, Clock, GitMerge, GitPullRequestClosed, Hourglass, ListTodo, Radio, RefreshCw, TerminalSquare, X, type LucideIcon } from "lucide-react"
 import { githubReadingStale, shortCommit, type AwaitingHint, type BgShellView, type GithubIssueStatus, type GithubWatchStatus, type ThreadView, type ThreadWatchView } from "@frizz/shared"
-import { awaitingFenceTitle, awaitingStepItems, awaitingSteps, childHeldOnHuman, commandRunClause, displayTitle, isDirectSubAgent } from "@frizz/shared"
+import { awaitingFenceTitle, awaitingStepItems, awaitingSteps, childHeldOnHuman, childThreadWaiting, commandRunClause, displayTitle, isDirectSubAgent } from "@frizz/shared"
 import { githubRefUrl } from "../lib/githubRef.ts"
 import { runCounterDanger, runCounterLabel, runRefUrl, runStatusLine, runVerdict, runWatchName } from "../lib/runWatch.ts"
 import { localFileDragProps } from "../lib/localFileDrag.ts"
 import { noteGithubRefs } from "../lib/githubHovercards.ts"
 import { AWAITING_KIND, AWAITING_NO_PROSE, awaitingProseBlock, carriesOwedSteps, owesStepsAtRest, prWatchRefs, SHELLS_KIND, showsRestingCard, STEPS_CARRIED_KIND, STEPS_CLOSED_KIND, STEPS_COMPLETED_KIND, STEPS_KIND } from "../lib/awaitingPresentation.ts"
-import { CHILD_DISMISS_NOUN, CHILD_DISMISS_TITLE, CHILD_DISMISS_VERB, CHILD_RESTED_DOT_CLASS, CHILD_STALE_DOT_CLASS, CHILD_STALE_SHELL_TITLE, CHILD_STALE_TITLE, CHILD_THREAD_NEEDS_YOU, CHILD_THREAD_RESTED_TITLE, CHILD_THREAD_STALE_TITLE, CHILD_THREAD_WAITING, CHILD_THREAD_WAITING_TITLE, checksCounterLabel, issueCounterLabel } from "../lib/childOps.ts"
-import { childThreadStartedAt, childThreadState, childThreadWaiting, heldChildState } from "../lib/childThreads.ts"
+import { CHILD_DISMISS_NOUN, CHILD_DISMISS_TITLE, CHILD_DISMISS_VERB, CHILD_RESTED_DOT_CLASS, CHILD_STALE_DOT_CLASS, CHILD_STALE_SHELL_TITLE, CHILD_STALE_TITLE, CHILD_THREAD_LOADER_LABEL, CHILD_THREAD_NEEDS_YOU, CHILD_THREAD_RESTED_TITLE, CHILD_THREAD_STALE_TITLE, CHILD_THREAD_WAITING, CHILD_THREAD_WAITING_TITLE, checksCounterLabel, issueCounterLabel } from "../lib/childOps.ts"
+import { childThreadStartedAt, childThreadState, heldChildState } from "../lib/childThreads.ts"
 import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
 import { useChildThreads } from "../hooks.ts"
 import { compactElapsedSince, formatRuntimeElapsed } from "../lib/durationLabels.ts"
@@ -55,6 +55,7 @@ import { sameFields, sameProps } from "../lib/sameWhileEqual.ts"
 import { heldCallback, heldKey } from "../lib/heldCallback.ts"
 import { PRIMER, PRIMER_DANGER_LINK } from "../lib/primer.ts"
 import { LinkedHtml } from "./LinkedHtml.tsx"
+import { LineBone } from "./Skeleton.tsx"
 import { LiveSteps, StepsList, useStepsList, type StepsListStatus } from "./AwaitingSteps.tsx"
 import { SnoozeCaret, useSnoozeActions } from "./SnoozeMenu.tsx"
 import { CARD_ACTION_EXPLAINER, CardActions, CARD_BODY, CARD_LINK, CARD_PRIMARY_ACTION, CARD_SPLIT, CARD_SPLIT_ACTION, CARD_SPLIT_CARET, CARD_SPLIT_SEAM, TranscriptCard, WRAP_ANYWHERE } from "./TranscriptCard.tsx"
@@ -500,7 +501,7 @@ const NAME_FLOOR = "min-w-1/2 flex-1"
  *  overlay as a sibling rather than nesting inside it, which is invalid and would swallow its own click. */
 const STRETCH = "outline-none after:absolute after:inset-0 after:rounded-sm focus-visible:after:ring-1 focus-visible:after:ring-fg/60"
 
-function Chevron({ expanded }: { expanded?: boolean }) {
+function Chevron({ expanded, pending }: { expanded?: boolean; pending?: boolean }) {
   // A CHEVRON IS MOSTLY EMPTY BOX — lucide's paints ~4.3 of its 13 box px, ~4.9 of dead space on each
   // side — so both of its distances have to be set in INK, not in box. Measured on this row at dsf 6
   // (the probe reads an SVG child's getBoundingClientRect, which IS its ink box):
@@ -523,12 +524,12 @@ function Chevron({ expanded }: { expanded?: boolean }) {
   // (measured 2026-11-19 on a phone, where the right end of a row is where a thumb goes).
   //
   // An open/close row turns it down while open, as a group heading's chevron does (GroupHeading).
-  return <ChevronRight size={13} aria-hidden className={`${ON_CAP} pointer-events-none ml-[3px] -mr-[4px] text-muted-35 transition-[color,rotate] group-hover:text-muted-70 ${expanded ? "rotate-90" : ""}`} />
+  return <ChevronRight size={13} aria-hidden className={`${ON_CAP} pointer-events-none ml-[3px] -mr-[4px] text-muted-35 transition-[color,rotate] ${pending ? "" : "group-hover:text-muted-70"} ${expanded ? "rotate-90" : ""}`} />
 }
 
-export function WaitRow({ mark, name, status, onOpen, expanded, onPrewarm, href, ghRef, title, testKind, testId, indent, dismiss, oneLine, dragPath }: {
+export function WaitRow({ mark, name, status, onOpen, expanded, onPrewarm, href, ghRef, title, testKind, testId, indent, dismiss, oneLine, pending, dragPath }: {
   mark: ReactNode
-  name: string
+  name: ReactNode
   status: ReactNode
   onOpen?: () => void
   /** A row that opens IN PLACE (the rail's asides) rather than somewhere else: whether it is open now. */
@@ -540,6 +541,8 @@ export function WaitRow({ mark, name, status, onOpen, expanded, onPrewarm, href,
   dismiss?: { onDismiss: () => void; title: string; label: string }
   /** Truncate the name to one line instead of wrapping it (a timer's prompt — see NAME). */
   oneLine?: boolean
+  /** What the row opens is still being read: its chevron stands where it will be, and nothing is pressable. */
+  pending?: boolean
   /** Left inset in px for a row in a TREE (the rail's edited files), added to the row's own 8px. A tree
    *  row's name truncates rather than wraps (see NAME). */
   indent?: number
@@ -640,7 +643,7 @@ export function WaitRow({ mark, name, status, onOpen, expanded, onPrewarm, href,
       <span data-wait-status className={STATUS}>{status}</span>
       {/* A row with nothing to open keeps the chevron's footprint (13px box, +3px, −4px = 12px), so its
           status still ends on the one right edge every other status ends on. */}
-      {interactive ? <Chevron expanded={expanded} /> : <span aria-hidden className="w-3 shrink-0" />}
+      {interactive || pending ? <Chevron expanded={expanded} pending={pending} /> : <span aria-hidden className="w-3 shrink-0" />}
     </div>
   )
 }
@@ -1084,6 +1087,16 @@ export function childThreadRowView(child: ThreadView) {
   }
 }
 
+/** A child the page knows is there, at rest, and has not read yet (hooks.ts useMissingChildThreads). Two lines,
+ *  which is what four names in five wrap to on the rail (337 child threads, 2027-01-01: median 47 characters). */
+export function MissingChildThreadRow({ index }: { index: number }) {
+  return <WaitRow testKind="thread" testId={`missing-${index}`} mark={<RestedMark />} name={<LineBone label={CHILD_THREAD_LOADER_LABEL} index={index} wrapped />} status="rested" pending />
+}
+
+function RestedMark({ dot = CHILD_RESTED_DOT_CLASS }: { dot?: string }) {
+  return <span aria-hidden className={`inline-block size-3 p-[3px] ${ON_CAP}`}><span className={dot} /></span>
+}
+
 export const ChildThreadRow = memo(function ChildThreadRow({ id, title, state, startedAt, waiting, now }: ReturnType<typeof childThreadRowView> & { now: number }) {
   const elapsed = compactElapsedSince(startedAt, now)
   const held = heldChildState([state])
@@ -1094,7 +1107,7 @@ export const ChildThreadRow = memo(function ChildThreadRow({ id, title, state, s
     // glyph, which ON_CAP then lifts a second time (1.81px low, measured 2026-12-19). An empty block takes
     // its baseline from its own bottom edge, as the spinner's does.
     ? <span className={`relative inline-block size-3 ${ON_CAP}`}><span className="absolute inset-0 flex items-center justify-center"><ChildAttentionMark state={held} /></span></span>
-    : <span aria-hidden className={`inline-block size-3 p-[3px] ${ON_CAP}`}><span className={state === "stale" ? CHILD_STALE_DOT_CLASS : CHILD_RESTED_DOT_CLASS} /></span>
+    : <RestedMark dot={state === "stale" ? CHILD_STALE_DOT_CLASS : undefined} />
   const status = held ? CHILD_THREAD_NEEDS_YOU : state === "running" ? elapsed : state === "stale" ? "stale" : waiting ? CHILD_THREAD_WAITING : "rested"
   return (
     <WaitRow
@@ -1509,8 +1522,7 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
   const carried = thread !== undefined && fence === undefined && steps.length === 0 && carriesOwedSteps(thread)
   // A SETTLED STEPS CARD WITH NO INTERACTIVE CONTROLS LEFT stops claiming "Awaiting human". Completed
   // steps take Check + "Completed" (as an answered question takes Check + "Answered"); retired or
-  // moved-below unchecked steps step back to the same `opacity-60` ClosedQuestionCard wears, with
-  // dashed unfilled boxes.
+  // moved-below unchecked steps step back to `opacity-60`, with dashed unfilled boxes.
   const stepsState = steps.length === 0 || stepsLive || carried ? "live" : settledSteps.status
   const stepsHead = steps.length > 0 || carried ? stepsCardHead(stepsState) : undefined
   const stepsDimmed = stepsHead?.dimmed === true

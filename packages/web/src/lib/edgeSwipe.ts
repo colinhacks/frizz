@@ -1,5 +1,4 @@
 import { useEffect } from "react"
-import { isAppWindow } from "./displayMode.ts"
 
 // A DRAG FROM THE SCREEN'S EDGE IS THE BROWSER'S BACK SWIPE, AND NO SCROLL LOCK MAY CANCEL IT.
 //
@@ -37,8 +36,8 @@ import { isAppWindow } from "./displayMode.ts"
 // swipe off it. Passing that drag through made a swipe to the previous picture from the left strip
 // go Back and close the viewer instead, so it stays the page's.
 //
-// AN INSTALLED APP WINDOW (lib/displayMode) has no back swipe at all, so nothing is stopped there and the
-// lock holds every drag as before.
+// AN APP ON AN IPHONE'S HOME SCREEN HAS THE SWIPE TOO. Leaving it to the lock there, as this did until
+// 2027-01-01, canceled every straight swipe; only one that began a pixel up or down went back (iOS 27.3).
 
 /** How far in from either edge a drag still counts as the browser's swipe: Safari starts it within about 20pt. */
 export const EDGE_PX = 24
@@ -98,7 +97,7 @@ export function useEdgeSwipePassThrough(): void {
       const touch = event.touches[0]
       tracker.start(touch?.clientX ?? -1, touch?.clientY ?? -1, window.innerWidth, event.touches.length)
       // Read only for a drag the tracker kept, so a touch anywhere else costs no style reads.
-      if (tracker.armed() && (isAppWindow() || insideSidewaysClaim(event.target))) tracker.end(0)
+      if (tracker.armed() && insideSidewaysClaim(event.target)) tracker.end(0)
     }
     const onMove = (event: TouchEvent) => {
       const touch = event.touches[0]

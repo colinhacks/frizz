@@ -28,7 +28,7 @@ export function entryScriptOf(html: string): string | null {
 }
 
 /** The entry module this page's own document named when it loaded. */
-function runningEntry(): string | null {
+export function runningEntry(): string | null {
   const script = document.querySelector<HTMLScriptElement>('script[type="module"][src]')
   return script ? script.getAttribute("src") : null
 }
@@ -39,9 +39,9 @@ function runningEntry(): string | null {
  */
 const CHECK_TIMEOUT_MS = 5000
 
-/** The entry module the server's current shell names, asked past every cache. */
+/** The entry module the server's current shell names. `no-cache` always asks, and an unchanged shell is a bodiless 304. */
 async function currentEntry(): Promise<string | null> {
-  const res = await fetch(location.pathname + location.search, { cache: "no-store", credentials: "same-origin", signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) })
+  const res = await fetch(location.pathname + location.search, { cache: "no-cache", credentials: "same-origin", signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) })
   if (!res.ok || !(res.headers.get("content-type") ?? "").includes("text/html")) return null
   return entryScriptOf(await res.text())
 }

@@ -14,6 +14,8 @@
 // Proxy) live in rpc.ts, which is browser-only and never enters the server program.
 import type { SetSharedDraftInput, SharedDraft } from "@frizz/shared"
 import type {
+  UseAccountInput,
+  UseAccountResult,
   UpsertOwnLinkInput,
   UpsertOwnLinkResult,
   DropOwnLinkInput,
@@ -47,6 +49,8 @@ import type {
   OpenSessionInput,
   OpenSessionResult,
   BoardDonePage,
+  BoardChildrenInput,
+  BoardChildrenPage,
   BoardThreadsInput,
   BoardThreadsResult,
   BoardDeltasResult,
@@ -160,6 +164,7 @@ import type {
   TranscriptPage,
   ThreadFiles,
   TranscriptEarlierInput,
+  TranscriptInput,
   GithubStatus,
   GithubAccount,
   GithubListResult,
@@ -172,6 +177,7 @@ import type {
   AcpAgent,
   OpencodeModels,
   AntigravityModels,
+  ThreadAccounts,
   AntigravityModelsInput,
   AntigravityQuotaInput,
   AcpAgentModels,
@@ -303,6 +309,8 @@ export interface Api {
   boardDone(input: BoardDoneInput): Promise<BoardDonePage>
   // Threads by slug, whatever the board read held: a route or a link to a Done thread it left out.
   boardThreads(input: BoardThreadsInput): Promise<BoardThreadsResult>
+  // The resting children of Done threads the board read left out: a thread's as it is shown, or a search.
+  boardChildren(input: BoardChildrenInput): Promise<BoardChildrenPage>
   // The threads of every OTHER open project, by name: what the palette finds past a project page's board.
   searchThreads(input: ThreadSearchInput): Promise<ThreadSearchResult>
   // The outside sessions the board does not show, by title: the palette's older sessions.
@@ -311,7 +319,7 @@ export interface Api {
   // Put one of them on the board; `slug` is the thread it is drawn as.
   openSession(input: OpenSessionInput): Promise<OpenSessionResult>
   threadBody(input: { slug: string }): Promise<{ markdown: string }>
-  threadTranscript(input: { slug: string }): Promise<TranscriptPage>
+  threadTranscript(input: TranscriptInput): Promise<TranscriptPage>
   // The latest page's file groups alone: the Focus Rail's refresh when the socket keeps the messages current.
   threadFiles(input: { slug: string }): Promise<ThreadFiles>
   threadTranscriptEarlier(input: TranscriptEarlierInput): Promise<TranscriptPage>
@@ -564,11 +572,14 @@ export interface Api {
   // Antigravity's models and each one's thinking levels. Answering it starts `agy`, so only a picker
   // showing Antigravity asks; `installedOnly` asks just whether `agy` is on the server's PATH.
   antigravityModels(input?: AntigravityModelsInput): Promise<AntigravityModels>
+  threadAccounts(): Promise<ThreadAccounts>
   antigravityQuota(input?: AntigravityQuotaInput, opts?: RpcCallOpts): Promise<ProviderQuota>
   opencodeUsage(input?: { force?: boolean }, opts?: RpcCallOpts): Promise<OpencodeUsage>
   // Provider subscription quota (5h + weekly windows) for the sidebar status bar. `force` names the
   // provider whose freshness window an explicit user recheck bypasses (a bare `true` is Claude's).
   quota(input?: { force?: boolean | "claude" | "codex" }, opts?: RpcCallOpts): Promise<QuotaSnapshot>
+  // Makes one of the account helper's accounts the active one (docs/account-helper.md, `use`).
+  useAccount(input: UseAccountInput): Promise<UseAccountResult>
   // The Frizz machine's disk, uptime and load: asked only while Settings is open.
   machineStatus(input?: Record<string, never>, opts?: RpcCallOpts): Promise<MachineStatus>
   // Per-provider LOCAL credential presence for the new-thread dispatch gate. Distinct from quota's
@@ -675,6 +686,7 @@ export const PROCEDURES = {
   boardDeltas: "query",
   boardDone: "query",
   boardThreads: "query",
+  boardChildren: "query",
   searchThreads: "query",
   searchSessions: "query",
   searchMessages: "query",
@@ -814,9 +826,11 @@ export const PROCEDURES = {
   acpAgentModels: "query",
   opencodeModels: "query",
   antigravityModels: "query",
+  threadAccounts: "query",
   antigravityQuota: "query",
   opencodeUsage: "query",
   quota: "query",
+  useAccount: "mutation",
   machineStatus: "query",
   authStatus: "query",
   accountLogout: "mutation",

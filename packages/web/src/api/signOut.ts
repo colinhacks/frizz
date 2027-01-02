@@ -1,6 +1,7 @@
 import type { FrizzSupervisorStatus } from "./restart.ts"
 import { navigate } from "../lib/navigation.ts"
 import { forgetProjectIcons } from "../lib/projectIconSeen.ts"
+import { forgetSavedBoards } from "../lib/savedBoards.ts"
 import { forgetUsage } from "../lib/usageKept.ts"
 import { isLoopbackUrl } from "../lib/mobileThread.ts"
 
@@ -83,6 +84,7 @@ const AUTO_NAV_LEDGER_KEY = "frizz-auto-navigations"
 export function clearSensitiveStorage(options?: { preserveAutoNavLedger?: boolean }): void {
   forgetProjectIcons()
   forgetUsage()
+  forgetSavedBoards()
   try {
     if (typeof localStorage !== "undefined") {
       const toRemove: string[] = []
@@ -173,8 +175,8 @@ export function installSignOutListener(go: typeof navigate = navigate): void {
 }
 
 /**
- * Where a signed-out browser goes: the root, which the supervisor now answers with the same
- * "needs a current access link" page any visitor without a session gets. `replace`, so Back cannot
+ * Where a signed-out browser goes: the root, which the supervisor now answers with the same signed-out
+ * page any visitor without a session gets. `replace`, so Back cannot
  * return to a board this browser can no longer load.
  *
  * Clears `sessionStorage` (including `frizz-auto-navigations`) before calling `navigate()`, so an

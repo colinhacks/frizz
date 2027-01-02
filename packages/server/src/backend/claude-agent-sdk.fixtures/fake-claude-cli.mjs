@@ -75,6 +75,7 @@ record({
     anthropicBaseUrlPresent: process.env.ANTHROPIC_BASE_URL !== undefined,
     anthropicAuthTokenPresent: process.env.ANTHROPIC_AUTH_TOKEN !== undefined,
     oauthTokenPresent: process.env.CLAUDE_CODE_OAUTH_TOKEN !== undefined,
+    credentialDir: process.env.CLAUDE_SECURESTORAGE_CONFIG_DIR,
     githubTokenPresent: process.env.GITHUB_TOKEN !== undefined,
     openaiApiKeyPresent: process.env.OPENAI_API_KEY !== undefined,
     awsSecretAccessKeyPresent: process.env.AWS_SECRET_ACCESS_KEY !== undefined,

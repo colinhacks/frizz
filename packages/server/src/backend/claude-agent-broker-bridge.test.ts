@@ -686,6 +686,65 @@ test("a launch prefix from Settings wraps the claude the broker forks, and a bad
   }
 })
 
+// A THREAD ON A NAMED ACCOUNT (account-helper.ts), through real processes: what reaches claude's own environment
+// at the first start and at a cold one, and that a helper which cannot sign the account in starts nothing.
+test("a thread's named account is signed in at every start of its process, and a refusal starts none", { timeout: 30_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cbrk-account-"))
+  const exe = join(dir, "fake-claude--basic.mjs")
+  copyFileSync(fakeCli, exe); chmodSync(exe, 0o700)
+  const env = { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", ANTHROPIC_API_KEY: "the-operators-key" }
+  const account = { id: "b", name: "research@example.com" }
+  const rows = new Map([["named", account]])
+  const asked: string[] = []
+  let refuse = false
+  const bridge = createClaudeAgentBrokerBridge({
+    stateDir: dir, executablePath: exe, env,
+    threadAccount: (slug) => rows.get(slug),
+    credentialDir: async ({ id }) => {
+      if (refuse) throw new Error("sign in again")
+      asked.push(id)
+      return join(dir, `${id}-${asked.length}`)
+    },
+  })
+  const startups = () => {
+    try {
+      return readFileSync(join(dir, "capture.jsonl"), "utf8").split("\n").filter(Boolean)
+        .map((l) => JSON.parse(l) as { kind: string; environment?: { credentialDir?: string; anthropicApiKeyPresent?: boolean } })
+        .filter((r) => r.kind === "startup").map((r) => r.environment)
+    } catch { return [] }
+  }
+  const started = async (n: number) => {
+    for (const deadline = Date.now() + 10_000; startups().length < n && Date.now() < deadline;) await sleep(50)
+    return startups()[n - 1]
+  }
+  const [named, plain, refused] = [randomUUID(), randomUUID(), randomUUID()]
+  const base = { cwd: dir, prompt: "do the thing", permissionMode: "default" as const }
+  try {
+    await bridge.spawnDispatch({ ...base, threadSlug: "named-new", sessionId: named, account })
+    assert.deepEqual([(await started(1))?.credentialDir, startups()[0]?.anthropicApiKeyPresent], [join(dir, "b-1"), false])
+
+    await bridge.spawnDispatch({ ...base, threadSlug: "plain", sessionId: plain })
+    assert.deepEqual([(await started(2))?.credentialDir, startups()[1]?.anthropicApiKeyPresent], [undefined, true], "every other thread starts as it always has")
+
+    // Its process is gone, as after a hibernation: the row is all that says which account it is on.
+    bridge.releaseSession("named-new", named, "session-deleted")
+    await sleep(200)
+    await bridge.followUp({ threadSlug: "named", sessionId: named, cwd: dir, text: "carry on", deliveryId: randomUUID() })
+    assert.equal((await started(3))?.credentialDir, join(dir, "b-2"), "a cold start asks for the sign-in again")
+
+    refuse = true
+    await assert.rejects(bridge.spawnDispatch({ ...base, threadSlug: "refused", sessionId: refused, account }), /sign in again/)
+    await sleep(300)
+    assert.equal(startups().length, 3, "nothing started on the signed-in account instead")
+    assert.equal(readBrokerRecord(claudeBrokerRecordPath(dir, refused)), null)
+  } finally {
+    for (const [slug, id] of [["named", named], ["plain", plain]] as const) bridge.releaseSession(slug, id, "session-deleted")
+    bridge.close()
+    for (const id of [named, plain]) killBroker(dir, id)
+    await rmEventually(dir)
+  }
+})
+
 // SINGLE-FLIGHT COLD RESUME. A hibernated thread whose operator answers its questions receives two
 // inputs in the same instant — the waker's delivery of the answers and the operator's own send — and
 // each used to find no live daemon and fork one. On 2026-09-30 that put two daemons on one session

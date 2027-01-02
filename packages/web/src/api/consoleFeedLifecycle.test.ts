@@ -112,13 +112,14 @@ test("the Console's feed shows a board only once every project in it has answere
   install("clearInterval", (() => {}) as unknown as typeof clearInterval)
   install("fetch", readBoard as unknown as typeof fetch)
 
-  const queryClient = { setQueryData: () => {}, invalidateQueries: async () => {} }
+  const queryClient = { getQueryData: () => undefined, setQueryData: () => {}, invalidateQueries: async () => {} }
 
   try {
     const { store, resolveRoutedThread } = await import("../store.ts")
     const socket = await import("./socket.ts")
     const feed = await import("./consoleFeed.ts")
     const { githubRepoFor } = await import("../lib/githubAutolink.ts")
+    const { forgetBoardsInPage } = await import("../lib/savedBoards.ts")
     feed.initConsoleFeed(queryClient as never)
     const ids = () => store.board?.threads.map((t) => t.id).sort() ?? null
 
@@ -199,19 +200,17 @@ test("the Console's feed shows a board only once every project in it has answere
     fire("focus")
     assert.equal(FakeWebSocket.instances.filter((s) => s.url.includes("/alpha/") && s.readyState !== FakeWebSocket.CLOSED).length, 0)
 
-    // 4. BACK TO THE CONSOLE from the grid: fresh connections, and no board until they answer.
+    // 4. BACK TO THE CONSOLE from the grid: fresh connections, and the boards it was left with at once
+    //    (lib/savedBoards.ts).
     here.pathname = "/console"
     store.board = null
     socket.bindConsole()
     feed.setConsoleProjects(["alpha", "beta"])
-    assert.equal(store.board, null)
+    assert.deepEqual(ids(), ["alpha~a", "beta~b"])
     socketFor("/_frizz/alpha/ws")!.open()
     socketFor("/_frizz/alpha/ws")!.message(hello)
-    await answer("alpha", ["a"])
     socketFor("/_frizz/beta/ws")!.open()
     socketFor("/_frizz/beta/ws")!.message(hello)
-    await answer("beta", ["b"])
-    assert.deepEqual(ids(), ["alpha~a", "beta~b"])
     // A wake while the Console holds the feed never reopens the launching project's connection.
     const before = FakeWebSocket.instances.length
     fire("focus")
@@ -241,6 +240,7 @@ test("the Console's feed shows a board only once every project in it has answere
     //    socket used to be the case that left one unready; no board rides the socket now.)
     const alpha = socketFor("/_frizz/alpha/ws")!
     socket.leaveConsole()
+    forgetBoardsInPage()
     here.pathname = "/console"
     socket.bindConsole()
     feed.setConsoleProjects(["alpha"])
@@ -297,7 +297,7 @@ test("a session on the SSE fallback hands its stream over to the Console, and ge
     FakeEventSource.instances = []
     const socket = await import(`./socket.ts?sse-${Date.now()}`)
     here.pathname = "/"
-    socket.connectSync({ setQueryData: () => {}, invalidateQueries: async () => {} } as never)
+    socket.connectSync({ getQueryData: () => undefined, setQueryData: () => {}, invalidateQueries: async () => {} } as never)
     FakeWebSocket.instances[0]!.serverClose() // never opened → the server has no /ws → commit to SSE
     const unprefixed = FakeEventSource.instances[0]!
     assert.equal(unprefixed.url, "/_frizz/events")

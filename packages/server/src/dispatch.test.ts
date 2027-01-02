@@ -1107,3 +1107,49 @@ test("acp and opencode dispatch normalize bare model ids, infer backend from pre
   assert.deepEqual(ocCalls[1], { model: undefined })
   assert.equal(storage.getSession(o2.slug)?.model, "opencode:")
 })
+
+// WHICH ACCOUNT A NEW THREAD STARTS ON (dispatch.ts startingAccount), and that the row keeps it, since every
+// later start of the process reads the row.
+test("a Claude thread starts on the account named for it, a fork on its source's, a child on its parent's, and no other thread on any", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-account-dispatch-"))
+  const storage = createStorage(join(dir, "ui.db"), "proj-account")
+  t.after(() => {
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const started: (string | undefined)[] = []
+  const preflights: string[] = []
+  const accounts: Record<string, { id: string; name: string }> = { research: { id: "b", name: "research@example.com" }, work: { id: "a", name: "work@example.com" } }
+  const dispatcher = createDispatcher({
+    project: { dir, id: "proj-account", name: "proj", label: "proj", stateDir: dir, cwdSlug: "proj" },
+    storage,
+    board: { rebuild: async () => ({ threads: [] }) } as unknown as BoardManager,
+    getSettings: () => Settings.parse({ permissionMode: "auto", notifications: false, projectRail: false, projectRailStyle: "labeled", childThreads: false, threadLabels: false, model: "opus", effort: "high" }),
+    preflightAuth: async (kind) => { preflights.push(kind); return "authed" },
+    threadAccount: async (named) => accounts[named] ?? Promise.reject(new Error(`No account is called ${named}`)),
+    claudeBroker: {
+      spawnDispatch: async (input: { account?: { id: string } }) => { started.push(input.account?.id) },
+      releaseSession: () => {},
+    } as never,
+  })
+  const accountOf = (slug: string) => { const row = storage.getSession(slug); return [row?.account_id ?? null, row?.account_name ?? null] }
+
+  const named = await dispatcher.dispatch({ prompt: "Named", account: "research" })
+  assert.deepEqual(accountOf(named.slug), ["b", "research@example.com"])
+  assert.deepEqual(preflights, [], "the signed-in account's state says nothing about it")
+  const plain = await dispatcher.dispatch({ prompt: "Plain" })
+  assert.deepEqual(accountOf(plain.slug), [null, null])
+
+  const child = await dispatcher.dispatch({ prompt: "Child" }, { parentSlug: named.slug })
+  const moved = await dispatcher.dispatch({ prompt: "Child elsewhere", account: "work" }, { parentSlug: named.slug })
+  const fork = { fromSessionId: named.sessionId, at: "u1", atRest: "r1", cutAt: "2027-01-01T10:00:00.000Z", orientation: "" }
+  const forked = await dispatcher.dispatch({ prompt: "Fork" }, { fork: { ...fork, fromSlug: named.slug } })
+  const plainChild = await dispatcher.dispatch({ prompt: "Child of plain" }, { parentSlug: plain.slug })
+  assert.deepEqual([child, moved, forked, plainChild].map((made) => accountOf(made.slug)[0]), ["b", "a", "b", null])
+  assert.deepEqual(started, ["b", undefined, "b", "a", "b", undefined], "and each process was started on what its row says")
+
+  const rows = storage.allSessions().length
+  await assert.rejects(dispatcher.dispatch({ prompt: "x", account: "nobody" }), /No account is called nobody/)
+  await assert.rejects(dispatcher.dispatch({ prompt: "x", account: "research", backend: "codex" }, { backend: "codex" }), /Claude/)
+  assert.equal(storage.allSessions().length, rows, "a name that cannot be used leaves no thread behind")
+})

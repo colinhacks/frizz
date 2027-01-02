@@ -21,8 +21,10 @@ const MARK = {
   blocked: { ch: "!", title: CHILD_THREAD_BLOCKED_TITLE, ink: "text-accent", box: "text-accent", boxOpacity: 0.9 },
 } as const satisfies Record<HeldChildState, unknown>
 
-export function ChildAttentionMark({ state, boxed }: { state: HeldChildState; boxed?: number }) {
-  const { ch, title, ink, box, boxOpacity } = MARK[state]
+/** `tooltip={false}` where the row it sits in opens a hover card, which names the state (ChildOpRow cardThread). */
+export function ChildAttentionMark({ state, boxed, tooltip = true }: { state: HeldChildState; boxed?: number; tooltip?: boolean }) {
+  const { ch, ink, box, boxOpacity } = MARK[state]
+  const title = tooltip ? MARK[state].title : undefined
   if (boxed === undefined) {
     return (
       <span data-child-attention={state} title={title} className={`frizz-rail-glyph block font-bold leading-none ${ink}`}>

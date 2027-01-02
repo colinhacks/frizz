@@ -3,10 +3,10 @@ import assert from "node:assert/strict"
 import { renderDiff, type DiffLine } from "./index.ts"
 import { diffLines } from "./diff.ts"
 import { highlightLines } from "./highlight.ts"
-import { detectLang } from "./lang.ts"
+import type { FenceLanguage } from "../codeLanguage.ts"
 
 const flat = (d: ReturnType<typeof renderDiff>): DiffLine[] => d.hunks.flatMap((h) => h.lines)
-const kinds = (line: string, lang: string) => highlightLines(line, lang)[0].map((t) => `${t.kind}:${t.text}`)
+const kinds = (line: string, lang: FenceLanguage) => highlightLines(line, lang)[0].map((t) => `${t.kind}:${t.text}`)
 
 // ---- diffLines (the core aligner) ----
 
@@ -73,31 +73,6 @@ test("far-apart changes split into multiple hunks with collapsed context", () =>
 
 // ---- highlighter ----
 
-test("detectLang maps by extension and known filenames", () => {
-  assert.equal(detectLang("src/foo.ts"), "typescript")
-  assert.equal(detectLang("a/b/style.css"), "css")
-  assert.equal(detectLang("Dockerfile"), "shell")
-  assert.equal(detectLang("data.bin"), "text")
-  assert.equal(detectLang(".github/workflows/ci.yml"), "yaml")
-  assert.equal(detectLang("page.html"), "html")
-})
-
-// The map used to name grammars the tokenizer had no entry for (.yaml, .toml, .md, .html), which
-// rendered those files with no colour and no way to tell that from "nothing to colour". detectLang
-// now answers only with ids highlightLines can actually serve, so the pair cannot drift apart again.
-test("detectLang never names a language the tokenizer cannot highlight", () => {
-  for (const path of ["a.ts", "a.yml", "a.toml", "a.html", "a.md", "a.go", "a.unknown", "Makefile"]) {
-    const lang = detectLang(path)
-    if (lang === "text") continue
-    const lines = highlightLines("x", lang)
-    assert.ok(lines[0]?.length, `detectLang("${path}") → "${lang}", which highlightLines does not know`)
-  }
-})
-
-test("markdown stays deliberately plain rather than half-highlighted", () => {
-  assert.equal(detectLang("README.md"), "text")
-})
-
 test("yaml colours its keys, comments and scalars", () => {
   const k = kinds("  retries: 3 # how many", "yaml")
   assert.ok(k.includes("key:retries"), `expected a key in ${k.join(",")}`)
@@ -122,21 +97,21 @@ test("toml colours table headers and keys", () => {
   assert.ok(kinds('port = 8080', "toml").includes("key:port"))
 })
 
-test("html colours element names, attributes and comments", () => {
-  const k = kinds('<a href="/x">hi</a>', "html")
+test("xml colours element names, attributes and comments", () => {
+  const k = kinds('<a href="/x">hi</a>', "xml")
   assert.ok(k.includes("kw:a"), `expected a tag name in ${k.join(",")}`)
   assert.ok(k.includes("key:href"), `expected an attribute in ${k.join(",")}`)
   assert.ok(k.some((t) => t === 'str:"/x"'), `expected an attribute value in ${k.join(",")}`)
-  assert.ok(kinds("<!-- note -->", "html")[0].startsWith("com:"))
+  assert.ok(kinds("<!-- note -->", "xml")[0].startsWith("com:"))
 })
 
 // Every new grammar has to keep the aligner's contract: one token array per source line, and the
 // tokens of a line concatenating back to that exact line.
 test("the added grammars stay 1:1 with their source lines and lose no text", () => {
-  const samples: Array<[string, string]> = [
+  const samples: Array<[FenceLanguage, string]> = [
     ["yaml", "on:\n  push:\n    branches: [main]\n\n# trailing"],
     ["toml", '[pkg]\nname = "frizz"\nver = 1'],
-    ["html", '<div class="a">\n  <!-- c\n  ontinued -->\n</div>'],
+    ["xml", '<div class="a">\n  <!-- c\n  ontinued -->\n</div>'],
   ]
   for (const [lang, src] of samples) {
     const raw = src.split("\n")
@@ -165,7 +140,7 @@ test("multi-line block comment stays one kind across lines and preserves line co
 })
 
 test("unknown language → plain, still line-aligned", () => {
-  const lines = highlightLines("foo\nbar", "text")
+  const lines = highlightLines("foo\nbar", "plaintext")
   assert.equal(lines.length, 2)
   assert.deepEqual(lines[0], [{ text: "foo", kind: "plain" }])
 })

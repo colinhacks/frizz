@@ -30,7 +30,7 @@
 // accent ref, the corner glyph) with no hierarchy between them.
 import { Fragment, useId, useRef, useState, type ReactNode } from "react"
 import { AlarmClock, Bell, Bot, Eye, Github, Globe, Hourglass, MessageCircleOff, Power, Radio, RefreshCw, TerminalSquare } from "lucide-react"
-import { isGithubWakeBacklog, isInjectedNoise, isWorkerOnlyWake, parseBoardWatchWake, type BoardWatchWake, parseThreadWatchWake, type ThreadWatchWake, parseCommandWatchWake, parseMonitorWake, type MonitorWake, parseGithubWakeSteer, parseInterruptEndedWake, isNetworkResumeWake, isRestartResumeWake, parseLimitAccountSwitchWake, parseLimitModelSwitchWake, parseLimitResumeWake, parseMergedWake, parseOwnWatchExpiredWake, parseParkWake, parsePrWatchExpiredWake, parsePrWatchGoneWake, parsePrWatchStateWake, parsePrWatchWake, parseQuestionsCancelledWake, parseRunWatchWake, type RunWatchWake, parseRecurringPrompt, parseShellDoneWake, parseTimerWake, safeGithubWakeUrl, stripWakeTrailer, threadMessagePeer, type CommandWatchWake, type GithubWakeSteer, type InterruptEndedSubAgent, type LimitWindow, type MergedWakePart, type ParkWake, type PrWatchStateWake, type PrWatchWake, type ShellDoneWake, type TimerWake } from "@frizz/shared"
+import { LIMIT_STOP_NAME, isGithubWakeBacklog, isInjectedNoise, isWorkerOnlyWake, parseBoardWatchWake, type BoardWatchWake, parseThreadWatchWake, type ThreadWatchWake, parseCommandWatchWake, parseMonitorWake, type MonitorWake, parseGithubWakeSteer, parseInterruptEndedWake, isNetworkResumeWake, isRestartResumeWake, parseLimitAccountSwitchWake, parseLimitModelSwitchWake, parseLimitResumeWake, parseMergedWake, parseOwnWatchExpiredWake, parseParkWake, parsePrWatchExpiredWake, parsePrWatchGoneWake, parsePrWatchStateWake, parsePrWatchWake, parseQuestionsCancelledWake, parseRunWatchWake, type RunWatchWake, parseRecurringPrompt, parseShellDoneWake, parseTimerWake, safeGithubWakeUrl, stripWakeTrailer, threadMessagePeer, type CommandWatchWake, type GithubWakeSteer, type InterruptEndedSubAgent, type LimitWindow, type MergedWakePart, type ParkWake, type PrWatchStateWake, type PrWatchWake, type ShellDoneWake, type TimerWake } from "@frizz/shared"
 import { commandWatchName } from "./AwaitingBackgroundCard.tsx"
 import { useMermaidIslands } from "./CodexRichOutput.tsx"
 import { TranscriptCard } from "./TranscriptCard.tsx"
@@ -623,7 +623,8 @@ function watchNews(detail: string): { wide: WatchPhrase; narrow: WatchPhrase } {
     if (why.startsWith("waits on a native question")) return said("asked a question", "asked you")
     if (asks) return said(`asked ${asks[1]}`, "asked you")
     if (steps) return said(`handed you ${steps[1]}`, "needs you")
-    if (why.startsWith("stopped on a usage limit")) return said("hit a usage limit", "hit a limit")
+    if (why.startsWith(`stopped on ${LIMIT_STOP_NAME.plan}`)) return said("has no active plan", "has no plan")
+    if (why.startsWith(`stopped on ${LIMIT_STOP_NAME.unknown}`)) return said("hit a usage limit", "hit a limit")
     if (why.startsWith("stopped mid-turn")) return said("stopped mid-turn", "crashed")
     if (why.startsWith("stopped on a provider error")) return said("hit an error", "errored")
     if (why.includes("refused its sign-in")) return said("was signed out", "signed out")
@@ -808,6 +809,16 @@ function InterruptEndedDivider({ agents, sourceId, at }: { agents: InterruptEnde
 // like every other trailer here: it is an instruction to the worker, and the human has nothing to
 // continue.
 function LimitResumeDivider({ window, sourceId, at }: { window: LimitWindow; sourceId?: string; at?: string }) {
+  // An ended plan has no window to reset: the account was renewed, or the refusal was a passing one.
+  if (window === "plan") {
+    return (
+      <WakeDivider icon={Hourglass} sourceId={sourceId} marker="limit-resume" ariaLabel="Account accepted again — resuming" at={at}>
+        <span className="min-w-0 truncate">
+          Account accepted<span className={WAKE_DIVIDER_WIDE_ONLY}> again — resuming</span>
+        </span>
+      </WakeDivider>
+    )
+  }
   const which = window === "weekly" ? "Weekly usage limit" : window === "session" ? "Session usage limit" : "Usage limit"
   const label = `${which} reset — resuming`
   // Narrow: `Weekly limit reset`. Which window is the news; that it is a USAGE limit, and that the
@@ -884,11 +895,12 @@ function LimitModelSwitchDivider({ capped, to, sourceId, at }: { capped: string;
 // pause card right above the line already says in full.
 function LimitAccountSwitchDivider({ window, sourceId, at }: { window: LimitWindow; sourceId?: string; at?: string }) {
   const named = window === "weekly" ? "Weekly" : window === "session" ? "Session" : window === "model" ? "Model" : null
-  const label = `${named ? `${named} usage limit` : "Usage limit"} — switched account`
+  const why = window === "plan" ? "No active plan" : named ? `${named} usage limit` : "Usage limit"
+  const label = `${why} — switched account`
   return (
     <WakeDivider icon={Hourglass} sourceId={sourceId} marker="limit-account-switch" ariaLabel={label} at={at}>
       <span className="min-w-0 truncate">
-        <span className={WAKE_DIVIDER_WIDE_ONLY}>{named ? `${named} usage limit` : "Usage limit"} — switched account</span>
+        <span className={WAKE_DIVIDER_WIDE_ONLY}>{label}</span>
         <span className={WAKE_DIVIDER_NARROW_ONLY}>Switched account</span>
       </span>
     </WakeDivider>

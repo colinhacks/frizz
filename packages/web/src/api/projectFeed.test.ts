@@ -95,7 +95,11 @@ test("nothing from the project the page has left reaches the UI", async () => {
   // `here.origin`: refused, retried on the feed's own backoff, and still at it after the test had put
   // the real timers back, which is how this file passed and then failed with six errors raised after
   // its one test had ended (hidden while the suite ran under --test-force-exit).
-  install("fetch", () => new Promise<never>(() => {}))
+  const asked: string[] = []
+  install("fetch", (url: string | URL) => {
+    asked.push(new URL(String(url), "http://127.0.0.1:54917").pathname)
+    return new Promise<never>(() => {})
+  })
   install("location", here)
   install("window", { addEventListener: () => {}, removeEventListener: () => {}, focus: () => {} })
   install("document", { readyState: "complete", hidden: false, addEventListener: () => {}, removeEventListener: () => {} })
@@ -116,7 +120,8 @@ test("nothing from the project the page has left reaches the UI", async () => {
   }
 
   try {
-    const { store, setBoard } = await import("../store.ts")
+    const { store, setBoard, resetProjectState } = await import("../store.ts")
+    const { boardIsSaved } = await import("../lib/savedBoards.ts")
 
     // 1. THE FEED ANSWERS FOR ITSELF. The router asks "are you already on this project?" and the answer
     //    comes from the module holding the connection — not from a note some component kept, which is
@@ -177,6 +182,42 @@ test("nothing from the project the page has left reaches the UI", async () => {
     here.pathname = "/project/beta"
     fallback.rebindProject()
     assert.equal(FakeEventSource.instances[1]?.url, "/_frizz/beta/events", "the fallback must follow the switch")
+
+    // 5. …AND A PROJECT IT HAS SHOWN IS DRAWN FROM THE PAGE, as over the socket, until its stream answers.
+    const beta = FakeEventSource.instances[1]!
+    beta.onmessage!({ data: JSON.stringify({ type: "board", board: board("beta"), seq: 4, bootId: "beta-boot" }) })
+    resetProjectState()
+    here.pathname = "/project/alpha"
+    fallback.rebindProject()
+    assert.equal(store.board, null, "alpha has shown nothing")
+    resetProjectState()
+    here.pathname = "/project/beta"
+    fallback.rebindProject()
+    assert.deepEqual([(store.board as BoardSnapshot | null)?.projectName, boardIsSaved("")], ["beta", true])
+    FakeEventSource.instances.at(-1)!.onmessage!({ data: JSON.stringify({ type: "board", board: board("beta"), seq: 5, bootId: "beta-boot" }) })
+    assert.equal(boardIsSaved(""), false)
+
+    // 6. A BARE `/` THAT FORWARDS reads the board it forwards to, and never the launching project's.
+    here.pathname = "/"
+    asked.length = 0
+    const forwarded = await fresh("forwarded")
+    forwarded.connectSyncOnceSettled(queryClient as never)
+    assert.equal(forwarded.feedIsBoundTo(undefined), false, "the launching project's own pages must still bind")
+    here.pathname = "/project/alpha"
+    forwarded.rebindProject()
+    forwarded.stayHome()
+    assert.deepEqual(asked, ["/_frizz/alpha/rpc/boardState"])
+    assert.deepEqual(FakeWebSocket.instances.map((s) => new URL(s.url).pathname), ["/_frizz/alpha/ws"])
+
+    // …and one that stays takes the launching project's feed.
+    here.pathname = "/"
+    asked.length = 0
+    const stayed = await fresh("stayed")
+    stayed.connectSyncOnceSettled(queryClient as never)
+    assert.deepEqual([asked, FakeWebSocket.instances], [[], []])
+    stayed.stayHome()
+    assert.deepEqual(asked, ["/_frizz/rpc/boardState"])
+    assert.deepEqual(FakeWebSocket.instances.map((s) => new URL(s.url).pathname), ["/_frizz/ws"])
   } finally {
     for (const [key, descriptor] of globals) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor)

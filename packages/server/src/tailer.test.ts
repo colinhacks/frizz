@@ -4704,6 +4704,20 @@ test("apiFault: the categories the narrow classifiers DO recognise raise it too"
   assert.ok(limit.limitFault, "the specific classifier still fires beside it")
 })
 
+test("limitFault: an account the provider refuses is the plan's stop, and neither the sign-in's nor the network's", () => {
+  const s = newTailState("t", "sid", "/x")
+  applyRecord(s, {
+    type: "assistant", isApiErrorMessage: true, error: "oauth_org_not_allowed", apiErrorStatus: 403, timestamp: "2026-12-31T00:00:01.000Z",
+    message: { model: "<synthetic>", content: [{ type: "text", text: "Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due" }] },
+  })
+  assert.equal(s.limitFault?.window, "plan")
+  assert.equal(s.limitFault?.at, "2026-12-31T00:00:01.000Z")
+  assert.equal(s.authFault, undefined)
+  assert.equal(s.networkBlock, undefined)
+  applyRecord(s, { type: "user", timestamp: "2026-12-31T00:01:00.000Z", message: { content: "Carry on." } })
+  assert.equal(s.limitFault, undefined)
+})
+
 test("limitFault: a weekly stop that names its reset date carries the instant, and the next input clears it", () => {
   const s = newTailState("t", "sid", "/x")
   applyRecord(s, {

@@ -97,6 +97,9 @@ export interface ClaudeBrokerConfig {
   /** The operator's launch prefix for Claude, already split into words: the CLI starts as
    *  `<prefix…> <claude> …`. Fixed at fork like everything else here. Absent ⇒ the SDK's own spawn. */
   launchPrefix?: string[]
+  /** The named account this session's environment signs it in as (account-helper.ts), by the name its usage
+   *  reports are filed under. Absent ⇒ whichever account is signed in, read at the start. */
+  account?: string
   /** When set, the session writes a discovery record here after its socket is listening. */
   recordPath?: string
   /** When set, the daemon appends its OWN lifecycle/stderr diagnostics here, synchronously. This is
@@ -252,7 +255,8 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
   // session's. Read once: `.claude.json` is large. A daemon started before the reports were keyed by
   // account goes on writing the directory-only file until it exits; the server no longer reads that file
   // for a machine with an account record, so those reports go unseen until the session's next start.
-  const quotaAccount = (() => {
+  // A thread on a named account is not the signed-in one's: `.claude.json` names the wrong account for it.
+  const quotaAccount = config.account ?? (() => {
     try {
       return readClaudeAccountEmail(claudeAccountFile(env, env.HOME || homedir()))
     } catch {

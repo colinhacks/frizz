@@ -26,6 +26,9 @@ import { PRIMER } from "../lib/primer.ts"
 import { compactAge } from "../lib/activityTime.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { trackLayerEdge } from "../lib/queueDockInset.ts"
+import { useThreadAccounts } from "../hooks/useThreadAccounts.ts"
+import { useProjectScope } from "../lib/projectScope.tsx"
+import type { AccountPick } from "../lib/threadAccounts.ts"
 
 type Kind = "issues" | "prs"
 type Sort = "recent" | "reactions"
@@ -78,7 +81,11 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
   // below writes it, so choosing here also becomes the composer's next default (one profile, not a
   // picker-local copy that silently diverges). A Codex cache refresh can invalidate the saved pair
   // while the picker is open; the final revalidation below then fails closed rather than downgrading.
-  const { resolved, codexList, claudeList, acpList, firstGroup, signedOut, opencode, acp, antigravity, notInstalled, recheckInstalled, loadError, saveProfile } = useDispatchProfile()
+  const { resolved, codexList, claudeList, acpList, firstGroup, signedOut, opencode, acp, antigravity, notInstalled, recheckMenu, loadError, saveProfile } = useDispatchProfile()
+  // The account every thread of this batch starts on, where the operator turned that choice on. The picker's own
+  // state: it is this batch's, as the prompt box's is one thread's (lib/threadAccounts.ts).
+  const [accountPick, setAccountPick] = useState<AccountPick>()
+  const accounts = useThreadAccounts(useProjectScope(), accountPick, setAccountPick)
   // A settings write still in flight — the triage prompt just edited in the settings panel, a
   // compaction window picked in the selector — must land before a batch that would read it.
   const savingSettings = useIsMutating({ mutationKey: [...SETTINGS_WRITE_KEY] }) > 0
@@ -230,6 +237,7 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
     dispatch.mutate(buildGithubBatchInput(
       profile,
       [...selected].map((number) => ({ kind: kind === "issues" ? "issue" : "pr", number })),
+      accountPick?.id,
     ))
   }
 
@@ -436,7 +444,8 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
                 groups={profileGroups}
                 agentSettings
                 notInstalled={notInstalled}
-                onOpen={recheckInstalled}
+                onOpen={recheckMenu}
+                accounts={accounts}
                 value={resolved ? dispatchProfileValue(resolved) : undefined}
                 onValueChange={(selection) => saveProfile(dispatchProfileUpdate(selection))}
                 placeholder={loadError ? "Profile unavailable" : "Profile loading…"}

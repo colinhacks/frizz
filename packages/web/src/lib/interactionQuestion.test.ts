@@ -5,7 +5,7 @@ import type { AskQuestion } from "@frizz/shared"
 
 // PRODUCER 4 — the settled native ask. The mapping this file defends: the recorded answer names its
 // option by LABEL (single-select verbatim, multi-select joined ", "), an answer that names none is
-// free text, and no answer at all is the unanswered state the card renders as "Not answered".
+// free text, and no answer at all is the unanswered state, which the card folds to its question.
 
 const BANNER: AskQuestion = {
   question: "Which colour should the banner be?",

@@ -44,6 +44,23 @@
 // worker's environment; it does not keep the operator's credentials out, and it never could.
 const FRIZZ_INTERNAL_PREFIX = "FRIZZ_"
 
+// Names the directory one Claude Code process reads its sign-in from, in its Keychain item for that
+// directory or in `.credentials.json` there. Settings, skills and transcripts stay where they were.
+const CLAUDE_CREDENTIAL_DIR = "CLAUDE_SECURESTORAGE_CONFIG_DIR"
+// What Claude Code uses ahead of any sign-in it has stored.
+const CLAUDE_CREDENTIAL_OVERRIDES = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]
+
+/**
+ * `env` for a Claude Code process that runs as one named account (account-helper.ts), whose sign-in is in
+ * `credentialDir`. A key or token the operator exported would outrank that sign-in, and the thread would run
+ * as somebody else without a word, so those go. A `claude` the worker starts itself inherits the account.
+ */
+export function onNamedAccount(env: Record<string, string>, credentialDir: string): Record<string, string> {
+  const out: Record<string, string> = { ...env, [CLAUDE_CREDENTIAL_DIR]: credentialDir }
+  for (const key of CLAUDE_CREDENTIAL_OVERRIDES) delete out[key]
+  return out
+}
+
 /** Whether `key` is one of frizz's own control-plane variables — the only thing a worker does not
  *  inherit. Exported so the transports and their tests share one predicate rather than three. */
 export function isFrizzInternalEnvKey(key: string): boolean {
@@ -70,6 +87,9 @@ export function inheritWorkerEnvironment(source: NodeJS.ProcessEnv = process.env
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(source)) {
     if (value === undefined || isFrizzInternalEnvKey(key)) continue
+    // A server started from the shell of a thread on a named account carries that thread's account
+    // (account-helper.ts). Set by the operator instead, it is theirs and passes through like the rest.
+    if (key === CLAUDE_CREDENTIAL_DIR && source.FRIZZ_THREAD) continue
     env[key] = value
   }
   return env

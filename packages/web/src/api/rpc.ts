@@ -1,9 +1,10 @@
 import { noteServerBootId } from "./boot.ts"
 import { evictExpiredRemoteSession } from "./signOut.ts"
-import { store } from "../store.ts"
+import { store, threadBySlug } from "../store.ts"
 import { PROCEDURES, type Api, type ProcType, type RpcCallOpts } from "./contract.ts"
 import { FRIZZ_ROUTE_PREFIX, RELAY_UNSENT_TEXTS, RPC_CALL_HEADER } from "@frizz/shared"
-import { apiBase, isConsolePath, projectApiBase } from "../lib/base-path.ts"
+import { apiBase, isConsolePath, projectApiBase, projectSlug } from "../lib/base-path.ts"
+import { boardAnswered, boardIsSaved } from "../lib/savedBoards.ts"
 import { splitThreadKey, threadKey } from "../lib/threadKey.ts"
 
 export type { Api, ProcType, RpcCallOpts } from "./contract.ts"
@@ -51,6 +52,12 @@ export const LOST_ANSWER_MESSAGE = "Lost connection before Frizz answered, so th
 /** A write the relay refused before forwarding it (shared RELAY_UNSENT_TEXTS): it provably did not happen. */
 export const UNSENT_MESSAGE = "Couldn't reach Frizz, so this didn't go through."
 
+/** A Done or a snooze from a saved board's row, held back because the thread has moved on since (`heldFor`). */
+const MOVED_ON_MESSAGE = "This thread has new activity, so it was left open."
+
+/** A Wake now from a saved board's row, held back because the thread has been snoozed afresh since (`heldFor`). */
+const SNOOZE_CHANGED_MESSAGE = "This thread's snooze has changed, so it was left snoozed."
+
 /**
  * What answered instead of the board, when it said so in one short plain-text line: the relay's `The board did
  * not answer: the board disconnected` (packages/relay worker.ts `unavailable`), which named the cause and
@@ -60,6 +67,11 @@ function plainReason(res: Response, body: string): string | null {
   if (!(res.headers.get("content-type") ?? "").startsWith("text/plain")) return null
   const line = body.trim().split("\n")[0]?.trim() ?? ""
   return line && line.length <= 200 ? line : null
+}
+
+/** Did the server refuse a call's input before running it? */
+export function isRefusedInput(error: unknown): boolean {
+  return (error as { refusedInput?: unknown } | null)?.refusedInput === true
 }
 
 function markRetryable(error: Error): Error {
@@ -111,6 +123,7 @@ export async function parseRpcResponse(res: Response, name: string): Promise<unk
   if (!res.ok) {
     const error = new Error(typeof json.error === "string" ? json.error : `RPC ${name} failed`)
     if (json.kept === true) Object.defineProperty(error, "deliveryKept", { value: true, enumerable: false })
+    if (res.status === 400) Object.defineProperty(error, "refusedInput", { value: true, enumerable: false })
     throw json.retryable === true ? markRetryable(error) : error
   }
   return json.result
@@ -152,6 +165,7 @@ export const PROJECT_SCOPED_PROCEDURES: ReadonlySet<string> = new Set([
   "acpAgentModels",
   "opencodeModels",
   "antigravityModels",
+  "threadAccounts",
   // Names its threads in a list, not by a keyed `slug`, so the key cannot route it: All projects makes
   // one call per project through `rpcFor` (ConsoleSidebar.tsx useConsolePinReorder).
   "placePinnedThreads",
@@ -262,6 +276,38 @@ const unanswered = (type: ProcType, opts?: RpcCallOpts) => (error: unknown): nev
   throw markUnreachable(type === "mutation" ? new Error(LOST_ANSWER_MESSAGE, { cause: error }) : error)
 }
 
+/**
+ * The board on this page that a call acts on, as lib/savedBoards.ts names it, or null when the page shows none
+ * of that project's: "" on a project's page, the project on the Console.
+ */
+function shownBoardOf(routed: RoutedCall): string | null {
+  if (isConsolePath()) return routed.project ?? null
+  return routed.project === undefined || routed.project === projectSlug() ? "" : null
+}
+
+/**
+ * The writes that put a thread away on the strength of what its row shows. Sent off a saved board's row they
+ * would put away whatever the thread has said or asked since, unread. Every other write says its own piece
+ * (a message, an answer to one question by its id), and the server judges it as it always has.
+ */
+const PUTS_AWAY: ReadonlySet<string> = new Set(["completeThread", "snoozeAwaitingBackground", "setThreadSnooze"])
+
+/** Waits for the live board in place of the saved one on screen, and throws when the write is not to be sent after all. */
+async function heldFor(scope: string, name: string, { input, project }: RoutedCall): Promise<void> {
+  const { slug = null, until } = (input ?? {}) as { slug?: string; until?: string | null }
+  const row = slug !== null && isConsolePath() ? threadKey(project!, slug) : slug
+  const rest = () => threadBySlug(store.board, row)?.lastAssistantAt
+  const snooze = () => JSON.stringify(threadBySlug(store.board, row)?.snooze)
+  const shown = { rest: rest(), snooze: snooze() }
+  // Final, and not marked retryable: the composer would wait here all over again, and send long after the
+  // reader gave up on it.
+  if (!(await boardAnswered(scope))) throw new Error(UNSENT_MESSAGE)
+  // Waking a thread hides nothing it said, so new activity is no reason to refuse it. Another snooze is.
+  if (name === "setThreadSnooze" && until === null) {
+    if (snooze() !== undefined && snooze() !== shown.snooze) throw new Error(SNOOZE_CHANGED_MESSAGE)
+  } else if (PUTS_AWAY.has(name) && rest() !== shown.rest) throw new Error(MOVED_ON_MESSAGE)
+}
+
 let writing = 0
 
 /** Writes sent and not yet answered, which a reload would cut off (lib/parking.ts). */
@@ -289,14 +335,24 @@ async function call(name: string, type: ProcType, rawInput?: unknown, opts?: Rpc
     noteServerBootId(res.headers.get("x-frizz-boot")) // notice a server restart on any RPC roundtrip
     return finish(await parseRpcResponse(res, name).catch(unanswered(type, opts)))
   }
+  const board = fixedBase === undefined ? shownBoardOf(routed) : null
+  const send = async () => {
+    // The board on screen is a kept one (lib/savedBoards.ts): nothing goes out until the server has answered for it.
+    if (board !== null && boardIsSaved(board)) {
+      await heldFor(board, name, routed)
+      opts?.signal?.throwIfAborted()
+      assertMutationAllowedDuringControlPlaneTransition(type)
+    }
+    return fetch(`${base}/rpc/${name}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input ?? {}),
+      signal: opts?.signal,
+      ...(opts?.keepalive ? { keepalive: true } : {}),
+    }).catch(unanswered(type, opts))
+  }
   writing++
-  const res = await fetch(`${base}/rpc/${name}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input ?? {}),
-    signal: opts?.signal,
-    ...(opts?.keepalive ? { keepalive: true } : {}),
-  }).catch(unanswered(type, opts)).finally(() => { writing-- })
+  const res = await send().finally(() => { writing-- })
   noteServerBootId(res.headers.get("x-frizz-boot"))
   // The answer can be cut off after its headers too, and the body read then fails the same way.
   return finish(await parseRpcResponse(res, name).catch(unanswered(type, opts)))

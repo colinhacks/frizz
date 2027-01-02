@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import type { ProviderQuota } from "@frizz/shared"
-import { ACCOUNT_HELPER_CONFIG_KEY, accountHelper, createAccountHelper, onAccountSwitch, runHelperCommand, type AccountHelperConfig } from "./account-helper.ts"
+import { ACCOUNT_HELPER_CONFIG_KEY, AccountSignInError, THREAD_ACCOUNTS_OFF, accountHelper, createAccountHelper, onAccountSwitch, runHelperCommand, type AccountHelperConfig } from "./account-helper.ts"
 import { frizzRoots, resetFrizzRoots } from "./frizz-paths.ts"
 import { writeMachineConfig } from "./machine-config.ts"
 import { withHelperAccounts } from "./quota.ts"
@@ -23,7 +23,7 @@ process.stdin.on("end", () => {
   const request = JSON.parse(input)
   fs.appendFileSync(logPath, JSON.stringify(request) + "\\n")
   const answers = JSON.parse(fs.readFileSync(answersPath, "utf8"))
-  const key = request.op === "accounts" || request.op === "handover" ? request.op + ":" + request.provider : request.op
+  const key = request.op === "accounts" || request.op === "handover" || request.op === "use" ? request.op + ":" + request.provider : request.op
   const answer = answers[key]
   if (answer === "hang") return setTimeout(() => {}, 60_000)
   if (answer === "fail") { process.stderr.write("broken helper\\n"); process.exit(3) }
@@ -234,6 +234,41 @@ test("an account's unlimited spans ride through the helper's parse and the merge
   assert.deepEqual(card.list.accounts.map((a) => a.unlimited), [["5h"], ["5h"]])
 })
 
+// Claude's reader goes on serving its last good reading for a day (claude-quota.ts), and a refused account
+// answers no new one, so the gauge would show the room an account had before its plan ended.
+test("an account whose plan has ended draws no room, however recent the reading held for it", async () => {
+  const ended = { id: "a", label: "a@example.com", state: "error", problem: "no-plan", detail: "The plan has ended", windows: [] }
+  const inUse = await cardFor(gaugeOf("a@example.com", 12, NOW_MS + 30_000), { active: "a", accounts: [ended, TWO_ACCOUNTS.accounts[1]!] })
+  assert.equal(inUse.snapshot.claude.status, "unavailable")
+  assert.deepEqual(inUse.snapshot.claude.windows, [])
+  assert.equal(inUse.snapshot.claude.detail, "The plan has ended")
+  assert.equal(inUse.row("a"), undefined)
+  const left = await cardFor(gaugeOf("a@example.com", 12, NOW_MS + 30_000), { active: "b", accounts: [ended, TWO_ACCOUNTS.accounts[1]!] })
+  assert.equal(left.row("a"), undefined)
+  assert.equal(left.list.accounts[0]!.problem, "no-plan")
+  assert.equal(left.gaugeRead(), 10)
+})
+
+// Frizz drops its reading at a switch, and the endpoint may not answer for the next account yet.
+test("with no reading of Frizz's own, the gauge shows the account in use as its row does", async () => {
+  const blank: ProviderQuota = { status: "unavailable", windows: [], detail: "Not read yet" }
+  const known = await cardFor(blank, { ...TWO_ACCOUNTS, active: "b" })
+  assert.equal(known.snapshot.claude.status, "ok")
+  assert.equal(known.gaugeRead(), 10)
+  assert.equal(known.row("b"), 10)
+  // A window that has since reset, or a row the helper could not read, is no reading to show.
+  const over = { ...TWO_ACCOUNTS.accounts[1]!, windows: [{ key: "5h", label: "5h", usedPercent: 100, resetsAt: NOW_S - 60 }] }
+  for (const row of [over, { ...TWO_ACCOUNTS.accounts[1]!, state: "error" }]) {
+    const none = await cardFor(blank, { active: "b", accounts: [TWO_ACCOUNTS.accounts[0]!, row] })
+    assert.deepEqual([none.snapshot.claude.status, none.snapshot.claude.windows], ["unavailable", []])
+  }
+})
+
+test("a problem this build does not know leaves the account on the list", async () => {
+  const card = await cardFor(gaugeOf(undefined, 12, NOW_MS), { active: "b", accounts: [{ id: "a", label: "a", state: "error", problem: "on-fire", windows: [] }, TWO_ACCOUNTS.accounts[1]!] })
+  assert.deepEqual(card.list.accounts.map((a) => [a.id, a.problem]), [["a", undefined], ["b", undefined]])
+})
+
 test("a reading that names no account changes no row, and the sign-in that moved last says which account is in use", async () => {
   const untagged = await cardFor(gaugeOf(undefined, 100, NOW_MS), TWO_ACCOUNTS)
   assert.equal(untagged.row("a"), 86)
@@ -329,6 +364,102 @@ test("a refusal holds off asking for five minutes, and the switches per hour are
   }
 })
 
+// AN ACCOUNT WHOSE PLAN HAS ENDED. Its own reason kind, sent only to a helper that lists it: one written
+// before it would read the request as a limit, or fail it.
+const PLAN_FAULT = { window: "plan" as const, at: FAULT.at }
+const PLAN_DESCRIBE = { ...DESCRIBE, ops: ["accounts", "handover", "use"], handoverReasons: ["limit", "plan"] }
+
+test("an ended plan is handed over with its own reason, and only to a helper that lists it", async () => {
+  const switched = { "handover:claude": { outcome: "switched", active: { id: "b", label: "b@example.com" } } }
+  const f = fixture({ describe: PLAN_DESCRIBE, ...switched })
+  const old = fixture({ describe: DESCRIBE, ...switched })
+  const only = fixture({ describe: { ...PLAN_DESCRIBE, handoverReasons: ["plan"] }, ...switched })
+  try {
+    const helper = createAccountHelper({ readConfig: () => f.config, now: () => AFTER_FAULT, log: () => {} })
+    assert.equal(helper.requestHandover("claude", PLAN_FAULT), true)
+    await helper.idle()
+    assert.deepEqual(f.requests().filter((r) => r.op === "handover").map((r) => r.reason), [{ kind: "plan", at: FAULT.at }])
+    assert.equal(helper.switchedSince("claude", PLAN_FAULT)?.active.id, "b")
+    assert.equal(helper.switchedSince("claude", { ...FAULT, at: new Date(AFTER_FAULT + 5_000).toISOString() }), undefined, "a limit after it is the new account's own")
+
+    const older = createAccountHelper({ readConfig: () => old.config, now: () => AFTER_FAULT, log: () => {} })
+    older.requestHandover("claude", PLAN_FAULT)
+    await older.idle()
+    assert.deepEqual(old.requests().filter((r) => r.op === "handover"), [])
+    assert.equal(older.switchedSince("claude", PLAN_FAULT), undefined)
+    older.requestHandover("claude", FAULT)
+    await older.idle()
+    assert.equal(older.switchedSince("claude", FAULT)?.active.id, "b", "and its limits are handed over as before")
+
+    const plansOnly = createAccountHelper({ readConfig: () => only.config, now: () => AFTER_FAULT, log: () => {} })
+    plansOnly.requestHandover("claude", FAULT)
+    await plansOnly.idle()
+    assert.deepEqual(only.requests().filter((r) => r.op === "handover"), [], "a list without limits is not asked about one")
+  } finally {
+    f.done()
+    old.done()
+    only.done()
+  }
+})
+
+test("the account a person picks is used: every stop before it is answered, and nothing holds it back", async () => {
+  const f = fixture({
+    describe: PLAN_DESCRIBE,
+    "accounts:claude": ACCOUNTS,
+    "handover:claude": { outcome: "none", refusals: [] },
+    "use:claude": { outcome: "switched", active: { id: "b", label: "b@example.com" } },
+  })
+  let clock = AFTER_FAULT
+  const heard: string[] = []
+  try {
+    const helper = createAccountHelper({ readConfig: () => f.config, now: () => clock, log: () => {}, onSwitch: (p, c) => heard.push(`${p}:${c.active.id}`) })
+    const before = await helper.accounts("claude")
+    assert.equal(before?.canUse, true)
+    helper.requestHandover("claude", FAULT)
+    await helper.idle()
+    assert.equal(helper.requestHandover("claude", FAULT), false, "the helper has just refused")
+
+    f.set({ describe: PLAN_DESCRIBE, "accounts:claude": { ...ACCOUNTS, active: "b" }, "handover:claude": { outcome: "none", refusals: [] }, "use:claude": { outcome: "switched", active: { id: "b", label: "b@example.com" } } })
+    assert.deepEqual(await helper.use("claude", "b"), { outcome: "switched", label: "b@example.com" })
+    assert.deepEqual(f.requests().filter((r) => r.op === "use"), [{ op: "use", provider: "claude", id: "b", protocol: 1 }])
+    assert.deepEqual(heard, ["claude:b"])
+    assert.equal((await helper.accounts("claude"))?.active, "b", "the list read before the switch is gone")
+    for (const fault of [FAULT, PLAN_FAULT]) {
+      assert.equal(helper.switchedSince("claude", fault)?.active.id, "b")
+      assert.equal(helper.switchedSince("claude", { ...fault, at: new Date(clock + 5_000).toISOString() })?.active.id, "b", "a request still on the old account fails just after")
+    }
+    assert.equal(helper.switchedSince("claude", { ...FAULT, at: new Date(clock + 15 * 60_000).toISOString() }), undefined)
+    clock += 15 * 60_000
+    assert.equal(helper.requestHandover("claude", { ...FAULT, at: new Date(clock - 1).toISOString() }), true, "the old refusal holds nothing back on the new account")
+    await helper.idle()
+  } finally {
+    f.done()
+  }
+})
+
+test("a pick the helper refuses, fails or does not offer says why and changes nothing", async () => {
+  const f = fixture({ describe: PLAN_DESCRIBE, "accounts:claude": ACCOUNTS, "use:claude": { outcome: "none", reason: "b@example.com needs a sign-in" } })
+  const heard: string[] = []
+  try {
+    const make = () => createAccountHelper({ readConfig: () => f.config, now: () => AFTER_FAULT, log: () => {}, onSwitch: () => heard.push("switched") })
+    const helper = make()
+    assert.deepEqual(await helper.use("claude", "b"), { outcome: "none", reason: "b@example.com needs a sign-in" })
+    f.set({ describe: PLAN_DESCRIBE, "accounts:claude": ACCOUNTS, "use:claude": "fail" })
+    const failed = await helper.use("claude", "b")
+    assert.ok(failed.outcome === "none" && failed.reason.includes("broken helper"), JSON.stringify(failed))
+    assert.equal(helper.switchedSince("claude", FAULT), undefined)
+
+    f.set({ describe: DESCRIBE, "accounts:claude": ACCOUNTS })
+    const old = make()
+    assert.equal((await old.accounts("claude"))?.canUse, undefined, "no row offers it")
+    assert.equal((await old.use("claude", "b")).outcome, "none")
+    assert.equal(f.requests().filter((r) => r.op === "use").length, 2, "and the helper is not asked for what it does not list")
+    assert.deepEqual(heard, [])
+  } finally {
+    f.done()
+  }
+})
+
 test("a helper that fails at a handover is a refusal, not a switch", async () => {
   const f = fixture({ describe: DESCRIBE, "handover:claude": "fail" })
   try {
@@ -377,6 +508,84 @@ test("the server's helper ages out the provider's cached quota reading when it s
     }
     resetFrizzRoots()
     rmSync(root, { recursive: true, force: true })
+    f.done()
+  }
+})
+
+const NAMED = {
+  active: "a",
+  accounts: [
+    { id: "a", label: "Work", email: "work@example.com", state: "ok", windows: [{ key: "weekly", label: "Weekly", usedPercent: 96 }] },
+    { id: "b", label: "Research", email: "research@example.com", state: "ok", windows: [{ key: "weekly", label: "Weekly", usedPercent: 12 }] },
+    { id: "c", label: "Shared", state: "error", windows: [{ key: "weekly", label: "Weekly", usedPercent: 1 }] },
+    { id: "d", label: "Shared", state: "needs-login", windows: [] },
+  ],
+}
+const SESSIONS = { ...DESCRIBE, ops: ["accounts", "handover", "session"] }
+
+test("a thread's account is offered only when the operator turned it on and the helper can sign one in", async () => {
+  const f = fixture({ describe: SESSIONS, "accounts:claude": NAMED })
+  try {
+    const helperFor = (config: AccountHelperConfig | undefined) => createAccountHelper({ readConfig: () => config, log: () => {} })
+    const off = helperFor(f.config)
+    assert.equal(await off.threadAccounts!(), undefined)
+    await assert.rejects(off.threadAccount!("research@example.com"), { message: THREAD_ACCOUNTS_OFF })
+    assert.deepEqual(f.requests(), [], "off, the helper is not even asked")
+
+    const on = { ...f.config, threadAccounts: true }
+    const helper = helperFor(on)
+    assert.deepEqual((await helper.threadAccounts!())?.accounts.map((a) => a.id), ["a", "b", "c", "d"])
+    for (const named of ["b", "Research", " research@EXAMPLE.com "]) {
+      assert.deepEqual(await helper.threadAccount!(named), { id: "b", name: "research@example.com" }, named)
+    }
+    await assert.rejects(helper.threadAccount!("nobody@example.com"), /nobody@example\.com/)
+    await assert.rejects(helper.threadAccount!("shared"), /c, d/, "two accounts of one name are told apart by id, never guessed between")
+    assert.equal((await helper.threadAccount!("d")).id, "d")
+
+    f.set({ describe: DESCRIBE, "accounts:claude": NAMED })
+    const older = helperFor(on)
+    assert.equal(await older.threadAccounts!(), undefined, "a helper that does not list `session` offers nothing")
+    await assert.rejects(older.threadAccount!("b"))
+  } finally {
+    f.done()
+  }
+})
+
+test("an account's sign-in is asked at every start, needs no opt-in, and is never another account's", async () => {
+  const ready = (id: string, credentialDir = "/accounts/b") => ({ outcome: "ready", account: { id, label: "Research" }, credentialDir })
+  const f = fixture({ describe: SESSIONS, session: ready("b") })
+  const account = { id: "b", name: "research@example.com" }
+  try {
+    const helper = createAccountHelper({ readConfig: () => f.config, log: () => {} })
+    assert.deepEqual(await Promise.all([helper.credentialDir!(account), helper.credentialDir!(account)]), ["/accounts/b", "/accounts/b"])
+    assert.deepEqual(f.requests(), [{ op: "session", provider: "claude", id: "b", protocol: 1 }], "two starts at once share one run")
+    await helper.credentialDir!(account)
+    assert.equal(f.requests().length, 2, "a later start asks again: the sign-in may have been renewed since")
+
+    for (const answer of [
+      { outcome: "none", reason: "sign in again" },
+      ready("a"),
+      ready("b", "relative/dir"),
+      "fail",
+      "garbage",
+    ]) {
+      f.set({ describe: SESSIONS, session: answer })
+      await assert.rejects(helper.credentialDir!(account), (error: Error) => error instanceof AccountSignInError && error.message.includes(account.name), JSON.stringify(answer))
+    }
+    await assert.rejects(createAccountHelper({ readConfig: () => undefined, log: () => {} }).credentialDir!(account), AccountSignInError)
+  } finally {
+    f.done()
+  }
+})
+
+test("a named account's usage is its own row, and a row the helper could not read is no reading", async () => {
+  const f = fixture({ describe: SESSIONS, "accounts:claude": NAMED })
+  try {
+    const helper = createAccountHelper({ readConfig: () => f.config, log: () => {} })
+    const quota = (id: string) => helper.accountQuota!({ id, name: id })
+    assert.deepEqual((await quota("b"))?.windows.map((w) => w.usedPercent), [12])
+    for (const id of ["c", "d", "gone"]) assert.equal(await quota(id), undefined, id)
+  } finally {
     f.done()
   }
 })

@@ -124,6 +124,15 @@ export const RELAY_KEEPALIVE_INTERVAL_MS = 20_000;
 export const RELAY_PONG_DEADLINE_MS = 5_000;
 
 /**
+ * How long a dial may go without opening, failing or closing before the board gives it up and dials again.
+ *
+ * A network that drops packets without a word, as one does while a VPN or Wi-Fi changes over, leaves the
+ * handshake unanswered, and Node's own WebSocket waits 300s for it: five minutes off the board's name after the
+ * network is back. A dial is normally answered within a second.
+ */
+export const RELAY_CONNECT_TIMEOUT_MS = 10_000;
+
+/**
  * How much one relay connection may have open at once. Each entry holds a socket, memory and a timer
  * here, and a frame costs its sender nothing, so without a ceiling whoever writes frames can exhaust
  * the board. Well above a real page: a load's burst of reads, and a board socket plus its terminals.
@@ -224,6 +233,8 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
   /** The deadline for the ping in flight. See RELAY_PONG_DEADLINE_MS. */
   let pongHandle: unknown;
   let awaitingPong = false;
+  /** The deadline for the dial in flight. See RELAY_CONNECT_TIMEOUT_MS. */
+  let connectHandle: unknown;
   /** Every byte handed to the socket to send, so the pong deadline can tell what has gone out. */
   let queuedBytes = 0;
 
@@ -231,6 +242,13 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
     if (pongHandle !== undefined) {
       clearTimer(pongHandle);
       pongHandle = undefined;
+    }
+  };
+
+  const clearConnectDeadline = () => {
+    if (connectHandle !== undefined) {
+      clearTimer(connectHandle);
+      connectHandle = undefined;
     }
   };
 
@@ -345,16 +363,30 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
 
   const open = async (): Promise<void> => {
     if (stopped) return;
+    // Armed before the signature, not after it: with the process's thread pool frozen (the server's
+    // thread-pool.ts) the signature never settles, and the board stopped dialing without a word in the log.
+    let abandoned = false;
+    let expired = () => {
+      abandoned = true;
+      scheduleRetry(`the relay handshake was not signed within ${RELAY_CONNECT_TIMEOUT_MS / 1000}s`);
+    };
+    clearConnectDeadline();
+    connectHandle = setTimer(() => {
+      connectHandle = undefined;
+      if (!stopped) expired();
+    }, RELAY_CONNECT_TIMEOUT_MS);
     let handshake: RelayHandshake;
     try {
       handshake = await signRelayHandshake(options.name, options.identity, now());
     } catch (error) {
-      if (stopped) return;
+      if (stopped || abandoned) return;
+      clearConnectDeadline();
       scheduleRetry(`could not sign the relay handshake: ${error instanceof Error ? error.message : error}`);
       return;
     }
     // `stop()` may have run while the async Ed25519 sign was in flight; never open an orphaned socket.
-    if (stopped) return;
+    // Nor for a signature that came after its deadline, whose retry is already scheduled.
+    if (stopped || abandoned) return;
     // The handshake rides in the URL so the relay can judge it before upgrading — an unproven socket
     // then never occupies the name's Durable Object at all.
     const encoded = b64url(new TextEncoder().encode(JSON.stringify(handshake)).buffer as ArrayBuffer);
@@ -373,10 +405,10 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
      * The TCP under this socket is dead even though nobody sent a FIN. Treat it as dropped now rather
      * than serving nobody while every visitor times out.
      */
-    const dead = () => {
+    const dead = (reason?: string) => {
       // Closing already, and not by this end.
       closedBeforeRedial = next.readyState === WEBSOCKET_CLOSING;
-      dropped();
+      dropped(undefined, reason);
       try {
         next.close();
       } catch {
@@ -429,8 +461,16 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
       keepaliveHandle = setTimer(beat, RELAY_KEEPALIVE_INTERVAL_MS);
     };
 
+    expired = () => {
+      if (socket !== next || dial.state === "opened") return;
+      dead(`the Frizz relay did not answer within ${RELAY_CONNECT_TIMEOUT_MS / 1000}s`);
+    };
+
     next.addEventListener("open", () => {
       dial.opened();
+      // Given up on already: the timers below belong to the dial that took its place.
+      if (stopped || socket !== next) return;
+      clearConnectDeadline();
       // THE COUNTER RESETS ON A CONNECTION THAT LASTS, not on one that merely opens.
       //
       // Resetting here made the backoff unreachable whenever the relay accepted a socket and dropped
@@ -538,7 +578,7 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
       });
     };
 
-    const dropped = (event?: { code?: number; reason?: unknown }) => {
+    const dropped = (event?: { code?: number; reason?: unknown }, why = "the relay connection closed") => {
       // The relay names why it closed a board (packages/relay/src/worker.ts), and both reasons are news:
       // nothing else tells the operator their board stopped serving its name. They count on a socket this
       // board has given up on too, whose `error` or missed pong came before the close carrying the reason.
@@ -553,6 +593,7 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
         return;
       }
       if (settled !== undefined) { clearTimer(settled); settled = undefined; }
+      clearConnectDeadline();
       clearKeepalive();
       socket = null;
       // The relay is gone, so every terminal riding on it is too. Closing the local ends stops a
@@ -566,7 +607,7 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
         giveUpUnlessStillOwned();
         return;
       }
-      scheduleRetry("the relay connection closed");
+      scheduleRetry(why);
     };
     next.addEventListener("close", (event) => {
       dial.ended();
@@ -586,6 +627,7 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
       if (retryHandle !== undefined) clearTimer(retryHandle);
       // The close a stopped socket reports is no longer this connection's, so it clears nothing.
       if (settled !== undefined) { clearTimer(settled); settled = undefined; }
+      clearConnectDeadline();
       clearKeepalive();
       try {
         socket?.close();

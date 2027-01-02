@@ -58,6 +58,7 @@ export const REMOTE_ACCESS = {
   boardDeltas: "allow",
   boardDone: "allow",
   boardThreads: "allow",
+  boardChildren: "allow",
   // The palette's search of the other projects' threads by name: rows of boards this session can open whole.
   searchThreads: "allow",
   // The titles of the outside sessions the board would show were they fresh; reads files, starts nothing.
@@ -170,6 +171,7 @@ export const REMOTE_ACCESS = {
   acpAgentModels: "full",
   opencodeModels: "full",
   antigravityModels: "full",
+  threadAccounts: "full",
   antigravityQuota: "full",
 
   // MCP, provider and GitHub sign-ins.
@@ -180,6 +182,8 @@ export const REMOTE_ACCESS = {
   mcpSignInFinish: "full",
   mcpSignInCancel: "full",
   accountLogout: "full",
+  // The usage card's "Use this account": the account helper replaces this machine's credential.
+  useAccount: "full",
   // The sign-in card's login runs the provider's CLI and replaces this machine's credential.
   accountLoginStart: "full",
   accountLoginStatus: "full",

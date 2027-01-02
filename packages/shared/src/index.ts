@@ -188,7 +188,7 @@ export type ClaudeModel = z.infer<typeof ClaudeModel>
 // of 2026-11-10, 0.167.0's of 2026-11-05, 0.166.0's of 2026-10-29 and 0.165.0's of 2026-10-27.
 // 0.165.0 added gpt-6.1-terra at priority 3 (default low, all six efforts; codex PR #57337); every other
 // slug, its order, default and efforts are as in 0.164.0's of 2026-10-23, 0.163.0's and 0.161.0's (the
-// cache's display names are hyphenated except Terra's; the mirror keeps them all spaced); defaults vary
+// cache's display names are hyphenated except Terra's; the parser and the mirror space them all); defaults vary
 // by model generation. gpt-5.5, hidden since 0.161.0 (visibility "hide", so the live picker dropped it
 // too), has been gone from the catalogue since 0.163.0, which is why the mirror does not list it.
 export const CODEX_MODELS_FALLBACK_VERSION = "0.180.0"
@@ -2803,6 +2803,7 @@ export function parseTimerWake(text: string): TimerWake | null {
  *  the useful thing to add is only WHY it stopped and that it should pick the work back up rather than
  *  re-plan or re-report. */
 export function limitResumeSteer(window: LimitWindow): string {
+  if (window === "plan") return PLAN_RESUME
   const which = window === "weekly" ? "weekly usage limit" : window === "session" ? "session usage limit" : window === "model" ? "model usage limit" : "usage limit"
   if (window === "unknown") return "⏳ Capacity is available again after the usage limit that interrupted you. Continue exactly where you left off."
   return `⏳ The ${which} that interrupted you has reset. Continue exactly where you left off.`
@@ -2834,14 +2835,21 @@ export function parseLimitModelSwitchWake(text: string): { capped: string; to: s
  *  account after this thread hit a limit. Nothing reset, so it cannot borrow `limitResumeSteer`, and it
  *  names no account: the label is the helper's to choose, often an email, and a transcript is shared. */
 export function limitAccountSwitchSteer(window: LimitWindow): string {
+  if (window === "plan") return PLAN_ACCOUNT_SWITCH
   const which = window === "weekly" ? "weekly usage limit" : window === "session" ? "session usage limit" : window === "model" ? "model usage limit" : "usage limit"
   return `⏳ The ${which} that interrupted you is still closed on that account — Frizz switched to another account. Continue exactly where you left off.`
 }
+
+// An account with no active plan is no usage limit: nothing about it closes or resets, so its two wakes say what
+// happened.
+const PLAN_RESUME = "⏳ The account that refused your last request is accepted again. Continue exactly where you left off."
+const PLAN_ACCOUNT_SWITCH = "⏳ The account you were running on has no active plan, so Frizz switched to another account. Continue exactly where you left off."
 
 const LIMIT_ACCOUNT_SWITCH = /^⏳ The (weekly usage limit|session usage limit|model usage limit|usage limit) that interrupted you is still closed on that account — Frizz switched to another account\. Continue exactly where you left off\.$/
 
 /** Which window sent the thread to another account, or `null` when this is not an account-switch wake. */
 export function parseLimitAccountSwitchWake(text: string): { window: LimitWindow } | null {
+  if (text.trim() === PLAN_ACCOUNT_SWITCH) return { window: "plan" }
   const m = LIMIT_ACCOUNT_SWITCH.exec(text.trim())
   if (!m) return null
   return { window: m[1] === "weekly usage limit" ? "weekly" : m[1] === "session usage limit" ? "session" : m[1] === "model usage limit" ? "model" : "unknown" }
@@ -2853,6 +2861,7 @@ const LIMIT_RESUME = /^⏳ The (weekly usage limit|session usage limit|model usa
  *  it; the amber pause card already standing above it carries the weight of the interruption itself. */
 export function parseLimitResumeWake(text: string): { window: LimitWindow } | null {
   if (text.trim() === limitResumeSteer("unknown")) return { window: "unknown" }
+  if (text.trim() === PLAN_RESUME) return { window: "plan" }
   const m = LIMIT_RESUME.exec(text.trim())
   if (!m) return null
   return { window: m[1] === "weekly usage limit" ? "weekly" : m[1] === "session usage limit" ? "session" : m[1] === "model usage limit" ? "model" : "unknown" }
@@ -4806,8 +4815,22 @@ export type ThreadFence = z.infer<typeof ThreadFence>
 // MODEL-SCOPED weekly cap ("You've reached your Fable 5 limit. Switch to another model…", CLI
 // ≥2.1.251 — the usage endpoint reports it as a `weekly-<model>` scoped window); "unknown" is a limit
 // stop whose phrasing we could not attribute — never auto-resumed on a text-derived clock.
-export const LimitWindow = z.enum(["session", "weekly", "model", "unknown"])
+// "plan" is no window at all but the same stop: Claude refuses the ACCOUNT (`oauth_org_not_allowed`),
+// because its plan ended or a payment is past due. Nothing resets, so what ends it is another account or
+// a renewal, and it shares the limits' recovery because that is already how both are answered.
+export const LimitWindow = z.enum(["session", "weekly", "model", "plan", "unknown"])
 export type LimitWindow = z.infer<typeof LimitWindow>
+
+/** What a thread stopped on, as a watch's wake says it: board-watch.ts writes it, and the transcript's hairline
+ *  reads it back (FrizzWake.tsx watchNews). A Record, so a new window has its words before either compiles.
+ *  Claude's refusal also covers a payment past due and a seat without Claude Code, so it never says "ended". */
+export const LIMIT_STOP_NAME: Record<LimitWindow, string> = {
+  session: "a usage limit",
+  weekly: "a usage limit",
+  model: "a usage limit",
+  plan: "an account with no active plan",
+  unknown: "a usage limit",
+}
 
 // A thread whose turn was cut off mid-work by an exhausted subscription window, plus what frizz will
 // do about it. `resumesAt` is a unix-seconds instant resolved from the provider's own reset clock (or
@@ -5164,6 +5187,9 @@ export const ThreadView = z.object({
   // its credential (Claude: synthetic isApiErrorMessage 401 record, or the 401/login text on a
   // boot-failed pane). Bounded by design — only the typed category travels, never raw provider/pane
   // text. Drives the trusted sign-in recovery card. Optional so old snapshots/servers parse.
+  /** The named account this Claude thread runs on (server account-helper.ts). Absent ⇒ whichever account is
+   *  signed in, as nearly every thread is. */
+  account: z.string().optional(),
   providerFault: z.object({
     backend: z.enum(["claude", "codex"]),
     category: z.enum(["authentication_required", "authentication_rejected"]),
@@ -5226,6 +5252,10 @@ export const ThreadView = z.object({
    *  liftParentsOfHeldChildren), so the queue, the bands and every count take the parent's row for the
    *  child, whose row under it carries the "?" or the "!" (web lib/childThreads HeldChildState). */
   queuedByChild: z.literal(true).optional(),
+  /** CHILD THREADS: how many children this thread lists (listedChildThread), absent for none. A page's board may
+   *  leave resting ones out (BoardSnapshot.restingChildren), so this is how it knows some are missing, and draws
+   *  their count and their places before it has read them. */
+  openChildren: z.number().int().min(1).optional(),
   /** FORKS (2026-12-04): this thread started as a copy of another's conversation. `slug` is that thread,
    *  present only while it still exists; `at` is the rest divider (its sourceId in THAT thread's
    *  transcript) it was forked after; `cutAt` is when that turn ended, so every message of this thread at
@@ -5765,7 +5795,7 @@ export function doneBandThread(t: ThreadView): boolean {
  * A thread a board may leave out of its window: archived, at rest, unpinned, nothing in flight, so no
  * band but Done draws it and nothing about it can move without a delta saying so. web
  * lib/boardPartition.ts `settledThread`, plus an archived CHILD: a child is drawn under its parent only
- * while it is open (lib/childThreads.ts listedChildThread), so a finished one is drawn nowhere.
+ * while it is open (listedChildThread), so a finished one is drawn nowhere.
  */
 export function windowableDone(t: ThreadView): boolean {
   return (
@@ -5776,6 +5806,56 @@ export function windowableDone(t: ThreadView): boolean {
     t.deliveryInFlight !== true &&
     !isActivelyRunning(t)
   )
+}
+
+/** Is this child at rest on a wait of its OWN — a quiet `working`/`watching` park on its PR's CI or its
+ *  timer — rather than on a handoff? Its rows read "waiting" (web childOps CHILD_THREAD_WAITING). The server
+ *  parks a child that has only answered another thread too (`peerReply`), which waits on nothing unless
+ *  something of its own will still wake it. */
+export function childThreadWaiting(t: ThreadView): boolean {
+  return childRested(t) && t.waitStatus !== undefined && (t.peerReply !== true || t.wakesOnItsOwn === true)
+}
+
+/** Nothing of this child's own is going on or went wrong: not held on the human, not working, not crashed. */
+export function childRested(t: ThreadView): boolean {
+  return !childHeldOnHuman(t) && !isActivelyRunning(t) && t.crashed !== true
+}
+
+/**
+ * An open child with nothing going on: at rest on a handoff its parent reads. Every list draws it nowhere
+ * (web lib/childThreads.ts railChildThread drops it from the rows under its parent), and only its parent's
+ * own page lists it. So when the parent is Done too, a board leaves it out until that page is opened
+ * (server board-window.ts). Anything else a child can be is sent at once.
+ */
+export function restingChild(t: ThreadView): boolean {
+  return (
+    isChildThread(t) &&
+    t.kind === "session" &&
+    t.foreign !== true &&
+    typeof t.pinnedAt !== "string" &&
+    t.state !== "archived" &&
+    t.deliveryInFlight !== true &&
+    !t.questions?.length &&
+    childRested(t) &&
+    !childThreadWaiting(t)
+  )
+}
+
+/** Is this child still listed under its parent? Every open one is, and a finished one only while it runs. */
+export function listedChildThread(t: ThreadView): boolean {
+  return t.state !== "archived" || isActivelyRunning(t)
+}
+
+/** Is `t` a finished thread, or at rest under one? The children resting beneath it are then the ones a page's
+ *  board may lack; beneath any other thread the board holds them all. */
+export function inFinishedFamily(t: ThreadView, threadOf: (id: string) => ThreadView | undefined): boolean {
+  let at: ThreadView | undefined = t
+  for (let hops = 0; at && hops < 32; hops++) {
+    if (windowableDone(at)) return true
+    if (!restingChild(at)) return false
+    at = threadOf(at.parentSlug!)
+  }
+  return false
 }
 
 // THE TITLE A THREAD SHOWS, and the helpers it is built from. Moved here from web/src/groups.ts (which
@@ -6100,6 +6180,10 @@ export const BoardSnapshot = z.object({
   // rest with `boardDone({ before })` as its Done list is scrolled. `count` is how many were left out.
   // A thread that names a left-out one (a link, a route) is read with `boardThreads`. Absent: nothing was.
   olderDone: z.object({ before: DoneCursor, count: z.number().int().min(0) }).optional(),
+  // SET LIKE `olderDone`, ONLY ON A BOARD A PAGE READS: how many resting children of Done threads this board
+  // left out (restingChild). The page reads a thread's with `boardChildren` when it shows that thread.
+  // Absent: none was.
+  restingChildren: z.number().int().min(1).optional(),
   // EVERY LABEL a thread of this project carries, with its count (thread-labels.ts boardLabelCatalog),
   // counted on the server's whole board like `doneCount`, so the sidebar's label filter offers a label whose
   // only threads are Done ones this page has not read yet. Optional so a pre-restart server keeps working.
@@ -6289,6 +6373,22 @@ export type BoardThreadsInput = z.infer<typeof BoardThreadsInput>
 export const BoardThreadsResult = z.object({ threads: z.array(ThreadView) })
 export type BoardThreadsResult = z.infer<typeof BoardThreadsResult>
 
+/** `boardChildren`: the resting children (restingChild) of the threads named, or with `query` a page of the ones
+ *  whose name holds it, newest first after `before` — what a page's board may have left out
+ *  (BoardSnapshot.restingChildren). */
+export const BoardChildrenInput = z.union([
+  z.object({ parents: z.array(z.string().min(1).max(300)).min(1).max(100) }).strict(),
+  z.object({ query: z.string().trim().min(1).max(200), before: DoneCursor.optional() }).strict(),
+])
+export type BoardChildrenInput = z.infer<typeof BoardChildrenInput>
+export const BoardChildrenPage = z.object({
+  /** With `query`, each match comes with the threads it is a child of. */
+  threads: z.array(ThreadView),
+  /** Where the next page of matches starts; absent at the end, and always for `parents`. */
+  next: DoneCursor.optional(),
+})
+export type BoardChildrenPage = z.infer<typeof BoardChildrenPage>
+
 // ---- Provider quota (subscription rate-limit windows) ----
 // A single usage window for a provider's plan — the 5-hour rolling window or the weekly window that
 // Claude/Codex subscriptions meter against. `usedPercent` is 0..100 (how much of the window is spent,
@@ -6326,6 +6426,10 @@ export const HelperAccount = z.object({
   label: z.string(),
   state: z.enum(["ok", "spent", "reserved", "needs-login", "error"]),
   detail: z.string().optional(), // why the state is what it is, in the helper's words
+  // What stands behind an `error`, when the helper knows: "no-plan" is an account the provider refuses
+  // because its plan has ended or a payment is past due. A word this build does not know is dropped, never
+  // the account that carries it.
+  problem: z.enum(["no-plan"]).optional().catch(undefined),
   // The account's sign-in email, so Frizz can file its own reading of the provider under this account
   // (server/quota.ts). Without it, a `label` that is an email address stands in.
   email: z.string().optional(),
@@ -6341,8 +6445,27 @@ export const AccountList = z.object({
   active: z.string().optional(), // the id of the account the provider's CLI is signed in as
   accounts: z.array(HelperAccount),
   readAt: z.number().optional(), // when Frizz received this answer, unix milliseconds
+  // Whether the helper can make an account of the human's choosing active (its `use` op), which is what
+  // puts "Use this account" on the rows.
+  canUse: z.boolean().optional(),
 })
 export type AccountList = z.infer<typeof AccountList>
+
+/** The accounts a new Claude thread may be started on. No `list` ⇒ the choice is not offered. */
+export const ThreadAccounts = z.object({ list: AccountList.optional() })
+export type ThreadAccounts = z.infer<typeof ThreadAccounts>
+
+// "Use this account": the account the human picked, and what came of it. `reason` is the helper's own words.
+export const UseAccountInput = z.object({
+  provider: z.enum(["claude", "codex", "antigravity"]),
+  id: z.string().min(1).max(500),
+}).strict()
+export type UseAccountInput = z.infer<typeof UseAccountInput>
+export const UseAccountResult = z.discriminatedUnion("outcome", [
+  z.object({ outcome: z.literal("switched"), label: z.string() }),
+  z.object({ outcome: z.literal("none"), reason: z.string() }),
+])
+export type UseAccountResult = z.infer<typeof UseAccountResult>
 
 // One provider's quota. `status: "ok"` carries live windows; "unavailable" means we could not read it
 // (no recent session, endpoint unreachable, not logged in) and the UI shows a neutral dash + `detail`.
@@ -6440,7 +6563,7 @@ export const Memory = z.object({
 })
 export type Memory = z.infer<typeof Memory>
 
-// The machine running Frizz, for Settings' computer page and its Storage row. Read on demand, only while
+// The machine running Frizz, for Settings' readings of it on the phone and the desktop. Read on demand, only while
 // Settings is open: a statfs call, the kernel's own counters and, for the battery and the memory on macOS, a
 // command that answers in a few ms. Nothing is kept between reads but the last counters a rate is taken from.
 export const MachineStatus = z.object({
@@ -6805,6 +6928,10 @@ export const DispatchInput = z.object({
   backend: Backend.optional(),
   effort: Settings.shape.effort,
   pin: z.boolean().optional(),
+  // The account a CLAUDE thread runs on, by the id, email or label the operator's account helper gives it
+  // (server account-helper.ts). Omitted ⇒ whichever account is signed in. Refused unless the operator has
+  // turned the choice on.
+  account: z.string().trim().min(1).max(500).optional(),
 })
 export type DispatchInput = z.infer<typeof DispatchInput>
 
@@ -7034,7 +7161,7 @@ export type TakeoverThreadResult = z.infer<typeof TakeoverThreadResult>
 // the new thread how to steer back. `project` is the target's URL slug or registry id; left out, or
 // naming the caller's own project, it is an ordinary same-project spawn, which comes here too so that the
 // server knows who asked (router.ts spawnThread).
-export const SpawnThreadInput = DispatchInput.pick({ title: true, prompt: true, model: true, backend: true, effort: true, pin: true }).extend({
+export const SpawnThreadInput = DispatchInput.pick({ title: true, prompt: true, model: true, backend: true, effort: true, pin: true, account: true }).extend({
   from: ThreadSlug,
   project: z.string().min(1).max(200).optional(),
 }).strict()
@@ -7050,8 +7177,9 @@ export type SpawnThreadResult = z.infer<typeof SpawnThreadResult>
 // CHILD THREADS (Settings.childThreads, 2026-11-04) — `frizzctl spawn-child`: a new thread on THIS board,
 // on either harness, linked to the calling thread, whose rests that would have queued for the human are
 // handed to the caller instead. Same fields as a spawn, minus `project`: a child is always a neighbour,
-// because its parent has to be able to read it and answer it.
-export const SpawnChildInput = DispatchInput.pick({ title: true, prompt: true, model: true, backend: true, effort: true }).extend({
+// because its parent has to be able to read it and answer it. A Claude child of a thread on a named account
+// runs on that account unless `account` names another.
+export const SpawnChildInput = DispatchInput.pick({ title: true, prompt: true, model: true, backend: true, effort: true, account: true }).extend({
   from: ThreadSlug,
 }).strict()
 export type SpawnChildInput = z.infer<typeof SpawnChildInput>
@@ -7775,6 +7903,8 @@ export const ThreadReading = z.object({
   steps: z.array(z.object({ id: z.string(), text: z.string(), body: z.string().optional(), done: z.boolean() }).strict()),
   /** Current model effort / thinking level, when the thread carries one. */
   effort: z.string().optional(),
+  /** The named account it runs on. Absent ⇒ whichever account is signed in. */
+  account: z.string().optional(),
   /** Current permission mode, when recorded on the thread. */
   permissionMode: PermissionMode.optional(),
   /** Current armed Goal (recurring prompt), when one is set. */
@@ -10057,6 +10187,8 @@ export type GithubListResult = z.infer<typeof GithubListResult>
 // human may well want every issue on a page (or several pages' worth) investigated at once. The
 // server dispatches them SEQUENTIALLY, so a large batch is a long request, never a spawn burst.
 export const GithubBatchInput = DispatchProfileSnapshotShape.extend({
+  /** The account every thread of the batch starts on. */
+  account: DispatchInput.shape.account,
   items: z.array(z.object({ kind: z.enum(["issue", "pr"]), number: z.number().int().positive() })).min(1),
 }).strict().superRefine(requireEffortOutsideAcp)
 export type GithubBatchInput = z.infer<typeof GithubBatchInput>
@@ -10090,6 +10222,10 @@ const BoardDeltaEvent = z.object({
   bootId: z.string(),
   upserts: z.array(ThreadView),
   removed: z.array(ThreadSlug),
+  // Resting children of Done threads that changed, by parent (restingChild): named, not sent, because a page
+  // holds them only once it has shown that parent, and then it reads them again (`boardChildren`). Right
+  // after a restart a board with a few hundred of them re-reads every one, and each used to be sent whole.
+  resting: z.record(ThreadSlug, z.array(ThreadSlug)).optional(),
   meta: BoardMeta.optional(),
   // Set only on a CATCH-UP (shared delta.ts BoardDiffer.since): one delta standing for every one published
   // after the board held at `from`, with each thread that changed in between as it stands now. A resume
@@ -10111,13 +10247,19 @@ const BoardDeltaEvent = z.object({
 // desktop type the prompt around them, or an answer started on one device be finished on the other.
 // Attachments are already files on this machine and ride the draft as paths, so the text is all that has to
 // travel. The keys are web lib/drafts.ts `draftKey`'s, and its test fails on a kind this rule leaves out: the
-// new-thread box (`dispatch:`), a thread's box and its ⌘I excerpts (`followup:`), the same box on a session
-// Frizz has not adopted yet (`adopt:`), pending inline comments (`comments:`), the answers typed under a
-// question in a message (`answer:`), an agent's prompt's text fields (`interaction:`, never a secret one,
-// which is never stored), and a question card's text, picks and edited mark (`question:`).
+// new-thread box and the project it starts in (`dispatch:`), a thread's box and its ⌘I excerpts
+// (`followup:`), the same box on a session Frizz has not adopted yet (`adopt:`), pending inline comments
+// (`comments:`), the answers typed under a question in a message (`answer:`), an agent's prompt's text fields
+// (`interaction:`, never a secret one, which is never stored), and a question card's text, picks and edited
+// mark (`question:`).
 export const SHARED_DRAFT_MAX_CHARS = 200_000
 export const SHARED_DRAFT_KEY = /^(dispatch|followup|adopt|comments|answer|interaction|question):/
 export const SharedDraftKey = z.string().min(1).max(512).regex(SHARED_DRAFT_KEY)
+// The project the Console's new-thread box starts its thread in (web lib/consoleDispatchProject.ts), shared as
+// a draft beside the words it decides for. It is a choice and not words: nobody picks again just to keep it, so
+// neither its age nor newer drafts ever drop it, in a browser (web lib/drafts.ts) or on the server
+// (shared-drafts.ts). A device that opened on the words without it would start them in another project.
+export const DISPATCH_PROJECT_DRAFT_KEY = "dispatch:%40console:project"
 export const SharedDraft = z.object({
   key: SharedDraftKey,
   // "" is a cleared box (a send, or the words deleted), kept so a device that held the old words adopts the
@@ -10411,7 +10553,7 @@ export const TranscriptToolCall = z.object({
   ask: z.array(AskQuestion).optional(),
   // The human's answers, parallel to `ask` (null = that question got no answer), parsed from the
   // call's structured tool result. Absent entirely when the call settled unanswered — the withdrawn /
-  // denied case — which the client renders as "Not answered".
+  // denied case — which the client folds to its question.
   askAnswers: z.array(z.string().nullable()).optional(),
 })
 export type TranscriptToolCall = z.infer<typeof TranscriptToolCall>
@@ -10740,6 +10882,22 @@ export type TranscriptPage = z.infer<typeof TranscriptPage>
 export const ThreadFiles = TranscriptPage.pick({ editedFiles: true, worktreeChanges: true, scratch: true })
 export type ThreadFiles = z.infer<typeof ThreadFiles>
 
+// A page on a slow connection (a phone) asks for a thread's RECENT window: its newest messages, back to the
+// human's newest turn, and the rest page by page (`threadTranscriptEarlier`). `true` when the page holds nothing
+// of the thread yet, or `through` when it is also to open on a message it was left at: the answer then reaches
+// back to that `sourceId`'s turn. Otherwise the `beforeCursor` of what the page holds, and the answer starts
+// where that does, so messages arriving never push one off the top of what is being read. It never reaches
+// further back than the latest window. Left out, the answer is the latest window.
+export const RecentTranscript = z.union([
+  z.literal(true),
+  TranscriptPageCursor,
+  z.object({ through: z.string().min(1).max(768) }).strict(),
+])
+export type RecentTranscript = z.infer<typeof RecentTranscript>
+
+export const TranscriptInput = z.object({ slug: ThreadSlug, recent: RecentTranscript.optional() }).strict()
+export type TranscriptInput = z.infer<typeof TranscriptInput>
+
 export const TranscriptEarlierInput = z.object({
   slug: ThreadSlug,
   cursor: TranscriptPageCursor,
@@ -10777,6 +10935,9 @@ const SocketTranscriptClientMsg = z.discriminatedUnion("t", [
     // with a `transcript-tail` against it — only what the client lacks, or nothing but the page when
     // it lacks nothing — instead of the whole window. Sent only to such a server.
     held: z.array(z.string().min(1).max(16)).max(SOCKET_HELD_MAX_MESSAGES).optional(),
+    // The pushes carry the RECENT window (RecentTranscript above), never the latest one whole. Sent only to
+    // a server that said `transcriptRecent` in its hello.
+    recent: RecentTranscript.optional(),
   }).strict(),
   z.object({ t: z.literal("unsub"), topic: z.literal("transcript"), slug: SocketTranscriptSlug }).strict(),
 ])
@@ -10839,10 +11000,10 @@ export type BoardResyncReason = "boot" | "expired" | "ahead" | "oversized"
 export type TranscriptPushPage = Omit<TranscriptPage, "messages" | "editedFiles" | "worktreeChanges" | "scratch">
 
 export type SocketServerMsg =
-  // `transcriptHeld` and `ping`: this server takes a `sub` that names the window held, and answers a
-  // `ping`. A server from before either leaves them out, and the client sends neither (a strict server
-  // closes the socket on a field or a message it does not know).
-  | { t: "hello"; bootId: string; seq: number; transcriptHeld?: true; ping?: true }
+  // `transcriptHeld`, `transcriptRecent` and `ping`: this server takes a `sub` that names the window held or
+  // asks for the recent one, and answers a `ping`. A server from before one leaves it out, and the client does
+  // not send it (a strict server closes the socket on a field or a message it does not know).
+  | { t: "hello"; bootId: string; seq: number; transcriptHeld?: true; transcriptRecent?: true; ping?: true }
   | { t: "board-resync"; reason: BoardResyncReason }
   | { t: "event"; event: ServerEvent }
   | { t: "transcript"; slug: ThreadSlug; messages: TranscriptMessage[]; page?: TranscriptPushPage }

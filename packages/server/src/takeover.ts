@@ -3,6 +3,7 @@
 // Kept apart from the router so the reply is testable without a server: it is the whole of what the new
 // worker is told about the thread it now continues, so what it names must match what was moved.
 import type { LimitFault } from "./backend/types.ts"
+import { limitStopName } from "./backend/usage-limit.ts"
 import { harnessName, questionRenameText } from "./handoff-digest.ts"
 import type { TakeoverMoves } from "./storage.ts"
 
@@ -10,15 +11,11 @@ import type { TakeoverMoves } from "./storage.ts"
  *  not stop on a limit Frizz recorded. */
 export function limitStopLine(fault: LimitFault | undefined): string | undefined {
   if (!fault) return undefined
-  const which = fault.window === "session" ? "its five-hour usage limit"
-    : fault.window === "weekly" ? "its weekly usage limit"
-    : fault.window === "model" ? `its ${fault.model ?? "model"} usage limit`
-    : "a usage limit"
   const at = Number.isFinite(Date.parse(fault.at)) ? ` at ${new Date(fault.at).toISOString().slice(0, 16).replace("T", " ")}Z` : ""
   const reset = fault.resetClock
     ? `, which resets at ${String(fault.resetClock.hour).padStart(2, "0")}:${String(fault.resetClock.minute).padStart(2, "0")} (${fault.resetClock.timeZone})`
     : ""
-  return `It stopped on ${which}${at}${reset}.`
+  return `It stopped on ${limitStopName(fault)}${at}${reset}.`
 }
 
 export interface TakeoverOrientationInput {

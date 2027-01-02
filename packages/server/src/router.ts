@@ -2,7 +2,7 @@ import { readFileSync, realpathSync, statSync, type Stats } from "node:fs"
 import { isAbsolute, join, resolve } from "node:path"
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
-import { doneAfter, doneMatching, threadsBySlug, threadsNamed, windowBoard } from "./board-window.ts"
+import { doneAfter, doneMatching, restingChildrenNamed, restingChildrenOf, threadsBySlug, threadsNamed, windowBoard } from "./board-window.ts"
 import { newestFirst, offBoardSessions, searchHistory, sessionHistoryOf, type HistorySession, type SessionHistory } from "./session-history.ts"
 import type { MessageHit } from "./transcript-search-index.ts"
 import { query, mutation, RpcRefusal } from "@frizz/rpc/server"
@@ -22,6 +22,8 @@ import {
   SearchTranscriptsResult,
   OpenSessionInput,
   OpenSessionResult,
+  BoardChildrenInput,
+  BoardChildrenPage,
   BoardThreadsInput,
   BoardThreadsResult,
   BoardDeltasResult,
@@ -182,12 +184,16 @@ import {
   TranscriptPage,
   ThreadFiles,
   TranscriptEarlierInput,
+  TranscriptInput,
   ClaudeModel,
   ChangelogResult,
   CodexModel,
   ProviderQuota,
   OpencodeUsage,
+  ThreadAccounts,
   QuotaSnapshot,
+  UseAccountInput,
+  UseAccountResult,
   MachineStatus,
   AuthSnapshot,
   AccountLogoutInput,
@@ -383,8 +389,9 @@ import { createGithubHovercardService } from "./github-hovercard.ts"
 import { cancelGithubSignIn, clearGithubCredential, githubAppClientId, githubCredentialStatus, githubSignInState, startGithubSignIn } from "./github-credential.ts"
 import { resolveLegacyThreadFile, openScratchFile, type ScratchFileHandle, scratchDirRelPath, claudeResumeOptions, type DispatchOptions, forkOrientation, forkTitle, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
 import { readCodexModels } from "./backend/codex-models.ts"
+import { refreshCodexModels } from "./backend/codex-models-refresh.ts"
 import { sharedChangelogReader } from "./changelog.ts"
-import { peekClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
+import { confirmedClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
 import { deliverableInputText } from "./backend/claude-agent-sdk-protocol.ts"
 import { claudeModelStanding, claudeModelUpgradeBlock, claudeModelUpgradeDue, claudeModelUpgradeRefusal, claudeUpgradeCandidate, SERVER_STARTED_AT_MS } from "./backend/claude-model-upgrade.ts"
 import { log as frizzLog } from "./logging.ts"
@@ -398,6 +405,7 @@ import { claudeLiveWorkHold, hibernationVerdict } from "./thread-hibernation.ts"
 import type { CodexSandboxMode } from "./backend/codex-app-server.ts"
 import { readQuota, withHelperAccounts } from "./quota.ts"
 import { spawnQuotaRefusal } from "./spawn-quota.ts"
+import { threadAccountOf, type ThreadAccount } from "./account-helper.ts"
 import { readAuthSnapshot } from "./backend/auth-status.ts"
 import { liveThreadsForBackend, runProviderLogout } from "./backend/account-actions.ts"
 import { accountLogins } from "./backend/account-login.ts"
@@ -534,6 +542,7 @@ export function githubDispatcherRequest(
       backend: input.backend,
       model: input.model,
       effort: input.effort,
+      ...(input.account ? { account: input.account } : {}),
     },
     options: { backend: input.backend, sessionId: item.sessionId },
   }
@@ -1246,6 +1255,14 @@ async function transcriptHitTitles(board: Pick<AppContext["board"], "snapshot">,
 /** An outside session as the palette is sent it. */
 const olderSessionView = (s: HistorySession) => ({ id: s.id, backend: s.backend, title: s.title, titleAuto: s.titleAuto, modifiedAt: new Date(s.modifiedMs).toISOString() })
 
+// What a Codex model menu lists, for the prompt box and for a running thread alike. The refresh has the
+// pinned runtime write the file again when it is old or another Codex wrote it, and holds the answer up only
+// while there is nothing but the fallback to give (codex-models-refresh.ts).
+async function currentCodexModels(ctx: AppContext) {
+  await refreshCodexModels({ codexBin: ctx.codexBin, codexVersion: ctx.codexVersion })
+  return readCodexModels(undefined, ctx.codexVersion)
+}
+
 export function createRouter(ctx: AppContext) {
   const frizzDir = projectFrizzDir(ctx.project.dir)
   // Roots for the file-OPEN action + the inline-code path classifier (see openableFileRoots): shared so
@@ -1451,6 +1468,7 @@ export function createRouter(ctx: AppContext) {
       : undefined
     const id = randomUUID()
     const fromParent = !sent.from.project && target.parent_slug === sent.from.slug
+    const parentWork = fromParent && !sent.roleChange
     const message = formatThreadMessage(sent.from, sent.message, { tighter, ask: sent.ask, inboxId: id, roleChange: sent.roleChange, fromParent })
     const label = sent.ask ? `${sent.ask.kind} ${sent.ask.id}: ` : ""
     const preview = tighter ? "Sender has tighter permissions; open for details" : deliverableInputText(sent.message).trim().replace(/\s+/g, " ").slice(0, 120)
@@ -1460,7 +1478,7 @@ export function createRouter(ctx: AppContext) {
     // holds it durably and sends it, under this inbox id.
     const deliverable = deliverableInputText(message)
     const held = delivery === "resting"
-      ? ctx.scheduler?.holdThreadMessage?.({ slug: target.slug, sessionId: target.session_id, id, message: deliverable, sender: peer.sender })
+      ? ctx.scheduler?.holdThreadMessage?.({ slug: target.slug, sessionId: target.session_id, id, message: deliverable, sender: peer.sender, ...(parentWork ? { fromParent: true } : {}) })
       : undefined
     if (held) {
       recordInboxMessage(ctx.storage, target, { ...peer, message: deliverable, receivedAt: Date.now() })
@@ -1471,7 +1489,7 @@ export function createRouter(ctx: AppContext) {
     // Marked before the send, whose reply can rest before the send returns (refileDoneAfterPeerReply).
     if (delivery === "reopened") reopenedByPeer.add(target.slug)
     try {
-      await deliverFollowUp({ slug: target.slug, sessionId: target.session_id, message }, { peer })
+      await deliverFollowUp({ slug: target.slug, sessionId: target.session_id, message }, { peer, ...(parentWork ? { fromParent: true } : {}) })
     } catch (err) {
       reopenedByPeer.delete(target.slug)
       finishInboxDelivery(ctx.storage, target, id, false)
@@ -1623,9 +1641,22 @@ export function createRouter(ctx: AppContext) {
 
   // A project launch prefix may supply a different account. As with the sign-in
   // preflight, the local account says nothing about that worker.
-  function quotaRefusal(backend: Backend, model?: string) {
+  function quotaRefusal(backend: Backend, model?: string, account?: ThreadAccount) {
     if (hasLaunchPrefix(ctx.getSettings(), backend)) return
-    return spawnQuotaRefusal(ctx.spawnQuota, backend, model)
+    return spawnQuotaRefusal(ctx.spawnQuota, backend, model, undefined, account)
+  }
+
+  /** The account `--account` names, or a refusal a worker can act on. dispatch.ts startingAccount has the rule
+   *  for a thread nobody named one for; this is only the lookup, made early enough to read its quota. */
+  async function spawnAccount(backend: Backend, named: string | undefined): Promise<ThreadAccount | undefined> {
+    if (!named) return undefined
+    if (backend !== "claude") throw new RpcRefusal("only a Claude thread can be started on a named account")
+    if (!ctx.accountHelper?.threadAccount) throw new RpcRefusal("no account helper is configured on this machine")
+    try {
+      return await ctx.accountHelper.threadAccount(named)
+    } catch (error) {
+      throw new RpcRefusal(error instanceof Error ? error.message : String(error))
+    }
   }
 
   /** Who wrote the prompt a new thread opens on: the human, or a thread that asked for it. */
@@ -1660,7 +1691,8 @@ export function createRouter(ctx: AppContext) {
         },
       },
       async () => {
-        const refusal = await quotaRefusal(resolvedBackend, input.model ?? ctx.getSettings().model)
+        const account = await spawnAccount(resolvedBackend, input.account)
+        const refusal = await quotaRefusal(resolvedBackend, input.model ?? ctx.getSettings().model, account)
         if (refusal) throw new RpcRefusal(refusal)
         const made = await startThread({ thread: from }, input, { backend: input.backend ?? inferred, permissionMode })
         if (pin) {
@@ -2192,6 +2224,8 @@ export function createRouter(ctx: AppContext) {
   // would be a second set of runtime branches to keep in step.
   function deliverFollowUp(sent: z.infer<typeof FollowUpInput>, opts: {
     peer?: { id: string; sender: string; preview: string }
+    /** Verified by receiveThreadMessage: this child's parent sending it work (not a role change). */
+    fromParent?: boolean
     release?: boolean
     questions?: readonly string[]
     todos?: readonly { id: string; done: boolean }[]
@@ -2294,11 +2328,14 @@ export function createRouter(ctx: AppContext) {
       // Claude row and an app-server Codex row both return from their own branch below, so anything
       // that must hold for every runtime has to run before the split.
       //
-      // NOT FOR ANOTHER THREAD'S MESSAGE (2026-12-17). The un-park is the human's "now" outranking their own
-      // "not now"; a colleague's note is neither, and clearing the snooze on it brought a standing thread
-      // the human had parked back into their queue on every note it took. Its reply stays out of the queue
-      // anyway (board peerReplyRest), and the snooze still ends at its own deadline.
-      if (row && !fromThread) wakeParkedThreadForFollowUp(ctx, row)
+      // NOT FOR A COLLEAGUE'S MESSAGE (2026-12-17). The un-park is the operator's "now" outranking
+      // "not now": the human's for an ordinary thread, and the parent's for its child (`opts.fromParent`,
+      // 2026-12-29), whose sign-off goes straight back to that parent and would otherwise be held behind
+      // a stale snooze (such as `frizzctl snooze self --for 30d`). A colleague's note is neither, and
+      // clearing the snooze on it brought a standing thread the human had parked back into their queue
+      // on every note it took. Its reply stays out of the queue anyway (board peerReplyRest), and the
+      // snooze still ends at its own deadline.
+      if (row && (!fromThread || opts.fromParent)) wakeParkedThreadForFollowUp(ctx, row)
       // Authored by receiveThreadMessage, never inferred from a pasted envelope.
       if (row && opts.peer) recordInboxMessage(ctx.storage, row, { ...opts.peer, message: input.message, receivedAt: Date.now() })
       // Every Codex follow-up flows through the app-server bridge — no terminal composer, no queue, no
@@ -2490,7 +2527,7 @@ export function createRouter(ctx: AppContext) {
         // undelivered send, so a steer never restarts anything.
         const upgradeCandidate = claudeUpgradeCandidate({ stateDir: ctx.project.stateDir, projectId: ctx.project.id, storage: ctx.storage, telemetry: ctx.tailer.get(input.slug), bridge: ctx.claudeBroker }, row)
         const upgrade = upgradeCandidate
-          ? claudeModelUpgradeDue(upgradeCandidate, { catalogue: peekClaudeModels(), nowMs: Date.now(), serverStartedAtMs: SERVER_STARTED_AT_MS })
+          ? claudeModelUpgradeDue(upgradeCandidate, { catalogue: confirmedClaudeModels(), nowMs: Date.now(), serverStartedAtMs: SERVER_STARTED_AT_MS })
           : undefined
         if (upgrade?.due) frizzLog.info("server", `${input.slug}: compacted on ${upgrade.from}; this follow-up starts a fresh worker on ${upgrade.to}`)
         // Another thread's message wakes a sleeping one as a timer does, so it compacts first on the same
@@ -4208,6 +4245,17 @@ export function createRouter(ctx: AppContext) {
       handler: async ({ input }) => ({ threads: threadsBySlug(await ctx.board.snapshot(), input.slugs) }),
     }),
 
+    // The resting children a page's board left out (BoardSnapshot.restingChildren): a thread's as it is
+    // shown, or the ones the command palette's search names.
+    boardChildren: query({
+      input: BoardChildrenInput,
+      output: BoardChildrenPage,
+      handler: async ({ input }) => {
+        const board = await ctx.board.snapshot()
+        return "query" in input ? restingChildrenNamed(board, input.query, 100, input.before) : { threads: restingChildrenOf(board, input.parents) }
+      },
+    }),
+
     // What changed after a board the client holds, as the catch-up a socket's resume sends — what the
     // Console polls for a project whose /ws never opened (@frizz/shared BoardDeltasResult has the why).
     boardDeltas: query({
@@ -4237,13 +4285,13 @@ export function createRouter(ctx: AppContext) {
     // The full conversation, parsed mechanically from the session JSONL. Chat-first UI renders
     // this by default; the raw terminal is the power-user toggle.
     threadTranscript: query({
-      input: SlugInput,
+      input: TranscriptInput,
       output: TranscriptPage,
       handler: async ({ input }) => {
         // Registry row → its session's transcript; foreign slug (a session id) → resolved directly; else [].
         // backendFor routes a codex thread through the codex rollout reader (else it renders empty).
         await transcriptFoldCaughtUp(ctx.project, ctx.storage, input.slug, ctx.backendFor)
-        const page = await readLatestThreadTranscriptPageWithFiles(ctx.project, ctx.storage, input.slug, ctx.backendFor)
+        const page = await readLatestThreadTranscriptPageWithFiles(ctx.project, ctx.storage, input.slug, ctx.backendFor, input.recent)
         return retireOpsInPage(input.slug, projectTranscriptPageAgentLifecycles(page, (id) => ctx.tailer.subAgent(input.slug, id), (taskId) => ctx.tailer.subAgentByTaskId?.(input.slug, taskId), ctx.sessionPeerThread))
       },
     }),
@@ -5109,7 +5157,7 @@ export function createRouter(ctx: AppContext) {
         if (!parent || (parent.backend ?? "claude") !== input.backend) return {}
         const inherit = input.model === "inherit" || (!input.model && input.backend === "codex")
         const model = inherit ? parent.model ?? undefined : input.model
-        return { refused: await quotaRefusal(input.backend, model) }
+        return { refused: await quotaRefusal(input.backend, model, threadAccountOf(parent)) }
       },
     }),
 
@@ -5145,7 +5193,8 @@ export function createRouter(ctx: AppContext) {
           const target = resolveSpawnTarget(input)
           await validateSpawnTarget(target.backend, target.model, input.effort)
           const kind = target.backend
-          const refused = await quotaRefusal(kind, target.model ?? ctx.getSettings().model)
+          const account = await spawnAccount(kind, input.account) ?? (kind === "claude" ? threadAccountOf(sender) : undefined)
+          const refused = await quotaRefusal(kind, target.model ?? ctx.getSettings().model, account)
           if (refused) return { refused }
           const inherited = kind === (sender.backend ?? "claude")
             ? PermissionMode.safeParse(sender.permission_pending ?? sender.permission_mode)
@@ -5301,6 +5350,16 @@ export function createRouter(ctx: AppContext) {
         } catch (error) {
           throw new RpcRefusal(error instanceof Error ? error.message : String(error))
         }
+        const account = threadAccountOf(row)
+        let credentialDir: string | undefined
+        if (account) {
+          try {
+            credentialDir = await ctx.accountHelper?.credentialDir?.(account)
+          } catch (error) {
+            throw new RpcRefusal(error instanceof Error ? error.message : String(error))
+          }
+          if (!credentialDir) throw new RpcRefusal(`no account helper can sign in as ${account.name}`)
+        }
         const id = randomUUID()
         ctx.storage.addThreadAside({ id, slug: input.slug, question: input.question, askedAtMs: Date.now() }, ASIDE_KEEP)
         asides.start({
@@ -5312,6 +5371,7 @@ export function createRouter(ctx: AppContext) {
           cwd: ctx.project.dir,
           executable: resolveClaudeExecutableAbsolute(ctx.claudeBin ?? "claude"),
           ...(launchPrefix.length ? { launchPrefix } : {}),
+          ...(credentialDir ? { credentialDir } : {}),
           question: input.question,
           ...(row.model ? { model: row.model } : {}),
           onChange: (p: AsideProgress) => void ctx.storage.updateThreadAside(id, { status: p.status, answer: p.answer, steps: JSON.stringify(p.steps), error: p.error ?? null }),
@@ -5700,7 +5760,7 @@ export function createRouter(ctx: AppContext) {
         const claudeModels = row.backend === "claude"
           ? await readClaudeModels({ claudeBin: ctx.claudeBin, cwd: ctx.project.dir })
           : undefined
-        return threadProfileOptions(row.backend, claudeModels, readCodexModels(undefined, ctx.codexVersion))
+        return threadProfileOptions(row.backend, claudeModels, row.backend === "codex" ? await currentCodexModels(ctx) : undefined)
       },
     }),
 
@@ -5903,10 +5963,14 @@ export function createRouter(ctx: AppContext) {
       input: UpgradeThreadModelInput,
       output: UpgradeThreadModelResult,
       handler: async ({ input }) => {
+        // The offer may be drawn from the list the last server kept; taking it asks this server's runtime.
+        if (!confirmedClaudeModels()) await readClaudeModels({ claudeBin: ctx.claudeBin, cwd: ctx.project.dir })
         const row = currentOwnedSession(input.slug, input.sessionId)
         if (!row || !isBrokerClaudeRow(row)) throw new Error("Only a Claude thread Frizz runs can be upgraded")
         const telemetry = ctx.tailer.get(input.slug)
-        const newer = claudeModelStanding(telemetry?.model, peekClaudeModels())?.newer
+        const models = confirmedClaudeModels()
+        if (!models) throw new Error("Claude Code did not say which models it runs. Try again in a moment")
+        const newer = claudeModelStanding(telemetry?.model, models)?.newer
         if (!newer) throw new Error("This thread already runs the newest edition of its model")
         const candidate = claudeUpgradeCandidate({ stateDir: ctx.project.stateDir, projectId: ctx.project.id, storage: ctx.storage, telemetry, bridge: ctx.claudeBroker }, row)
         // No live worker: the next turn already forks from the current pin. Nothing to retire.
@@ -8012,11 +8076,11 @@ export function createRouter(ctx: AppContext) {
     }),
 
     // The selectable Codex models + PER-MODEL effort options, read fresh (short TTL) from the
-    // authoritative ~/.codex/models_cache.json so the picker tracks codex's own catalogue instead of a
+    // authoritative ~/.codex/models_cache.json so the picker tracks codex's own catalog instead of a
     // hand-maintained list. Degrades to a minimal fallback (never throws) when the cache is absent.
     codexModels: query({
       output: z.array(CodexModel),
-      handler: async () => readCodexModels(undefined, ctx.codexVersion),
+      handler: () => currentCodexModels(ctx),
     }),
 
     // Frizz's release notes, from its GitHub releases (changelog.ts). Machine-wide: every project's router
@@ -8101,6 +8165,15 @@ export function createRouter(ctx: AppContext) {
         return ctx.antigravityBridge.models(ctx.project.dir, { refresh: input?.refresh === true })
       },
     }),
+    // The accounts a new Claude thread may be started on (account-helper.ts): none, and so no control for
+    // them, unless the operator turned the choice on.
+    threadAccounts: query({
+      output: ThreadAccounts,
+      handler: async () => {
+        const list = await ctx.accountHelper?.threadAccounts?.()
+        return list ? { list } : {}
+      },
+    }),
     // What the Antigravity account has left, from `agy`'s own `/usage` report (held in the bridge). Not in
     // `quota`, which every gauge polls: reading this starts the CLI, so only a gauge standing on an
     // Antigravity model asks.
@@ -8146,8 +8219,19 @@ export function createRouter(ctx: AppContext) {
       handler: async ({ input }) => withHelperAccounts(await readQuota({ claudeBin: ctx.claudeBin, codexBin: ctx.codexBin, force: input?.force }), ctx.accountHelper),
     }),
 
-    // This machine's disk, uptime, processor, memory and battery, for Settings' computer page and Storage row. Asked only while
-    // Settings is open.
+    // "Use this account" on the usage card: the account helper makes the account the human picked active, and
+    // every thread the old one stopped continues on it. The one thing about an account the human cannot ask
+    // an agent for: with the account in use refused, no agent runs.
+    useAccount: mutation({
+      input: UseAccountInput,
+      output: UseAccountResult,
+      handler: async ({ input }) => ctx.accountHelper
+        ? ctx.accountHelper.use(input.provider, input.id)
+        : { outcome: "none" as const, reason: "No account helper is set up" },
+    }),
+
+    // This machine's disk, uptime, processor, memory and battery, for Settings' readings of it on the phone and the
+    // desktop. Asked only while Settings is open.
     machineStatus: query({
       input: z.object({}).strict().optional(),
       output: MachineStatus,

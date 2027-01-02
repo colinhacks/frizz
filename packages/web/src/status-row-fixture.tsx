@@ -27,8 +27,9 @@ import "./styles.css"
 //   ?state=longemail  — an account address past the popover's width, to check the truncation
 //   ?state=accounts       — an account helper's accounts under Claude's windows: the one in use, one spent on
 //                       its weekly and one on its 5h, one spent with no reading, one bound by a low weekly,
-//                       one with no 5h reading, one whose plan has no 5h limit, one that needs a sign-in, and an
-//                       address long enough to truncate
+//                       one with no 5h reading, one whose plan has no 5h limit, one that needs a sign-in, one
+//                       whose plan has ended, and an address long enough to truncate. The helper can switch to
+//                       one the reader picks: it refuses the last two, and answers after ?usems (400)
 //   ?state=weeklyaccounts
 //                     — an account helper whose accounts report a weekly window and no 5h one: the list has one
 //                       column. The helper keeps two of them back at 5%. Codex keeps its single account's bars below it
@@ -87,6 +88,7 @@ const quota =
           helperAccounts: {
             helper: "accounts-helper",
             active: "b",
+            canUse: true,
             accounts: [
               { id: "a", label: "personal@example.com", state: "spent", detail: "weekly 100%", windows: windows(60, 100, undefined, 3.5, 1.3) },
               { id: "b", label: "work@example.com", state: "ok", windows: windows(17, 38, undefined, 1.25, 4.2) },
@@ -96,6 +98,7 @@ const quota =
               { id: "h", label: "team@example.com", state: "ok", unlimited: ["5h"], windows: windows(0, 30, undefined, 2, 3.6).slice(1) },
               { id: "g", label: "paused@example.com", state: "spent", windows: [] },
               { id: "d", label: "old@example.com", state: "needs-login", detail: "refresh token rejected", windows: [] },
+              { id: "i", label: "ended@example.com", state: "error", problem: "no-plan", detail: "The plan has ended or a payment is past due. Checked again every 5 minutes.", windows: [] },
             ],
           },
         },
@@ -219,6 +222,17 @@ window.fetch = async (input, init) => {
   if (url.pathname === "/_frizz/rpc/runtimeDownloadChips") return json({ result: downloadChips })
   // Every RPC response is the {result} envelope, never the payload bare.
   if (url.pathname === "/_frizz/rpc/quota") return json({ result: quota })
+  if (url.pathname === "/_frizz/rpc/useAccount") {
+    await new Promise((resolve) => setTimeout(resolve, Number(params.get("usems") ?? 400)))
+    const { id } = JSON.parse(String(init?.body)) as { id: string }
+    const list = quota.claude.helperAccounts!
+    const account = list.accounts.find((a) => a.id === id)!
+    if (account.state === "needs-login") return json({ result: { outcome: "none", reason: `${account.label} needs a sign-in: run \`accounts-helper login\`` } })
+    if (account.state === "error") return json({ result: { outcome: "none", reason: `${account.label} was refused: its plan has ended or a payment is past due` } })
+    list.active = id
+    quota.claude.windows = account.windows
+    return json({ result: { outcome: "switched", label: account.label } })
+  }
   if (url.pathname === "/_frizz/rpc/authStatus") return json({ result: auth })
   if (url.pathname === "/_frizz/rpc/antigravityQuota") return json({ result: antigravityQuota })
   if (url.pathname === "/_frizz/rpc/opencodeUsage") return json({ result: { status: "ok", cost: 5.87, tokens: 807842, sessions: 3 } })

@@ -6,16 +6,17 @@ import { boardLabelCatalog, boardQueuedThread } from "@frizz/shared"
 import { boardThreadsNow, store, threadBySlug, threadSnapshotBySlug } from "./store.ts"
 import { queued } from "./groups.ts"
 import { partitionBoard } from "./lib/boardPartition.ts"
-import { childThreadsOf } from "./lib/childThreads.ts"
+import { childThreadsOf, keepPlaces, missingChildThreads } from "./lib/childThreads.ts"
 import { forksFromKey, forksKey, type ForkRef } from "./lib/forkDividers.ts"
 import { carriesOwedSteps } from "./lib/awaitingPresentation.ts"
 import { openQuestionCount } from "./lib/questionsFeed.ts"
-import { rpc } from "./api/rpc.ts"
+import { isRefusedInput, rpc } from "./api/rpc.ts"
 import { retryTranscriptSocket, subscribeFile, subscribeTranscript, unsubscribeFile, unsubscribeTranscript } from "./api/socket.ts"
 import { transcriptFedBySocket } from "./api/transcript-live.ts"
 import { commitTranscriptPage, threadFilesTicket, ticketTranscriptPage } from "./lib/threadFilesRefresh.ts"
 import { mergeOptimistic, preserveMessageIdentity, isTranscriptStale, newestRenderedAt } from "./lib/transcript-sync.ts"
 import { pendingInteractionsKey } from "./api/interaction-cache.ts"
+import { recentTranscript } from "./lib/recentTranscript.ts"
 import { reconcileLatestPage, type PaginatedTranscriptData } from "./lib/transcriptPagination.ts"
 
 // A transcript message carrying a transient client-only flag: a follow-up we optimistically appended
@@ -199,8 +200,8 @@ export function useQueueCards(): readonly ThreadView[] {
 const childrenNow = new Map<string, readonly ThreadView[]>()
 /** useChildThreads' reading. Exported for its test, which pins the identity rule. */
 export function childThreadsNow(parent: string): readonly ThreadView[] {
-  const next = childThreadsOf(allThreadsNow(), parent)
   const prev = childrenNow.get(parent)
+  const next = keepPlaces(prev, childThreadsOf(allThreadsNow(), parent))
   if (prev && prev.length === next.length && prev.every((t, i) => t === next[i])) return prev
   if (next.length === 0 && !prev) return next
   childrenNow.set(parent, next)
@@ -211,6 +212,13 @@ export function childThreadsNow(parent: string): readonly ThreadView[] {
 export function useChildThreads(parent: string): readonly ThreadView[] {
   const read = () => childThreadsNow(parent)
   // The server reading too: the rail is rendered to a string in its tests (renderToString).
+  return useSyncExternalStore(onStoreChange, read, read)
+}
+
+/** How many more children `parent` has than useChildThreads lists: ones its board left out, until they are read
+ *  (lib/doneHistory.ts useRestingChildren). Every one of them is at rest. */
+export function useMissingChildThreads(parent: string): number {
+  const read = () => missingChildThreads(allThreadsNow(), threadSnapshotBySlug(parent))
   return useSyncExternalStore(onStoreChange, read, read)
 }
 
@@ -428,7 +436,14 @@ export function latestConfirmation(dataUpdatedAt: number | undefined, newestRend
 // Preserve optimistic sends across a poll refetch too (not just the socket push) — see mergeOptimistic.
 async function fetchTranscript(qc: QueryClient, slug: string): Promise<TranscriptData> {
   const ticket = threadFilesTicket(slug)
-  const res = await rpc.threadTranscript({ slug })
+  const recent = recentTranscript(slug, qc.getQueryData<PaginatedTranscriptData>(["transcript", slug]))
+  // A tab outlives the server it was loaded from, and one from before `recent` refuses the field.
+  const res = recent === undefined
+    ? await rpc.threadTranscript({ slug })
+    : await rpc.threadTranscript({ slug, recent }).catch((error: unknown) => {
+        if (!isRefusedInput(error)) throw error
+        return rpc.threadTranscript({ slug })
+      })
   const prev = qc.getQueryData<TranscriptData>(["transcript", slug])
   const reconciled = reconcileLatestPage(prev as PaginatedTranscriptData | undefined, res)
   // The page carries the rail's file groups too. Whether they are written is decided when React Query

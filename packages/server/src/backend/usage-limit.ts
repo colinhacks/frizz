@@ -1,4 +1,4 @@
-import type { LimitWindow } from "@frizz/shared"
+import { LIMIT_STOP_NAME, type LimitWindow } from "@frizz/shared"
 // Type-only, so this never becomes a runtime cycle (types.ts reaches back here through tailer.ts).
 import type { LimitFault } from "./types.ts"
 
@@ -159,6 +159,11 @@ function isValidTimeZone(tz: string): boolean {
 // usage-limit stop — including other API errors riding the same synthetic-record channel.
 export function classifyLimitRecord(rec: LimitRecordLike, text: string | undefined): LimitClassification | undefined {
   if (rec.isApiErrorMessage !== true) return undefined
+  // THE ACCOUNT ITSELF IS REFUSED: its plan ended, or a payment is past due. Claude Code 2.1.358 files the
+  // API's 403 under this category, and says a retry or a new sign-in to the same account does not clear it.
+  // It has no window and no reset, but what answers it is what answers a limit: another account, or this one
+  // working again.
+  if (rec.error === "oauth_org_not_allowed") return { window: "plan" }
   // Structural first. The 429 is corroborating, not required: the field is absent on some error
   // records, and `error:"rate_limit"` alone has never appeared on anything but a limit stop.
   if (rec.error !== "rate_limit") return undefined
@@ -380,6 +385,8 @@ const MAX_CLOSED_MS: Record<LimitWindow, number> = {
   session: 5 * 60 * 60_000,
   weekly: 7 * 24 * 60 * 60_000,
   model: 7 * 24 * 60 * 60_000,
+  // A lapsed plan has no reset to measure from. A week is how long Frizz still means to continue it by itself.
+  plan: 7 * 24 * 60 * 60_000,
   unknown: 5 * 60 * 60_000,
 }
 
@@ -400,6 +407,20 @@ export function limitFaultIsStale(fault: Pick<LimitFault, "window" | "at" | "res
     return !Number.isFinite(resetAt) || nowMs - resetAt > LIMIT_RESUME_GRACE_AFTER_RESET_MS
   }
   return limitPauseIsStale(fault.codex ? "weekly" : fault.window, Date.parse(fault.at), nowMs)
+}
+
+/** What a thread stopped on, in the lines another worker reads: a child's handoff to its parent
+ *  (scheduler.ts childLimitStop) and a takeover's digest (takeover.ts limitStopLine). */
+export function limitStopName(fault: Pick<LimitFault, "window" | "model" | "codex">, provider?: string): string {
+  if (fault.codex) return fault.codex === "credits" ? "its Codex workspace credit limit" : "its Codex usage limit"
+  const its = provider ? `its ${provider}` : "its"
+  switch (fault.window) {
+    case "session": return `${its} 5-hour usage limit`
+    case "weekly": return `${its} weekly usage limit`
+    case "model": return `${its} ${fault.model ?? "model"} usage limit`
+    case "plan": return LIMIT_STOP_NAME.plan
+    case "unknown": return provider ? `${its} usage limit` : LIMIT_STOP_NAME.unknown
+  }
 }
 
 export interface LimitAutoResume {

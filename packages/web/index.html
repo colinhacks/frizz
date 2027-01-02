@@ -162,6 +162,21 @@
         }, true)
       })()
     </script>
+    <!-- Opened from an iPhone's Home Screen and held upright, the page reaches under the home bar, and iOS
+         says how tall that bar is only to a page that asks for the whole screen (measured on iOS 27.3:
+         env(safe-area-inset-bottom) is 0 without this and 34px with it). Not sideways, where the whole
+         screen would put the page under the camera too. It writes only its own word of the tag: a linked page
+         keeps another there while it is open (PageFeedbackPage.tsx useSteadyZoom), and the phone can turn under it. -->
+    <script>
+      if (navigator.standalone) {
+        const viewport = document.querySelector("meta[name=viewport]")
+        const cover = ", viewport-fit=cover"
+        const upright = matchMedia("(orientation: portrait)")
+        const fit = () => { viewport.content = viewport.content.replace(cover, "") + (upright.matches ? cover : "") }
+        upright.addEventListener("change", fit)
+        fit()
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>
@@ -174,8 +189,8 @@
          phone's own placeholders now: on a board, the list's rows between the header and the bar
          (BoardSkeleton.tsx PhoneBoardSkeleton); on a THREAD'S ADDRESS, the thread's parts over the whole
          screen, the header's, the conversation's and the prompt bar's (ThreadSkeleton.tsx). A desktop, a
-         status list and anything else draw nothing here, as before. The query, the places and the
-         placeholders' shapes are checked against the app's own by bootMark.guard.test.ts. -->
+         status list, an agent's linked page and anything else draw nothing here. The query, the places, the
+         placeholders' shapes and what each address draws are checked by bootMark.guard.test.ts. -->
     <div id="frizz-boot-mark" hidden aria-hidden="true"></div>
     <script>
       ;(() => {
@@ -184,12 +199,15 @@
         // The questions view's address, a board's `/questions` (lib/router.ts QUESTIONS_PATH), and not a project
         // that happens to be named questions.
         const questionsView = /^\/(?:project\/[^/]+|console)\/questions\/?$/.test(path)
+        // An agent's HTML page, under its thread's address (lib/pageRoute.ts isThreadPageAddress). It has no
+        // placeholder of its own to take these parts off, so they covered it until the deadline (2027-01-01).
+        const linkedPage = /^(?:\/project\/[^/]+)?\/thread\/[^/]+\/page\/?$/.test(path)
         const board = path === "/console" || path.startsWith("/console/") || path.startsWith("/project/") || path.startsWith("/thread/")
         const phone = typeof matchMedia === "function" && matchMedia("(max-width: 700px), (pointer: coarse) and (max-height: 500px)").matches
         // The bones are drawn by the app's stylesheet (styles.css § Placeholders). The dev server injects
         // its styles from script, so a dev page has none yet and draws nothing here.
         const styled = !!document.querySelector('link[rel="stylesheet"][href^="/assets/"]')
-        if (!board || !phone || !styled || /\/status\//.test(path)) return mark.remove()
+        if (!board || !phone || !styled || linkedPage || /\/status\//.test(path)) return mark.remove()
         const thread = /\/thread\/[^/]/.test(path) || !!new URLSearchParams(location.search).get("thread")
         // Every bone breathes in the app's phase (Skeleton.tsx PULSE_MS), read off the page's clock.
         const phase = "animation-delay: " + -(performance.now() % 1600) + "ms; "

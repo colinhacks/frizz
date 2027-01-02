@@ -15,6 +15,7 @@ import { describeClaudeBrokerExit, readClaudeBrokerExit, type ClaudeBrokerExitRe
 import type { ClaudeDiagnostic, ClaudeLiveWork, ClaudeMcpReload, ClaudeMcpServerReading, ClaudePermissionDecision, ClaudePermissionRequest, ClaudeQueryEvent, ClaudeSkillInfo } from "./claude-agent-sdk-protocol.ts"
 import { CLAUDE_AGENT_SDK_MAX_INPUT_BYTES, CLAUDE_BROKER_CAPABILITY_CANCEL_INPUT, CLAUDE_BROKER_CAPABILITY_INPUT_ACK, CLAUDE_BROKER_CAPABILITY_LIST_SKILLS, CLAUDE_BROKER_CAPABILITY_MCP, CLAUDE_BROKER_CAPABILITY_MCP_RELOAD, CLAUDE_BROKER_CAPABILITY_RENAME, CLAUDE_BROKER_CAPABILITY_STOP_TASK, CLAUDE_BROKER_CAPABILITY_SUBAGENT_STEER, deliverableInputText, validateInputMessage } from "./claude-agent-sdk-protocol.ts"
 import type { BrokerRecord, ClaudeBrokerConfig } from "./claude-agent-broker.ts"
+import type { ThreadAccount } from "../account-helper.ts"
 import type { InteractionSessionScope, InteractionStore } from "../interaction-store.ts"
 import {
   CLAUDE_ASK_DENY_MESSAGE,
@@ -133,6 +134,11 @@ export interface ClaudeBrokerBridgeDeps {
    *  codex's `shouldAutoResume` applies). Absent ⇒ `warmUp()` is a no-op, which is what every test and
    *  every registry-less harness wants. */
   ownedSessions?: () => Array<{ threadSlug: string; sessionId: string; cwd: string }>
+  /** The named account a thread's row says it runs on (account-helper.ts). Read here, where every start of a
+   *  process passes, rather than handed in by each message, wake and resume that can cause one. */
+  threadAccount?: (slug: string, sessionId: string) => ThreadAccount | undefined
+  /** The directory holding that account's sign-in, asked at each start. Rejects with the helper's reason. */
+  credentialDir?: (account: ThreadAccount) => Promise<string>
 }
 
 export interface ClaudeSpawnDispatchInput {
@@ -147,6 +153,8 @@ export interface ClaudeSpawnDispatchInput {
   effort?: string
   /** Fork another session into this one on its first start (a forked thread). */
   fork?: { from: string; at?: string }
+  /** The named account it starts on. Its row, which every later start reads, is written after this one. */
+  account?: ThreadAccount
 }
 
 // The uuid to hand the SDK for one input. frizz's own deliveryId when it is UUID-shaped (the browser
@@ -167,7 +175,7 @@ function inputIdFor(deliveryId: string | undefined): string {
 
 // Options that shape a FORK (only consulted when attach cold-starts a daemon; ignored when it reattaches
 // to a live one — the running session already carries them). `resume` picks up the on-disk transcript.
-type ForkOpts = Pick<ClaudeSpawnDispatchInput, "appendSystemPrompt" | "model" | "effort" | "fork"> & {
+type ForkOpts = Pick<ClaudeSpawnDispatchInput, "appendSystemPrompt" | "model" | "effort" | "fork" | "account"> & {
   resume?: boolean
   /** Nothing is being said to it yet (`wake`). */
   unsaid?: boolean
@@ -679,7 +687,7 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
     return session
   }
 
-  const attach = async (slug: string, sessionId: string, cwd: string, permissionMode: ClaudeBrokerConfig["permissionMode"], fork: ForkOpts = {}): Promise<ActiveSession> => {
+  const attach = async (slug: string, sessionId: string, cwd: string, permissionMode: ClaudeBrokerConfig["permissionMode"], { account: startedOn, ...fork }: ForkOpts = {}): Promise<ActiveSession> => {
     // fork opts (system prompt / model / effort / resume) AND the worker environment apply only when this
     // call FORKS a fresh daemon; when it adopts a live one (frizz restart), the running session already
     // carries them. FRIZZ_THREAD is per-thread (the slug), so it's stamped here, not in deps.workerEnv.
@@ -730,6 +738,12 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
       // compaction window: the next dispatch or cold resume carries an edit, a running daemon keeps the
       // prefix it was forked with. `~/` resolves against the HOME the worker itself will see.
       launchPrefix: () => launchPrefixArgv(deps.getSettings?.(), "claude", { home: deps.env.HOME || homedir(), cwd, env: deps.env }),
+      account: async () => {
+        const account = startedOn ?? deps.threadAccount?.(slug, sessionId)
+        if (!account) return undefined
+        if (!deps.credentialDir) throw new Error(`Could not sign in as ${account.name}: no account helper is configured`)
+        return { name: account.name, credentialDir: await deps.credentialDir(account) }
+      },
       ...fork,
     })
     // A RESUME that had to cold-start is the moment frizz discovers a daemon died while nobody was
@@ -889,7 +903,7 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
       // refuses is discarded there with nobody to tell, and for a DISPATCH that means a worker that
       // boots, receives no task at all, and sits idle looking frozen from birth.
       const message = validatedInput({ id: randomUUID(), text: input.prompt })
-      const session = await attachOnce(input.threadSlug, input.sessionId, input.cwd, input.permissionMode ?? "default", { appendSystemPrompt: input.appendSystemPrompt, model: input.model, effort: input.effort, ...(input.fork ? { fork: input.fork } : {}) })
+      const session = await attachOnce(input.threadSlug, input.sessionId, input.cwd, input.permissionMode ?? "default", { appendSystemPrompt: input.appendSystemPrompt, model: input.model, effort: input.effort, ...(input.fork ? { fork: input.fork } : {}), ...(input.account ? { account: input.account } : {}) })
       // Acknowledged like a follow-up: a dispatch whose opening prompt never arrived is a worker that
       // boots with no task and looks frozen from birth, so it must fail the dispatch instead.
       await deliver(session, message)

@@ -105,7 +105,7 @@ export interface TailStateCache {
 // file for the same reason since 2026-11-11 (`lastFence`, `strayFence`, and `unclosedFence` since 2026-12-14).
 // The three sign-off files are what reads a turn that ended on `frizzctl signoff` (2026-12-25).
 const FOLD_SOURCES = [
-  "transcript.ts", "tailer.ts", "human-todos.ts", "backend/claude.ts", "backend/codex.ts", "backend/acp-transcript.ts", "backend/network-block.ts",
+  "transcript.ts", "tailer.ts", "human-todos.ts", "backend/claude.ts", "backend/codex.ts", "backend/acp-transcript.ts", "backend/network-block.ts", "backend/usage-limit.ts",
   "../../shared/src/index.ts", "../../shared/src/question-fence.ts", "../../shared/src/code-fences.ts", "../../shared/src/signal-fence.ts",
   "../../shared/src/sign-off-file.ts", "../../shared/src/signed-off.ts", "../../shared/src/sign-off.ts",
 ]
@@ -129,11 +129,13 @@ let foldSchemaMemo: string | null = null
  * the network block's `offline` cause, without which a tail cached past a connection failure never offers
  * its thread the continue either. v7 (2026-12-13): Claude's `authentication_failed` category raising authFault,
  * without which a tail cached past an expired login never draws its thread the sign-in card. v8:
- * re-read a task notification that erased the evidence of an earlier Claude quota stop.
+ * re-read a task notification that erased the evidence of an earlier Claude quota stop. v9 (2026-12-31):
+ * Claude's `oauth_org_not_allowed` category raising limitFault, without which a tail cached past a plan
+ * that ended never moves its thread to another account.
  */
 export function foldSchemaDigest(dir = import.meta.dirname): string {
   if (foldSchemaMemo) return foldSchemaMemo
-  const schema = "frizz-tail-state-v8"
+  const schema = "frizz-tail-state-v9"
   const hash = createHash("sha256").update(schema + "\0")
   let read = 0
   for (const name of FOLD_SOURCES) {
