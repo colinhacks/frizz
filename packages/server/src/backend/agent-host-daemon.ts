@@ -21,6 +21,9 @@
 //  - A new Frizz runs new code. The host's address is derived from the code it was started from
 //    (agent-host.ts), so an updated Frizz starts its own host beside this one. This one takes no new threads,
 //    keeps the ones it has until they sleep or end, and exits once it is empty.
+//  - A thread started after a logout is in the new login session. Being detached, this process outlives the one
+//    it was started in, and then nothing it starts has DNS or the keychain (login-session.ts). It asks before
+//    each start, and once cut off it does as it would for an update: lets go of its address, takes no new threads.
 //  - Queued output is bounded. A thread's cap is its own (daemon-relay.ts), and `backlog` bounds all of them
 //    together, for the moment every thread is talking and no Frizz is attached to hear any of it.
 //
@@ -33,7 +36,7 @@
 //
 // Control socket, newline-delimited JSON, one request per connection:
 //   frizz -> host:  {t:"start", kind:"claude" | "acp", config}
-//   host -> frizz:  {t:"started", record} | {t:"failed", error}
+//   host -> frizz:  {t:"started", record} | {t:"failed", error} | {t:"cut-off"}
 import { AsyncLocalStorage } from "node:async_hooks"
 import { appendFileSync, mkdirSync, realpathSync, renameSync, statSync, unlinkSync } from "node:fs"
 import { createServer, connect } from "node:net"
@@ -47,6 +50,7 @@ import { createRelayBudget } from "./daemon-relay.ts"
 import { frizzIpcPath } from "./ipc-path.ts"
 import { lazyMcpEnabled, startLazyMcpHost } from "./lazy-mcp-host.ts"
 import { frizzRoots } from "../frizz-paths.ts"
+import { LOGIN_PROBE_MS, MACOS_SERVICE_PROBE, probeLoginSession } from "./login-session.ts"
 import { socketPathOwnership } from "./socket-ownership.ts"
 import { sweepStaleSockets } from "./stale-socket-sweep.ts"
 
@@ -84,6 +88,9 @@ const UNOWNED_LIMIT = 20
 const CLOSING_MS = 3_000
 const LOG_MAX_BYTES = 1024 * 1024
 
+/** This process has no login session any more and its asker has one: the thread belongs in a new host. */
+class CutOffError extends Error {}
+
 function main(config: AgentHostConfig): void {
   const startedAt = Date.now()
   const log = (event: string, fields: Record<string, unknown> = {}): void => {
@@ -112,6 +119,9 @@ function main(config: AgentHostConfig): void {
   const start = async (request: AgentHostStart): Promise<object> => {
     if (Date.now() > request.by) throw new Error("the host got to this session after its asker had given up")
     const key = request.config.recordPath
+    // Asked before the thread's last run is looked for, so nothing is awaited between that and `sessions.set`.
+    const loginProbe = config.loginProbe ?? (process.platform === "darwin" ? MACOS_SERVICE_PROBE : undefined)
+    const cutOff = request.loggedIn === true && loginProbe !== undefined && await probeLoginSession(LOGIN_PROBE_MS, loginProbe) === false
     // The same thread again while its last session is still closing: a resume right behind a stop. Two
     // sessions never write one transcript, so the new one waits for the old one's agent to be gone. Frizz has
     // nearly always signaled that agent already, and it is given a moment to go and say so in its own log
@@ -124,6 +134,10 @@ function main(config: AgentHostConfig): void {
       if (await Promise.race([session.ended.then(() => true), delay(CLOSING_MS, false, { ref: false })])) { /* it went by itself */ }
       else await session.end("replaced")
       if (sessions.get(key) === previous) sessions.delete(key)
+    }
+    if (cutOff) {
+      letGoOfPath()
+      throw new CutOffError("this host's login session is gone")
     }
     const entry: Entry = { key, generation: request.config.generation }
     sessions.set(key, entry)
@@ -187,7 +201,7 @@ function main(config: AgentHostConfig): void {
         (error: unknown) => {
           const message = error instanceof Error ? error.message : String(error)
           log("start-failed", { key: request.config?.recordPath, error: message })
-          answer({ t: "failed", error: message })
+          answer(error instanceof CutOffError ? { t: "cut-off" } : { t: "failed", error: message })
         },
       ).finally(() => { starting--; armLinger() })
     }

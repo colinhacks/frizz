@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { CodexExecutionHealth, CodexUnresponsiveError, MACOS_SERVICE_PROBE, MACOS_SERVICE_PROBE_REPLY_MS, MACOS_SERVICE_PROBE_TIMEOUT_MS } from "./codex-execution-health.ts"
+import { CodexExecutionHealth, CodexUnresponsiveError, MACOS_SERVICE_PROBE_REPLY_MS, MACOS_SERVICE_PROBE_TIMEOUT_MS } from "./codex-execution-health.ts"
+import { MACOS_SERVICE_PROBE } from "./login-session.ts"
 
 test("macOS probes the backend context with a bounded local command, never DNS", async () => {
   const health = new CodexExecutionHealth("darwin", async () => { throw new Error("healthy backend must not probe parent") })

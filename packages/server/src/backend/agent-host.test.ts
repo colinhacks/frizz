@@ -205,12 +205,54 @@ test("a host that stops answering is left alone, and the next thread starts besi
   } finally { process.kill(stuck.hostPid!, "SIGCONT") }
 })
 
-// The bundled file, as a release ships it: an update is a new file, and the threads running under the old one
-// carry on there.
+/** The bundled file, as a release ships it. A test that starts one has a host of its own. */
+async function bundledHost(dir: string): Promise<string> {
+  const entry = join(dir, "agent-host-daemon.js")
+  await build({ ...DAEMON_BUILD_OPTIONS, entryPoints: [fileURLToPath(new URL("./agent-host-daemon.ts", import.meta.url))], outfile: entry })
+  return entry
+}
+
+// A logout leaves the host running with no DNS and no keychain. Each host's probe here fails once the file
+// named for the login session it belongs to is there; macOS's own needs a Mac, and a logout.
+test("a host whose login session is gone keeps its threads, and the next ones start in a new host", { timeout: 60_000, skip: POSIX }, async (t) => {
+  const p = project(t)
+  const entry = await bundledHost(p.dir)
+  const hosts = new Set<number>()
+  t.after(() => { for (const pid of hosts) { try { process.kill(pid, "SIGTERM") } catch {} } })
+  const loggedOut = join(p.dir, "logged-out"), serverLoggedOut = join(p.dir, "server-logged-out")
+  const start = async (session: string, id?: string) => {
+    const ended = `${loggedOut}-${session}`
+    const record = await p.claude({ id, host: { entry, loginProbe: { server: ["/bin/sh", "-c", `test ! -e '${serverLoggedOut}'`], host: ["/bin/sh", "-c", `test ! -e '${ended}'`] } } })
+    hosts.add(record.hostPid!)
+    return record
+  }
+  const before = await start("first")
+  assert.equal((await start("first")).hostPid, before.hostPid, "one host while the session lasts")
+
+  appendFileSync(`${loggedOut}-first`, "")
+  appendFileSync(serverLoggedOut, "")
+  assert.equal((await start("first")).hostPid, before.hostPid, "a server that is cut off too would only start another like it")
+
+  rmSync(serverLoggedOut)
+  const again = randomUUID()
+  const [one, two, ...twice] = await Promise.allSettled([start("second"), start("second"), start("second", again), start("second", again)])
+  assert.ok(one.status === "fulfilled" && two.status === "fulfilled")
+  assert.notEqual(one.value.hostPid, before.hostPid)
+  assert.equal(two.value.hostPid, one.value.hostPid, "one new host, however many asked at once")
+  const started = twice.flatMap((r) => r.status === "fulfilled" ? [r.value] : [])
+  await until("one agent for the thread started twice", () => started.filter((r) => alive(r.daemonPid)).length === 1)
+  assert.ok(await answers(before), "and the old host's threads carry on")
+
+  assert.equal(killBroker(p.dir, before.sessionId), true)
+  const moved = await start("second", before.sessionId)
+  assert.equal(moved.hostPid, one.value.hostPid, "a thread that slept there wakes in the new one")
+  assert.ok(await answers(moved))
+})
+
+// An update is a new file, and the threads running under the old one carry on there.
 test("another build of Frizz starts a host of its own, and the old one keeps its threads", { timeout: 60_000 }, async (t) => {
   const p = project(t)
-  const entry = join(p.dir, "agent-host-daemon.js")
-  await build({ ...DAEMON_BUILD_OPTIONS, entryPoints: [fileURLToPath(new URL("./agent-host-daemon.ts", import.meta.url))], outfile: entry })
+  const entry = await bundledHost(p.dir)
   const before = await p.claude({ host: { entry } })
   const beside = await p.claude({ host: { entry } })
   assert.equal(beside.hostPid, before.hostPid, "the same build shares")
