@@ -219,6 +219,14 @@ function hold(scope: string, threads: ThreadView[], asked: number): void {
 // one of them while the read was out, so what it brings is already old.
 const childReads = new Map<string, Map<string, { reading: boolean; again: boolean }>>()
 
+/**
+ * Is a read of resting children still out? The board may then hold one as it was before the delta that named it, at
+ * a seq that says it is current, so a board kept now would never be told of it again (lib/savedBoards.ts).
+ */
+export function readingChildren(scope: string): boolean {
+  return [...(childReads.get(scope)?.values() ?? [])].some((read) => read.reading)
+}
+
 /** Read a thread's resting children onto the board, once per board read, and have them kept current. */
 export function requestRestingChildren(id: string): void {
   const scope = scopeOf(id)

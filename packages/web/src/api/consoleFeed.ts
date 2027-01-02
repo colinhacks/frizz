@@ -14,7 +14,7 @@ import { invalidateInteractionQueries } from "./interaction-cache.ts"
 import { rpcFor } from "./rpc.ts"
 import { writeTranscriptPush } from "./transcript-push.ts"
 import { cachedMessages, expandBoardDelta, serverTakes, TranscriptTails, WS_PATCH_QUERY, type ServerTakes } from "./wirePatch.ts"
-import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, readFamiliesOf, readResting, setDoneSource } from "../lib/doneHistory.ts"
+import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, readFamiliesOf, readingChildren, readResting, setDoneSource } from "../lib/doneHistory.ts"
 import { boardIsSaved, clearBoardSaved, keepBoard, markBoardSaved, readSavedBoard, stopKeepingBoard } from "../lib/savedBoards.ts"
 import { setSessionSource } from "../lib/sessionHistory.ts"
 import { setMessageSource } from "../lib/messageSearch.ts"
@@ -311,7 +311,7 @@ class ProjectFeed {
     clearBoardSaved(this.project)
     keepBoard(this.project, () => {
       const union = store.board ?? staged
-      if (!union || !this.head || this.boot === null || this.seq < 0 || !active) return null
+      if (!union || !this.head || this.boot === null || this.seq < 0 || !active || readingChildren(this.project)) return null
       const head = { ...this.head }
       const threads = union.threads
       const prefix = threadKey(this.project, "")

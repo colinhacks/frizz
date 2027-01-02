@@ -196,6 +196,33 @@ test("leaving a project keeps its board as it stood", async () => {
   assert.equal((await held("acme"))?.seq, 13)
 })
 
+// Pullfrog on #365: a child thread that stopped as the page was left was kept running, at a seq that said it was current.
+test("a board whose resting children are still being read is not kept", async () => {
+  const { go, consoleFeed } = await app()
+  let seq = 100
+  for (const path of ["/project/acme", "/console"]) {
+    for (const landed of [false, true]) {
+      disk.clear()
+      await go(path)
+      if (path === "/console") consoleFeed.setConsoleProjects(["acme"])
+      await settle()
+      const kid = { ...thread("kid"), parentSlug: "finished", runtime: "running" } as ThreadView
+      await answerBoard("acme", [], ++seq, [thread("finished"), kid])
+      const socket = FakeWebSocket.instances.findLast((each) => each.url.includes("/acme/ws"))!
+      socket.say({ t: "event", event: { type: "board-delta", bootId: "boot", seq: ++seq, upserts: [], removed: [], resting: { finished: ["kid"] } } })
+      await settle()
+      const [read] = inFlight("boardChildren", "acme")
+      assert.ok(read, `${path}: the child it names is read`)
+      if (landed) read.resolve(new Response(JSON.stringify({ result: { threads: [{ ...kid, runtime: "turn-idle" }] } })))
+      await settle()
+      await go("/project/globex")
+      await elapse(0)
+      const kept = await held("acme")
+      assert.deepEqual([kept?.seq, kept?.board.threads.find((t) => t.id === "kid")?.runtime], landed ? [seq, "turn-idle"] : [undefined, undefined], path)
+    }
+  }
+})
+
 test("a write waits for the live board, and one that waited too long is handed back for good", async () => {
   const { go, rpc, withDeliveryRetry } = await app()
   keep("acme", ["old"])
