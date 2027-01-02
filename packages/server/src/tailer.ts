@@ -4037,6 +4037,11 @@ export interface Tailer {
    * untouched thread from a changed one without comparing it field by field.
    */
   get(slug: string, row?: SessionRow): SessionTelemetry | undefined
+  /**
+   * What a finished thread's saved reading says, for the moments after a start when `get` has no answer yet.
+   * The board alone asks: see savedReading in createTailer. Optional, as the members below are.
+   */
+  savedReading?(row: SessionRow): SessionTelemetry | undefined
   // FOREIGN session ids (JSONL files in the project dir with no registry row — maintainer terminals)
   // whose transcript is FRESH (recent mtime): the board lists these as read-only session threads.
   // Keyed by session id (the thread id for a foreign thread IS its session id).
@@ -4578,6 +4583,9 @@ export const UNRESTORED_TAIL_FIELDS: ReadonlySet<string> = new Set([
   // restart test, after the fix looked correct and the row came back anyway.
   "dismissedOps",
 ])
+
+/** A backend whose sub-agent tracker is rebuilt by reading the whole transcript, so its tail state is never restored. */
+const rereadWhole = (row: SessionRow | null | undefined): boolean => row?.backend === "codex" || row?.backend === "antigravity"
 
 /**
  * Is this row filed away in the board's Done section?
@@ -6476,8 +6484,9 @@ export function createTailer(deps: TailerDeps): Tailer {
   }
 
   // The checks and the restore themselves, for the boot's entry above and for a state let go at rest
-  // and wanted back (reviveStub).
-  function hydrateFromEntry(state: TailState, row: SessionRow | null, nativeId: string, entry: TailCacheEntry): boolean {
+  // and wanted back (reviveStub). `onDisk: false` takes the entry without opening the transcript, for a
+  // reading nothing is folded onto (savedReading).
+  function hydrateFromEntry(state: TailState, row: SessionRow | null, nativeId: string, entry: TailCacheEntry, onDisk = true): boolean {
     if (
       entry.sessionId !== (row ? row.session_id : state.sessionId) ||
       entry.nativeSessionId !== nativeId ||
@@ -6493,9 +6502,11 @@ export function createTailer(deps: TailerDeps): Tailer {
     // (`state.codexSubAgents`, a live object with methods) and cannot round-trip it — a restored plain
     // blob has no `.poll`. And resuming the parent fold mid-file would skip the `spawn_agent` records
     // in [0, offset) the tracker rebuilds itself from. Codex threads full-replay exactly as before.
-    if (row?.backend === "codex" || row?.backend === "antigravity") return false
-    const current = measureFence(entry.path, entry.offset)
-    if (!current || !fenceMatches(entry, current)) return false
+    if (rereadWhole(row)) return false
+    if (onDisk) {
+      const current = measureFence(entry.path, entry.offset)
+      if (!current || !fenceMatches(entry, current)) return false
+    }
     const decoded = decodeTailState(entry.state)
     if (!decoded) return false
     // A FORK folded by a build before its cut was applied holds its original's work (TailState.forkCutCrossed).
@@ -6518,6 +6529,7 @@ export function createTailer(deps: TailerDeps): Tailer {
       if (UNRESTORED_TAIL_FIELDS.has(key)) continue
       target[key] = value
     }
+    if (!onDisk) return true
     // THE REBIND THE WIDENING PROMISES. `samePinnedTranscript` accepts an entry from ANOTHER BUCKET —
     // a renamed checkout — and its note says accepting it "also rebinds the state to the bucket the
     // transcript really lives in". It did not: `path` is in UNRESTORED_TAIL_FIELDS (identity comes from
@@ -6548,12 +6560,74 @@ export function createTailer(deps: TailerDeps): Tailer {
     return true
   }
 
+  // ---- a finished thread before this start has read it (2027-01-01) ------------------------------
+  // A start reads the finished threads last, 25 a tick, and until its turn each was on the board with no
+  // reading at all. So every one of them changed once in the first seconds, and went out whole to every open
+  // page, since a page may lack a finished thread (board-window.ts patchedBoardDelta). Its saved reading is
+  // what this start comes to as well, unless the transcript has been written to since, and then the read says
+  // so and that thread is sent.
+  // The board's alone to ask, and never for a thread still open: what may notify, wake or queue waits for
+  // the read.
+  const finished = (row: SessionRow): boolean => row.exited === 1 && rowIsArchived(row) && !ledgerAwaitsTranscript(row.delivery_ledger)
+  const savedReadings = new Map<string, { of: string; tele: SessionTelemetry | undefined }>()
+  function savedReading(row: SessionRow): SessionTelemetry | undefined {
+    if (!finished(row) || states.has(row.slug) || dormantStubs.has(row.slug)) return undefined
+    const nativeId = nativeIdOf(row)
+    // Every row field the reading is made from; kept, because a board builds many times before the read.
+    const of = JSON.stringify([row.session_id, nativeId, row.runtime_generation, row.spawned_at, row.held_releases])
+    const known = savedReadings.get(row.slug)
+    if (known?.of === of) return known.tele
+    const tele = readingFromEntry(row, nativeId)
+    savedReadings.set(row.slug, { of, tele })
+    return tele
+  }
+
+  function readingFromEntry(row: SessionRow, nativeId: string): SessionTelemetry | undefined {
+    const state = newTailState(row.slug, row.session_id, join(logDir, `${nativeId}.jsonl`), false, nativeId, row.runtime_generation ?? 0)
+    cacheEntries ??= tailCache?.load() ?? null
+    const saved = cacheEntries?.get(row.slug)
+    // Claude Code deletes old transcripts, and the entry outlives one. The read will find nothing, so a reading
+    // taken from the entry would change again at every start. An empty one is no more there (resolveTranscript).
+    const entry = saved && transcriptSize(saved.path) ? saved : undefined
+    if (rereadWhole(row)) {
+      // finishedReading wrote the reading itself.
+      if (entry?.sessionId !== row.session_id || entry.nativeSessionId !== nativeId || entry.runtimeGeneration !== (row.runtime_generation ?? 0)) return undefined
+      // Over a fresh state's, for a field the build that saved it did not have.
+      const reading = decodeTailState(entry.state)
+      return reading ? { ...telemetryOf(state, row), ...reading } : undefined
+    }
+    if (!entry || !hydrateFromEntry(state, row, nativeId, entry, false)) {
+      // Nothing saved: a Claude thread with no transcript has nothing to be read, and its read says so.
+      if ((row.backend ?? "claude") !== "claude" || transcriptSize(state.path)) return undefined
+      state.noTranscript = true
+    }
+    for (const id of deps.storage.retiredOps(row.slug, row.session_id)) {
+      state.subAgents.delete(id)
+      state.pendingShells?.delete(id)
+    }
+    const nowMs = now()
+    state.turn = turnFor(row, state, nowMs)
+    state.paneDead = paneDeadForRow(row)
+    return telemetryOf(state, row)
+  }
+
   // The durable record of `state` at its current byte cursor, or null when it must not be cached: a
   // state bound to nothing yet, a row with an open delivery ledger, or a file that will not stat/read.
   function cacheSnapshot(state: TailState, row: SessionRow | null): TailCacheEntry | null {
-    // Codex rows are never cached — the prime cache predates their live sub-agent tracker and cannot
-    // round-trip it (see hydrateFromCache). Never persisting them keeps hydrate a guaranteed miss.
-    if (state.offset <= 0 || ledgerAwaitsTranscript(row?.delivery_ledger) || row?.backend === "codex" || row?.backend === "antigravity") return null
+    // A Codex state is never cached — the prime cache predates its live sub-agent tracker and cannot
+    // round-trip it (see hydrateFromEntry, which refuses such a row's entry: it is a finishedReading).
+    if (state.offset <= 0 || ledgerAwaitsTranscript(row?.delivery_ledger) || rereadWhole(row)) return null
+    return entryAtCursor(state, encodeTailState(state))
+  }
+
+  // What savedReading serves for a finished thread whose state cannot be restored: the reading alone. Nothing
+  // resumes a fold from it.
+  function finishedReading(state: TailState, row: SessionRow): TailCacheEntry | null {
+    if (!state.primed || state.offset <= 0 || !finished(row)) return null
+    return entryAtCursor(state, encodeTailState(memoizedTelemetry(state, row)))
+  }
+
+  function entryAtCursor(state: TailState, encoded: string): TailCacheEntry | null {
     const fence = measureFence(state.path, state.offset)
     if (!fence) return null
     return {
@@ -6562,8 +6636,19 @@ export function createTailer(deps: TailerDeps): Tailer {
       nativeSessionId: state.nativeSessionId,
       runtimeGeneration: state.runtimeGeneration,
       path: state.path,
-      state: encodeTailState(state),
+      state: encoded,
       ...fence,
+    }
+  }
+
+  // The reading last saved of each. A finished thread's moves with no byte read (marked done, or a child ending in
+  // a transcript of its own), so a flush compares it with the one served now rather than waiting to be told.
+  const readingsKept = new WeakMap<TailState, SessionTelemetry>()
+  function noteMovedReadings(): void {
+    for (const [slug, state] of states) {
+      if (!state.primed || !(state.codexSubAgents || state.antigravitySubAgents)) continue
+      const row = deps.storage.getSession(slug)
+      if (row && finished(row) && currentRowAmong(state, row) && memoizedTelemetry(state, row) !== readingsKept.get(state)) cacheDirty.add(slug)
     }
   }
 
@@ -6583,17 +6668,18 @@ export function createTailer(deps: TailerDeps): Tailer {
         // a stale row can only ever fail its fence
       }
     }
-    if (cacheDirty.size === 0) return
     const entries: TailCacheEntry[] = []
     try {
+      noteMovedReadings()
       for (const key of cacheDirty) {
         const foreign = key.startsWith("foreign:")
         const state = foreign ? foreignStates.get(key.slice("foreign:".length)) : states.get(key)
         if (!state) continue
         const row = foreign ? null : deps.storage.getSession(key) ?? null
         if (!foreign && !row) continue
-        const entry = cacheSnapshot(state, row)
+        const entry = row && rereadWhole(row) ? finishedReading(state, row) : cacheSnapshot(state, row)
         if (!entry) continue
+        if (row && rereadWhole(row)) readingsKept.set(state, memoizedTelemetry(state, row))
         entries.push(entry)
         // What the durable copy now holds, so letting the state go later need not write it again.
         if (entry.state.length <= MAX_STATE_BYTES) durableDigests.set(state, stateDigest(entry.state))
@@ -7207,6 +7293,7 @@ export function createTailer(deps: TailerDeps): Tailer {
           state.pendingShells?.delete(id)
         }
         states.set(row.slug, state)
+        savedReadings.delete(row.slug)
         size = transcriptSize(state.path)
       }
       // Everything below may change what `get` derives for this state, so its memo is due a check
@@ -7967,6 +8054,7 @@ export function createTailer(deps: TailerDeps): Tailer {
       const foreign = foreignStates.get(slug)
       return foreign ? telemetryOf(foreign, undefined) : undefined
     },
+    savedReading,
     // The CURRENT fresh foreign session ids (mtime within FOREIGN_FRESH_MS, capped), mtime-desc. Kept
     // as the last scan's result — recomputed at most every FOREIGN_SCAN_EVERY ticks.
     foreignIds: () => foreignFresh.map((f) => f.id),
@@ -8043,6 +8131,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     forget(slug) {
       states.delete(slug)
       dormantStubs.delete(slug)
+      savedReadings.delete(slug)
       foreignStates.delete(slug)
       descendantIndex.delete(slug)
       subtreeMemo.delete(slug)
