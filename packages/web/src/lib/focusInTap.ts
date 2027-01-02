@@ -1,4 +1,6 @@
 import { flushSync } from "react-dom"
+import { isIOSWebKit } from "./iosWebKit.ts"
+import { keyboardInsetFrom } from "./keyboardInset.ts"
 
 // A FIELD PUT UP FOR TYPING IS FOCUSED INSIDE THE TAP THAT ASKED FOR IT.
 //
@@ -45,12 +47,55 @@ export function focusInTap(
 let standIn: HTMLInputElement | null = null
 let release: ReturnType<typeof setTimeout> | undefined
 
-/** Longer than any page's entrance (lib/sheetMotion PAGE_IN_MS), so a slow frame never drops the keyboard before the handoff. */
+/** Longer than any page's entrance (lib/sheetMotion PAGE_IN_MS), so a slow frame never drops the keyboard before the
+ *  handoff. Counted from the frame that entrance starts on: counted from the tap, a keyboard a second in coming left
+ *  the slide no room, and went down again as the page arrived. */
 const HOLD_MS = 1500
 
-function dropStandIn(): void {
+// SAFARI DRAWS NOTHING WHILE IT RAISES THE KEYBOARD: 120 to 250ms, and about a second the first time after it
+// launches (real taps, iOS 27 simulator, 2027-01-02). A slide begun by then stood frozen partway, or was over
+// before it was seen. The visual viewport's resize is sent as the keyboard starts up, which is as that ends, so
+// every sheet such a tap opens waits for it (lib/sheetMotion useSheetPhase).
+let rising: Promise<void> | undefined
+/** Past this the slide goes without it: a hardware keyboard raises none on screen. Short of that first second on
+ *  purpose: timers run through Safari's pause and frames do not (WebKit's RemoteLayerTreeDrawingArea waits for its
+ *  UI process to ask for each), so a slide let go early still starts after it. */
+const RISE_MS = 350
+
+/** Whether a keyboard is on the screen now. */
+function keyboardUp(): boolean {
+  const visual = window.visualViewport
+  return visual !== null && keyboardInsetFrom({ pinnedBottom: document.documentElement.clientHeight, visual }) > 0
+}
+
+/** Whether the last page that held the keyboard arrived with one up. With a hardware keyboard none comes, and only
+ *  the first page waits to find that out. */
+let comes = true
+
+/** The keyboard the last tap asked for, settled once it is coming up. Undefined when nothing is waiting on one. */
+export const keyboardRising = (): Promise<void> | undefined => rising
+
+function awaitRise(): Promise<void> | undefined {
+  const viewport = window.visualViewport
+  // None to wait for when one is up already, as for New thread picked in the phone's search.
+  if (!viewport || !isIOSWebKit() || !comes || keyboardUp()) return undefined
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer)
+      viewport.removeEventListener("resize", done)
+      resolve()
+    }
+    const timer = setTimeout(done, RISE_MS)
+    viewport.addEventListener("resize", done)
+  })
+}
+
+/** Put the stand-in away, and the keyboard with it if nothing has taken it: its time is up, or the layer it was
+ *  held for has closed first. */
+export function dropStandIn(): void {
   clearTimeout(release)
   release = undefined
+  rising = undefined
   const held = standIn
   standIn = null
   if (!held) return
@@ -72,13 +117,33 @@ export function holdKeyboard(): void {
   // the page into it.
   input.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;margin:0;padding:0;border:0;opacity:0;font-size:16px;pointer-events:none;caret-color:transparent;"
   document.body.appendChild(input)
+  rising = awaitRise()
   input.focus({ preventScroll: true })
   standIn = input
-  release = setTimeout(dropStandIn, HOLD_MS)
+  const hold = () => {
+    if (standIn === input) release = setTimeout(dropStandIn, HOLD_MS)
+  }
+  if (rising) void rising.then(() => requestAnimationFrame(hold))
+  else hold()
 }
 
-/** Focus `el`, taking the keyboard from the stand-in if one holds it, and put the stand-in away. */
-export function handKeyboardTo(el: HTMLElement | null | undefined): void {
+/**
+ * Focus `el`, taking the keyboard from the stand-in if one holds it, and put the stand-in away. What was typed before
+ * the page arrived went into the stand-in, so it is typed into `el` at its caret: beside a draft it already holds, and
+ * never over a selection that draft was left with.
+ */
+export function handKeyboardTo(el: HTMLInputElement | HTMLTextAreaElement | null | undefined): void {
+  const typed = standIn?.value
+  // Only of a keyboard that was asked for: a page opened with files has none to wait for, and says nothing of the next.
+  if (standIn) comes = keyboardUp()
   el?.focus({ preventScroll: true })
   dropStandIn()
+  if (!el || !typed) return
+  // Once the effect that called this is done, and before the next key. Inside it, React puts the old words back before
+  // it draws the new ones, and the caret went to the end of the draft.
+  queueMicrotask(() => {
+    const caret = el.selectionEnd ?? el.value.length
+    el.setSelectionRange(caret, caret)
+    document.execCommand("insertText", false, typed)
+  })
 }

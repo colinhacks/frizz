@@ -218,7 +218,7 @@ test("dialog portals, nested Select Escape, and thread sheets keep their keyboar
     await page.focus('button[aria-label="Settings"]')
     await page.evaluate(async () => {
       const { openNewThread } = await (globalThis as unknown as StoreHandle).frizzOverlayE2eStore()
-      openNewThread()
+      openNewThread({ typing: true })
     })
     await page.waitForSelector('[role="dialog"][aria-modal="true"]')
     const newThreadSemantics = await page.$eval('[role="dialog"]', (dialog) => {

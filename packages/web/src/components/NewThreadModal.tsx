@@ -40,7 +40,7 @@ import { useKeyboardInset } from "../lib/keyboardInset.ts"
 import { Z_MODAL } from "../lib/layers.ts"
 import { SheetPresence, releaseFocusFrom, useSheetPhase } from "../lib/sheetMotion.tsx"
 import { useBackClosesLayer } from "../lib/backDismiss.ts"
-import { handKeyboardTo } from "../lib/focusInTap.ts"
+import { dropStandIn, handKeyboardTo } from "../lib/focusInTap.ts"
 
 // One element for every desktop form, so it never invalidates the footer's memo below.
 const NEW_THREAD_MARKS = <NewThreadAgentMarks />
@@ -606,6 +606,8 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
   }, [isMobile, settled])
   useEffect(() => {
     if (phase !== "leaving") return
+    // Closed before the prompt took the keyboard, it is the stand-in that lets go of it.
+    dropStandIn()
     releaseFocusFrom(contentRef.current, isMobile ? null : openerRef.current)
   }, [phase])
   // A panel the phone's page draws inside itself (its project list) closes before the page does. Its
@@ -648,6 +650,9 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
             dim, without the desktop's blur, which would cost a full-screen filter on every frame of the slide. */}
         <RadixDialog.Overlay
           data-sheet-phase={phase}
+          // A SECOND PRESS ON THE + lands here while a phone's page is still on its way up. It leaves the focus, and
+          // the keyboard, where they are, and does not close the page (onPointerDownOutside below).
+          onMouseDown={isMobile ? (event) => event.preventDefault() : undefined}
           className={isMobile
             ? `phone-page-scrim fixed inset-0 ${Z_MODAL} bg-scrim-40`
             : `fixed inset-0 ${Z_MODAL} bg-scrim-30 backdrop-blur-md backdrop-saturate-150`}
@@ -665,6 +670,8 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
             event.stopPropagation()
             first()
           }}
+          // A phone's page covers its scrim once it has arrived, so nothing meant to close it lands there before.
+          onPointerDownOutside={(event) => { if (!settled) event.preventDefault() }}
           onCloseAutoFocus={(event) => {
             event.preventDefault()
             // Not over a focus that went somewhere while a phone's page slid away (lib/sheetMotion).

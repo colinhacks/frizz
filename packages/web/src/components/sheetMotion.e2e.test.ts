@@ -221,6 +221,128 @@ test("a field tapped while the phone's new-thread page slides away keeps the foc
   }
 })
 
+// Safari draws nothing while it raises the keyboard, so on an iPhone the page starts its slide once the keyboard is
+// coming up (lib/focusInTap keyboardRising). Headless Chrome raises none: this says it is iOS, and each test sends
+// the visual viewport's resize itself, or never does, as with a hardware keyboard.
+async function openIPhoneBoard() {
+  if (!sharedBrowser) {
+    const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+    sharedBrowser = await launchHeadless({ protocolTimeout: 30_000 })
+  }
+  const context = await sharedBrowser.createBrowserContext()
+  const page = await context.newPage()
+  // isIOSWebKit's other sign, a Mac with a touch screen: headless Chrome hangs on this page under an iPhone's name.
+  await page.evaluateOnNewDocument(() => {
+    Object.defineProperty(navigator, "platform", { get: () => "MacIntel" })
+    Object.defineProperty(navigator, "maxTouchPoints", { get: () => 5 })
+  })
+  await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+  await page.goto(`${baseUrl}/dispatch-composer-profile-fixture.html?phone&sidebar`, { waitUntil: "networkidle0" })
+  await page.waitForSelector("[data-fixture-sidebar] textarea")
+  return { page, close: () => context.close() }
+}
+
+for (const keyboard of [true, false]) {
+  test(`an iPhone's new-thread page ${keyboard ? "slides once the keyboard is coming up" : "slides without a keyboard that never comes"}`, { skip: !baseUrl, timeout: 60_000 }, async () => {
+    const { page, close } = await openIPhoneBoard()
+    try {
+      const seen = await page.evaluate((keyboard) => new Promise<string[]>((resolve) => {
+        const order: string[] = []
+        const watch = new MutationObserver(() => {
+          const phase = document.querySelector("[role=dialog]")?.getAttribute("data-sheet-phase")
+          if (!phase || order.at(-1) === phase) return
+          order.push(phase)
+          if (phase === "entering" && keyboard) setTimeout(() => {
+            order.push("keyboard")
+            window.visualViewport!.dispatchEvent(new Event("resize"))
+          }, 100)
+          if (phase !== "open") return
+          watch.disconnect()
+          resolve(order)
+        })
+        watch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-sheet-phase"] })
+        document.querySelector<HTMLElement>("[data-fixture-open-new-thread]")!.click()
+      }), keyboard)
+      assert.deepEqual(seen, keyboard ? ["entering", "keyboard", "open"] : ["entering", "open"])
+      // Typed while the page is on its way, then once it has arrived: all of it reaches the prompt, in order.
+      const box = "[role=dialog] textarea"
+      assert.equal(await page.evaluate(() => document.activeElement?.hasAttribute("data-keyboard-hold")), true, "the stand-in still holds the keyboard")
+      await page.keyboard.type("Fix the")
+      await page.waitForFunction((box) => document.activeElement === document.querySelector(box), {}, box)
+      await page.keyboard.type(" search")
+      assert.equal(await page.$eval(box, (el) => (el as HTMLTextAreaElement).value), "Fix the search")
+      // Opened again on that draft, left with a word selected: what is typed early goes beside it.
+      await page.$eval(box, (el) => (el as HTMLTextAreaElement).setSelectionRange(0, 3))
+      await page.keyboard.press("Escape")
+      await page.waitForSelector("[role=dialog]", { hidden: true })
+      await page.evaluate(() => document.querySelector<HTMLElement>("[data-fixture-open-new-thread]")!.click())
+      await page.keyboard.type("up")
+      await page.waitForFunction((box) => document.activeElement === document.querySelector(box), {}, box)
+      // And what follows goes on from there, not from the end of the draft.
+      await page.keyboard.type("!")
+      assert.equal(await page.$eval(box, (el) => (el as HTMLTextAreaElement).value), "Fixup! the search")
+    } finally {
+      await close()
+    }
+  })
+}
+
+// The first keyboard after Safari launches takes about a second, and no frame runs until it is up. The field holding
+// it lets go on a timer, which runs on, so the time it has must not be spent before the slide starts.
+test("an iPhone's new-thread page keeps a keyboard that took over a second", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  const { page, close } = await openIPhoneBoard()
+  try {
+    const lost = await page.evaluate(() => new Promise<boolean>((resolve) => {
+      const frame = window.requestAnimationFrame.bind(window)
+      const thaw = performance.now() + 1_200
+      window.requestAnimationFrame = (run) => frame(function held(at): void { if (performance.now() < thaw) frame(held); else run(at) })
+      document.querySelector<HTMLElement>("[data-fixture-open-new-thread]")!.click()
+      const held = document.activeElement!
+      // To the prompt, or to nothing, which puts an iPhone's keyboard away.
+      held.addEventListener("blur", (event) => resolve(!((event as FocusEvent).relatedTarget instanceof HTMLTextAreaElement)), { once: true })
+    }))
+    assert.equal(lost, false, "the prompt took the focus straight from the field holding the keyboard")
+  } finally {
+    await close()
+  }
+})
+
+test("while an iPhone's new-thread page waits for the keyboard, Escape closes it at once and a second press leaves it opening", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  const { page, close } = await openIPhoneBoard()
+  try {
+    // No keyboard comes in this test. 200ms in is inside the wait for one (lib/focusInTap RISE_MS).
+    const phaseSoonAfterTheTap = () => page.evaluate(() => {
+      document.querySelector<HTMLElement>("[data-fixture-open-new-thread]")!.click()
+      return new Promise<string | undefined>((resolve) => setTimeout(() => resolve(document.querySelector<HTMLElement>("[role=dialog]")?.dataset.sheetPhase), 200))
+    })
+    const left = await page.evaluate(() => new Promise<string[]>((resolve) => {
+      document.querySelector<HTMLElement>("[data-fixture-open-new-thread]")!.click()
+      setTimeout(() => {
+        document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
+        // Before the timer that ends an exit with no transition (lib/sheetMotion EXIT_FALLBACK_MS).
+        setTimeout(() => resolve([...document.querySelectorAll("[role=dialog], [data-keyboard-hold]")].map((el) => el.tagName)), 200)
+      }, 50)
+    }))
+    assert.deepEqual(left, [], "the page is gone, and the field holding the keyboard with it")
+
+    const arrived = () => page.waitForFunction(() => document.activeElement?.closest("[role=dialog]") != null, { timeout: 5_000 })
+    // A page that asked for no keyboard says nothing of whether one comes: the next still waits.
+    await page.click("[data-fixture-open-with-files]")
+    await arrived()
+    await page.keyboard.press("Escape")
+    await page.waitForSelector("[role=dialog]", { hidden: true, timeout: 2_000 })
+    assert.equal(await phaseSoonAfterTheTap(), "entering")
+    await page.touchscreen.tap(195, 700)
+    await arrived()
+    assert.equal(await page.$eval("[role=dialog]", (el) => el.getAttribute("data-sheet-phase")), "open")
+    await page.keyboard.press("Escape")
+    await page.waitForSelector("[role=dialog]", { hidden: true, timeout: 2_000 })
+    assert.equal(await phaseSoonAfterTheTap(), "open", "a page after one no keyboard came for does not wait for it")
+  } finally {
+    await close()
+  }
+})
+
 // Press, and stop the page crossing it starts at 90ms, for as many readings as a test wants. A sleep and then a
 // round trip per reading raced the fade, and lost on a busy machine: the old page was gone before it was looked at.
 // The old page's arrival is heard in the commit that draws it, before a frame of the crossing has run.

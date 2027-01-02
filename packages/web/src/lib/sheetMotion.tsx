@@ -1,4 +1,5 @@
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent, type TransitionEvent } from "react"
+import { keyboardRising } from "./focusInTap.ts"
 import { prefersReducedMotion } from "./sheet.ts"
 import { noteLayerLeft } from "./steadyPress.ts"
 
@@ -104,11 +105,23 @@ export function useSheetPhase({ animated = true }: { animated?: boolean } = {}):
 } {
   const exit = useContext(SheetExitContext)
   const leaving = exit?.leaving ?? false
-  // Open on the next frame: a sheet mounted already open would skip its entrance.
+  // Open on the next frame: a sheet mounted already open would skip its entrance. One whose tap asked for the
+  // keyboard waits below the screen until that is coming up, since Safari draws nothing before then (lib/focusInTap
+  // keyboardRising).
   const [entered, setEntered] = useState(false)
   useEffect(() => {
-    const raf = requestAnimationFrame(() => setEntered(true))
-    return () => cancelAnimationFrame(raf)
+    let raf = 0
+    let gone = false
+    const enter = () => {
+      if (!gone) raf = requestAnimationFrame(() => setEntered(true))
+    }
+    const rising = animated ? keyboardRising() : undefined
+    if (rising) void rising.then(enter)
+    else enter()
+    return () => {
+      gone = true
+      cancelAnimationFrame(raf)
+    }
   }, [])
   // Settled on the panel's own transition ending, or, for one that does not move or whose transition never
   // reports, a beat after the longest entrance.
@@ -136,7 +149,8 @@ export function useSheetPhase({ animated = true }: { animated?: boolean } = {}):
   }, [])
   useEffect(() => {
     if (!leaving) return
-    if (!animated) {
+    // One closed before it entered is still below the screen, with no transition to end.
+    if (!animated || !entered) {
       exitedRef.current?.()
       return
     }
