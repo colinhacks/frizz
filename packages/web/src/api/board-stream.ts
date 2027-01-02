@@ -4,6 +4,7 @@ import { deltaAction } from "@frizz/shared"
 import { store, setBoard, applyDelta, openThread } from "../store.ts"
 import { noteServerBootId } from "./boot.ts"
 import { clearBoardSaved, keepBoard, markBoardSaved } from "../lib/savedBoards.ts"
+import { readingChildren } from "../lib/doneHistory.ts"
 import { isConsolePath, projectSlug } from "../lib/base-path.ts"
 import { boardThreadHref } from "../lib/router.ts"
 import { expandBoardDelta } from "./wirePatch.ts"
@@ -102,7 +103,7 @@ export class BoardStream {
     keepBoard(project, () => {
       const held = this.held()
       const board = store.board
-      return held && board && board.projectSlug === named ? { ...held, board: () => board } : null
+      return held && board && board.projectSlug === named && !readingChildren("") ? { ...held, board: () => board } : null
     })
   }
 
