@@ -585,6 +585,39 @@ test("a project named for something every object has is live once its board answ
   assert.equal(inFlight("followUp", "constructor").length, 1)
 })
 
+test("a palette search asks a kept board's server for resting children only while it may lack some", async () => {
+  const { go, open, consoleFeed } = await app()
+  const { searchDone } = await import("../lib/doneHistory.ts")
+  phone = false
+  for (const path of ["/project/acme", "/console"]) {
+    const show = async (move: typeof go) => {
+      await move(path)
+      if (path === "/console") consoleFeed.setConsoleProjects(["acme"])
+      await settle()
+    }
+    const asks = () => {
+      const before = inFlight("boardChildren", "acme").length
+      searchDone("a").cancel()
+      return inFlight("boardChildren", "acme").length - before
+    }
+    await show(open)
+    await answerBoard("acme", ["a"], 9)
+    assert.equal(asks(), 0, path)
+    await go("/project/globex")
+    await show(go)
+    assert.equal(asks(), 1, `${path}: the server has not answered for it`)
+    await answerMissed("acme", null)
+    assert.equal(asks(), 0, path)
+    serverOf("acme").say(hello("boot", 9))
+    serverOf("acme").say({ t: "event", event: { type: "board-delta", bootId: "boot", seq: 10, upserts: [], removed: [], resting: { finished: ["kid"] } } })
+    await go("/project/globex")
+    await show(go)
+    await answerMissed("acme", null)
+    assert.equal(asks(), 1, `${path}: a child a delta named, which the board never had`)
+  }
+  phone = true
+})
+
 test("signing out forgets every board, and the page keeps no more", async () => {
   const { open } = await app()
   const { boardInPage, forgetSavedBoards } = await import("../lib/savedBoards.ts")

@@ -14,7 +14,7 @@ import { invalidateInteractionQueries } from "./interaction-cache.ts"
 import { rpcFor } from "./rpc.ts"
 import { writeTranscriptPush } from "./transcript-push.ts"
 import { cachedMessages, expandBoardDelta, serverTakes, TranscriptTails, WS_PATCH_QUERY, type ServerTakes } from "./wirePatch.ts"
-import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, readFamiliesOf, readingChildren, readResting, setDoneSource } from "../lib/doneHistory.ts"
+import { childrenLeftOut, forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, readFamiliesOf, readingChildren, readResting, setDoneSource } from "../lib/doneHistory.ts"
 import { boardInPage, boardIsSaved, clearBoardSaved, keepBoard, letGoOfBoards, markBoardSaved, readSavedBoard, stopKeepingBoard } from "../lib/savedBoards.ts"
 import { setSessionSource } from "../lib/sessionHistory.ts"
 import { setMessageSource } from "../lib/messageSearch.ts"
@@ -329,7 +329,7 @@ class ProjectFeed {
     keepBoard(this.project, () => {
       const union = store.board ?? staged
       if (!union || !this.head || this.boot === null || this.seq < 0 || !active || readingChildren(this.project)) return null
-      const head = { ...this.head }
+      const head = { ...this.head, ...childrenLeftOut(this.project) }
       const threads = union.threads
       const prefix = threadKey(this.project, "")
       return { bootId: this.boot, seq: this.seq, board: () => ({ ...head, threads: threads.filter((t) => t.id.startsWith(prefix)).map(unkeyThread) }) }

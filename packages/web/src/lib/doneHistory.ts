@@ -4,6 +4,7 @@ import type { BoardChildrenInput, BoardChildrenPage, BoardDelta, BoardDoneInput,
 import { compareDone, doneBandThread, doneCursorOf, inFinishedFamily, isChildThread, listedChildThread } from "@frizz/shared"
 import { childThreadsOf, missingChildThreads } from "./childThreads.ts"
 import { createListeners, type Listeners } from "./listeners.ts"
+import { boardIsSaved } from "./savedBoards.ts"
 import { splitThreadKey } from "./threadKey.ts"
 
 // THE DONE THREADS A BOARD DID NOT SEND, read as they are needed.
@@ -63,7 +64,7 @@ interface Scope {
   doneCount: number | undefined
   /** Did this board leave anything out? Only then can a thread it lacks still be the server's. */
   windowed: boolean
-  /** Can this board lack the resting children of a Done thread? */
+  /** Did this board leave out the resting children of a Done thread, or a delta name one instead of sending it? */
   childless: boolean
   loading: boolean
   failed: boolean
@@ -104,8 +105,7 @@ function scopeOf(id: string): string {
 
 /**
  * A board was read: its window replaces whatever this scope had paged in. `saved` is a board this phone kept
- * (lib/savedBoards.ts), which lacks every thread started since and counts none of the resting children left out
- * since, so what it does not hold is asked for too.
+ * (lib/savedBoards.ts), which lacks every thread started since, so what it does not hold is asked for too.
  */
 export function noteBoardKeyframe(scope: string, board: BoardSnapshot, saved = false): void {
   const key = sources.get(scope)?.key ?? ((slug: string) => slug)
@@ -115,7 +115,7 @@ export function noteBoardKeyframe(scope: string, board: BoardSnapshot, saved = f
     boundary: before ? { at: before.at, id: key(before.id) } : null,
     doneCount: board.doneCount,
     windowed: saved || board.olderDone !== undefined || board.restingChildren !== undefined,
-    childless: saved || board.restingChildren !== undefined,
+    childless: board.restingChildren !== undefined,
     loading: false,
     failed: false,
     generation: ++generation,
@@ -225,6 +225,11 @@ const childReads = new Map<string, Map<string, { reading: boolean; again: boolea
  */
 export function readingChildren(scope: string): boolean {
   return [...(childReads.get(scope)?.values() ?? [])].some((read) => read.reading)
+}
+
+/** What a board kept now says of the children it lacks, a delta's included. Only whether it is there is ever read. */
+export function childrenLeftOut(scope: string): Pick<BoardSnapshot, "restingChildren"> {
+  return doneHistory.scopes[scope]?.childless ? { restingChildren: 1 } : {}
 }
 
 /** Read a thread's resting children onto the board, once per board read, and have them kept current. */
@@ -501,7 +506,9 @@ export function searchDone(query: string, onChange?: () => void): DoneSearch {
     for (const scope of reads.keys()) if (!doneHistory.scopes[scope]) reads.delete(scope)
     for (const [scope, s] of Object.entries(doneHistory.scopes)) {
       if (reads.get(scope)?.generation === s.generation || !sources.has(scope)) continue
-      const state: Read = { generation: s.generation, cursor: s.before, reading: false, children: { more: s.childless, reading: false } }
+      // A kept board can't say what the server has left out since, until it answers.
+      const more = s.childless || boardIsSaved(scope)
+      const state: Read = { generation: s.generation, cursor: s.before, reading: false, children: { more, reading: false } }
       reads.set(scope, state)
       read(scope, state)
       readNamed(scope, state)
