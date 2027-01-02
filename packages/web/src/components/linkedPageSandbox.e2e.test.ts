@@ -12,7 +12,10 @@ import test from "node:test"
 //
 //   nub scripts/adhoc-stack.mjs --port=<port> --project=<a throwaway git repo> --claude-bin=$PWD/scripts/scripted-claude.mjs
 //   FRIZZ_LINKED_PAGE_E2E_URL=http://127.0.0.1:<port> nub run test <this file>
-// It sets Settings.interactivePages off for the tab and on for the frame, and puts it back.
+//
+// AND THE PICTURE ON ITS TAB: its own, or its project's where it has none, both ways a page opens.
+//
+// It gives the project an icon, sets Settings.interactivePages off for the tab and on for the frame, and puts it back.
 const baseUrl = process.env.FRIZZ_LINKED_PAGE_E2E_URL
 
 type Page = import("puppeteer").Page
@@ -42,6 +45,18 @@ test("a linked page that reads its storage draws in a tab, on a phone and in the
   // Past what the server reads whole to compress, so it is streamed.
   const large = join(dir, "large.html")
   writeFileSync(large, pageHtml(`<!--${"x".repeat(9 * 1024 * 1024)}-->`))
+  // The icon of a page that names none is its project's, and one that names its own keeps it.
+  const dot = (fill: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8" fill="${fill}"/></svg>`
+  const dataUri = (svg: string) => `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`
+  const svg = dot("teal")
+  const projectIcon = dataUri(svg)
+  const { id } = (await api.query("projectsList") as { id: string; slug: string }[]).find((project) => project.slug === projectSlug)!
+  await api.mutate("projectIconSet", { id, name: "icon.svg", data: Buffer.from(svg).toString("base64") })
+  // One for each theme, the light one last, then an address the sandbox never loads. The browser here is dark.
+  const [darkIcon, lightIcon] = [dataUri(dot("white")), dataUri(dot("black"))]
+  const own = join(dir, "own-icon.html")
+  writeFileSync(own, pageHtml().replace("</head>", `<link rel="shortcut icon" media="(prefers-color-scheme: dark)" href="${darkIcon}"><link rel="icon" media="(prefers-color-scheme: light)" href="${lightIcon}"><link rel="icon" href="/favicon.ico"></head>`))
+  const icons = (page: Pick<Page, "$$eval">) => page.$$eval('link[rel~="icon"]', (links) => [...new Set(links.map((link) => (link as HTMLLinkElement).href))])
   const turns = join(dir, "turns.json")
   writeFileSync(turns, JSON.stringify({ think: 100, turns: [{ text: `The picks are ready: [the picks page](file://${file}).` }] }))
   const { slug } = await api.mutate("dispatch", { prompt: `[script file=${turns}] Mock up the picks`, backend: "claude", model: "haiku", effort: "low" }) as { slug: string }
@@ -85,6 +100,9 @@ test("a linked page that reads its storage draws in a tab, on a phone and in the
     watch(streamed)
     await streamed.goto(`${baseUrl}/_frizz/local-file?path=${encodeURIComponent(large)}`)
     assert.equal(await root(streamed), DRAWN, "a page too large to read whole")
+    assert.deepEqual(await icons(streamed), [projectIcon], "its project's icon on its tab")
+    await streamed.goto(`${baseUrl}/_frizz/local-file?path=${encodeURIComponent(own)}`)
+    assert.deepEqual(await icons(streamed), [darkIcon, lightIcon, `${new URL(baseUrl!).origin}/favicon.ico`], "a page that names icons gets no other")
 
     // FRIZZ'S OWN FRAME, once pages are interactive.
     await api.mutate("settingsSet", { ...settings, interactivePages: true })
@@ -93,6 +111,13 @@ test("a linked page that reads its storage draws in a tab, on a phone and in the
     await framed.goto(`${baseUrl}/project/${projectSlug}/thread/${slug}/page?path=${encodeURIComponent(file)}#first`, { waitUntil: "networkidle2" })
     const frame = async () => (await (await framed.waitForSelector("[data-page-feedback] iframe:not(.invisible)", { timeout: 15_000 }))!.contentFrame())!
     assert.equal(await root(await frame()), DRAWN, "in the comments frame")
+    assert.deepEqual(await icons(framed), [projectIcon], "the tab around the frame")
+    const framedOwn = await browser.newPage()
+    await framedOwn.goto(`${baseUrl}/project/${projectSlug}/thread/${slug}/page?path=${encodeURIComponent(own)}`, { waitUntil: "networkidle2" })
+    await framedOwn.waitForSelector("[data-page-feedback] iframe:not(.invisible)", { timeout: 15_000 })
+    assert.deepEqual(await icons(framedOwn), [darkIcon])
+    await framedOwn.close()
+    await framed.bringToFront()
     // Twice, so the frame that took the first one's place can be left as well.
     for (const time of ["once", "again"]) {
       const old = await framed.$("[data-page-feedback] iframe")
@@ -113,7 +138,7 @@ test("a linked page that reads its storage draws in a tab, on a phone and in the
     await framed.waitForFunction((was) => !was!.isConnected, { timeout: 30_000 }, read)
     assert.equal(await (await frame()).evaluate(() => location.hash), "#edited", "where it was, once its file is rewritten")
     assert.equal(await framed.$$eval("[data-page-feedback] iframe", (all) => all.length), 1)
-    assert.deepEqual(errors, Array(5).fill(`late is not defined at ${line}`))
+    assert.deepEqual(errors, Array(6).fill(`late is not defined at ${line}`))
   } finally {
     await api.mutate("settingsSet", settings)
     await browser.close()

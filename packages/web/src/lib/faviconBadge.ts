@@ -83,6 +83,15 @@ function badgedIcon(links: readonly IconLink[]): Promise<string> {
   return badged
 }
 
+/** Put a picture on this tab, a `data:` URI whose own type says what it is, or with null give it Frizz's icon back. */
+export function setTabIcon(url: string | null): void {
+  for (const { link, href, type, sizes } of iconLinks()) {
+    link.href = url ?? href
+    if (url || type === null) link.removeAttribute("type"); else link.type = type
+    if (url || sizes === null) link.removeAttribute("sizes"); else link.setAttribute("sizes", sizes)
+  }
+}
+
 /**
  * Show or clear the rest dot on this tab's favicon. Idempotent, and safe to call before the icon has
  * loaded. EVERY icon link is repointed rather than just the preferred one: a browser picks among
@@ -91,22 +100,9 @@ function badgedIcon(links: readonly IconLink[]): Promise<string> {
  */
 export function setFaviconBadge(on: boolean): void {
   wanted = on
-  const links = iconLinks()
-  if (!on) {
-    for (const { link, href, type, sizes } of links) {
-      link.href = href
-      if (type === null) link.removeAttribute("type"); else link.type = type
-      if (sizes === null) link.removeAttribute("sizes"); else link.setAttribute("sizes", sizes)
-    }
-    return
-  }
-  badgedIcon(links).then((url) => {
-    if (!wanted) return
-    for (const { link } of links) {
-      link.type = "image/png"
-      link.removeAttribute("sizes")
-      link.href = url
-    }
+  if (!on) return setTabIcon(null)
+  badgedIcon(iconLinks()).then((url) => {
+    if (wanted) setTabIcon(url)
   }).catch(() => {
     // No icon to draw on (a bare fixture page, a blocked image): the tab keeps its plain favicon.
     badged = undefined

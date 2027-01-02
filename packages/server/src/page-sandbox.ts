@@ -66,8 +66,28 @@ const SCRIPT = String.raw`(() => {
 // names the line its author would look at. Both policies a page is served under allow eval. Comments stay here, and a
 // `<` is escaped so that nothing inside can end the tag. The tags are plain strings, for the reason page-bridge.ts gives.
 const SOURCE = JSON.stringify(SCRIPT.replace(/^\s*\/\/.*\n/gm, "")).replaceAll("<", "\\u003c")
-const SCRIPT_BYTES = Buffer.from("<script>(0, eval)(" + SOURCE + ")</script>")
-const SCRIPT_TAG = createHash("sha256").update(SCRIPT_BYTES).digest("base64url").slice(0, 8)
+const SCRIPT_TEXT = "<script>(0, eval)(" + SOURCE + ")</script>"
+
+// THE TAB OF A PAGE THAT NAMES NO ICON WEARS ITS PROJECT'S. Few pages an agent writes carry one, so their tabs had
+// nothing to tell one project's page from another's. Once the page is parsed, so its own icon is always the one
+// shown, and as a `data:` URI because the sandbox lets the page load nothing from the board. For the same reason a
+// page that names `/favicon.svg` or a file beside itself has named none: most that name one do (2027-01-01). Asked of
+// the address the browser makes of it, so `//cdn.example.com/icon.svg` is the page's own on a board served over `https:`,
+// the only kind it loads on.
+// One line for the reason SOURCE is, and short enough to be written as one.
+const ICON_SCRIPT = `((icon) => { document.currentScript.remove(); addEventListener("DOMContentLoaded", () => { if ([...document.querySelectorAll('link[rel~="icon" i]')].some(({ href }) => /^(data|blob|https):/.test(href) && !href.startsWith(location.origin + "/"))) return; const link = document.createElement("link"); link.rel = "icon"; link.href = icon; document.head?.append(link) }) })`
+
+/**
+ * What a page is sent with at its start, and the name of those bytes. Every function below asks for it: a page's length,
+ * its validator and its body have to speak of the same one, and who may see a project's icon is the caller's to say.
+ */
+export interface PageScript { bytes: Buffer; tag: string }
+
+/** `icon`: the project's, as a `data:` URI, for a page that declares none of its own. */
+export function pageScript(icon?: string): PageScript {
+  const bytes = Buffer.from(SCRIPT_TEXT + (icon ? "<script>" + ICON_SCRIPT + "(" + JSON.stringify(icon).replaceAll("<", "\\u003c") + ")</script>" : ""))
+  return { bytes, tag: createHash("sha256").update(bytes).digest("base64url").slice(0, 8) }
+}
 
 /** How much of a page's start is read to find where the script goes: past the comments a page may open with. */
 const OPENING_BYTES = 64 * 1024
@@ -95,17 +115,17 @@ export function pageScriptOffset(page: Buffer): number {
 }
 
 /** The page's bytes with the script in place. */
-export function withPageScript(page: Buffer): Buffer<ArrayBuffer> {
+export function withPageScript(page: Buffer, script: PageScript): Buffer<ArrayBuffer> {
   const at = pageScriptOffset(page)
-  return Buffer.concat([page.subarray(0, at), SCRIPT_BYTES, page.subarray(at)])
+  return Buffer.concat([page.subarray(0, at), script.bytes, page.subarray(at)])
 }
 
 /** The same for a page streamed off the disk: its opening is held until there is enough of it to place the script. */
-export function pageScriptInserter(): Transform {
+export function pageScriptInserter(script: PageScript): Transform {
   let opening: Buffer[] | null = []
   let held = 0
   const place = (stream: Transform) => {
-    stream.push(withPageScript(Buffer.concat(opening!)))
+    stream.push(withPageScript(Buffer.concat(opening!), script))
     opening = null
   }
   return new Transform({
@@ -124,11 +144,11 @@ export function pageScriptInserter(): Transform {
 }
 
 /** How long a page of `size` bytes is once it carries the script. An empty file is served empty. */
-export function pageLength(size: number): number {
-  return size === 0 ? 0 : size + SCRIPT_BYTES.length
+export function pageLength(size: number, script: PageScript): number {
+  return size === 0 ? 0 : size + script.bytes.length
 }
 
 /** The validator of a page served with the script: the file's own, and the script's, so a new build is a new entity. */
-export function pageEtag(fileEtag: string): string {
-  return fileEtag.replace(/"$/, `-${SCRIPT_TAG}"`)
+export function pageEtag(fileEtag: string, script: PageScript): string {
+  return fileEtag.replace(/"$/, `-${script.tag}"`)
 }

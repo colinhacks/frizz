@@ -3,12 +3,12 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { test } from "node:test"
-import { brotliDecompressSync } from "node:zlib"
+import { brotliDecompressSync, gunzipSync } from "node:zlib"
 import { createApp } from "./app.ts"
 import type { AppContext } from "./context.ts"
 import { iconRenditionDir } from "./icon-renditions.ts"
 import { detectProjectIcon } from "./project-icon.ts"
-import { customIconPath, iconContentHash, readRegistry, registerProject, resolveProjectIcon, setProjectIcon } from "./project-registry.ts"
+import { clearProjectIcon, customIconPath, iconContentHash, readRegistry, registerProject, resolveProjectIcon, setProjectIcon } from "./project-registry.ts"
 import { encodePng, rasterDimensions } from "./raster.ts"
 
 // The icon route end to end: renditions, the content-hash version, and the caching headers that make a
@@ -200,4 +200,47 @@ test("an icon picker tile gets a copy its own size, which never touches the icon
   assert.deepEqual(readdirSync(iconRenditionDir(A, home)), kept, "a tile's copy was kept, or cost the icon its own")
   // Without a size, the original, as before.
   assert.deepEqual(rasterDimensions(Buffer.from(await (await get(`&choice=logo.png`)).arrayBuffer())), { width: 512, height: 512 })
+})
+
+test("an HTML page carries its project's square, every way it is sent", async (t) => {
+  const { home, dir } = sandbox(t)
+  const inert = new Proxy({}, { get: () => () => {} })
+  const served = createApp({
+    bootId: "page-icon-boot", project: { id: A, dir, stateDir: join(home, "state"), cwdSlug: "-app", name: "app", label: "local/app" },
+    bus: inert, transcriptChange: inert, storage: { registeredCheckoutPaths: () => [] }, interactions: inert, board: inert, tailer: inert,
+    dispatcher: inert, backendFor: () => inert, scheduler: inert, permissionController: inert,
+    getSettings: () => ({}), setSettings: (settings: unknown) => settings, resetSettings: () => ({}),
+  } as unknown as AppContext, { port: PORT })
+  const pages = { small: "<!doctype html><p>A page", compressed: `<!doctype html>${"<p>A page</p>".repeat(400)}`, streamed: `<!doctype html><!--${"x".repeat(9 * 1024 * 1024)}-->` }
+  for (const [name, html] of Object.entries(pages)) writeFileSync(join(dir, `${name}.html`), html)
+  const get = async (name: string, init: { method?: string; headers?: Record<string, string> } = {}) => {
+    const response = await served.request(`http://127.0.0.1:${PORT}/_frizz/local-file?path=${encodeURIComponent(join(dir, `${name.split("&")[0]}.html`))}${name.endsWith("&feedback=1") ? "&feedback=1" : ""}`, {
+      method: init.method, headers: { host: `127.0.0.1:${PORT}`, "sec-fetch-site": "same-origin", ...init.headers },
+    })
+    return { status: response.status, headers: response.headers, body: Buffer.from(await response.arrayBuffer()) }
+  }
+  const iconOf = (body: Buffer) => /\("data:([^;]+);base64,([^"]+)"\)<\/script>/u.exec(body.toString("latin1"))?.slice(1) ?? []
+  const svgOf = (body: Buffer) => Buffer.from(iconOf(body)[1] ?? "", "base64").toString()
+
+  const monogram = await get("small")
+  assert.equal(iconOf(monogram.body)[0], "image/svg+xml")
+  assert.match(svgOf(monogram.body), />A<\/text>/u, "a project with no icon is its letter, as on the rail")
+
+  writeFileSync(join(dir, "logo.png"), logo(512))
+  clearProjectIcon(A, home)
+  for (const name of [...Object.keys(pages), "small&feedback=1", "compressed&feedback=1"]) {
+    const [whole, head, ...encoded] = await Promise.all([get(name), get(name, { method: "HEAD" }), get(name, { headers: { "accept-encoding": "br" } }), get(name, { headers: { "accept-encoding": "gzip" } })])
+    const [type, icon] = iconOf(whole.body)
+    assert.equal(type, "image/png", name)
+    assert.deepEqual(rasterDimensions(Buffer.from(icon!, "base64")), { width: 64, height: 64 }, name)
+    for (const length of [whole, head].map((r) => r.headers.get("content-length"))) assert.ok(length === null || Number(length) === whole.body.length, `${name}: ${length} for ${whole.body.length}`)
+    for (const { headers, body } of encoded) {
+      const encoding = headers.get("content-encoding")
+      assert.ok((encoding === "br" ? brotliDecompressSync(body) : encoding === "gzip" ? gunzipSync(body) : body).equals(whole.body), `${name}, ${encoding}`)
+    }
+    const etag = whole.headers.get("etag")!
+    for (const other of [head, ...encoded]) assert.equal(other.headers.get("etag"), etag, name)
+    assert.equal((await get(name, { headers: { "if-none-match": etag } })).status, 304, name)
+  }
+  assert.equal((await get("small", { headers: { "if-none-match": monogram.headers.get("etag")! } })).status, 200, "the same page with another icon is sent again")
 })

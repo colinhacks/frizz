@@ -5,8 +5,9 @@ import { tmpdir } from "node:os"
 import { dirname, join, relative } from "node:path"
 import { test, type TestContext } from "node:test"
 import { Worker } from "node:worker_threads"
-import { detectProjectIcon, gitBlobHash, iconMediaType, projectIconCandidates } from "./project-icon.ts"
+import { detectProjectIcon, gitBlobHash, iconMediaType, projectIconCandidates, projectIconDataUri } from "./project-icon.ts"
 import { iconComposerSvg, readIconBytes } from "./icon-composer.ts"
+import { clearProjectIcon, registerProject, registryPath } from "./project-registry.ts"
 
 // EVERY RULE HERE WAS DERIVED FROM REAL REPOSITORIES, not invented. The scan was run across 116 git
 // checkouts on the author's machine (2026-08-06) and each of these tests pins a case it got WRONG on
@@ -908,4 +909,16 @@ test("an Icon Composer bundle whose only layer is not an image draws nothing, an
   })
   assert.equal(iconComposerSvg(join(root, "ios", "App", "AppIcon.icon")), undefined)
   assert.equal(picked(root), join("ios", "App", "Assets.xcassets", "AppIcon.appiconset", "AppIcon.png"))
+})
+
+test("a page's tab wears the project's monogram, and nothing is thrown, when the scan cannot save what it found (Pullfrog, on #375)", (t) => {
+  const home = project(t, "home", { "code/acme/logo.svg": svg(64) })
+  const id = "5b0c9a52-6f0e-4f0e-9a51-1f2f3a4b5c6d"
+  registerProject({ dir: join(home, "code", "acme"), id }, home)
+  assert.equal(projectIconDataUri(id, { home }), `data:image/svg+xml;base64,${Buffer.from(svg(64)).toString("base64")}`)
+  clearProjectIcon(id, home)
+  mkdirSync(`${registryPath(home)}.${process.pid}.tmp`)
+  const [type, monogram] = projectIconDataUri(id, { home })!.split(";base64,")
+  assert.equal(type, "data:image/svg+xml")
+  assert.match(Buffer.from(monogram!, "base64").toString(), />A<\/text>/u)
 })

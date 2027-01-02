@@ -37,9 +37,16 @@ test("a page's place in itself is only ever a hash", () => {
 })
 
 test("a page takes comments only when it says so", () => {
-  assert.deepEqual(readFromPage({ type: "ready", title: "Demo" }), { type: "ready", title: "Demo", asks: false })
-  assert.deepEqual(readFromPage({ type: "ready", title: "Demo", asks: "yes" }), { type: "ready", title: "Demo", asks: false })
-  assert.deepEqual(readFromPage({ type: "ready", title: "Options", asks: true }), { type: "ready", title: "Options", asks: true })
+  assert.deepEqual(readFromPage({ type: "ready", title: "Demo" }), { type: "ready", title: "Demo", icon: null, asks: false })
+  assert.deepEqual(readFromPage({ type: "ready", title: "Demo", asks: "yes" }), { type: "ready", title: "Demo", icon: null, asks: false })
+  assert.deepEqual(readFromPage({ type: "ready", title: "Options", asks: true }), { type: "ready", title: "Options", icon: null, asks: true })
+})
+
+test("a page's icon is only ever a picture it carries", () => {
+  const icon = (value: unknown) => (readFromPage({ type: "ready", title: "", icon: value }) as { icon: unknown }).icon
+  const large = `data:image/png;base64,${"A".repeat(300_000)}`
+  assert.equal(icon(large), large)
+  for (const other of ["", "https://example.com/icon.png", "/_frizz/rpc/x", "data:text/html,x", `data:image/png,${"A".repeat(2 ** 20)}`, 3]) assert.equal(icon(other), null, String(other).slice(0, 40))
 })
 
 test("an emptied feedback box says nothing, and one with no label goes by its name", () => {

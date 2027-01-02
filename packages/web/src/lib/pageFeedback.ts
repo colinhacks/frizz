@@ -12,7 +12,8 @@ export type PagePlace = Omit<PageAnchor, "path" | "file"> & { quote: string; sta
 
 export type FromPage =
   /** `asks`: its author asked for comments, by `<meta name="frizz-comments" content="on">` or a box marked on it. */
-  | { type: "ready"; title: string; asks: boolean }
+  /** `icon`: for the tab, its own or its project's (server page-sandbox.ts). */
+  | { type: "ready"; title: string; icon: string | null; asks: boolean }
   /** It does after all: its script has drawn a box since. */
   | { type: "asks" }
   /** It is reloading itself, which its frame cannot do: a browser asks for it as another site would. */
@@ -44,6 +45,10 @@ export type ToPage =
 
 /** The most one message may carry in any one string: past it the page is not describing feedback. */
 const MAX_TEXT = 64 * 1024
+/** An icon is a picture, not words: a page may carry a full-size one. */
+const MAX_ICON = 1024 * 1024
+// Only a picture the page carries: an address would have this origin ask for whatever the page names.
+const readIcon = (v: unknown): string | null => (typeof v === "string" && v.length <= MAX_ICON && /^data:image\//i.test(v) ? v : null)
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.length <= MAX_TEXT ? v : undefined)
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined)
 const offset = (v: unknown): number | undefined => (Number.isInteger(v) && (v as number) >= 0 ? (v as number) : undefined)
@@ -72,7 +77,7 @@ function readPlace(value: unknown): PagePlace | null {
 export function readFromPage(data: unknown): FromPage | null {
   const m = data as Record<string, unknown> | null
   switch (m?.type) {
-    case "ready": return { type: "ready", title: (str(m.title) ?? "").slice(0, 300), asks: m.asks === true }
+    case "ready": return { type: "ready", title: (str(m.title) ?? "").slice(0, 300), icon: readIcon(m.icon), asks: m.asks === true }
     case "press":
     case "asks":
     case "leaving":

@@ -10,6 +10,7 @@ import { localFileUrl } from "../lib/consoleProjects.ts"
 import { draftKey, draftStore, mergeIntoDraft, useDraft, useProjectDir } from "../lib/drafts.ts"
 import { useEagerFollowUp } from "../lib/eagerComposerSubmission.ts"
 import { noteFailedDraftOrigin, takeSupersededFailure } from "../lib/failedDelivery.ts"
+import { setTabIcon } from "../lib/faviconBadge.ts"
 import { LOCAL_FILE_POLL_MS, localFileQuery } from "../lib/localFileQuery.ts"
 import { isLocalHtmlFile } from "../lib/markdownTargets.ts"
 import { useIsMobile } from "../lib/mobile.ts"
@@ -80,10 +81,12 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
   const dirty = useRef(false)
   const rects = useRef<{ draft: Rect | null; focus: Rect | null; selection: Rect | null }>({ draft: null, focus: null, selection: null })
 
+  useEffect(() => () => setTabIcon(null), [])
   const { frames, post, mount, failed } = usePageFrames(path, comments, (message) => {
     switch (message.type) {
       case "ready":
         document.title = message.title || basename(path)
+        setTabIcon(message.icon)
         return setAsks(message.asks)
       case "asks":
         return setAsks(true)
@@ -376,7 +379,7 @@ function usePageFrames(path: string, comments: readonly Page[], onMessage: (mess
   const shown = useRef<number | null>(null)
   // The frame that has loaded and is waiting, and whether the reader's caret is in a box of the one it replaces:
   // taking over then would drop the caret mid-word.
-  const ready = useRef<{ key: number; title: string; asks: boolean } | null>(null)
+  const ready = useRef<{ key: number; title: string; icon: string | null; asks: boolean } | null>(null)
   const typing = useRef(false)
   const takeOver = useRef(() => {
     const next = ready.current
@@ -403,7 +406,7 @@ function usePageFrames(path: string, comments: readonly Page[], onMessage: (mess
         const message = readFromPage(e.data)
         if (!message) return
         if (message.type === "ready") {
-          ready.current = { key, title: message.title, asks: message.asks }
+          ready.current = { key, title: message.title, icon: message.icon, asks: message.asks }
           return typing.current ? undefined : takeOver.current()
         }
         if (message.type === "leaving") {

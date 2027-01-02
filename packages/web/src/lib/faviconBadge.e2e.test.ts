@@ -54,7 +54,7 @@ test("the rest dot repoints every icon link at a badged raster, and clearing it 
     // ALL of them: a browser picks among several rel="icon" candidates by its own rules, so one left
     // pointing at the plain PNG is one it may show instead.
     assert.equal(new Set(badged.map((l) => l.href)).size, 1)
-    for (const link of badged) assert.deepEqual({ type: link.type, sizes: link.sizes }, { type: "image/png", sizes: null })
+    for (const link of badged) assert.deepEqual({ type: link.type, sizes: link.sizes }, { type: null, sizes: null })
     // The home-screen art is a different `rel` token and is not the tab's.
     assert.equal(await page.$eval('link[rel="apple-touch-icon"]', (l) => l.getAttribute("href")), "/apple-touch-icon.png?v=6")
 

@@ -2,9 +2,11 @@ import { createHash } from "node:crypto"
 import { readFileSync, readdirSync, realpathSync, statSync, type Dirent } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, extname, join, relative, sep } from "node:path"
+import { HOME_MARK, monogram, monogramColors } from "@frizz/shared"
 import { imageDimensions, MEASURABLE_IMAGE_EXTENSIONS, svgDeclaresColour, type ImageDimensions } from "./image-header.ts"
 import { projectStateDir } from "./frizz-paths.ts"
-import { iconContentHash, readRegistry, recordProjectIconHash, resolveProjectIcon } from "./project-registry.ts"
+import { findById, iconContentHash, readRegistry, recordProjectIconHash, registryDisplayName, resolveProjectIcon, type RegistryEntry } from "./project-registry.ts"
+import { isHomeDirectory } from "./project-root.ts"
 import { projectIconRendition, RENDITION_VERSION } from "./icon-renditions.ts"
 import { iconComposerSvg, isIconComposerBundle, isIconSource, readIconBytes } from "./icon-composer.ts"
 
@@ -1310,4 +1312,37 @@ export function resolveProjectIconResponse(
     return { status: 200, contentType: "image/png", body: rendition, hash, etag: `W/"${hash}-${options.size}.v${RENDITION_VERSION}"` }
   }
   return { status: 200, contentType, body, hash, etag: `W/"${hash}"` }
+}
+
+/** A browser tab draws its icon at 16 CSS px, and this is that at 4x. */
+const TAB_ICON_PX = 64
+/** The most an icon may add to every page it is sent in. A rendition at 64px is a few KB; an SVG or a JPEG has none. */
+const TAB_ICON_MAX_BYTES = 64 * 1024
+
+/**
+ * A project's square for the browser tab of an agent's page (page-sandbox.ts), as a `data:` URI because the page can
+ * fetch nothing: its icon, or where there is none to send, what the rail draws in its place. Undefined only for a
+ * project nobody registered, and never an error: a page opens whatever became of its project's icon.
+ */
+export function projectIconDataUri(id: string, options: { home?: string } = {}): string | undefined {
+  const dataUri = (type: string, body: Buffer) => `data:${type};base64,${body.toString("base64")}`
+  try {
+    const r = resolveProjectIconResponse(id, { ...options, size: TAB_ICON_PX })
+    if (r.status === 200 && r.body.length <= TAB_ICON_MAX_BYTES) return dataUri(r.contentType, r.body)
+  } catch {
+    // A lookup also writes what it found, and a registry it cannot write must not cost the page.
+  }
+  const entry = findById(id, options.home)
+  return entry && dataUri("image/svg+xml", Buffer.from(monogramSvg(entry, options.home)))
+}
+
+/** The rail's square at 16px (web ProjectRail.tsx ProjectSquare), drawn as a picture: a tab has no stylesheet. */
+function monogramSvg(entry: RegistryEntry, home?: string): string {
+  const tile = (fill: string, mark: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="4.8" fill="${fill}"/>${mark}</svg>`
+  // Home's tile is lighter than the rail's, which a dark tab strip swallowed.
+  if (isHomeDirectory(entry.path, home)) return tile("#3a3f4a", `<path transform="translate(2.5 2.5) scale(.4583)" fill="none" stroke="#e6e7e9" stroke-width="2.5" stroke-linecap="round" d="${HOME_MARK}"/>`)
+  const { tile: fill, letter } = monogramColors(entry.id)
+  const text = monogram(registryDisplayName(entry), true).replace(/[<&]/g, (c) => `&#${c.charCodeAt(0)};`)
+  // Centered by its capitals: half a cap height (0.7em in the system fonts) below the middle.
+  return tile(fill, `<text x="8" y="11.1" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="600" font-size="9" fill="${letter}">${text}</text>`)
 }

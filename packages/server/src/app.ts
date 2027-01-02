@@ -17,8 +17,8 @@ import { resolveLocalImageRequest } from "./local-image-renditions.ts"
 import { restoreToolImage } from "./transcript.ts"
 import { LOCAL_FILE_COMPRESS_MAX_BYTES, localFileHeaders, resolveServedLocalFile } from "./local-file.ts"
 import { pageBridgeEtag, withPageBridge } from "./page-bridge.ts"
-import { pageScriptInserter, withPageScript } from "./page-sandbox.ts"
-import { resolveProjectIconChoiceResponse, resolveProjectIconResponse } from "./project-icon.ts"
+import { pageScript, pageScriptInserter, withPageScript } from "./page-sandbox.ts"
+import { projectIconDataUri, resolveProjectIconChoiceResponse, resolveProjectIconResponse } from "./project-icon.ts"
 import { resolveLocalVisualization } from "./local-visualization.ts"
 import { CALLER_HEADER, requestOriginFrom, withRequestOrigin } from "./audit.ts"
 import { callerAccess, refuseRemoteRoute, remoteGate, remoteRouteAllowed } from "./remote-gate.ts"
@@ -336,8 +336,9 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
     // Every page is sent with page-sandbox.ts's script at its start. `feedback=1` is the page inside Frizz's own frame (web PageFeedbackPage): the same bytes with the script
     // that reports selections and typed feedback appended, so an entity of its own, always read whole.
     const feedback = file.html && c.req.query("feedback") === "1"
+    const script = pageScript(file.html ? projectIconDataUri(ctx.project.id) : undefined)
     const compressible = file.html && file.size >= MIN_COMPRESS_BYTES && file.size <= LOCAL_FILE_COMPRESS_MAX_BYTES
-    const { "content-length": fileLength, ...common } = localFileHeaders(file, feedback)
+    const { "content-length": fileLength, ...common } = localFileHeaders(file, script, feedback)
     const headers: Record<string, string> = { ...common, ...(feedback ? { etag: pageBridgeEtag(common.etag!) } : { "content-length": fileLength! }), ...(compressible ? { vary: "Accept-Encoding" } : {}) }
     if (etagMatches(c.req.header("if-none-match"), headers.etag!)) {
       const { "content-length": _length, ...unchanged } = headers
@@ -347,17 +348,17 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
     if (c.req.method === "HEAD" || file.size === 0) return c.body(null, 200, headers)
     const encoding = compressible ? negotiateEncoding(c.req.header("accept-encoding")) : null
     if (feedback) {
-      const body = withPageBridge(withPageScript(await readFile(file.path)))
+      const body = withPageBridge(withPageScript(await readFile(file.path), script))
       return c.body(encoding ? compress(body, encoding) : body, 200, encoding ? { ...headers, "content-encoding": encoding } : headers)
     }
     if (encoding) {
       const { "content-length": _length, ...rest } = headers
-      const body = compress(withPageScript(await readFile(file.path)), encoding)
+      const body = compress(withPageScript(await readFile(file.path), script), encoding)
       return c.body(body, 200, { ...rest, "content-encoding": encoding })
     }
     // Bounded at the size the headers promised, so a file still being written cannot overrun its length.
     const stream = createReadStream(file.path, { start: 0, end: file.size - 1 })
-    const body = file.html ? pipeline(stream, pageScriptInserter(), () => {}) : stream
+    const body = file.html ? pipeline(stream, pageScriptInserter(script), () => {}) : stream
     return c.body(Readable.toWeb(body) as ReadableStream<Uint8Array>, 200, headers)
   })
 

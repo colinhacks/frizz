@@ -7,7 +7,7 @@ import { LapStrip } from "./LapStrip.tsx"
 import { pauseWhileOffscreen } from "../lib/offscreenPause.ts"
 import { isGridAddress } from "../lib/router.ts"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
-import { activeBandThread, boardAskThread, boardQueuedThread, PROJECT_ICON_EXTENSIONS } from "@frizz/shared"
+import { activeBandThread, boardAskThread, boardQueuedThread, HOME_MARK, monogram, monogramColors, PROJECT_ICON_EXTENSIONS } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { copyTextToClipboard } from "../lib/clipboard.ts"
 import { useBoardLoaded, useBoardThreads } from "../hooks.ts"
@@ -98,33 +98,6 @@ export function railInsetClass(style: ProjectRailStyle): string {
 }
 
 /**
- * A stable hue per project, from its id.
- *
- * A monogram is what a project with no icon gets, and forty grey squares would defeat the point of a
- * rail entirely — colour is doing the identifying. The id is a UUID and never changes, so a project's
- * colour is stable across machines, renames and moves; hashing the NAME would reshuffle the rail
- * whenever someone renamed something.
- */
-function monogramHue(id: string): number {
-  let hash = 0
-  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) % 360
-  return hash
-}
-
-/**
- * One or two letters, from word boundaries rather than the first two characters.
- *
- * `standard-schema` reads as SS and `fray` as F. Two letters is the ceiling: three stops being a
- * monogram and starts being unreadable text at 40px.
- */
-export function monogram(name: string): string {
-  const words = name.split(/[\s\-_./]+/u).filter(Boolean)
-  if (words.length === 0) return "?"
-  if (words.length === 1) return words[0]!.slice(0, 2).toUpperCase()
-  return (words[0]![0]! + words[1]![0]!).toUpperCase()
-}
-
-/**
  * The icon URL for a project, versioned so a replaced icon is a different URL (see ProjectCard), and
  * sized: `px` asks for a copy that many device pixels across (server icon-renditions.ts).
  */
@@ -180,7 +153,7 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
   const loaded = seen !== undefined || loadedKey === iconKey
   const fills = filled?.key === iconKey ? filled.fills : (seen ?? false)
   const isHome = project.builtin === "home"
-  const hue = monogramHue(project.id)
+  const colors = monogramColors(project.id)
   // Draw the image unless we KNOW there is nothing to draw. Skipping it for a project that has simply
   // never been scanned deadlocks the feature — the image request is what triggers the lazy scan, so
   // no request means no scan means never any icon. `iconVersion` cannot decide this on its own: it is
@@ -225,11 +198,9 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
       style={{
         width: size,
         height: size,
-        // Low saturation and lightness: these sit against a near-black rail and must read as a
-        // surface with a letter on it, not as a colour chip. The letter carries the same hue at full
-        // brightness so the pairing stays legible at any hue. The built-in Home tile uses the same
-        // elevated surface + hairline as All projects instead of a random-hue monogram.
-        background: !showFallback || isHome ? undefined : `hsl(${hue} 32% 24%)`,
+        // The built-in Home tile uses the same elevated surface + hairline as All projects instead of a
+        // random-hue monogram.
+        background: !showFallback || isHome ? undefined : colors.tile,
       }}
     >
       {showFallback && (isHome ? (
@@ -248,7 +219,7 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
             strokeLinecap="round"
             strokeLinejoin="round"
           >
-            <path d="M4.5 14.4C5.8 8.2 9.2 8.2 12 12C14.8 15.8 18.2 15.8 19.5 9.6" />
+            <path d={HOME_MARK} />
           </svg>
         </span>
       ) : (
@@ -257,7 +228,7 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
           className="absolute inset-0 flex items-center justify-center font-semibold leading-none"
           // 0.4em of the square: the same proportion Slack's initials use, and small enough that two
           // letters still clear the rounded corners.
-          style={{ fontSize: size * (small ? 0.56 : 0.4), color: `hsl(${hue} 55% 78%)` }}
+          style={{ fontSize: size * (small ? 0.56 : 0.4), color: colors.letter }}
         >
           {/*
             `items-center` centres the LINE BOX, and a line box is half-leading plus a descender the
@@ -272,7 +243,7 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
             box is used as before, which is the ≤1px placement this replaced rather than a broken one.
           */}
           <span style={{ textBox: "trim-both cap alphabetic" } as CSSProperties}>
-            {small ? monogram(project.name).slice(0, 1) : monogram(project.name)}
+            {monogram(project.name, small)}
           </span>
         </span>
       ))}

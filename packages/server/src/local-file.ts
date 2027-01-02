@@ -5,7 +5,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { HTML_FILE_EXT, MARKDOWN_FILE_EXT, PDF_FILE_EXT, type LocalFileOpener } from "@frizz/shared"
 import { normalizeLocalPath } from "./local-path.ts"
 import { listLocalFileApps, type LocalFileApps, type RunAppScript } from "./local-file-apps.ts"
-import { pageEtag, pageLength } from "./page-sandbox.ts"
+import { pageEtag, pageLength, type PageScript } from "./page-sandbox.ts"
 
 // `revealed`: the file was shown in the file manager and NOT opened, because the system opener would
 // have run it (`runsWhenOpened`). Still `opened`, so a dashboard loaded before this field existed reads
@@ -304,14 +304,15 @@ export function localFileEtag(stat: { size: bigint; mtimeNs: bigint; ino: bigint
   return `W/"${stat.size.toString(36)}-${stat.mtimeNs.toString(36)}-${stat.ino.toString(36)}"`
 }
 
-export function localFileHeaders(file: ServedLocalFile, feedback = false): Record<string, string> {
+/** `script`: what an HTML page is sent with. Nothing else carries one. */
+export function localFileHeaders(file: ServedLocalFile, script: PageScript, feedback = false): Record<string, string> {
   // RFC 6266 / 5987: the name percent-encoded, plus the characters encodeURIComponent leaves alone.
   const name = encodeURIComponent(file.name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
   const inline = file.pdf || file.html
   return {
     "content-type": file.pdf ? "application/pdf" : file.html ? "text/html; charset=utf-8" : "application/octet-stream",
     // An HTML page goes out with page-sandbox.ts's script in it, so it is that much longer and an entity of its own.
-    "content-length": String(file.html ? pageLength(file.size) : file.size),
+    "content-length": String(file.html ? pageLength(file.size, script) : file.size),
     "content-disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${name}`,
     "x-content-type-options": "nosniff",
     // Kept, and asked about every time it opens: a worker rewrites the same path, so it must never be served
@@ -319,7 +320,7 @@ export function localFileHeaders(file: ServedLocalFile, feedback = false): Recor
     // It was `no-store` until 2026-12-04 with no reason written down; `private` already keeps it out of any
     // shared cache, and /local-image keeps a worker's screenshots in the browser's cache the same way.
     "cache-control": "private, no-cache",
-    etag: file.html ? pageEtag(file.etag) : file.etag,
+    etag: file.html ? pageEtag(file.etag, script) : file.etag,
     // A CSP sandbox stops Chrome's PDF viewer from loading at all, so only the page and the download
     // carry one. The board's own reader frames a PDF, and nobody else may.
     ...(file.pdf
