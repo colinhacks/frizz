@@ -278,7 +278,9 @@ for (const keyboard of [true, false]) {
       await page.evaluate(() => document.querySelector<HTMLElement>("[data-fixture-open-new-thread]")!.click())
       await page.keyboard.type("up")
       await page.waitForFunction((box) => document.activeElement === document.querySelector(box), {}, box)
-      assert.equal(await page.$eval(box, (el) => (el as HTMLTextAreaElement).value), "Fixup the search")
+      // And what follows goes on from there, not from the end of the draft.
+      await page.keyboard.type("!")
+      assert.equal(await page.$eval(box, (el) => (el as HTMLTextAreaElement).value), "Fixup! the search")
     } finally {
       await close()
     }

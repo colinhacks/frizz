@@ -138,7 +138,11 @@ export function handKeyboardTo(el: HTMLInputElement | HTMLTextAreaElement | null
   el?.focus({ preventScroll: true })
   dropStandIn()
   if (!el || !typed) return
-  const caret = el.selectionEnd ?? el.value.length
-  el.setSelectionRange(caret, caret)
-  document.execCommand("insertText", false, typed)
+  // Once the effect that called this is done, and before the next key. Inside it, React puts the old words back before
+  // it draws the new ones, and the caret went to the end of the draft.
+  queueMicrotask(() => {
+    const caret = el.selectionEnd ?? el.value.length
+    el.setSelectionRange(caret, caret)
+    document.execCommand("insertText", false, typed)
+  })
 }
