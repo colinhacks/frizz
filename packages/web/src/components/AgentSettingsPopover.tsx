@@ -6,6 +6,7 @@ import { parseLaunchPrefix, type Settings } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useEscapeToClose } from "../hooks/useEscapeToClose.ts"
 import { SaveStatus, useSettingsDraft } from "../hooks/useSettingsAutosave.tsx"
+import { useNoAutofill } from "../lib/autofill.ts"
 import { CODEX_CONTEXT_WINDOW_DEFAULT, codexContextWindowOptions, formatTokens } from "../lib/codexContextWindow.ts"
 import { AUTO_COMPACT_WINDOW_DEFAULT, AUTO_COMPACT_WINDOW_OPTIONS, CONTEXT_WINDOW_HELP } from "../lib/contextWindows.ts"
 import { launchPrefixPreview, withLaunchPrefix, type LaunchPrefixRuntime } from "../lib/launchPrefixField.ts"
@@ -203,12 +204,12 @@ function LaunchPrefixField({ runtime, draft, update }: {
   const [text, setText] = useState(() => draft.launchPrefix?.[runtime] ?? "")
   const parsed = parseLaunchPrefix(text)
   const errorId = useId()
+  const noAutofill = useNoAutofill()
   return (
     <SettingsField label="Launch prefix" help={runtime === "claude" ? SETTINGS_HELP.launchPrefixClaude : SETTINGS_HELP.launchPrefixCodex}>
       <input
         type="text"
-        data-1p-ignore
-        autoComplete="off"
+        {...noAutofill}
         autoCapitalize="off"
         autoCorrect="off"
         spellCheck={false}

@@ -10189,13 +10189,19 @@ const BoardDeltaEvent = z.object({
 // desktop type the prompt around them, or an answer started on one device be finished on the other.
 // Attachments are already files on this machine and ride the draft as paths, so the text is all that has to
 // travel. The keys are web lib/drafts.ts `draftKey`'s, and its test fails on a kind this rule leaves out: the
-// new-thread box (`dispatch:`), a thread's box and its ⌘I excerpts (`followup:`), the same box on a session
-// Frizz has not adopted yet (`adopt:`), pending inline comments (`comments:`), the answers typed under a
-// question in a message (`answer:`), an agent's prompt's text fields (`interaction:`, never a secret one,
-// which is never stored), and a question card's text, picks and edited mark (`question:`).
+// new-thread box and the project it starts in (`dispatch:`), a thread's box and its ⌘I excerpts
+// (`followup:`), the same box on a session Frizz has not adopted yet (`adopt:`), pending inline comments
+// (`comments:`), the answers typed under a question in a message (`answer:`), an agent's prompt's text fields
+// (`interaction:`, never a secret one, which is never stored), and a question card's text, picks and edited
+// mark (`question:`).
 export const SHARED_DRAFT_MAX_CHARS = 200_000
 export const SHARED_DRAFT_KEY = /^(dispatch|followup|adopt|comments|answer|interaction|question):/
 export const SharedDraftKey = z.string().min(1).max(512).regex(SHARED_DRAFT_KEY)
+// The project the Console's new-thread box starts its thread in (web lib/consoleDispatchProject.ts), shared as
+// a draft beside the words it decides for. It is a choice and not words: nobody picks again just to keep it, so
+// neither its age nor newer drafts ever drop it, in a browser (web lib/drafts.ts) or on the server
+// (shared-drafts.ts). A device that opened on the words without it would start them in another project.
+export const DISPATCH_PROJECT_DRAFT_KEY = "dispatch:%40console:project"
 export const SharedDraft = z.object({
   key: SharedDraftKey,
   // "" is a cleared box (a send, or the words deleted), kept so a device that held the old words adopts the

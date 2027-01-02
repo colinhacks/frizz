@@ -38,3 +38,32 @@ test("a drained server ends at once while a lookup still holds a pool thread, wi
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test("a launcher whose pool is held exits with its own code and its exit handlers run, one thread held or all of them", { skip: process.platform === "win32" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-exit-code-"))
+  try {
+    const fifo = join(dir, "fifo")
+    execFileSync("mkfifo", [fifo])
+    const script = `
+      import { open } from "node:fs"
+      import { exitWithCode } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, "stop-budget.ts")).href)}
+      for (let i = 0; i < Number(process.argv[1]); i++) open(${JSON.stringify(fifo)}, "r", () => {})
+      process.on("exit", (code) => console.log("exit handler " + code))
+      setTimeout(() => exitWithCode(7), 100)
+    `
+    for (const held of [0, 1, 2]) {
+      const child = spawn(process.execPath, [...process.execArgv, "--input-type=module", "-e", script, String(held)], {
+        env: { ...process.env, UV_THREADPOOL_SIZE: "2" },
+        stdio: ["ignore", "pipe", "ignore"],
+      })
+      let output = ""
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => { output += chunk })
+      const giveUp = setTimeout(() => child.kill("SIGKILL"), 15_000)
+      const [code, signal] = await once(child, "close")
+      clearTimeout(giveUp)
+      assert.deepEqual({ held, code, signal, output }, { held, code: 7, signal: null, output: "exit handler 7\n" })
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

@@ -46,6 +46,7 @@ import { showToast } from "../store.ts"
 import { homeDirOf, shortPath } from "./MobileProjectRows.tsx"
 import { ProjectSquare, useProjectIconChange } from "./ProjectRail.tsx"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
+import { useNoAutofill } from "../lib/autofill.ts"
 import { Dialog } from "./ui/Dialog.tsx"
 import { MenuItem, MenuSeparator } from "./ui/Menu.tsx"
 import { Switch } from "./ui/Switch.tsx"
@@ -361,14 +362,16 @@ export const renameLabel = (rename: RenameProject) => (rename.renameDirectory ? 
  * The field's behavior, the same on every door. A name typed over a selection: a phone's keyboard must not
  * capitalize its first letter or "correct" it into a word.
  */
-export const NAME_FIELD_PROPS = {
-  spellCheck: false,
-  autoCapitalize: "off",
-  autoCorrect: "off",
-  autoComplete: "off",
-  enterKeyHint: "done",
-  "aria-label": "Project name",
-} as const
+export function useNameFieldProps() {
+  return {
+    ...useNoAutofill(),
+    spellCheck: false,
+    autoCapitalize: "off",
+    autoCorrect: "off",
+    enterKeyHint: "done",
+    "aria-label": "Project name",
+  } as const
+}
 
 export const RENAME_FOLDER_LABEL = "Also rename the folder"
 
@@ -582,6 +585,7 @@ function RenameForm({ project, home, rename, fieldRef }: {
   rename: RenameProject
   fieldRef: RefObject<HTMLInputElement | null>
 }) {
+  const nameField = useNameFieldProps()
   const { error } = rename
   return (
     <form
@@ -596,7 +600,7 @@ function RenameForm({ project, home, rename, fieldRef }: {
         ref={fieldRef}
         value={rename.name}
         onChange={(event) => rename.setName(event.target.value)}
-        {...NAME_FIELD_PROPS}
+        {...nameField}
         className={`w-full rounded-md border bg-bg px-2.5 py-2 text-[12.5px] text-fg outline-none placeholder:text-muted-50 focus-visible:ring-1 focus-visible:ring-focus-accent-60 phone:min-h-[44px] phone:text-[16px] ${
           error ? "border-danger-fill/60" : "border-border-strong"
         }`}

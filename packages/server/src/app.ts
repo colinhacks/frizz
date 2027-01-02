@@ -10,7 +10,7 @@ import { createRouter } from "./router.ts"
 import { attachmentAnswer, attachmentRequestBody, intakeAttachment } from "./attachment-intake.ts"
 import { secretsMatch } from "./access-codes.ts"
 import type { AppContext } from "./context.ts"
-import { allowedLocalCorsOrigin, isTrustedLocalHttpRequest, missingOriginAllowed, VOUCHED_HEADER } from "./local-origin.ts"
+import { allowedLocalCorsOrigin, isDocumentNavigation, isTrustedLocalHttpRequest, missingOriginAllowed, VOUCHED_HEADER } from "./local-origin.ts"
 import { compress, etagMatches, MIN_COMPRESS_BYTES, negotiateEncoding, RPC_CACHE_CONTROL, rpcEtag, shouldCompress } from "./compression.ts"
 import { localImageEtag, localImageHeaders, localImageNotModified, localImageStream } from "./local-image.ts"
 import { resolveLocalImageRequest } from "./local-image-renditions.ts"
@@ -29,6 +29,7 @@ import { awayLaunchNotices, launchNotices } from "./launch-notices.ts"
 import { AWAY_PROTOCOL, AWAY_ROUTE_PATH, parseAwayRouteRequest } from "./away-protocol.ts"
 import { renderAway, type AwayCheck } from "./away-check.ts"
 import { machineChecks } from "./away-probes.ts"
+import { pageKeyHolds, withPageKey } from "./page-key.ts"
 import { REMOTE_SETUP_PATH } from "./remote-setup-protocol.ts"
 import { createRemoteSetupRoute, type RemoteSetupRouteOptions } from "./remote-setup/route.ts"
 import { openableFileRoots, resolveProject } from "./project.ts"
@@ -88,6 +89,7 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
       fetchDest: c.req.header("sec-fetch-dest"),
       vouched: c.req.header(VOUCHED_HEADER) !== undefined,
       rpcCall: c.req.header(RPC_CALL_HEADER) !== undefined,
+      pageKey: pageKeyHolds(ctx.project.stateDir, new URL(c.req.url).search),
     })
     if (!isTrustedLocalHttpRequest({
       host: c.req.header("host"),
@@ -319,6 +321,11 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
       file = resolveServedLocalFile(effectivePath ?? "", openableFileRoots(ctx.project, registeredWorktreeRoots(ctx.storage)))
     } catch {
       return c.text("404", 404)
+    }
+    // A page opened in a tab goes to its own address with the key in it, so that it can load itself again.
+    const { search } = new URL(c.req.url)
+    if (file.html && isDocumentNavigation(c.req.header()) && !pageKeyHolds(ctx.project.stateDir, search)) {
+      return c.redirect(withPageKey(ctx.project.stateDir, search))
     }
     // An HTML page is text, often a worker's mockup with its pictures inline as data URIs, and the board's
     // answers carry `no-transform`, so no proxy on the way compresses it either: brotli here, as the icon
