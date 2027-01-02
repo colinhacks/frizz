@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { rendersPerDelta } from "../lib/boardPushRenders.ts"
+import { clearOfClockTick, rendersPerDelta } from "../lib/boardPushRenders.ts"
 
 // WHAT A BOARD DELTA COSTS THE PAGE CHROME. The project rail (mounted on every page, hidden on a phone) and
 // the drawer stack read the whole board, so every delta to any thread re-rendered every rail square with
@@ -39,6 +39,7 @@ test("a board delta that moves no count re-renders no rail square, no drawer sta
       const count = (name: string) => records.get(name)?.count ?? 0
       return { column: count("RailColumn"), squares: count("RailLink") }
     })
+    await clearOfClockTick()
     await page.evaluate(() => (window as unknown as { __frizzScan: Scan }).__frizzScan.reset())
     for (let i = 0; i < DELTAS; i++) {
       await page.evaluate(() => (window as unknown as { __railFixture: Fixture }).__railFixture.delta())

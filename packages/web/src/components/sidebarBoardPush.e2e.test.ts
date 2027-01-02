@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { rendersPerDelta } from "../lib/boardPushRenders.ts"
+import { clearOfClockTick, rendersPerDelta } from "../lib/boardPushRenders.ts"
 
 // WHAT A BOARD DELTA COSTS THE DESKTOP SIDEBARS. A running thread sends the board several deltas a second, and
 // until 2026-12-18 each one re-rendered every row's sub-agent list, every band header, the view chips and the
@@ -36,6 +36,7 @@ async function onFixture(query: string, drive: (run: (action: Action, times?: nu
     await new Promise((resolve) => setTimeout(resolve, 500))
     /** Run `action` `times` times and return what rendered, from a fresh count: per delta for a run of deltas. */
     const run = async (action: Action, times = 1): Promise<Counts> => {
+      await clearOfClockTick()
       await page.evaluate(() => (window as unknown as { __frizzScan: Scan }).__frizzScan.reset())
       for (let i = 0; i < times; i++) {
         await page.evaluate((action: Action) => (window as unknown as { __sidebarFixture: Record<Action, () => void> }).__sidebarFixture[action](), action)

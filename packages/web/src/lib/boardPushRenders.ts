@@ -6,11 +6,26 @@
 type Scan = { records: Map<string, { count: number }> }
 type Page = Awaited<ReturnType<Awaited<ReturnType<typeof import("../../../../scripts/lib/headless-browser.mjs").launchHeadless>>["newPage"]>>
 
+/** The most renders in a run that are put down to the page's own reads (a status poll landing in it). */
+const STRAYS = 2
+
 /**
- * How many times each component drew per delta, over `deltas` of them. Rounded, so a render or two of the page's own
- * reads landing in the window (a status poll) is not put down to the deltas, and one drawn twice by each still is.
+ * Wait until the shared clock (lib/liveClock.ts) is a run's length away from its tick, every 30s on the wall clock's
+ * edge: a tick draws every row that shows a time, as it should, and a run it lands in counts those rows.
+ */
+export async function clearOfClockTick(): Promise<void> {
+  const toTick = 30_000 - (Date.now() % 30_000)
+  if (toTick < 6_000) await new Promise((resolve) => setTimeout(resolve, toTick + 300))
+}
+
+/**
+ * How many times each component drew per delta, over `deltas` of them: a whole number for one that keeps pace with
+ * them, give or take STRAYS, and a fraction for one that draws on some of them, which a guard must fail on too.
  */
 export async function rendersPerDelta(page: Page, deltas: number): Promise<Record<string, number>> {
   const counts = await page.evaluate(() => [...(window as unknown as { __frizzScan: Scan }).__frizzScan.records].map(([name, { count }]) => [name, count] as const))
-  return Object.fromEntries(counts.map(([name, count]) => [name, Math.round(count / deltas)] as const).filter(([, perDelta]) => perDelta > 0))
+  return Object.fromEntries(counts.filter(([, count]) => count > STRAYS).map(([name, count]) => {
+    const whole = Math.round(count / deltas)
+    return [name, Math.abs(count - whole * deltas) <= STRAYS ? whole : count / deltas] as const
+  }))
 }

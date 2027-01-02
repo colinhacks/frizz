@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { rendersPerDelta } from "../lib/boardPushRenders.ts"
+import { clearOfClockTick, rendersPerDelta } from "../lib/boardPushRenders.ts"
 
 // WHAT A BOARD DELTA COSTS THE PHONE'S LISTS. A running thread sends the board several deltas a second, and
 // each is a new threads array in which every thread it did not touch keeps its object (store.ts
@@ -55,10 +55,7 @@ async function quiet(page: Page, board: (typeof COUNTED)[number]) {
   throw new Error("the board never stopped rendering")
 }
 async function measure(page: Page, act: () => Promise<void>, board: (typeof COUNTED)[number] = "MobileBoard") {
-  // Clear of the shared clock's tick (lib/liveClock.ts, every 30s on the wall clock's edge), which re-renders
-  // every row and the board on purpose, as it should.
-  const toTick = await page.evaluate(() => 30_000 - (Date.now() % 30_000))
-  if (toTick < 6_000) await settle(toTick + 300)
+  await clearOfClockTick()
   await quiet(page, board)
   await act()
   // The scan reports a commit's renders after it, not inside it.
