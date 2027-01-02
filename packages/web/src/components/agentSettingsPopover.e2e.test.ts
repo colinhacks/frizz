@@ -132,6 +132,32 @@ test("a click outside closes the panel and nothing else; the Codex band carries 
   }
 })
 
+// The thread's account (docs/account-helper.md) shares the Claude heading with the gear. Radix opens a submenu to its
+// trigger's right, which here is the gear itself, so the list is placed by hand and only a browser can say where it lands.
+test("the account list opens under its control and never over the gear, which still opens its panel", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  const { browser, page, errors } = await launch("?backend=claude&accounts")
+  const CONTROL = "[data-profile-grid-account] [role=menuitem]"
+  const LIST = ".profile-grid-submenu"
+  const box = async (selector: string) => (await (await page.$(selector))!.boundingBox())!
+  try {
+    await page.click('button[aria-label="Model and effort"]')
+    await page.waitForSelector(CONTROL)
+    await page.hover(CONTROL)
+    await page.waitForSelector(LIST)
+    const control = await box(CONTROL), list = await box(LIST), gear = await box(GEAR)
+    assert.ok(control.x + control.width <= gear.x + 1, "the control sits left of the gear")
+    assert.ok(list.y >= control.y + control.height, `the list starts below its control (${list.y} vs ${control.y + control.height})`)
+    assert.ok(list.y >= gear.y + gear.height || list.x >= gear.x + gear.width || list.x + list.width <= gear.x, "the list leaves the gear uncovered")
+    await page.mouse.move(gear.x + gear.width / 2, gear.y + gear.height / 2, { steps: 6 })
+    await page.waitForFunction((selector) => !document.querySelector(selector), {}, LIST)
+    await page.click(GEAR)
+    await page.waitForSelector(PANEL)
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
 test("a settings write still in flight holds the composer until it lands", { skip: !baseUrl, timeout: 60_000 }, async () => {
   const { browser, page, errors } = await launch("?settingsDelay=1500")
   try {

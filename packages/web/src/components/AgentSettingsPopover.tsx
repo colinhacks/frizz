@@ -66,13 +66,14 @@ export function AgentSettingsPopover({ backend, open, onOpenChange }: {
             //    the row its SVG's bottom edge as a baseline, so the glyph's centre landed 7px above
             //    the label's baseline — ~3px above the label's cap band, by a different amount per font. The
             //    translate moves it down by exactly the difference between half the 14px glyph and
-            //    half the resolved cap height, so it tracks the type scale with nothing to re-fit
-            //    (measured after: 0.0px in both fonts).
+            //    half the height of the heading's petite capitals (`--ink-band`, styles.css), so it tracks
+            //    the type scale with nothing to re-fit. On the full cap height it rode 0.7px above the
+            //    account beside it (ProfileGridSelector AccountControl, sans, dsf 8, 2027-01-01).
             //  - HORIZONTAL. The gear paints 11.7 of its 14px, so the square carries ~4px of dead
             //    space a side; `-mr-3` pulls the box out so the glyph's INK ends 12.7px from the menu's
             //    right edge, against the 13px the label's ink starts from on the left.
             //  - `-my-1` keeps the square from stretching the header row.
-            className="agent-settings-trigger -my-1 -mr-3 inline-flex size-5 shrink-0 translate-y-[calc(7px_-_0.5cap)] items-center justify-center rounded-[5px] text-muted-70 outline-none transition-colors hover:bg-panel-2 hover:text-fg focus-visible:bg-panel-2 focus-visible:text-fg data-[state=open]:bg-panel-2 data-[state=open]:text-fg"
+            className="agent-settings-trigger -my-1 -mr-3 inline-flex size-5 shrink-0 translate-y-[calc(7px_-_0.5*var(--ink-band,1cap))] items-center justify-center rounded-[5px] text-muted-70 outline-none transition-colors hover:bg-panel-2 hover:text-fg focus-visible:bg-panel-2 focus-visible:text-fg data-[state=open]:bg-panel-2 data-[state=open]:text-fg"
           >
             <SettingsIcon aria-hidden="true" size={14} />
           </button>

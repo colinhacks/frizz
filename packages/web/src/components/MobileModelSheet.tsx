@@ -15,7 +15,7 @@ import {
   type ProfileGridOption,
   type ProfileGridSelection,
 } from "../lib/profileGrid.ts"
-import { CLAUDE_LAUNCH_PERMISSION_LINE, effortLabel } from "../lib/options.ts"
+import { CLAUDE_LAUNCH_PERMISSION_LINE, PERMISSION_SHORT, effortLabel } from "../lib/options.ts"
 import { OTHER_AGENTS_LABEL, type NotInstalledAgent } from "../lib/notInstalledAgents.ts"
 import { accountWord } from "../lib/accountWord.ts"
 import { SIGNED_IN_ACCOUNT_LABEL, profileGridChipAccount, type ProfileGridAccounts } from "../lib/threadAccounts.ts"
@@ -138,6 +138,8 @@ export function MobileModelSheet({
     }
     return initial
   })
+  // The Claude accounts, open under that group's heading.
+  const [accountsOpen, setAccountsOpen] = useState(false)
   // Up on the next frame, and down again while PhoneProfileSelector's <SheetPresence> holds it after the
   // close, as the phone's other sheets do (lib/sheetMotion.tsx).
   const { phase, onTransitionEnd } = useSheetPhase()
@@ -403,10 +405,13 @@ export function MobileModelSheet({
                 </div>
               )
               // The provider heads its group, with what the desktop menu writes beside its name.
+              const groupAccounts = group.id === "claude" && !group.install ? accounts : undefined
+              const claudeChosen = draft.provider === "claude"
               const heading = (
                 <div data-mobile-model-group={group.id} className="flex items-center gap-2 px-[18px] pb-0.5 pt-3 text-[12.5px] font-medium leading-4 text-muted">
-                  <span className="min-w-0 truncate">{group.label}</span>
-                  <GroupMarks group={group} permission={group.id === "claude" ? claudePermission : undefined} />
+                  <span className={groupAccounts ? "shrink-0" : "min-w-0 truncate"}>{group.label}</span>
+                  <GroupMarks group={group} permission={group.id === "claude" ? claudePermission : undefined} beside={groupAccounts !== undefined} />
+                  {groupAccounts && <AccountToggle accounts={groupAccounts} chosen={claudeChosen} open={accountsOpen} onToggle={() => setAccountsOpen((was) => !was)} />}
                 </div>
               )
               // An always-named agent this machine lacks: its install link where its models would be
@@ -467,6 +472,8 @@ export function MobileModelSheet({
               return (
                 <div key={group.id} className={gi > 0 ? "border-t border-border" : ""}>
                   {heading}
+                  {/* An account another agent's thread cannot have is not offered: its list folds with the choice. */}
+                  {groupAccounts && accountsOpen && claudeChosen && <AccountList accounts={groupAccounts} onDone={() => setAccountsOpen(false)} />}
                   <div role="radiogroup" aria-label={group.label}>
                     {listed.map((option) => row(group, option))}
                   </div>
@@ -492,7 +499,6 @@ export function MobileModelSheet({
                     </>
                   )}
                   {status}
-                  {group.id === "claude" && accounts && <AccountSection accounts={accounts} chosen={draft.provider === "claude"} />}
                 </div>
               )
             })}
@@ -571,59 +577,63 @@ function NotInstalledSection({ agents }: { agents: readonly NotInstalledAgent[] 
   )
 }
 
-// WHICH ACCOUNT THE THREAD RUNS ON, the desktop menu's row (ProfileGridSelector AccountRow): one quiet line at the
-// foot of the Claude group, folded like its "Other models", naming the account on the right once there is one. A
-// pick is kept as it is tapped, where a model waits for Done: it is the draft's own, and writes nothing.
-function AccountSection({ accounts, chosen }: { accounts: ProfileGridAccounts; chosen: boolean }) {
-  const { list, picked, onPick } = accounts
-  const [open, setOpen] = useState(false)
-  const shown = open && chosen && onPick !== undefined
-  const line = "flex min-w-0 flex-1 items-baseline gap-3 text-[14px] text-muted"
-  const name = picked && <span className={`min-w-0 truncate [font-variant-caps:normal] ${onPick && chosen ? "text-fg" : ""}`}>{picked.name}</span>
+// WHICH ACCOUNT THE THREAD RUNS ON, where the desktop menu has it (ProfileGridSelector AccountControl): at the right
+// end of the Claude heading, naming the account once there is one. The heading is 16px of text, so the target is
+// drawn past it to 44px. Grayed, and in its place, while another agent is chosen. On a running thread it is text.
+function AccountToggle({ accounts, chosen, open, onToggle }: { accounts: ProfileGridAccounts; chosen: boolean; open: boolean; onToggle: () => void }) {
+  const { picked, onPick } = accounts
   if (!onPick) {
     return picked ? (
-      <div data-mobile-model-account="" className="flex min-h-[44px] w-full items-center px-[18px]">
-        <span className={line}><span className="flex-1 shrink-0">Account</span>{name}</span>
-      </div>
+      <span data-mobile-model-account="" className="ml-auto flex min-w-0 items-baseline gap-2 font-normal">
+        <span className="shrink-0">Account</span>
+        <span className={`min-w-0 truncate text-fg/90 ${AS_WRITTEN}`}>{picked.name}</span>
+      </span>
     ) : null
   }
-  const gone = picked && !list.some((account) => account.id === picked.id) ? picked : undefined
-  const type = "text-[15px] text-fg/90 [font-variant-caps:normal]"
   return (
-    <>
-      <button
-        type="button"
-        aria-expanded={shown}
-        // Another agent's thread has no such choice, and its row stays where it is, grayed.
-        disabled={!chosen}
-        data-mobile-model-account=""
-        onClick={() => setOpen((was) => !was)}
-        className="flex min-h-[44px] w-full items-center px-[18px] text-left active:bg-hover disabled:opacity-45"
-      >
-        <span className={line}>
-          <span className="flex-1 shrink-0">Account</span>
-          {name}
-          <ChevronDown aria-hidden size={16} style={onCapBand(16)} className={`${CHEVRON_TRIM} shrink-0 transition-transform ${shown ? "rotate-180" : ""}`} />
-        </span>
-      </button>
-      {shown && (
-        <div role="radiogroup" aria-label="Claude account">
-          <CheckRow checked={!picked} onSelect={() => onPick(undefined)} className={type}>{SIGNED_IN_ACCOUNT_LABEL}</CheckRow>
-          {list.map((account) => {
-            const word = accountWord(account, false)
-            return (
-              <CheckRow key={account.id} checked={picked?.id === account.id} onSelect={() => onPick({ id: account.id, name: account.label })} className={type} data={{ "data-mobile-account": account.id }}>
-                {account.label}
-                {word && <span className="pl-3 text-[13px] text-muted">{word}</span>}
-              </CheckRow>
-            )
-          })}
-          {gone && <CheckRow checked onSelect={() => onPick(gone)} className={type}>{gone.name}</CheckRow>}
-        </div>
-      )}
-    </>
+    <button
+      type="button"
+      aria-expanded={open && chosen}
+      aria-label={picked ? `Claude account, ${picked.name}` : "Claude account"}
+      disabled={!chosen}
+      data-mobile-model-account=""
+      onClick={onToggle}
+      className="relative ml-auto flex min-w-0 items-baseline gap-1 rounded text-left font-normal after:absolute after:-inset-x-2 after:-bottom-3 after:-top-4 after:content-[''] active:text-fg disabled:opacity-45"
+    >
+      <span className={`min-w-0 truncate ${picked ? `text-fg ${AS_WRITTEN}` : ""}`}>{picked?.name ?? "Account"}</span>
+      <ChevronDown aria-hidden size={14} style={onCapBand(14)} className={`shrink-0 transition-transform ${open && chosen ? "rotate-180" : ""}`} />
+    </button>
   )
 }
+
+// What it opens: the accounts, between the heading and the models, ruled off from them. A pick is kept as it is
+// tapped and folds the list, where a model waits for Done: it is the draft's own, and writes nothing.
+function AccountList({ accounts: { list, picked, onPick }, onDone }: { accounts: ProfileGridAccounts; onDone: () => void }) {
+  const gone = picked && !list.some((account) => account.id === picked.id) ? picked : undefined
+  const type = `text-[15px] text-fg/90 ${AS_WRITTEN}`
+  const pick = (next: typeof picked) => () => {
+    onPick?.(next)
+    onDone()
+  }
+  return (
+    <div role="radiogroup" aria-label="Claude account" className="mb-1 border-b border-border pb-1">
+      <CheckRow checked={!picked} onSelect={pick(undefined)} className={type}>{SIGNED_IN_ACCOUNT_LABEL}</CheckRow>
+      {list.map((account) => {
+        const word = accountWord(account, false)
+        return (
+          <CheckRow key={account.id} checked={picked?.id === account.id} onSelect={pick({ id: account.id, name: account.label })} className={type} data={{ "data-mobile-account": account.id }}>
+            {account.label}
+            {word && <span className="pl-3 text-[13px] text-muted">{word}</span>}
+          </CheckRow>
+        )
+      })}
+      {gone && <CheckRow checked onSelect={pick(gone)} className={type}>{gone.name}</CheckRow>}
+    </div>
+  )
+}
+
+// An account's name is an email as often as not, so it is never set in the sheet's petite caps.
+const AS_WRITTEN = "[font-variant-caps:normal]"
 
 type ClaudePermission = "auto" | "bypassPermissions"
 
@@ -637,13 +647,16 @@ type ClaudePermission = "auto" | "bypassPermissions"
 // model is checked: it is the project's setting for Claude, not the checked model's. A signed-out Claude says
 // "Not signed in" instead: no Claude thread can start until then, and at 320px the two marks truncated the
 // heading's own name to "Clau…".
-function GroupMarks({ group, permission }: { group: ProfileGridGroup; permission?: ClaudePermission }) {
+//
+// Where the heading's right end is the account's (AccountToggle), the mode sits `beside` the name in the one word
+// the desktop's selector has for it: the whole line and an account's name do not fit on one heading.
+function GroupMarks({ group, permission, beside }: { group: ProfileGridGroup; permission?: ClaudePermission; beside?: boolean }) {
   return (
     <>
       {group.signedOut && <span data-mobile-model-signed-out className="shrink-0 text-[12.5px] font-normal text-muted">Not signed in</span>}
       {permission && !group.signedOut && (
-        <span data-mobile-model-permission={permission === "bypassPermissions" ? "bypass" : "auto"} className="ml-auto shrink-0">
-          {CLAUDE_LAUNCH_PERMISSION_LINE[permission]}
+        <span data-mobile-model-permission={permission === "bypassPermissions" ? "bypass" : "auto"} className={beside ? "shrink-0 font-normal" : "ml-auto shrink-0"}>
+          {beside ? PERMISSION_SHORT[permission] : CLAUDE_LAUNCH_PERMISSION_LINE[permission]}
         </span>
       )}
       {/* Right-justified, as on the desktop menu. A missing agent says nothing beside its name: its Install row does. */}

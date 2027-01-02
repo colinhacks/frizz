@@ -1,7 +1,7 @@
 import type { HelperAccount } from "@frizz/shared"
 
 // WHICH CLAUDE ACCOUNT A NEW THREAD STARTS ON (server account-helper.ts). Most boards never see it: the server
-// lists accounts only when the operator turned the choice on, and the row is drawn only when there is one.
+// lists accounts only when the operator turned the choice on, and the control is drawn only when there is one.
 //
 // The pick belongs to ONE THREAD, never to the project. It is kept beside the prompt it was made for
 // (lib/drafts.ts dispatchAccount), goes when that prompt is sent, and comes back with the words when the start
@@ -13,7 +13,7 @@ export interface AccountPick {
   name: string
 }
 
-/** The model menu's account row: a choice on a new thread, a fact on a running one. */
+/** The account in the model menu's Claude heading: a choice on a new thread, a fact on a running one. */
 export interface ProfileGridAccounts {
   /** What can be picked. Empty while the helper's answer is missing, and on a running thread. */
   list: readonly HelperAccount[]
@@ -48,8 +48,8 @@ export function profileGridChipAccount(accounts: ProfileGridAccounts | undefined
 }
 
 /**
- * The row for a new thread, or undefined where there is nothing to choose: the choice is off, or the helper
- * holds one account. A pick already made always keeps its row, list or no list, so it can be seen and taken
+ * The control for a new thread, or undefined where there is nothing to choose: the choice is off, or the helper
+ * holds one account. A pick already made always keeps the control, list or no list, so it can be seen and taken
  * back: dropping it would start the thread on the signed-in account without a word.
  */
 export function newThreadAccounts(

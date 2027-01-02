@@ -153,7 +153,7 @@ test("the GitHub picker carries the repo link in its header, one settings gear b
   assert.match(header, /<h2 className="-mx-5 -mt-1\.5 mb-4 flex items-baseline gap-2 border-b border-border\/60/)
   assert.match(header, /className="ml-auto flex shrink-0 items-baseline"/)
   assert.match(agentSource, /self-baseline|items-baseline/)
-  assert.match(agentSource, /-mr-3 inline-flex size-5 shrink-0 translate-y-\[calc\(7px_-_0\.5cap\)\]/)
+  assert.match(agentSource, /-mr-3 inline-flex size-5 shrink-0 translate-y-\[calc\(7px_-_0\.5\*var\(--ink-band,1cap\)\)\]/)
   assert.match(header, /<RepoLink nameWithOwner=\{status\.data\.nameWithOwner\} \/>/)
   assert.match(header, /\{GITHUB_PICKER_TITLE\}/)
   // The gear lives in the footer, the Start button's left-hand neighbour, its panel opening upward off

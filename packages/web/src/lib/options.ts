@@ -8,7 +8,7 @@ import type { SelectOption, SelectGroup } from "../components/ui/Select.tsx"
 const PERMISSION_MODES = PermissionMode.options
 
 // Short trigger labels; the full one-liner rides along as the option's hover title.
-const PERMISSION_SHORT: Record<(typeof PERMISSION_MODES)[number], string> = {
+export const PERMISSION_SHORT: Record<(typeof PERMISSION_MODES)[number], string> = {
   auto: "Auto",
   default: "Default",
   acceptEdits: "Accept edits",

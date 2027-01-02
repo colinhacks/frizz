@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import type { BoardSnapshot, CodexModel, DispatchPreferences, SetDispatchPreferenceInput, ThreadSkill } from "@frizz/shared"
+import type { BoardSnapshot, CodexModel, DispatchPreferences, HelperAccount, SetDispatchPreferenceInput, ThreadSkill } from "@frizz/shared"
 import { LightboxHost } from "./components/Lightbox.tsx"
 import { DispatchForm, NewThreadDialog } from "./components/NewThreadModal.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
@@ -64,6 +64,11 @@ const FIXTURE_SKILLS: ThreadSkill[] = [
   ...Array.from({ length: 18 }, (_, i): ThreadSkill => ({ name: `skill-${String(i + 1).padStart(2, "0")}`, description: `What skill ${i + 1} does, in a sentence of about the usual length for one`, source: i % 2 ? "project" : "user" })),
 ]
 
+const FIXTURE_ACCOUNTS: HelperAccount[] = [
+  { id: "a1", label: "me@example.com", state: "ok", windows: [] },
+  { id: "a2", label: "research@example.com", state: "ok", windows: [] },
+]
+
 const nativeFetch = window.fetch.bind(window)
 window.fetch = async (input, init) => {
   const requestUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
@@ -90,6 +95,8 @@ window.fetch = async (input, init) => {
   if (url.pathname === "/_frizz/rpc/settingsGet") return json(settings)
   // `?signedOut` answers that Claude is signed out (the sheet's "Not signed in" beside the Claude heading).
   if (url.pathname === "/_frizz/rpc/authStatus" && params().has("signedOut")) return json({ claude: "signed-out", codex: "signed-in" })
+  // `?accounts` is a board whose operator lets a thread name its Claude account: two to pick from.
+  if (url.pathname === "/_frizz/rpc/threadAccounts") return json(params().has("accounts") ? { list: { active: "a1", accounts: FIXTURE_ACCOUNTS } } : {})
   if (url.pathname === "/_frizz/rpc/githubStatus") return json({ inRepo: params().has("github"), authed: true })
   if (url.pathname === "/_frizz/rpc/projectsList") return json(consoleProjects ?? (fixtureProject ? [fixtureProject] : []))
   if (url.pathname === "/_frizz/rpc/projectsRailCounts") return json(Object.fromEntries((consoleProjects ?? []).map((p) => [p.id, { queued: 0, running: 0 }])))

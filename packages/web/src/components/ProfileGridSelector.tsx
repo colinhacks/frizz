@@ -34,6 +34,7 @@ import { AgentSettingsPopover } from "./AgentSettingsPopover.tsx"
 import { PhoneProfileSelector } from "./MobileModelSheet.tsx"
 import { PROMPT_CONTROL_CELL, usePromptControlCell } from "./ui/PromptControlGroup.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
+import { onCapBand } from "./ui/CheckRow.tsx"
 import { useSteadyCodexRows } from "../hooks/useSteadyCodexRows.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { OTHER_AGENTS_LABEL, type NotInstalledAgent } from "../lib/notInstalledAgents.ts"
@@ -115,7 +116,7 @@ type ProfileGridSelectorProps = {
   // The mode a new Claude thread in this project starts in, which the phone's sheet writes beside the Claude
   // heading. The new-thread box passes it; the desktop draws its own selector beside the chip and reads nothing here.
   claudePermission?: "auto" | "bypassPermissions"
-  // Which Claude account the thread runs on: one quiet row at the foot of the Claude group. Absent, and so nowhere
+  // Which Claude account the thread runs on: in the Claude group's heading, beside its gear. Absent, and so nowhere
   // on screen, unless the operator turned that choice on (lib/threadAccounts.ts) or the thread has one.
   accounts?: ProfileGridAccounts
 }
@@ -328,12 +329,28 @@ function DesktopProfileGridSelector({
                   </RadixMenu.Label>
                   {/* At the heading's far end, where Claude Code's and Codex's settings gear sits (2026-12-08). */}
                   {group.experimental && <ExperimentalChip className="ml-auto shrink-0" />}
-                  {agentSettings && (group.id === "claude" || group.id === "codex") && (
-                    <AgentSettingsPopover
-                      backend={group.id}
-                      open={settingsGroup === group.id}
-                      onOpenChange={(next) => setSettingsGroup(next ? group.id : null)}
-                    />
+                  {(group.id === "claude" || group.id === "codex") && (
+                    <div className="ml-auto flex min-w-0 items-baseline gap-1.5">
+                      {group.id === "claude" && !group.install && accounts && (
+                        <AccountControl
+                          accounts={accounts}
+                          chosen={value?.provider === "claude"}
+                          typography={typography}
+                          menuZClass={menuZClass}
+                          onDone={() => {
+                            unregisterOpenRef.current?.()
+                            closeFromRegistry()
+                          }}
+                        />
+                      )}
+                      {agentSettings && (
+                        <AgentSettingsPopover
+                          backend={group.id}
+                          open={settingsGroup === group.id}
+                          onOpenChange={(next) => setSettingsGroup(next ? group.id : null)}
+                        />
+                      )}
+                    </div>
                   )}
                 </div>
               )}
@@ -511,18 +528,6 @@ function DesktopProfileGridSelector({
                 </>
                 )
               })()}
-              {group.id === "claude" && !group.install && accounts && (
-                <AccountRow
-                  accounts={accounts}
-                  chosen={value?.provider === "claude"}
-                  typography={typography}
-                  menuZClass={menuZClass}
-                  onDone={() => {
-                    unregisterOpenRef.current?.()
-                    closeFromRegistry()
-                  }}
-                />
-              )}
               {group !== groups.at(-1) && <RadixMenu.Separator className="my-1 h-px bg-border" />}
             </RadixMenu.Group>
           ))}
@@ -815,12 +820,12 @@ function AccountReadout({ name }: { name: string }) {
   )
 }
 
-// WHICH ACCOUNT THE THREAD RUNS ON (lib/threadAccounts.ts): one quiet cell at the foot of the Claude group, in
-// the shape of "Other models" above it, opening onto the accounts the operator's account helper holds. It says
-// "Account" until one is picked, then wears that account's name and the chosen cell's ring. Grayed while
-// another agent is chosen, whose threads have no such choice. On a running thread it is a line of text: a thread
-// stays on the account it started on.
-function AccountRow({ accounts, chosen, typography, menuZClass, onDone }: {
+// WHICH ACCOUNT THE THREAD RUNS ON (lib/threadAccounts.ts): at the right of the Claude group's heading, left of its
+// gear (maintainer 2027-01-01; a row under the models read as one more of them). It opens onto the accounts the
+// operator's account helper holds, and says "Account" until one is picked, then that account's name. No gold ring:
+// that is the model's, and this stays as quiet as the gear. Grayed while another agent is chosen, whose threads have
+// no such choice. On a running thread it is text: a thread stays on the account it started on.
+function AccountControl({ accounts, chosen, typography, menuZClass, onDone }: {
   accounts: ProfileGridAccounts
   /** A Claude model is what the thread would start on. */
   chosen: boolean
@@ -829,9 +834,19 @@ function AccountRow({ accounts, chosen, typography, menuZClass, onDone }: {
   onDone: () => void
 }) {
   const { list, picked, signedIn, onPick } = accounts
+  const triggerRef = useRef<HTMLDivElement>(null)
+  // The open list, with the trigger's size when it opened. Radix opens a submenu to its trigger's right, which here
+  // is on top of the gear, so the list is offset back by the trigger's width and down past it: a list under its
+  // trigger, as the gear's panel is under the gear. Where the screen's edge flips it, it ends at the trigger's right.
+  // The gap between the two is the list's own margin, because Radix lets no offset part a list from its trigger.
+  const [opened, setOpened] = useState<{ width: number; height: number }>()
+  const onOpenChange = (next: boolean) => {
+    const box = next ? triggerRef.current?.getBoundingClientRect() : undefined
+    setOpened(box ? { width: box.width, height: box.height } : undefined)
+  }
   if (!onPick) {
     return picked ? (
-      <div data-profile-grid-account="" title="A thread stays on the account it started on" className={`${PROFILE_GRID_CELL_CLASS} my-0.5 ml-[1px] w-max max-w-full !cursor-default gap-2 !text-muted-65`}>
+      <div data-profile-grid-account="" title="A thread stays on the account it started on" className="flex min-w-0 max-w-[18rem] items-baseline gap-2 text-muted-65">
         <span className="shrink-0">Account</span>
         <span className={`min-w-0 truncate text-muted ${AS_WRITTEN}`}>{picked.name}</span>
       </div>
@@ -851,20 +866,20 @@ function AccountRow({ accounts, chosen, typography, menuZClass, onDone }: {
     onDone()
   }
   return (
-    <div data-profile-grid-account="" className="flex w-max max-w-full items-center py-0.5 pl-[1px]">
-      <RadixMenu.Sub>
+    <div data-profile-grid-account="" className="flex min-w-0 items-baseline">
+      <RadixMenu.Sub open={opened !== undefined} onOpenChange={onOpenChange}>
         <RadixMenu.SubTrigger
+          ref={triggerRef}
           aria-label={picked ? `Claude account, ${picked.name}` : "Claude account"}
           disabled={!chosen}
-          {...(picked && chosen ? { "data-chosen": "" } : {})}
           title={chosen ? "The Claude account this thread starts on, and stays on" : "Choose a Claude model to pick its account"}
-          className={`profile-grid-dropdown ${PROFILE_GRID_CELL_CLASS} max-w-[15rem] gap-[3px] data-[disabled]:cursor-not-allowed data-[disabled]:opacity-45 data-[state=open]:border-border data-[state=open]:bg-panel-2 data-[state=open]:text-fg data-[chosen]:border-accent/70 data-[chosen]:bg-accent/10 data-[chosen]:font-medium data-[chosen]:text-fg data-[chosen]:inset-ring data-[chosen]:inset-ring-accent/90 ${picked ? "" : "text-muted-65"}`}
+          className={`-my-0.5 flex min-w-0 max-w-[15rem] cursor-pointer select-none items-baseline gap-[3px] rounded-[5px] px-1.5 py-0.5 outline-none transition-colors data-[highlighted]:bg-panel-2 data-[state=open]:bg-panel-2 data-[highlighted]:text-fg data-[state=open]:text-fg data-[disabled]:cursor-not-allowed data-[disabled]:opacity-45 ${typography} ${picked ? "text-fg/90" : "text-muted-70"}`}
         >
           <span className={`min-w-0 truncate ${picked ? AS_WRITTEN : ""}`}>{picked?.name ?? "Account"}</span>
-          <ChevronDown aria-hidden="true" size={12} className="shrink-0 translate-y-[0.5px] text-fg/55" />
+          <ChevronDown aria-hidden="true" size={12} style={onCapBand(12)} className="shrink-0 opacity-70" />
         </RadixMenu.SubTrigger>
         <RadixMenu.Portal>
-          <RadixMenu.SubContent data-scroll-view="one" sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label="Claude accounts" className={`profile-grid-submenu ${menuZClass} ${OPAQUE_SURFACE_BASE} max-h-[min(320px,var(--radix-dropdown-menu-content-available-height))] min-w-[11rem] max-w-[min(22rem,calc(100vw-1rem))] overflow-y-auto rounded-lg p-1 ${typography}`}>
+          <RadixMenu.SubContent data-scroll-view="one" sideOffset={-(opened?.width ?? 0)} alignOffset={opened?.height ?? 0} collisionPadding={8} aria-label="Claude accounts" className={`profile-grid-submenu mt-1 ${menuZClass} ${OPAQUE_SURFACE_BASE} max-h-[min(320px,var(--radix-dropdown-menu-content-available-height))] min-w-[11rem] max-w-[min(22rem,calc(100vw-1rem))] overflow-y-auto rounded-lg p-1 ${typography}`}>
             <RadixMenu.RadioGroup value={picked?.id ?? ""}>
               <RadixMenu.RadioItem value="" title={signedIn ? `${signedIn} now, and whichever account is signed in later` : undefined} onSelect={pick(undefined)} className={item}>
                 <span className={`min-w-0 truncate ${AS_WRITTEN}`}>{SIGNED_IN_ACCOUNT_LABEL}</span>

@@ -7,7 +7,7 @@ const account = (id: string): HelperAccount => ({ id, label: `${id}@example.com`
 const pick = { id: "b", name: "b@example.com" }
 const noop = () => {}
 
-test("the account row is there when there is a choice to make, and always when one has been made", () => {
+test("the account control is there when there is a choice to make, and always when one has been made", () => {
   const two = { active: "a", accounts: [account("a"), account("b")] }
   assert.equal(newThreadAccounts(undefined, undefined, noop), undefined, "the operator has not turned it on")
   assert.equal(newThreadAccounts({ accounts: [account("a")] }, undefined, noop), undefined, "one account is no choice")

@@ -30,7 +30,7 @@ Every thread runs on the active account unless you turn this on:
 }
 ```
 
-The model menu of a new thread then has an Account row under the Claude models. A worker picks one with a flag, and `frizzctl models claude` lists the names:
+The model menu of a new thread then lists the accounts in its Claude Code heading, beside the gear. A worker picks one with a flag, and `frizzctl models claude` lists the names:
 
 ```sh
 frizzctl spawn-thread --model opus --account research@example.com --prompt-file task.md
