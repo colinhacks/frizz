@@ -15,6 +15,10 @@ export type FromPage =
   | { type: "ready"; title: string; asks: boolean }
   /** It does after all: its script has drawn a box since. */
   | { type: "asks" }
+  /** It is reloading itself, which its frame cannot do: a browser asks for it as another site would. */
+  | { type: "leaving" }
+  /** Where in itself it is, which is the screen it shows when its sections are its screens. */
+  | { type: "hash"; hash: string }
   | { type: "press" }
   | { type: "escape" }
   | { type: "scroll"; x: number; y: number }
@@ -71,7 +75,12 @@ export function readFromPage(data: unknown): FromPage | null {
     case "ready": return { type: "ready", title: (str(m.title) ?? "").slice(0, 300), asks: m.asks === true }
     case "press":
     case "asks":
+    case "leaving":
     case "escape": return { type: m.type }
+    case "hash": {
+      const hash = str(m.hash)
+      return hash === "" || hash?.startsWith("#") ? { type: "hash", hash: hash.slice(0, 2000) } : null
+    }
     case "scroll": {
       const [x, y] = [num(m.x), num(m.y)]
       return x === undefined || y === undefined ? null : { type: "scroll", x, y }

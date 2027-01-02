@@ -23,6 +23,7 @@ import { isPlainLeftClick, standaloneThreadHref } from "../lib/standaloneThreadR
 import { fitTextareaHeight } from "../lib/textareaHeight.ts"
 import { useTouchPrimary } from "../lib/touch.ts"
 import { buildMessageWithComments, inTranscriptOrder, pageSourceId, parseStoredComments, serializeStoredComments, type PageAnchor, type TranscriptComment } from "../lib/transcriptComments.ts"
+import { NO_AUTOFILL } from "../lib/autofill.ts"
 import { BoxSpinner } from "./BoxSpinner.tsx"
 import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
 import { CommentCard, CommentSheet, newCommentId, PhoneSelectionBar, SelectionCommentButton, type Subject } from "./TranscriptComments.tsx"
@@ -184,7 +185,8 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
   const onDirty = useCallback((next: boolean) => { dirty.current = next }, [])
 
   // A phone's keyboard covers the bottom of the page rather than shrinking it: the bar rises onto it. Under a sheet
-  // the bar is out of sight and the page stays as it is, so nothing in it moves for a keyboard it never sees.
+  // the bar is out of sight and the page stays as it is, so nothing in it moves for a keyboard it never sees. The
+  // keyboard covers the home bar too, so on it the bar keeps 8px and not the home bar's inset.
   const rootRef = useRef<HTMLDivElement>(null)
   const keyboard = useKeyboardInset(rootRef, coarse)
   useUndoKeyboardPan(rootRef, coarse, "textarea, input, iframe")
@@ -201,7 +203,7 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
 
   return (
     <div className="fixed inset-0">
-      <div ref={rootRef} data-page-feedback={path} className="flex h-full flex-col bg-bg" style={keyboard && !sheet ? { paddingBottom: keyboard } : undefined}>
+      <div ref={rootRef} data-page-feedback={path} className="flex h-full flex-col bg-bg" style={keyboard && !sheet ? { paddingBottom: `calc(${keyboard}px + 8px - ${BAR_FOOT})` } : undefined}>
         <div className="relative min-h-0 flex-1">
           {failed ? (
             <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-[13px] text-muted">This page was moved or deleted.</p>
@@ -301,16 +303,20 @@ export function PageFeedbackPage({ slug, path }: { slug: string; path: string })
   )
 }
 
+/** What the bar keeps under its controls with no keyboard up: 8px, or a phone's home bar. */
+const BAR_FOOT = "max(8px, env(safe-area-inset-bottom))"
+
 /** iOS zooms the whole page into a field whose type is under 16px, which a page's own boxes often are, and leaves it
  *  zoomed with the bar off the screen. A cap on the scale stops that, and iOS alone still lets a pinch past one, so
- *  no other browser is given it. */
+ *  no other browser is given it. It adds and takes back only its own word of the tag, which index.html also writes
+ *  as a phone turns. */
 function useSteadyZoom(enabled: boolean): void {
   useEffect(() => {
     const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]')
     if (!enabled || !viewport || !CSS.supports("-webkit-touch-callout", "none")) return
-    const was = viewport.content
-    viewport.content = `${was}, maximum-scale=1`
-    return () => { viewport.content = was }
+    const cap = ", maximum-scale=1"
+    viewport.content += cap
+    return () => { viewport.content = viewport.content.replace(cap, "") }
   }, [enabled])
 }
 
@@ -345,8 +351,10 @@ function usePageFrames(path: string, comments: readonly Page[], onMessage: (mess
   const live = useLiveLocalFile(path)
   const html = isLocalHtmlFile(path)
   const file = useQuery({ ...localFileQuery(path), enabled: html, refetchInterval: live ? false : LOCAL_FILE_POLL_MS })
-  const [src] = useState(() => `${localFileUrl(path)}&feedback=1${location.hash}`)
-  const [frames, setFrames] = useState<Frame[]>([{ key: 0, src }])
+  // Every frame after the first opens where the one before it was in the page.
+  const hash = useRef(location.hash)
+  const frameOf = useCallback((key: number): Frame => ({ key, src: `${localFileUrl(path)}&feedback=1${hash.current}` }), [path])
+  const [frames, setFrames] = useState<Frame[]>(() => [frameOf(0)])
   const revision = file.data?.modifiedAt
   const seen = useRef<number | undefined>(undefined)
   useEffect(() => {
@@ -354,8 +362,8 @@ function usePageFrames(path: string, comments: readonly Page[], onMessage: (mess
     const first = seen.current === undefined
     seen.current = revision
     // The first read only says which version the frame already loading is.
-    if (!first) setFrames((list) => [list[0], { key: (list.at(-1)?.key ?? 0) + 1, src }])
-  }, [revision, src])
+    if (!first) setFrames((list) => [list[0], frameOf((list.at(-1)?.key ?? 0) + 1)])
+  }, [revision, frameOf])
 
   const elements = useRef(new Map<number, HTMLIFrameElement>())
   const ports = useRef(new Map<number, MessagePort>())
@@ -398,10 +406,20 @@ function usePageFrames(path: string, comments: readonly Page[], onMessage: (mess
           ready.current = { key, title: message.title, asks: message.asks }
           return typing.current ? undefined : takeOver.current()
         }
+        if (message.type === "leaving") {
+          // Its caret went with it, and what was selected.
+          if (key === shown.current) {
+            typing.current = false
+            handle.current({ type: "selection", anchor: null, rect: null })
+          }
+          if (ready.current?.key === key) ready.current = null
+          return setFrames((list) => list.some((frame) => frame.key === key) ? [...list.filter((frame) => frame.key < key), frameOf(list.at(-1)!.key + 1)] : list)
+        }
         // The frame loading behind the one being read says nothing yet but that it is ready, and what it asks for.
         if (message.type === "asks" && ready.current?.key === key) ready.current.asks = true
         if (key !== shown.current) return
         if (message.type === "scroll") scroll.current = { x: message.x, y: message.y }
+        else if (message.type === "hash") hash.current = message.hash
         else if (message.type === "typing") {
           typing.current = message.on
           if (!message.on && ready.current) takeOver.current()
@@ -411,7 +429,7 @@ function usePageFrames(path: string, comments: readonly Page[], onMessage: (mess
     }
     window.addEventListener("message", onHello)
     return () => window.removeEventListener("message", onHello)
-  }, [])
+  }, [frameOf])
 
   const post = useCallback((message: ToPage) => {
     if (current !== null) ports.current.get(current)?.postMessage(message)
@@ -531,7 +549,7 @@ function PageBar({ slug, path, takes, comments, picking, selected, onComment, on
     </button>
   )
   return (
-    <div data-page-bar className="flex shrink-0 items-end gap-1.5 border-t border-border bg-panel px-2 py-2 pb-[max(8px,env(safe-area-inset-bottom))]">
+    <div data-page-bar className="flex shrink-0 items-end gap-1.5 border-t border-border bg-panel px-2 pt-2" style={{ paddingBottom: BAR_FOOT }}>
       <a
         href={standaloneThreadHref(slug)}
         title={thread?.title}
@@ -586,7 +604,7 @@ function PageBar({ slug, path, takes, comments, picking, selected, onComment, on
             placeholder="Add a note…"
             aria-label="Note"
             data-page-note
-            data-1p-ignore
+            {...NO_AUTOFILL}
             onChange={(event) => setNote(event.target.value)}
             onKeyDown={(event) => {
               if (!shouldSubmitStagedEnter(boxKey(event))) return

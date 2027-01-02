@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import type { SharedDraft } from "@frizz/shared"
+import { DISPATCH_PROJECT_DRAFT_KEY, type SharedDraft } from "@frizz/shared"
 import { SharedDraftStore } from "./shared-drafts.ts"
 
 test("the shared draft store dates each write after the last, keeps clears, and tells every listener", () => {
@@ -92,4 +92,22 @@ test("cleared boxes are counted apart, so a day of sends and answers never pushe
   }
   assert.equal(store.list().filter((d) => d.value).length, 80)
   assert.equal(store.list().some((d) => d.key === "followup:p:writing:s"), false, "past 80 drafts with words, the stalest goes")
+})
+
+test("the new-thread box's project is never what either cap drops, however old the pick", () => {
+  let now = 1_000
+  const store = new SharedDraftStore(() => now)
+  store.set(DISPATCH_PROJECT_DRAFT_KEY, "billing", "phone")
+  const pick = () => store.list().find((d) => d.key === DISPATCH_PROJECT_DRAFT_KEY)?.value
+  for (let i = 0; i < 90; i++) {
+    now++
+    store.set(`followup:p:t${i}:s`, "x", "o")
+  }
+  assert.equal(pick(), "billing")
+  assert.equal(store.list().length, 80)
+  for (let i = 0; i < 12; i++) {
+    now++
+    store.set(`followup:p:long${i}:s`, "y".repeat(190_000), "o")
+  }
+  assert.equal(pick(), "billing")
 })

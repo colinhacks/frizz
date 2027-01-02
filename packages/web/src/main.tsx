@@ -8,7 +8,7 @@ import "./lib/diff/diff.css"
 import { RootErrorBoundary } from "./components/ErrorBoundary.tsx"
 import { RouterProvider } from "react-router"
 import { router } from "./routes.tsx"
-import { connectSync } from "./api/socket.ts"
+import { connectSync, connectSyncOnceSettled } from "./api/socket.ts"
 import { startSharedDraftSync } from "./api/sharedDraftSync.ts"
 import { isUnreachableRpcError } from "./api/rpc.ts"
 import { initConsoleFeed } from "./api/consoleFeed.ts"
@@ -29,7 +29,7 @@ import { installCodeTabInterceptor } from "./lib/switch-code-tab.ts"
 import { installCodeExpandInterceptor } from "./lib/expand-code.ts"
 import { installDisclosureInterceptor } from "./lib/toggle-disclosure.ts"
 import { installThreadLinkInterceptor } from "./lib/thread-links.ts"
-import { primeRoute, threadParam } from "./lib/router.ts"
+import { isGridAddress, primeRoute, threadParam } from "./lib/router.ts"
 import { loadThreadSurfaces } from "./components/lazySurfaces.tsx"
 import { watchForStaleBundle } from "./lib/staleBundle.ts"
 import { warmTranscript } from "./hooks.ts"
@@ -109,7 +109,8 @@ export const queryClient = new QueryClient({
 if (!settingsFixture) {
   initTheme()
   initThemePreset()
-  connectSync(queryClient)
+  if (isGridAddress(location.pathname, location.search)) connectSyncOnceSettled(queryClient)
+  else connectSync(queryClient)
   startSharedDraftSync()
   // The Console's feed writes its projects' transcript pushes into the same cache (api/consoleFeed.ts).
   initConsoleFeed(queryClient)

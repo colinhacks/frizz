@@ -10,6 +10,7 @@ import { fitTextareaHeight } from "../lib/textareaHeight.ts"
 import { draftKey, useDraft, useProjectDir, useThreadSessionId } from "../lib/drafts.ts"
 import { joinComposerValue, splitComposerValue } from "../lib/imagePaths.ts"
 import { usePromptBoxReply } from "../lib/sendScope.tsx"
+import { NO_AUTOFILL } from "../lib/autofill.ts"
 import { LinkedHtml } from "./LinkedHtml.tsx"
 import { SecretCaption } from "./SecretCaption.tsx"
 import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
@@ -280,7 +281,7 @@ function FreeText({ a, step, placeholder }: { a: RegisteredAnswering; step: Answ
         data-scroll-view="one"
         ref={ref}
         data-answer-text
-        data-1p-ignore
+        {...NO_AUTOFILL}
         // The sheet, not the drawer under it, owns this Escape (see ThreadSheet's data-claims-escape).
         data-claims-escape
         // A free-text QUESTION has room to write; an answer of your own beside options is one line that grows.
@@ -363,7 +364,7 @@ function AnswerNote({ slug }: { slug: string }) {
         data-scroll-view="one"
         ref={ref}
         data-answer-note
-        data-1p-ignore
+        {...NO_AUTOFILL}
         data-claims-escape
         rows={1}
         value={prose}

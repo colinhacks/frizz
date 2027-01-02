@@ -26,6 +26,16 @@ test("a message off the page's port is read field by field, and anything else is
   ]) assert.equal(readFromPage(bad), null, JSON.stringify(bad)?.slice(0, 120))
 })
 
+test("a page reloading itself is heard, whatever else the message holds", () => {
+  assert.deepEqual(readFromPage({ type: "leaving", to: "https://example.com/" }), { type: "leaving" })
+})
+
+test("a page's place in itself is only ever a hash", () => {
+  assert.deepEqual(readFromPage({ type: "hash", hash: "#second" }), { type: "hash", hash: "#second" })
+  assert.deepEqual(readFromPage({ type: "hash", hash: "" }), { type: "hash", hash: "" })
+  for (const hash of ["&path=/Users/me/other.html", "second", undefined, 2]) assert.equal(readFromPage({ type: "hash", hash }), null, String(hash))
+})
+
 test("a page takes comments only when it says so", () => {
   assert.deepEqual(readFromPage({ type: "ready", title: "Demo" }), { type: "ready", title: "Demo", asks: false })
   assert.deepEqual(readFromPage({ type: "ready", title: "Demo", asks: "yes" }), { type: "ready", title: "Demo", asks: false })

@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import type { SetSharedDraftInput } from "@frizz/shared"
 import { SharedDraftStore } from "../../../server/src/shared-drafts.ts"
-import { DraftStore, draftKey } from "./drafts.ts"
+import { adoptOldDispatchProject, DraftStore, draftKey } from "./drafts.ts"
 import { browserDraftOrigin, isSharedDraftKey, SharedDraftSync } from "./sharedDrafts.ts"
 
 class MemoryStorage {
@@ -137,6 +137,33 @@ test("a thread's box, its pending inline comments and a half-typed answer all re
   await settle()
   assert.equal(phone.drafts.get("followup:%2Frepo:fix-auth:s1"), "")
   assert.equal(phone.drafts.get("question:%2Frepo:fix-auth:q1:root"), "")
+})
+
+test("the new-thread box's project follows its words, and one remembered before it was shared yields to one picked since", async () => {
+  const server = new FakeServer()
+  const PICK = draftKey.dispatchProject()
+  const remembering = (slug: string) => {
+    const drafts = new DraftStore(new MemoryStorage())
+    adoptOldDispatchProject(drafts, { getItem: () => slug })
+    return drafts
+  }
+  // Only the phone had ever picked: the desktop, which fell back to the first project, takes it.
+  const phone = server.page("phone", remembering("billing"))
+  const desktop = server.page("desktop")
+  phone.sync.start()
+  await settle()
+  desktop.sync.start()
+  await settle()
+  assert.equal(desktop.drafts.get(PICK), "billing")
+
+  desktop.drafts.set(PICK, "docs-site")
+  await settle()
+  assert.equal(phone.drafts.get(PICK), "docs-site")
+
+  const tablet = server.page("tablet", remembering("acme-web"))
+  tablet.sync.start()
+  await settle()
+  assert.deepEqual([tablet, phone, desktop].map((page) => page.drafts.get(PICK)), ["docs-site", "docs-site", "docs-site"])
 })
 
 test("every draft a page keeps is shared between devices", () => {

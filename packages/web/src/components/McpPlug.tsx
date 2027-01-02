@@ -5,6 +5,7 @@ import { useSnapshot } from "valtio"
 import type { McpReloadResult, McpServerReading, McpSignInState, McpTarget } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
+import { useNoAutofill } from "../lib/autofill.ts"
 import { prefs } from "../lib/prefs.ts"
 import { PRIMER } from "../lib/primer.ts"
 import { PLUG_GLYPH, PLUG_MARK } from "../lib/iconRhythm.ts"
@@ -347,6 +348,7 @@ function SignInCard({ attempt, server }: { attempt: Attempt; server: string }) {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const input = useRef<HTMLInputElement>(null)
+  const noAutofill = useNoAutofill()
   const finish = async () => {
     if (!pasted.trim()) { input.current?.focus(); return }
     setBusy(true)
@@ -382,7 +384,7 @@ function SignInCard({ attempt, server }: { attempt: Attempt; server: string }) {
           onChange={(event) => setPasted(event.target.value)}
           placeholder="http://localhost:…/callback?code=…"
           spellCheck={false}
-          autoComplete="off"
+          {...noAutofill}
         />
         <button type="submit" className="mcp-btn" disabled={busy}>Finish</button>
       </form>

@@ -149,11 +149,17 @@
     width: 100vw !important;
     max-width: 100vw !important;
     border-left: 0;
-    /* A full-screen sheet owns the whole viewport, so it owns the SAFE AREAS too: without these its
-       header sits under the status bar and its composer under the home indicator. Neither inset exists
-       in a headless shot, so this is a defect no screenshot in this repo can show. */
+    /* A full-screen sheet owns the whole viewport, so it owns the SAFE AREAS too: without this its header
+       sits under the status bar. */
     padding-top: env(safe-area-inset-top);
-    padding-bottom: env(safe-area-inset-bottom);
+  }
+  /* The FOOT belongs to whatever ends the sheet, as on the thread's full page. A bar pads itself for the home
+     indicator, so its fill reaches the screen's edge; a scroller that ends the sheet stands clear of it here.
+     The panel padded for it as well until 2026-12-31, which nobody saw while every iPhone reported 0: the first
+     34px stood a thread's bar 68px up, over a strip of another color. A headless page reads 0 too, so give it
+     the inset (CDP Emulation.setSafeAreaInsetsOverride) before judging a foot. */
+  .frizz-sheet-panel > [data-scroll-view]:last-child {
+    margin-bottom: env(safe-area-inset-bottom);
   }
 }
 

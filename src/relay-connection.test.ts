@@ -196,6 +196,34 @@ test("a dial the relay never answers is given up at its deadline and dialed agai
   } finally { conn.stop(); }
 });
 
+test("a handshake that is never signed is given up at the dial's deadline and signed again", async () => {
+  // A frozen thread pool (thread-pool.ts) leaves the signature pending for good: no socket, no error, no retry.
+  const identity = await generateClaimIdentity();
+  const signatures: Array<(signature: Uint8Array) => void> = [];
+  const pending = Object.assign({}, identity, {
+    pq: { publicKey: "AAAA", sign: () => new Promise<Uint8Array>((resolve) => { signatures.push(resolve); }) },
+  });
+  const h = harness();
+  const starting = h.start(pending as unknown as CryptoKeyPair);
+  const signing = async (count: number) => {
+    const deadline = Date.now() + 5_000;
+    while (signatures.length < count && Date.now() < deadline) await new Promise((r) => setTimeout(r, 1));
+    assert.equal(signatures.length, count);
+  };
+  await signing(1);
+  h.timers.at(-1)!(); // the dial's deadline
+  assert.match(h.status.at(-1)!, /^retrying:the relay handshake was not signed within 10s/);
+  h.timers.at(-1)!(); // the retry
+  await signing(2);
+  signatures[0]!(new Uint8Array(3309)); // the first signature, long given up on
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(h.sockets.length, 0, "a signature past its deadline opened a socket beside the retry's");
+  signatures[1]!(new Uint8Array(3309));
+  const conn = await starting;
+  assert.equal(h.sockets.length, 1);
+  conn.stop();
+});
+
 test("a real socket left unanswered is closed at the deadline, and the next dial goes out", async () => {
   // Node's own WebSocket, against a server that takes the TCP connection and never says a word.
   const identity = await generateClaimIdentity();

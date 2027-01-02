@@ -90,7 +90,7 @@ export function MobileAnswerSheet({
         ref={setPanel}
         data-sheet-phase={phase}
         onTransitionEnd={onTransitionEnd}
-        className={`phone-sheet relative flex max-h-[86%] flex-col overflow-hidden rounded-t-[14px] border-t border-border-strong bg-panel pb-[env(safe-area-inset-bottom)] shadow-[0_-20px_60px_-10px_var(--sheet-shadow)]`}
+        className={`phone-sheet relative flex max-h-[86%] flex-col overflow-hidden rounded-t-[14px] border-t border-border-strong bg-panel shadow-[0_-20px_60px_-10px_var(--sheet-shadow)]`}
       >
         <div className="mx-auto mt-[6px] h-[5px] w-[36px] shrink-0 rounded-full bg-muted/35" />
         <div className="flex h-[48px] shrink-0 items-center gap-2 border-b border-border/70 px-3">
@@ -124,7 +124,7 @@ export function MobileAnswerSheet({
           />
         </div>
 
-        <div data-sheet-foot="" className="flex shrink-0 flex-col items-center gap-3 border-t border-border/70 px-4 pb-[30px] pt-3">
+        <div data-sheet-foot="" className="flex shrink-0 flex-col items-center gap-3 border-t border-border/70 px-4 pb-[max(30px,env(safe-area-inset-bottom))] pt-3">
           {blocks.length > 1 ? (
             <div className="flex items-center gap-1.5">
               {blocks.map((b, i) => (
