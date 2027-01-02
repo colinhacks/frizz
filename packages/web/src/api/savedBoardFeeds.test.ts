@@ -299,6 +299,12 @@ test("a thread the kept board lacks is asked for, not called missing", async () 
   assert.equal(store.routeThreadSlug, "started-since")
   assert.equal(inFlight("boardThreads", "acme").length, 1)
   store.routeThreadSlug = null
+
+  // Nor does it say how many resting children the server leaves out by now, so the palette asks for those too.
+  const { searchDone } = await import("../lib/doneHistory.ts")
+  const search = searchDone("old")
+  assert.equal(inFlight("boardChildren", "acme").length, 1)
+  search.cancel()
 })
 
 test("the Console draws each project's kept board, connects to the ones the server names, and marks each until it answers", async () => {
@@ -338,6 +344,17 @@ test("the Console draws each project's kept board, connects to the ones the serv
   const after = await held("acme")
   assert.deepEqual([after?.seq, after?.board.projectSlug, after?.board.threads.map((t) => t.id)], [9, "acme", ["a", "b"]], "kept as the project's own page would keep it")
   assert.equal((await held("globex"))?.seq, 5, "a board nobody vouched for is not written back")
+})
+
+test("a project named for something every object has is live once its board answers", async () => {
+  const { go, consoleFeed, rpcFor } = await app()
+  await go("/console")
+  consoleFeed.setConsoleProjects(["constructor"])
+  await settle()
+  await answerBoard("constructor", ["a"], 5)
+  void (rpcFor("constructor").followUp({ slug: "a" } as never) as Promise<unknown>).catch(() => {})
+  await settle()
+  assert.equal(inFlight("followUp", "constructor").length, 1)
 })
 
 test("signing out forgets every board, and the page keeps no more", async () => {
