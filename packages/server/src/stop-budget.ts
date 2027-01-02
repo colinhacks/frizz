@@ -39,3 +39,24 @@ export function exitNow(code: number): void {
     process.kill(process.pid, "SIGKILL")
   }
 }
+
+/**
+ * `process.exit` for a launcher: it ends at once whatever its thread pool is doing, and with its own exit
+ * code, which a login service reads to tell a stop from a crash.
+ *
+ * The process is replaced by a shell that exits with the code, because `execve` ends the threads instead of
+ * joining them. Nothing asks first whether a thread is held: Node cannot see a native module's work there,
+ * such as the file watcher's. Where there is no `execve` (Windows, Node before 22.15 and 23.11) it is a
+ * plain exit.
+ */
+export function exitWithCode(code: number): void {
+  // Node 24 on Windows exports execve and throws when it is called, so the platform decides.
+  if (process.platform === "win32" || typeof process.execve !== "function") process.exit(code)
+  process.exitCode = code
+  // An exit handler that throws must not leave the process running past its drain.
+  try {
+    process.emit("exit", code)
+  } finally {
+    process.execve("/bin/sh", ["/bin/sh", "-c", `exit ${code}`], {})
+  }
+}

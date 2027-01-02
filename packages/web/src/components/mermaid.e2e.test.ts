@@ -46,8 +46,11 @@ async function settled(page: Page, count: number) {
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
 }
 
+// A flowchart box's label. Labels are SVG text: the renderer turns mermaid's HTML ones off.
+const NODE_LABEL = "svg .node text"
+
 // The words a diagram drew, in document order — proof it is THIS fence's diagram, not merely an <svg>.
-const labels = (page: Page, selector: string) => page.$$eval(`${selector} svg .nodeLabel, ${selector} svg text.messageText, ${selector} svg text.actor`, (els) => els.map((el) => el.textContent!.trim()))
+const labels = (page: Page, selector: string) => page.$$eval(`${selector} ${NODE_LABEL}, ${selector} svg text.messageText, ${selector} svg text.actor`, (els) => els.map((el) => el.textContent!.trim()))
 
 // The mermaid library itself, as opposed to this fixture and the render queue, which share its name.
 const loadedMermaid = (requested: string[]) => requested.filter((path) => /\/(?:deps|node_modules)\/.*mermaid/.test(path) || /\/mermaid(?:\.core)?[.-][^/]*\.m?js$/.test(path))
@@ -72,12 +75,12 @@ test("a mermaid fence is a diagram on a done card, in a question's context and o
     )
     // A question's context, and each option's description.
     assert.deepEqual(
-      await page.$$eval("[data-fixture-question] .md-mermaid", (hosts) => hosts.filter((host) => !host.closest("[data-question-option]")).map((host) => [...host.querySelectorAll("svg .nodeLabel")].map((el) => el.textContent!.trim()))),
+      await page.$$eval("[data-fixture-question] .md-mermaid", (hosts) => hosts.filter((host) => !host.closest("[data-question-option]")).map((host) => [...host.querySelectorAll("svg .node text")].map((el) => el.textContent!.trim()))),
       [["Prompt", "Queue", "Card", "Worker"]],
     )
     const options = await page.$$("[data-fixture-question] [data-question-option]")
-    assert.deepEqual(await options[0].$$eval('.md-mermaid [data-mermaid-state="ready"] svg .nodeLabel', (els) => els.map((el) => el.textContent!.trim())), ["Plan", "web", "server", "shared"])
-    assert.equal(await options[1].$$eval('.md-mermaid [data-mermaid-state="ready"] svg .nodeLabel', (els) => els.length), 8)
+    assert.deepEqual(await options[0].$$eval(`.md-mermaid [data-mermaid-state="ready"] ${NODE_LABEL}`, (els) => els.map((el) => el.textContent!.trim())), ["Plan", "web", "server", "shared"])
+    assert.equal(await options[1].$$eval(`.md-mermaid [data-mermaid-state="ready"] ${NODE_LABEL}`, (els) => els.length), 8)
     assert.equal(await options[2].$$eval(".md-mermaid", (els) => els.length), 0)
     // The info string is matched as the transcript matches it, whatever its case.
     assert.deepEqual(await labels(page, "[data-fixture-uppercase] .md-mermaid"), ["Upper", "Case"])
@@ -217,7 +220,7 @@ test("a theme change redraws a diagram in place, and a reader's diagram survives
     await settled(page, CARDS)
     const paint = () => page.$eval("[data-fixture-done] .md-mermaid svg", (svg) => {
       const node = svg.querySelector(".node rect, .node polygon")!
-      return { fill: getComputedStyle(node).fill, text: getComputedStyle(svg.querySelector(".nodeLabel")!).color }
+      return { fill: getComputedStyle(node).fill, text: getComputedStyle(svg.querySelector(".node text")!).fill }
     })
     await page.evaluate(() => {
       const host = document.querySelector("[data-fixture-done] .md-mermaid")!

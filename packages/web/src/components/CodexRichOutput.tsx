@@ -284,6 +284,20 @@ const mermaidRenderer = createMermaidRenderQueue(
   (id) => document.getElementById(`d${id}`)?.remove(),
 )
 
+/**
+ * The renderer above in the shape an embedder of Mermaid asks for (Visimer's `MermaidLike`), so a diagram
+ * drawn by its canvas goes through the same strict config, the same sanitizer and the same queue. Its own
+ * `initialize` is refused: Mermaid's config is one global, and the embedder's would undo Frizz's.
+ */
+export const sandboxedMermaid = {
+  initialize: () => {},
+  render: async (id: string, source: string) => {
+    const { svg } = await mermaidRenderer.enqueue({ id, source, resolved: getThemeSnapshot().resolved, palette: mermaidColors() })
+    return { svg }
+  },
+  parse: async (source: string): Promise<unknown> => (await loadMermaid()).parse(source),
+}
+
 export function MermaidDiagram({ source }: { source: string }) {
   const reactId = useId()
   const { resolved } = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot)
