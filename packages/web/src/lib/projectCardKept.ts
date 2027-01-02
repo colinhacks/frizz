@@ -36,6 +36,33 @@ export function keptProjectCard(slug: string | null | undefined): ProjectCard | 
   return slug ? load().get(slug) : undefined
 }
 
+/** The whole list this device last read, in its order, or undefined when it has kept none. */
+export function keptProjectCards(): ProjectCard[] | undefined {
+  const cards = [...load().values()]
+  return cards.length ? cards : undefined
+}
+
+const OPEN_KEY = "frizz-open-projects-v1"
+
+/** Keeps which projects the server had open (their ids), for the Console to draw before it says so again. */
+export function keepOpenProjects(ids: readonly string[]): void {
+  const next = JSON.stringify([...ids].sort())
+  try {
+    if (localStorage.getItem(OPEN_KEY) !== next) localStorage.setItem(OPEN_KEY, next)
+  } catch {
+    // Storage full or off: the Console waits for the server's answer.
+  }
+}
+
+export function keptOpenProjects(): string[] | undefined {
+  try {
+    const ids = JSON.parse(localStorage.getItem(OPEN_KEY) ?? "null") as unknown
+    return Array.isArray(ids) ? ids.filter((id) => typeof id === "string") : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** Forgets what this page loaded, so the next read goes back to storage (tests only). */
 export function resetProjectCardsKeptForTests(): void {
   kept = undefined

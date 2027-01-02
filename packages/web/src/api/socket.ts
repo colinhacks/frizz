@@ -8,6 +8,7 @@ import { setMessageSource } from "../lib/messageSearch.ts"
 import { ELSEWHERE } from "../lib/searchScopes.ts"
 import { BoardStream, refreshProjectList } from "./board-stream.ts"
 import { BoardResume } from "./board-resume.ts"
+import { readSavedBoard } from "../lib/savedBoards.ts"
 import { noteServerBootId } from "./boot.ts"
 import { rpc, rpcFor } from "./rpc.ts"
 import { connectSSE, rebindSSEProject, suspendSSE } from "./sse.ts"
@@ -114,6 +115,15 @@ const resume = new BoardResume({
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "board", bootId, seq } satisfies SocketClientMsg))
   },
 })
+
+/** Draw the board this phone last saw, if the page is still on that project and has no board yet. */
+function restoreSavedBoard(): void {
+  const project = projectSlug()
+  if (!project) return
+  void readSavedBoard(project).then((saved) => {
+    if (saved && feedIsBoundTo(project) && projectSlug() === project) stream.restore(saved.state, saved.savedAt)
+  })
+}
 
 // The Done threads the page's board read left out are read from the page's own project, and land on its
 // board (lib/doneHistory.ts).
@@ -734,6 +744,7 @@ export function rebindProject(): void {
   else {
     // Read the new project's board now rather than when its socket says hello: the read is the long pole.
     resume.prefetch()
+    restoreSavedBoard()
     connect()
   }
 }
@@ -797,7 +808,10 @@ export function connectSync(queryClient: QueryClient): void {
   // socket only resumes from it. This read is also the page's first paint of the board — there is no
   // separate startup seed any more (App.tsx and StandaloneThreadPage each fetched one until 2026-10-14,
   // which with the socket's keyframe meant every load read the board twice).
-  if (!isConsolePath()) resume.prefetch()
+  if (!isConsolePath()) {
+    resume.prefetch()
+    restoreSavedBoard()
+  }
   const go = () => connect()
   if (document.readyState === "complete") go()
   else window.addEventListener("load", go, { once: true })

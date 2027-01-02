@@ -21,6 +21,7 @@ import { resetGithubCards } from "./lib/githubHovercards.ts"
 import { setLocalPathBase } from "./lib/localPathBase.ts"
 import { basename } from "./lib/paths.ts"
 import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, readFamiliesOf, readResting, requestThread, threadLookupState } from "./lib/doneHistory.ts"
+import { letGoOfBoards } from "./lib/savedBoards.ts"
 import { prefersReducedMotion, SHEET_CLOSE_MS } from "./lib/sheet.ts"
 import type { RestartAttempt } from "./api/restart.ts"
 
@@ -445,7 +446,8 @@ export function resolveRoutedThread(): void {
   if (!routed || !store.board) return
   // On the Console, a key waits for its project's first keyframe, and a bare slug for every project's —
   // it could belong to any of them. It stays parked, and the board's next change asks again (App.tsx).
-  if (isConsolePath() && boardPending(splitThreadKey(routed)?.project)) return
+  // A saved board (lib/savedBoards.ts) that holds the thread can open it while the live one is on its way.
+  if (isConsolePath() && boardPending(splitThreadKey(routed)?.project) && !threadBySlug(store.board, routed)) return
   // The Console's URL names a thread by key; a bare one is placed by the merged board, or handed to the
   // unprefixed full page, whose MissingThread asks the server which project owns it.
   const slug = consoleThreadKey(routed)
@@ -732,7 +734,8 @@ export function isPlainThreadArray(threads: unknown): boolean {
 // every surface derives its own view of the thread list per render (there is no selection state to
 // reconcile — the focus machine that needed one is gone).
 // True when the board was taken, false when the door refused it.
-export function setBoard(board: BoardSnapshot): boolean {
+// `saved`: the board this phone kept from last time (lib/savedBoards.ts), until the live one lands.
+export function setBoard(board: BoardSnapshot, saved = false): boolean {
   // The Console's board is EVERY project's, merged by its own feed (api/consoleFeed.ts). One project's
   // board arriving through this door on the Console is a page connection that has not finished closing.
   if (isConsolePath()) return false
@@ -745,7 +748,7 @@ export function setBoard(board: BoardSnapshot): boolean {
   plainArray(plainThreads(board.threads))
   store.board = board
   // The board read holds only its newest Done threads; what it left out is read as it is needed.
-  noteBoardKeyframe("", board)
+  noteBoardKeyframe("", board, saved)
   return true
 }
 
@@ -810,6 +813,7 @@ function followRename(held: ProjectIdentity, next: ProjectIdentity): void {
  * is open) is deliberately NOT touched — none of it changes when the project does.
  */
 export function resetProjectState() {
+  letGoOfBoards()
   setGithubRepo(null)
   setLocalPathBase(null)
   resetGithubCards()

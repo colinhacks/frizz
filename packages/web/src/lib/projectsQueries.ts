@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { ProjectCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast } from "../store.ts"
-import { keepProjectCards } from "./projectCardKept.ts"
+import { keepOpenProjects, keepProjectCards } from "./projectCardKept.ts"
 import { pruneProjectIcons } from "./projectIconSeen.ts"
 import { isLoopbackUrl } from "./mobileThread.ts"
 
@@ -17,7 +17,14 @@ import { isLoopbackUrl } from "./mobileThread.ts"
 
 /** The project registry: the rail's squares, the grid, the phone's Projects list, every crumb. */
 export function useProjectsList({ enabled = true }: { enabled?: boolean } = {}) {
-  return useQuery({ queryKey: ["projectsList"], queryFn: readProjectsList, enabled })
+  return useQuery({
+    queryKey: ["projectsList"],
+    queryFn: readProjectsList,
+    // Once its retries are spent nothing else asks again until the page is left and come back to, and a phone on
+    // the boards it kept (lib/savedBoards.ts) would stay on them though the server had long answered its counts.
+    refetchInterval: ({ state }) => (state.status === "error" && state.data === undefined ? 15_000 : false),
+    enabled,
+  })
 }
 
 async function readProjectsList() {
@@ -28,6 +35,12 @@ async function readProjectsList() {
   // And the cards themselves, so a reload names its project before this answers (lib/projectCardKept.ts).
   keepProjectCards(projects)
   return projects
+}
+
+async function readProjectCounts() {
+  const counts = await rpc.projectsRailCounts()
+  keepOpenProjects(Object.keys(counts))
+  return counts
 }
 
 /**
@@ -52,7 +65,7 @@ export function railCountsPollMs(href: string | undefined): number {
 export function useProjectCounts({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: ["projectsRailCounts"],
-    queryFn: () => rpc.projectsRailCounts(),
+    queryFn: readProjectCounts,
     refetchInterval: railCountsPollMs(typeof location === "undefined" ? undefined : location.href),
     // On here though it is off app-wide (main.tsx): a phone returning to the page would otherwise draw counts
     // up to a poll old. One small read, and react-query folds every reader's into it.

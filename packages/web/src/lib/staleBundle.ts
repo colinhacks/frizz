@@ -28,7 +28,7 @@ export function entryScriptOf(html: string): string | null {
 }
 
 /** The entry module this page's own document named when it loaded. */
-function runningEntry(): string | null {
+export function runningEntry(): string | null {
   const script = document.querySelector<HTMLScriptElement>('script[type="module"][src]')
   return script ? script.getAttribute("src") : null
 }
