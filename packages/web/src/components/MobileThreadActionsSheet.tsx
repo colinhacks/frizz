@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefOb
 import { flushSync } from "react-dom"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSnapshot } from "valtio"
-import { Activity, AlarmClock, ChevronRight, Copy, ExternalLink, FileText, GitFork, ListTodo, Loader2, Pencil, Pin, PinOff, RefreshCw, RotateCcw, RotateCw, Tag } from "lucide-react"
+import { AlarmClock, Bot, ChevronRight, Clock, Copy, ExternalLink, FileText, GitFork, Github, ListTodo, ListTree, Loader2, Pencil, Pin, PinOff, Radio, RefreshCw, RotateCcw, RotateCw, Tag, TerminalSquare, type LucideIcon } from "lucide-react"
 import { isChildThread, SNOOZE_PROMPT_MAX, standingSnooze, type ThreadLinkView, type ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast, store, threadBySlug } from "../store.ts"
@@ -42,7 +42,7 @@ import { contextLine, displayUrl, isLoopbackUrl } from "../lib/mobileThread.ts"
 import { useBackDismiss } from "../lib/backDismiss.ts"
 import { focusInTap } from "../lib/focusInTap.ts"
 import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_SOLID, SheetKeyboardFooter, SheetPageTitle } from "./MobileBottomSheet.tsx"
-import { PhoneWaitRowsContext, type WaitGroup } from "./AwaitingBackgroundCard.tsx"
+import { PhoneWaitRowsContext } from "./AwaitingBackgroundCard.tsx"
 import { HumanTodoList } from "./AwaitingSteps.tsx"
 import { GoalMark, PromptPanel } from "./RecurringPromptControl.tsx"
 import { StateButton } from "./ThreadLifecycle.tsx"
@@ -50,7 +50,7 @@ import { ThreadLabelDots, ThreadLabelsPage } from "./MobileLabels.tsx"
 import { useShownLabels } from "./ThreadLabels.tsx"
 import { useLabelsEnabled } from "../lib/threadLabels.ts"
 import { phoneRestVerb } from "./PhoneDoneButton.tsx"
-import { useThreadWorkGroups } from "./threadWorkGroups.tsx"
+import { useThreadWorkGroups, type WorkGroup, type WorkKind } from "./threadWorkGroups.tsx"
 import { useMissingChildThreads, type ChatMessage } from "../hooks.ts"
 import { useRestingChildren } from "../lib/doneHistory.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
@@ -63,7 +63,8 @@ import { NO_AUTOFILL, useNoAutofill } from "../lib/autofill.ts"
 // Fork and the recovery verbs. The board's long-press has no bar under it, so there it lists them all.
 //
 // What the desktop keeps in two places — the header (its icon strip, the context reading, snooze and mark
-// as done) and the prompt box's rail (the Goal) — is ONE list here (mockup v2 §4): Snooze, Goal, Running, Files and links, a rule, then Pin, Rename, Copy link and the conditional
+// as done) and the prompt box's rail (the Goal) — is ONE list here (mockup v2 §4): Snooze, Goal, a row per
+// kind of running work (WORK_VIEWS), Files and links, a rule, then Pin, Rename, Copy link and the conditional
 // recovery verbs. Pin joined it on 2026-11-29, when the board's bottom bar gave the Pinned shelf a tab of
 // its own (colinhacks/frizz#91): a tab the phone could not fill would have been a dead end. A row that does not apply to this thread is not drawn, rather than drawn disabled: a
 // phone list has no room for things you cannot do.
@@ -85,7 +86,7 @@ import { NO_AUTOFILL, useNoAutofill } from "../lib/autofill.ts"
 // Sub-views (the snooze presets, the Goal editor, the file list, rename) swap in place inside the one
 // sheet, each with a ‹ back to the list. They are not separate history entries: Back from anywhere in
 // the sheet closes the sheet.
-export type ThreadActionsView = "actions" | "snooze" | "snooze-custom" | "goal" | "labels" | "todos" | "running" | "files" | "rename"
+export type ThreadActionsView = "actions" | "snooze" | "snooze-custom" | "goal" | "labels" | "todos" | WorkView | "files" | "rename"
 
 export interface ThreadActionsSheetProps {
   /** The thread the sheet acts on. */
@@ -124,6 +125,7 @@ export function ThreadActionsSheet({ slug, onClose, onFiled, initialView = "acti
     if (snap.board && !thread) dismiss()
   }, [snap.board, thread, dismiss])
   const title = useShownTitle(thread)
+  const seenWork = useRef(new Set<WorkView>())
   if (!thread) return null
   return (
     <MobileBottomSheet
@@ -134,7 +136,7 @@ export function ThreadActionsSheet({ slug, onClose, onFiled, initialView = "acti
       footer={view === "rename" ? <RenameSave /> : undefined}
     >
       {view === "actions" ? (
-        <ActionsList thread={thread} title={title} underHeader={underHeader} messages={messages} setView={setView} startRename={startRename} dismiss={dismiss} closeNow={() => flushSync(onClose)} onFiled={onFiled} />
+        <ActionsList thread={thread} title={title} underHeader={underHeader} messages={messages} seenWork={seenWork.current} setView={setView} startRename={startRename} dismiss={dismiss} closeNow={() => flushSync(onClose)} onFiled={onFiled} />
       ) : view === "snooze" ? (
         <SnoozeView thread={thread} back={() => setView("actions")} custom={() => setView("snooze-custom")} dismiss={dismiss} onFiled={onFiled} />
       ) : view === "snooze-custom" ? (
@@ -145,8 +147,8 @@ export function ThreadActionsSheet({ slug, onClose, onFiled, initialView = "acti
         <ThreadLabelsPage thread={thread} back={() => setView("actions")} />
       ) : view === "todos" ? (
         <TodosSheetView thread={thread} back={() => setView("actions")} />
-      ) : view === "running" ? (
-        <RunningView thread={thread} messages={messages} back={() => setView("actions")} dismiss={dismiss} />
+      ) : isWorkView(view) ? (
+        <WorkListView view={view} thread={thread} messages={messages} back={() => setView("actions")} dismiss={dismiss} />
       ) : view === "files" ? (
         <FilesView thread={thread} back={initialView === "files" ? undefined : () => setView("actions")} dismiss={dismiss} />
       ) : (
@@ -158,11 +160,13 @@ export function ThreadActionsSheet({ slug, onClose, onFiled, initialView = "acti
 
 // ── the list ──────────────────────────────────────────────────────────────────────────────────────
 
-function ActionsList({ thread, title, underHeader, messages, setView, startRename, dismiss, closeNow, onFiled }: {
+function ActionsList({ thread, title, underHeader, messages, seenWork, setView, startRename, dismiss, closeNow, onFiled }: {
   thread: ThreadView
   title: string
   underHeader: ThreadActionsSheetProps["underHeader"]
   messages: ThreadActionsSheetProps["messages"]
+  /** The kinds of work the sheet has listed since it opened. */
+  seenWork: Set<WorkView>
   setView: (view: ThreadActionsView) => void
   startRename: () => void
   dismiss: (then?: () => void) => void
@@ -181,7 +185,8 @@ function ActionsList({ thread, title, underHeader, messages, setView, startRenam
   const goalOn = thread.recurringPrompt?.stopHook === true || thread.recurringPrompt?.heartbeat === true || thread.recurringPrompt?.postCompaction === true
   const links = thread.links ?? []
   const todos = thread.humanTodos ?? []
-  const work = rowCount(useThreadWorkGroups(thread, messages, { descendants: true }))
+  const work = useThreadWorkGroups(thread, messages, { descendants: true })
+  for (const { kind } of work) seenWork.add(WORK_VIEW_OF[kind])
   const running = thread.runtime === "running" || thread.runtime === "spawning"
   const retry = owned && offersRetry(thread)
   const restart = offersRestartWorker(thread, devBuild)
@@ -236,9 +241,13 @@ function ActionsList({ thread, title, underHeader, messages, setView, startRenam
       {todos.length > 0 && (
         <ActionRow data="todos" icon={<ListTodo size={19} />} label="To-do" value={String(todos.filter((todo) => !todo.done).length)} chevron onClick={() => setView("todos")} />
       )}
-      {/* Kept at zero, grayed: work ends while the sheet is open, and a row that left would put its neighbor
-          under the finger. */}
-      <ActionRow data="running" disabled={work === 0} icon={<Activity size={19} />} label="Running" value={String(work)} chevron onClick={() => setView("running")} />
+      {/* ONE ROW PER KIND of running work, for the kinds the thread has. A row whose work ends while the sheet is
+          open stays, grayed: one that left would put its neighbor under the finger. */}
+      {(Object.keys(WORK_VIEWS) as WorkView[]).filter((view) => seenWork.has(view)).map((view) => {
+        const { label, icon: Icon } = WORK_VIEWS[view]
+        const n = rowCount(work.filter(({ kind }) => WORK_VIEW_OF[kind] === view))
+        return <ActionRow key={view} data={view} disabled={n === 0} icon={<Icon size={19} />} label={label} value={String(n)} chevron onClick={() => setView(view)} />
+      })}
       {links.length > 0 && (
         <ActionRow data="files" icon={<FileText size={19} />} label="Files and links" value={String(links.length)} chevron onClick={() => setView("files")} />
       )}
@@ -483,26 +492,49 @@ function GoalView({ thread, back }: { thread: ThreadView; back: () => void }) {
   )
 }
 
-// ── running ───────────────────────────────────────────────────────────────────────────────────────
+// ── running work ──────────────────────────────────────────────────────────────────────────────────
 
-const rowCount = (groups: readonly WaitGroup[]) => groups.reduce((n, group) => n + group.rows.length, 0)
+/** The lists of running work, in the order of the counts over a desktop prompt box (lib/queueOpsCounts). */
+const WORK_VIEWS = {
+  agents: { label: "Sub-agents", icon: Bot },
+  children: { label: "Child threads", icon: ListTree },
+  shells: { label: "Shells", icon: TerminalSquare },
+  github: { label: "GitHub", icon: Github },
+  monitors: { label: "Monitors", icon: Radio },
+  timers: { label: "Timers", icon: Clock },
+} satisfies Record<string, { label: string; icon: LucideIcon }>
+type WorkView = keyof typeof WORK_VIEWS
+const isWorkView = (view: ThreadActionsView): view is WorkView => view in WORK_VIEWS
 
-// The phone's line of counts and its panels (QueueOpsSummary), whose place over the prompt box it has no room
-// for: everything the thread has running or is waiting on, in the full-screen rail's own groups and rows
-// (threadWorkGroups), at this sheet's size. A tap opens what the rail's row opens.
-function RunningView({ thread, messages, back, dismiss }: { thread: ThreadView; messages: ThreadActionsSheetProps["messages"]; back: () => void; dismiss: (then?: () => void) => void }) {
+/** Which list each kind is on. The watched pull requests, issues and workflow runs share GitHub's. */
+const WORK_VIEW_OF: Record<WorkKind, WorkView> = {
+  agents: "agents",
+  children: "children",
+  shells: "shells",
+  prs: "github",
+  issues: "github",
+  runs: "github",
+  commands: "monitors",
+  timers: "timers",
+}
+
+const rowCount = (groups: readonly WorkGroup[]) => groups.reduce((n, group) => n + group.rows.length, 0)
+
+// One kind of running work, in the full-screen rail's own rows (threadWorkGroups) at this sheet's size. A tap
+// opens what the rail's row opens. GitHub's list names its parts, as the rail does; the rest are their title.
+function WorkListView({ view, thread, messages, back, dismiss }: { view: WorkView; thread: ThreadView; messages: ThreadActionsSheetProps["messages"]; back: () => void; dismiss: (then?: () => void) => void }) {
   // A long-press on the board opens this over no thread surface, which is what reads them elsewhere.
   useRestingChildren(thread.id, useMissingChildThreads(thread.id))
-  const groups = useThreadWorkGroups(thread, messages, { descendants: true })
+  const groups = useThreadWorkGroups(thread, messages, { descendants: true }).filter(({ kind }) => WORK_VIEW_OF[kind] === view)
   const rows = useMemo(() => ({ open: dismiss }), [dismiss])
   return (
-    <div data-thread-actions-running>
-      <SheetPageTitle back={back} count={rowCount(groups)}>Running</SheetPageTitle>
-      {groups.length === 0 && <p className="px-[18px] pb-2 text-[14px] text-muted">Nothing running any more.</p>}
+    <div data-thread-actions-work={view}>
+      <SheetPageTitle back={back} count={rowCount(groups)}>{WORK_VIEWS[view].label}</SheetPageTitle>
+      {groups.length === 0 && <p className="px-[18px] pb-2 text-[14px] text-muted">None any more.</p>}
       <PhoneWaitRowsContext value={rows}>
         {groups.map((group) => (
-          <section key={group.head} aria-label={group.head}>
-            <div className="px-[18px] pb-0.5 pt-3 text-[12.5px] font-medium leading-4 text-muted">{group.head}</div>
+          <section key={group.kind} aria-label={group.head}>
+            {view === "github" && <div className="px-[18px] pb-0.5 pt-3 text-[12.5px] font-medium leading-4 text-muted">{group.head}</div>}
             {group.rows}
           </section>
         ))}

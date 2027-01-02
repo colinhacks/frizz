@@ -527,7 +527,7 @@ function Chevron({ expanded, pending }: { expanded?: boolean; pending?: boolean 
   return <ChevronRight size={13} aria-hidden className={`${ON_CAP} pointer-events-none ml-[3px] -mr-[4px] text-muted-35 transition-[color,rotate] ${pending ? "" : "group-hover:text-muted-70"} ${expanded ? "rotate-90" : ""}`} />
 }
 
-/** THE SAME ROWS IN THE PHONE'S ⋯ SHEET (MobileThreadActionsSheet RunningView). Provided, every WaitRow under
+/** THE SAME ROWS IN THE PHONE'S ⋯ SHEET (MobileThreadActionsSheet WorkListView). Provided, every WaitRow under
  *  it is drawn at the sheet's size, and what a row opens goes through `open`, which closes the sheet first.
  *  A context rather than a prop, so each kind's row (AgentRow, BgShellRow, GithubWatchRow, …) says what it is
  *  once, for the rail and the phone alike. */

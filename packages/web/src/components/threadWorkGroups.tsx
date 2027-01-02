@@ -7,8 +7,11 @@ import { shellWatched, threadOps, type ThreadOps } from "../lib/threadOps.ts"
 import { transcriptBackgroundShells } from "../lib/transcriptShells.ts"
 import { AgentRow, BgShellRow, ChildThreadRow, childThreadRowView, CommandWatchRow, GithubWatchRow, MissingChildThreadRow, TimerRow, type WaitGroup } from "./AwaitingBackgroundCard.tsx"
 
+export type WorkKind = Exclude<keyof ThreadOps, "todos" | "files" | "links">
+export type WorkGroup = WaitGroup & { kind: WorkKind }
+
 /** WHAT A THREAD HAS RUNNING OR IS WAITING ON, as groups of rows: the full-screen page's rail (FocusRail) and
- *  the phone's ⋯ → Running (MobileThreadActionsSheet) draw these same groups, each at its own size. The
+ *  the phone's ⋯ sheet (MobileThreadActionsSheet WorkListView) draw these same groups, each at its own size. The
  *  human's to-dos and the saved files and links are neither, and each surface has a place of its own for them.
  *
  *  The rows are lib/threadOps', by the rules the counts over the prompt box follow. A new kind there fails the
@@ -25,7 +28,7 @@ import { AgentRow, BgShellRow, ChildThreadRow, childThreadRowView, CommandWatchR
  *  rail's table draws no tree, so it keeps one level. A RESTED child is one whose own run ended while
  *  sub-agents it dispatched are still working (the server emits it only while that fan-out runs, tailer
  *  anchorRoots), so there it stands for its branch. */
-export function useThreadWorkGroups(thread: ThreadView, messages: readonly ChatMessage[] | undefined, { descendants = false } = {}): WaitGroup[] {
+export function useThreadWorkGroups(thread: ThreadView, messages: readonly ChatMessage[] | undefined, { descendants = false } = {}): WorkGroup[] {
   const now = useNowMs()
   const childOpDismisser = useChildOpDismisser()
   const transcriptShells = useMemo(() => transcriptBackgroundShells(messages ?? []), [messages])
@@ -48,6 +51,6 @@ export function useThreadWorkGroups(thread: ThreadView, messages: readonly ChatM
     runs: { head: "Workflow runs", rows: ops.runs.map((w) => <GithubWatchRow key={w.id} watch={w} />) },
     commands: { head: "Monitors", rows: ops.commands.map((w) => <CommandWatchRow key={w.id} watch={w} slug={thread.id} now={now} />) },
     timers: { head: "Timers", rows: ops.timers.map((w) => <TimerRow key={w.id} watch={w} slug={thread.id} now={now} />) },
-  } satisfies Record<Exclude<keyof ThreadOps, "todos" | "files" | "links">, WaitGroup>
-  return Object.values(groups).filter((group) => group.rows.length > 0)
+  } satisfies Record<WorkKind, WaitGroup>
+  return (Object.keys(groups) as WorkKind[]).map((kind) => ({ kind, ...groups[kind] })).filter((group) => group.rows.length > 0)
 }

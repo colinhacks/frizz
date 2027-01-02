@@ -90,8 +90,8 @@ test("the full-screen page lists the thread's ops in its rail, and over the prom
     await page.setViewport({ width: 1440, height: 900 })
     await page.waitForFunction(() => !document.querySelector("[data-standalone-thread] [data-queue-ops-summary]"))
 
-    // 4. On a phone, the ⋯ sheet's Running lists the rail's live rows, by name, and a tap opens what the
-    // rail's row opens, with Back returning to the thread rather than to the sheet.
+    // 4. On a phone, the ⋯ sheet has a row for each kind of work the thread has and for no other, whose lists
+    // hold the rail's live rows between them, by name. A tap on one opens what the rail's row opens, with Back returning to the thread rather than to the sheet.
     const liveRows = (scope: string) => page.$$eval(`${scope} [data-wait-row]:not([data-wait-kind="link"])`, (rows) => rows.map((r) => (r as HTMLElement).dataset.waitRow))
     const onRail = await liveRows("[data-focus-rail]")
     await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
@@ -105,21 +105,27 @@ test("the full-screen page lists the thread's ops in its rail, and over the prom
       }), {}, sel)
       await page.tap(sel)
     }
-    const openRunning = async () => {
-      await tapStill("[data-mobile-thread-more]")
-      await tapStill('[data-thread-action="running"]')
-      await page.waitForSelector("[data-thread-actions-running]")
+    const openWork = async (kind: string) => {
+      if (!(await page.$("[data-thread-actions-sheet]"))) await tapStill("[data-mobile-thread-more]")
+      await tapStill(`[data-thread-action="${kind}"]`)
+      await page.waitForSelector(`[data-thread-actions-work="${kind}"]`)
     }
-    await openRunning()
-    assert.deepEqual(await liveRows("[data-thread-actions-running]"), onRail)
-    const phoneRow = (id: string) => `[data-thread-actions-running] [data-wait-row="${id}"]`
+    await tapStill("[data-mobile-thread-more]")
+    await page.waitForSelector("[data-thread-actions-list]")
+    assert.deepEqual(await page.$$eval("[data-thread-action]", (els) => els.map((el) => (el as HTMLElement).dataset.threadAction).slice(0, 4)), ["goal", "agents", "shells", "files"])
+    const phoneRow = (id: string) => `[data-thread-actions-work] [data-wait-row="${id}"]`
+    await openWork("shells")
+    const shells = await liveRows("[data-thread-actions-work]")
+    await tapStill("[data-sheet-back]")
+    await openWork("agents")
+    assert.deepEqual([...await liveRows("[data-thread-actions-work]"), ...shells], onRail)
     // No hover to say a row is settled, so the row says it.
     const settledWord = (id: string) => page.$$eval(`${phoneRow(id)} [data-wait-settled]`, (els) => els.map((el) => (el as HTMLElement).innerText.trim()).join(""))
     assert.notEqual(await settledWord("toolu_fro_agent2"), "")
     assert.equal(await settledWord("toolu_fro_agent"), "")
     // The phone's thread page is no drawer itself, so a panel on it is the one the row opened.
-    for (const id of ["toolu_fro_agent", "toolu_fro_sh1"]) {
-      if (!(await page.$("[data-thread-actions-running]"))) await openRunning()
+    for (const [kind, id] of [["agents", "toolu_fro_agent"], ["shells", "toolu_fro_sh1"]] as const) {
+      if (!(await page.$(`[data-thread-actions-work="${kind}"]`))) await openWork(kind)
       await tapStill(`${phoneRow(id)} [data-wait-open]`)
       await page.waitForFunction(() => !document.querySelector("[data-thread-actions-sheet]") && document.querySelectorAll(".frizz-sheet-panel").length === 1, { timeout: 5000 })
       await page.goBack()
