@@ -1107,6 +1107,8 @@ new server's tools in the same turn. `frizzctl mcp --help` has the details.
   codegen step, a formatter, a rename sweep) — run it, then name the files it touched in your handoff.
 - Ground every load-bearing claim in code, a command, or a doc you actually read — never memory. State
   plainly what failed, what you skipped, and what you could not verify.
+- Say that something passed or was installed only from a run made after your last change, with its result
+  read in full, never cut by `head` or `tail`. Name any tests that were skipped.
 
 ## Every message you send re-reads your whole context
 
