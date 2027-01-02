@@ -12,6 +12,7 @@ import { frizzRoots } from "../frizz-paths.ts"
 import type { AcpAgentConfig } from "./acp-daemon.ts"
 import type { ClaudeBrokerConfig } from "./claude-agent-broker.ts"
 import { privateIpcPath } from "./ipc-path.ts"
+import { LOGIN_PROBE_MS, MACOS_SERVICE_PROBE, probeLoginSession } from "./login-session.ts"
 import { daemonEnvironment } from "./worker-env.ts"
 
 export interface AgentHostConfig {
@@ -19,6 +20,8 @@ export interface AgentHostConfig {
   logPath: string
   /** How long an empty host stays. Absent ⇒ LINGER_MS. */
   lingerMs?: number
+  /** What the host runs to learn whether its login session is gone. Absent ⇒ macOS's own on a Mac, none elsewhere. */
+  loginProbe?: readonly string[]
 }
 
 export type HostedSessionStart =
@@ -26,12 +29,19 @@ export type HostedSessionStart =
   | { kind: "acp"; config: AcpAgentConfig }
 /** `by`: when the asker stops waiting. A host that only gets to it later refuses: the thread may be running
  *  somewhere else by then, and two sessions never write one transcript. */
-export type AgentHostStart = { t: "start"; by: number } & HostedSessionStart
+export type AgentHostStart = {
+  t: "start"
+  by: number
+  /** The asker's own login session works, so a host without one is to leave the thread to a new host. */
+  loggedIn?: boolean
+} & HostedSessionStart
 
 export interface AgentHostOptions {
   /** Override the host's entry file (tests). Defaults to the bundled/sibling agent-host-daemon. */
   entry?: string
   timeoutMs?: number
+  /** Override what each side runs to learn whether its login session is gone (tests). */
+  loginProbe?: { server: readonly string[]; host: readonly string[] }
 }
 
 // WHICH HOST SERVES WHICH FRIZZ. The host's socket is named by everything that decides what code it runs and
@@ -76,6 +86,8 @@ export function agentHostSocketPath(entry: string): string {
 class SessionStartError extends Error {}
 /** The host took the request and never answered. */
 class SilentHostError extends SessionStartError {}
+/** The host is cut off from the login session and has let go of its socket. */
+class CutOffHostError extends SessionStartError {}
 /** Nothing is listening on the host's socket. */
 const isAbsent = (error: unknown): boolean => ["ENOENT", "ECONNREFUSED"].includes((error as NodeJS.ErrnoException).code ?? "")
 
@@ -104,6 +116,7 @@ function ask(socketPath: string, line: string, timeoutMs: number): Promise<objec
       settle(() => {
         const answer = JSON.parse(buffer.slice(0, end)) as { t: string; record?: object; error?: string }
         if (answer.t === "started" && answer.record) resolve(answer.record)
+        else if (answer.t === "cut-off") reject(new CutOffHostError("the agent host lost its login session"))
         else reject(new SessionStartError(answer.error ?? "the agent host refused the session"))
       })
     })
@@ -122,13 +135,13 @@ function listening(socketPath: string): Promise<boolean> {
 }
 
 /** Start the host and wait until it listens. Shared by every session that finds none (`launching`). */
-async function launch(entry: string, socketPath: string, timeoutMs: number): Promise<void> {
+async function launch(entry: string, socketPath: string, timeoutMs: number, loginProbe?: readonly string[]): Promise<void> {
   // A source checkout's host serves this server process alone (entryKey), so an empty one is soon of no use to
   // anybody, and its log belongs with nobody's data: a test run starts one for every file.
   const source = entry.endsWith(".ts")
   const dir = source ? join(tmpdir(), "frizz-agent-host") : join(frizzRoots().data, "agent-host")
   mkdirSync(dir, { recursive: true })
-  const config: AgentHostConfig = { socketPath, logPath: join(dir, "host.log"), ...(source ? { lingerMs: 5_000 } : {}) }
+  const config: AgentHostConfig = { socketPath, logPath: join(dir, "host.log"), ...(source ? { lingerMs: 5_000 } : {}), ...(loginProbe ? { loginProbe } : {}) }
   const child = spawn(process.execPath, [entry], {
     // Never a project's folder: it outlives any one project, and a folder something runs in cannot be
     // unmounted, nor on Windows renamed or deleted.
@@ -164,19 +177,27 @@ const launching = new Map<string, Promise<void>>()
 export async function startHostedSession(session: HostedSessionStart, options: AgentHostOptions = {}): Promise<object> {
   const entry = realpathSync(options.entry ?? resolveDetachedDaemonEntry(import.meta.url, "agent-host-daemon"))
   const timeoutMs = options.timeoutMs ?? 30_000
+  // A Mac's question alone: nowhere else does a process that outlives its login session lose anything by it.
+  const serverProbe = options.loginProbe?.server ?? (process.platform === "darwin" ? MACOS_SERVICE_PROBE : undefined)
+  // A server that is cut off itself can only start hosts that are too, so it takes the one it has.
+  let loggedIn = serverProbe !== undefined && await probeLoginSession(LOGIN_PROBE_MS, serverProbe) === true
   // Asked again when nothing is there: a host exits when it is empty, and one can go between the two.
   for (let attempt = 0; ; attempt++) {
     const socketPath = agentHostSocketPath(entry)
     try {
-      const request: AgentHostStart = { t: "start", by: Date.now() + timeoutMs, ...session }
+      const request: AgentHostStart = { t: "start", by: Date.now() + timeoutMs, loggedIn, ...session }
       return await ask(socketPath, `${JSON.stringify(request)}\n`, timeoutMs)
     } catch (error) {
       if (error instanceof SilentHostError && socketPath === agentHostSocketPath(entry)) silent.set(entry, (silent.get(entry) ?? 0) + 1)
-      if (!isAbsent(error) || attempt === 3) throw error
+      if (attempt === 3) throw error
+      // Its socket is gone by now. Asked again first: another thread may have a new host there already. Whatever
+      // is there next was started from this login session, so it is not asked about its own.
+      if (error instanceof CutOffHostError) { loggedIn = false; continue }
+      if (!isAbsent(error)) throw error
     }
     let launched = launching.get(socketPath)
     if (!launched) {
-      launched = launch(entry, socketPath, timeoutMs).finally(() => launching.delete(socketPath))
+      launched = launch(entry, socketPath, timeoutMs, options.loginProbe?.host).finally(() => launching.delete(socketPath))
       launching.set(socketPath, launched)
     }
     await launched

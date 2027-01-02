@@ -1,9 +1,7 @@
-import { execFile } from "node:child_process"
+import { MACOS_SERVICE_PROBE, probeLoginSession } from "./login-session.ts"
 
-// This reads a local launchd service, not DNS configuration or an Internet endpoint. Offline/VPN
-// changes must not invalidate a listener. Run it THROUGH Codex: a newly restarted Frizz can be healthy
-// while the detached app-server still has the previous login session's dead bootstrap context.
-export const MACOS_SERVICE_PROBE = ["/bin/launchctl", "print", "system/com.apple.configd"]
+// The probe (login-session.ts) is run THROUGH Codex: a newly restarted Frizz can be healthy while the
+// detached app-server still has the previous login session's dead bootstrap context.
 // Both bounds are patience, not a health threshold. launchctl answers in milliseconds, and a dead login
 // session fails it just as fast (exit 141), so a slow answer means a busy Mac. At 3s and 4s this check
 // refused seven sends on one overloaded machine by 2026-12-18, and no launchctl result was behind any.
@@ -16,15 +14,7 @@ export interface ExecutionHealthConnection {
   request(method: string, params: unknown, timeoutMs?: number): Promise<unknown>
 }
 
-export function probeHostMacOSServices(): Promise<boolean> {
-  return new Promise((resolve) => {
-    execFile(MACOS_SERVICE_PROBE[0]!, MACOS_SERVICE_PROBE.slice(1), {
-      timeout: MACOS_SERVICE_PROBE_TIMEOUT_MS,
-      killSignal: "SIGKILL",
-      maxBuffer: 64 * 1024,
-    }, (error) => resolve(!error))
-  })
-}
+export const probeHostMacOSServices = async (): Promise<boolean> => await probeLoginSession(MACOS_SERVICE_PROBE_TIMEOUT_MS) === true
 
 /** Codex never said whether its login session works. `message` is what the operator reads beside the
  *  unsent words; `detail` names the process for the log. */
