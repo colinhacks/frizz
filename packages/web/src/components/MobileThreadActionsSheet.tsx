@@ -125,7 +125,6 @@ export function ThreadActionsSheet({ slug, onClose, onFiled, initialView = "acti
     if (snap.board && !thread) dismiss()
   }, [snap.board, thread, dismiss])
   const title = useShownTitle(thread)
-  const seenWork = useRef(new Set<WorkView>())
   if (!thread) return null
   return (
     <MobileBottomSheet
@@ -136,7 +135,7 @@ export function ThreadActionsSheet({ slug, onClose, onFiled, initialView = "acti
       footer={view === "rename" ? <RenameSave /> : undefined}
     >
       {view === "actions" ? (
-        <ActionsList thread={thread} title={title} underHeader={underHeader} messages={messages} seenWork={seenWork.current} setView={setView} startRename={startRename} dismiss={dismiss} closeNow={() => flushSync(onClose)} onFiled={onFiled} />
+        <ActionsList thread={thread} title={title} underHeader={underHeader} messages={messages} setView={setView} startRename={startRename} dismiss={dismiss} closeNow={() => flushSync(onClose)} onFiled={onFiled} />
       ) : view === "snooze" ? (
         <SnoozeView thread={thread} back={() => setView("actions")} custom={() => setView("snooze-custom")} dismiss={dismiss} onFiled={onFiled} />
       ) : view === "snooze-custom" ? (
@@ -160,13 +159,11 @@ export function ThreadActionsSheet({ slug, onClose, onFiled, initialView = "acti
 
 // ── the list ──────────────────────────────────────────────────────────────────────────────────────
 
-function ActionsList({ thread, title, underHeader, messages, seenWork, setView, startRename, dismiss, closeNow, onFiled }: {
+function ActionsList({ thread, title, underHeader, messages, setView, startRename, dismiss, closeNow, onFiled }: {
   thread: ThreadView
   title: string
   underHeader: ThreadActionsSheetProps["underHeader"]
   messages: ThreadActionsSheetProps["messages"]
-  /** The kinds of work the sheet has listed since it opened. */
-  seenWork: Set<WorkView>
   setView: (view: ThreadActionsView) => void
   startRename: () => void
   dismiss: (then?: () => void) => void
@@ -186,7 +183,7 @@ function ActionsList({ thread, title, underHeader, messages, seenWork, setView, 
   const links = thread.links ?? []
   const todos = thread.humanTodos ?? []
   const work = useThreadWorkGroups(thread, messages, { descendants: true })
-  for (const { kind } of work) seenWork.add(WORK_VIEW_OF[kind])
+  const [workViews] = useState(() => (Object.keys(WORK_VIEWS) as WorkView[]).filter((view) => work.some(({ kind }) => WORK_VIEW_OF[kind] === view)))
   const running = thread.runtime === "running" || thread.runtime === "spawning"
   const retry = owned && offersRetry(thread)
   const restart = offersRestartWorker(thread, devBuild)
@@ -241,9 +238,10 @@ function ActionsList({ thread, title, underHeader, messages, seenWork, setView, 
       {todos.length > 0 && (
         <ActionRow data="todos" icon={<ListTodo size={19} />} label="To-do" value={String(todos.filter((todo) => !todo.done).length)} chevron onClick={() => setView("todos")} />
       )}
-      {/* ONE ROW PER KIND of running work, for the kinds the thread has. A row whose work ends while the sheet is
-          open stays, grayed: one that left would put its neighbor under the finger. */}
-      {(Object.keys(WORK_VIEWS) as WorkView[]).filter((view) => seenWork.has(view)).map((view) => {
+      {/* ONE ROW PER KIND of running work, for the kinds the thread had when the list was drawn. Work starts and
+          ends under an open sheet, and a row that came or went would put its neighbor under the finger: one
+          whose work ends stays, grayed, and a new kind has its row the next time the list is drawn. */}
+      {workViews.map((view) => {
         const { label, icon: Icon } = WORK_VIEWS[view]
         const n = rowCount(work.filter(({ kind }) => WORK_VIEW_OF[kind] === view))
         return <ActionRow key={view} data={view} disabled={n === 0} icon={<Icon size={19} />} label={label} value={String(n)} chevron onClick={() => setView(view)} />
