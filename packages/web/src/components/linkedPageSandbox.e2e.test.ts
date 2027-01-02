@@ -7,6 +7,9 @@ import test from "node:test"
 // plain tab, a phone, and Frizz's own frame. Each serves it in a sandbox where a browser refuses storage by
 // throwing, so until 2026-12-22 such a page was white with nothing to say why, and drew over `file://`.
 //
+// AND ONE THAT LOADS ITSELF AGAIN. To a browser that is another site asking (server page-key.ts), so until 2026-12-31
+// a page's own "Start over" landed on "Can't open this link" in a tab, and left the frame blank.
+//
 //   nub scripts/adhoc-stack.mjs --port=<port> --project=<a throwaway git repo> --claude-bin=$PWD/scripts/scripted-claude.mjs
 //   FRIZZ_LINKED_PAGE_E2E_URL=http://127.0.0.1:<port> nub run test <this file>
 // It sets Settings.interactivePages off for the tab and on for the frame, and puts it back.
@@ -15,7 +18,7 @@ const baseUrl = process.env.FRIZZ_LINKED_PAGE_E2E_URL
 type Page = import("puppeteer").Page
 
 const pageHtml = (padding = "") => `<!doctype html>
-<html lang="en"><head><title>Picks</title></head><body>${padding}<div id="root"></div>
+<html lang="en"><head><title>Picks</title></head><body>${padding}<div id="root"></div><button onclick="this.remove(); location.reload()">Start over</button>
 <script>
 const seen = Number(localStorage.getItem("seen") ?? 0) + 1
 localStorage.seen = seen
@@ -68,7 +71,12 @@ test("a linked page that reads its storage draws in a tab, on a phone and in the
       const opened = browser.waitForTarget((t) => t.type() === "page" && t.url().includes("/local-file"), { timeout: 15_000 })
       await link!.click()
       const tab = (await (await opened).page())!
+      await tab.setViewport(viewport)
       assert.equal(await root(tab), DRAWN, `${viewport.width}px`)
+      for (const [how, reload] of [["its own button", () => tab.click("button")], ["the browser's reload", () => tab.reload()]] as const) {
+        await Promise.all([tab.waitForNavigation(), reload()])
+        assert.equal(await root(tab), DRAWN, `reloaded by ${how} at ${viewport.width}px`)
+      }
       await tab.close()
       await thread.close()
     }
@@ -82,10 +90,30 @@ test("a linked page that reads its storage draws in a tab, on a phone and in the
     await api.mutate("settingsSet", { ...settings, interactivePages: true })
     const framed = await browser.newPage()
     watch(framed)
-    await framed.goto(`${baseUrl}/project/${projectSlug}/thread/${slug}/page?path=${encodeURIComponent(file)}`, { waitUntil: "networkidle2" })
-    const frame = await (await framed.waitForSelector("[data-page-feedback] iframe", { timeout: 15_000 }))!.contentFrame()
-    assert.equal(await root(frame), DRAWN, "in the comments frame")
-    assert.deepEqual(errors, Array(2).fill(`late is not defined at ${line}`))
+    await framed.goto(`${baseUrl}/project/${projectSlug}/thread/${slug}/page?path=${encodeURIComponent(file)}#first`, { waitUntil: "networkidle2" })
+    const frame = async () => (await (await framed.waitForSelector("[data-page-feedback] iframe:not(.invisible)", { timeout: 15_000 }))!.contentFrame())!
+    assert.equal(await root(await frame()), DRAWN, "in the comments frame")
+    // Twice, so the frame that took the first one's place can be left as well.
+    for (const time of ["once", "again"]) {
+      const old = await framed.$("[data-page-feedback] iframe")
+      await (await frame()).evaluate((to) => { location.hash = to }, time)
+      await (await frame()).click("button")
+      await framed.waitForFunction((was) => !was!.isConnected, { timeout: 15_000 }, old)
+      assert.equal(await root(await frame()), DRAWN, `reloaded ${time} in the comments frame`)
+      assert.equal(await (await frame()).evaluate(() => location.hash), `#${time}`, "where it was in itself")
+    }
+    // A screen reached with no "hashchange", and then the worker rewrites the file.
+    const read = await framed.$("[data-page-feedback] iframe")
+    await (await frame()).evaluate(async () => {
+      history.replaceState(null, "", "#edited")
+      document.body.append("Another screen")
+      await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 100)))
+    })
+    writeFileSync(file, `${pageHtml()}<!-- rewritten -->`)
+    await framed.waitForFunction((was) => !was!.isConnected, { timeout: 30_000 }, read)
+    assert.equal(await (await frame()).evaluate(() => location.hash), "#edited", "where it was, once its file is rewritten")
+    assert.equal(await framed.$$eval("[data-page-feedback] iframe", (all) => all.length), 1)
+    assert.deepEqual(errors, Array(5).fill(`late is not defined at ${line}`))
   } finally {
     await api.mutate("settingsSet", settings)
     await browser.close()
