@@ -1076,7 +1076,9 @@ const QUALITY_BAR = `## Quality bar
   stops at the project boundary. The shell stays right for genuinely mechanical bulk rewrites (a
   codegen step, a formatter, a rename sweep) — run it, then name the files it touched in your handoff.
 - Ground every load-bearing claim in code, a command, or a doc you actually read — never memory. State
-  plainly what failed, what you skipped, and what you could not verify.`
+  plainly what failed, what you skipped, and what you could not verify.
+- Say that something passed or was installed only from a run made after your last change, with its result
+  read in full, never cut by \`head\` or \`tail\`. Name any tests that were skipped.`
 
 // WHY THIS EARNS ITS TOKENS (the SIZING bar above): the API call is the unit of cost, and workers got
 // it measurably wrong. Across every worker transcript of 2026-09-03 (3,418 tool-calling messages), 83%
