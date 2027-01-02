@@ -225,6 +225,33 @@ test("whatever a run's files leave in the temp folder is gone when the run ends"
   }
 });
 
+test("a run whose temp folder sits inside a project is refused, and told which file makes it one", () => {
+  // Real path, because the runner prints the folder it was handed and macOS spells /tmp two ways.
+  const outer = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-claimed-")));
+  const within = { FRIZZ_TEST_RUN_TMP: outer, TMPDIR: outer, TMP: outer, TEMP: outer };
+  const passes = ['import test from "node:test";', 'test("plain", () => {});'];
+  const strays = {
+    [path.join(".frizz", ".id")]: "11111111-1111-4111-8111-111111111111\n",
+    "package.json": "{}\n",
+  };
+  try {
+    assert.equal(guardedRun(passes, within).status, 0, "the same folder with no project in it runs");
+    for (const [stray, body] of Object.entries(strays)) {
+      const at = path.join(outer, stray);
+      fs.mkdirSync(path.dirname(at), { recursive: true });
+      fs.writeFileSync(at, body);
+      const run = guardedRun(passes, within);
+      assert.equal(run.status, 1, run.output);
+      assert.ok(run.stderr.includes(`${at} makes ${outer} a project`), run.output);
+      assert.doesNotMatch(run.stdout, /ℹ tests/, "nothing ran");
+      fs.rmSync(path.join(outer, stray.split(path.sep)[0]), { recursive: true });
+      assert.deepEqual(fs.readdirSync(outer), [], "the refused run left nothing behind");
+    }
+  } finally {
+    fs.rmSync(outer, { recursive: true, force: true });
+  }
+});
+
 // A detached helper, in a process group of its own, as monitor.test.ts and tailer.test.ts start. It
 // must be stopped while its files are still there, so it says, when told to stop, whether they were.
 // With FIXTURE_STUBBORN it ignores SIGTERM, and only SIGKILL ends it.

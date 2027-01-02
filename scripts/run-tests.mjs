@@ -29,6 +29,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { discoverProjectRoot, projectIdPath, projectMarkerIn } from "../packages/server/src/project-root.ts";
 import { reconcile } from "./test-guard/reconcile.mjs";
 import { trackRunProcesses } from "./test-guard/run-processes.mjs";
 
@@ -78,6 +79,21 @@ const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-"));
 // cleanup included. FRIZZ_TEST_RUN_TMP is how a run knows it is nested: the outer run sets it beside
 // TMPDIR, and it counts only while TMPDIR still names that folder.
 const runTmp = makeRunTmp();
+// A folder under a project belongs to that project, so one stray `.frizz/.id`, `.git` or `package.json` in
+// /tmp claims every throwaway folder the tests make: until a reboot cleared it, a `/tmp/.frizz` failed 18
+// tests in three files, each with an unfamiliar project's id and nothing to say where it came from
+// (2026-12-30). Asked of the product's own walk-up, so this refuses exactly what the tests would trip on.
+const claimedBy = discoverProjectRoot(runTmp);
+if (claimedBy !== path.resolve(runTmp)) {
+  const idFile = projectIdPath(claimedBy);
+  const marker = fs.existsSync(idFile) ? idFile : path.join(claimedBy, projectMarkerIn(claimedBy) ?? "");
+  fs.rmSync(scratch, { recursive: true, force: true });
+  fs.rmSync(runTmp, { recursive: true, force: true });
+  console.error(`✖ ${marker} makes ${claimedBy} a project, and the tests make their throwaway folders inside it.`);
+  console.error("  Each of those would resolve to that project and fail for no fault of its own, so nothing was run.");
+  console.error("  Find out what left it there, move it away, and run again.");
+  process.exit(1);
+}
 const ledgerPath = path.join(scratch, "emitted.jsonl");
 const receivedPath = path.join(scratch, "received.json");
 fs.writeFileSync(ledgerPath, "");

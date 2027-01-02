@@ -113,7 +113,11 @@ from one preload every test file's process loads (`scripts/test-guard/preload.mj
   in blocking mode and tallies the verdicts it emits, and the wrapper refuses to report success unless
   that tally matches what reached the parent.
 
-Invoking `nub --test` by hand is fine for one file, but it bypasses both checks, and a file that leaks
+It also refuses to start when `/tmp`, where the run keeps its throwaway folders, is itself inside a
+project: one stray `.frizz/.id`, `.git` or `package.json` there and every folder the tests make resolves
+to that project (18 false failures on 2026-12-30). The refusal names the file.
+
+Invoking `nub --test` by hand is fine for one file, but it bypasses all of this, and a file that leaks
 then hangs: `nub run test <file>` is the same run with them on.
 
 ## Invariants
