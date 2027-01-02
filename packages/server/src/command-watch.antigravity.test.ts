@@ -60,7 +60,7 @@ function harness() {
   const bridge = createAntigravityBridge({
     projectId: project.id,
     stateDir,
-    interactions: createInteractionStore(new Database(":memory:")),
+    interactions: createInteractionStore(new Database(":memory:"), { projectId: project.id }),
     env: { ...process.env, FAKE_AGY_LOG: log },
     bin: () => "/fake/bin/agy",
     host: (o) => daemonAcpHost(asNode(o)),

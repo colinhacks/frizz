@@ -83,7 +83,7 @@ test("a turn's result retires the interactions it left pending", { timeout: 30_0
   const slug = "sweep-turn"
   const projectId = "proj-sweep-turn"
   const scope = { projectId, threadSlug: slug, sessionId }
-  const store = createInteractionStore(new Database(":memory:"))
+  const store = createInteractionStore(new Database(":memory:"), { projectId })
   const bridge = createClaudeAgentBrokerBridge({
     stateDir: dir, executablePath: exe, env, interactions: store, projectId,
   })
@@ -120,7 +120,7 @@ test("warmUp retires the interactions of an owned session whose daemon is gone",
   const slug = "sweep-boot"
   const projectId = "proj-sweep-boot"
   const scope = { projectId, threadSlug: slug, sessionId }
-  const store = createInteractionStore(new Database(":memory:"))
+  const store = createInteractionStore(new Database(":memory:"), { projectId })
   const bridge = createClaudeAgentBrokerBridge({
     stateDir: dir, executablePath: fakeExe(dir, "permission"), env,
     interactions: store, projectId,
@@ -154,7 +154,7 @@ test("the boot sweep runs when NO daemon is alive at all", { timeout: 15_000 }, 
   const dir = mkdtempSync(join(tmpdir(), "cbrk-sweep-none-"))
   const env = { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" }
   const projectId = "proj-sweep-none"
-  const store = createInteractionStore(new Database(":memory:"))
+  const store = createInteractionStore(new Database(":memory:"), { projectId })
   const owned = [
     { threadSlug: "ghost-a", sessionId: randomUUID(), cwd: dir },
     { threadSlug: "ghost-b", sessionId: randomUUID(), cwd: dir },
@@ -189,7 +189,7 @@ test("warmUp leaves the interactions of a session whose daemon is still alive al
   const slug = "sweep-live"
   const projectId = "proj-sweep-live"
   const scope = { projectId, threadSlug: slug, sessionId }
-  const store = createInteractionStore(new Database(":memory:"))
+  const store = createInteractionStore(new Database(":memory:"), { projectId })
   // frizz #1 raises a real escalation and journals a real card, then goes away leaving the daemon up.
   const first = createClaudeAgentBrokerBridge({
     stateDir: dir, executablePath: exe, env, interactions: store, projectId,
@@ -246,7 +246,7 @@ test("an automatic follow-up leaves the open card open, and the turn parked, unt
   const slug = "sweep-wake"
   const projectId = "proj-sweep-wake"
   const scope = { projectId, threadSlug: slug, sessionId }
-  const store = createInteractionStore(new Database(":memory:"))
+  const store = createInteractionStore(new Database(":memory:"), { projectId })
   let results = 0
   const bridge = createClaudeAgentBrokerBridge({
     stateDir: dir, executablePath: exe, env, interactions: store, projectId,
@@ -284,7 +284,7 @@ test("a follow-up sent instead of an answer retires the open card and UNBLOCKS t
   const slug = "sweep-steer"
   const projectId = "proj-sweep-steer"
   const scope = { projectId, threadSlug: slug, sessionId }
-  const store = createInteractionStore(new Database(":memory:"))
+  const store = createInteractionStore(new Database(":memory:"), { projectId })
   let results = 0
   const bridge = createClaudeAgentBrokerBridge({
     stateDir: dir, executablePath: exe, env, interactions: store, projectId,
@@ -341,7 +341,7 @@ test("releaseSession terminalizes the journal, not just its own process memory",
   const slug = "sweep-release"
   const projectId = "proj-sweep-release"
   const scope = { projectId, threadSlug: slug, sessionId }
-  const store = createInteractionStore(new Database(":memory:"))
+  const store = createInteractionStore(new Database(":memory:"), { projectId })
   const bridge = createClaudeAgentBrokerBridge({
     stateDir: dir, executablePath: fakeExe(dir, "permission"), env,
     interactions: store, projectId,

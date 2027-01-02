@@ -178,7 +178,7 @@ function makeBridge(label: string) {
   const db = new Database(dbPath)
   db.pragma("journal_mode = WAL")
   let iid = 0, cid = 0
-  const interactions = createInteractionStore(db, { now: () => new Date(), id: () => `i-${label}-${++iid}` })
+  const interactions = createInteractionStore(db, { projectId: "repro", now: () => new Date(), id: () => `i-${label}-${++iid}` })
   const bridge = new CodexAppServerBridge({
     projectId: "repro", projectDir: dir, stateDir: dir, db, interactions, ...(ARGV_ONLY ? {} : { frizzMcp }),
     codexBin: CODEX_BIN, ...(NATIVE ? { host: nativeListenCodexAppServerHost } : { spawn }),

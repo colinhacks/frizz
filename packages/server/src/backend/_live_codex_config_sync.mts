@@ -169,7 +169,7 @@ function makeBridge(g: Generation) {
   const db = new Database(join(root, "ui.db"))
   db.pragma("journal_mode = WAL")
   let interactionId = 0, clientId = 0
-  const interactions = createInteractionStore(db, { now: () => new Date(), id: () => `i-${g}-${++interactionId}` })
+  const interactions = createInteractionStore(db, { projectId: "probe", now: () => new Date(), id: () => `i-${g}-${++interactionId}` })
   const bridge = new CodexAppServerBridge({
     projectId: "probe", projectDir: repo, stateDir: root, db, interactions,
     // What context.ts hands the bridge: this generation's own MCP script, and this generation's hooks.

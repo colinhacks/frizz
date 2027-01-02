@@ -81,7 +81,7 @@ async function turnDone(bridge: CodexAppServerBridge, slug: string, sessionId: s
   const db = new Database(join(root, "ui.db"))
   db.pragma("journal_mode = WAL")
   let iid = 0
-  const interactions = createInteractionStore(db, { now: () => new Date(), id: () => `i-${++iid}` })
+  const interactions = createInteractionStore(db, { projectId: PROJECT, now: () => new Date(), id: () => `i-${++iid}` })
   const first = wrapper("inject-one", "marker-from-prefix-one")
   const second = wrapper("inject-two", "marker-from-prefix-two")
   let prefix = [first, "--via-frizz"]

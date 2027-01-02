@@ -67,7 +67,7 @@ test("warmUp reattaches a live daemon at boot and routes a permission raised whi
     stateDir: dir, executablePath: exe, env,
     decidePermission: () => { escalations++; return new Promise(() => {}) },
   })
-  const store = createInteractionStore(new Database(":memory:"))
+  const store = createInteractionStore(new Database(":memory:"), { projectId: "proj-warm" })
   let second: ReturnType<typeof createClaudeAgentBrokerBridge> | undefined
   try {
     await first.spawnDispatch({ threadSlug: slug, sessionId, cwd: dir, prompt: "do the thing", permissionMode: "default" })

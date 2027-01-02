@@ -1,0 +1,1 @@
+direct_url: sqlite:$(node queries/database.mjs)

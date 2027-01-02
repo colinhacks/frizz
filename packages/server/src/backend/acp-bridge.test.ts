@@ -28,7 +28,7 @@ function rig(mode = "", opts: { customCommand?: string; stateDir?: string; persi
   const stateDir = opts.stateDir ?? mkdtempSync(join(tmpdir(), "acp-bridge-"))
   // `persistentStore` keeps the journal in the state directory, as the server's is: a second rig on the
   // same directory then reads what the first one wrote, which is what a Frizz restart does.
-  const store = createInteractionStore(new Database(opts.persistentStore ? join(stateDir, "interactions.db") : ":memory:"))
+  const store = createInteractionStore(new Database(opts.persistentStore ? join(stateDir, "interactions.db") : ":memory:"), { projectId: "proj-1" })
   const r: Rig = { stateDir, store, status: 0, diagnostics: [], bridge: undefined as unknown as AcpBridge }
   r.bridge = createAcpBridge({
     projectId: "proj-1",

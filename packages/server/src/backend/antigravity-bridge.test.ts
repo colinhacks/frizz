@@ -38,7 +38,7 @@ interface RigOptions {
 function rig(opts: RigOptions = {}): Rig {
   const stateDir = opts.stateDir ?? mkdtempSync(join(tmpdir(), "agy-bridge-"))
   const log = join(stateDir, "agy-frames.jsonl")
-  const store = createInteractionStore(new Database(opts.persistentStore ? join(stateDir, "interactions.db") : ":memory:"))
+  const store = createInteractionStore(new Database(opts.persistentStore ? join(stateDir, "interactions.db") : ":memory:"), { projectId: "proj-1" })
   const r: Rig = { stateDir, store, log, status: 0, diagnostics: [], pinned: [], contractModes: [], bridge: undefined as unknown as AntigravityBridge }
   // The fake is "installed" as a node script: every launch is `node fake-agy.mjs <agy's own arguments>`.
   const asNode = <T extends { command: string; args: readonly string[] }>(o: T): T => ({ ...o, command: process.execPath, args: [FAKE, ...o.args] })

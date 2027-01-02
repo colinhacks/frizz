@@ -149,7 +149,7 @@ const MCP_CARD = {
 }
 
 const database = new Database(db)
-const interactions = createInteractionStore(database)
+const interactions = createInteractionStore(database, { projectId })
 
 for (const card of [...CARDS, CODEX_CARD, MCP_CARD]) {
   const sessionId = `${card.slug}-0000-4000-8000-000000000000`.slice(0, 36)

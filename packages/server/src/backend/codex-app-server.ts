@@ -3,7 +3,7 @@ import { existsSync } from "node:fs"
 import { StringDecoder } from "node:string_decoder"
 import type { Readable, Writable } from "node:stream"
 import type Database from "../sqlite.ts"
-import { scopeDatabase, type ProjectScope } from "../project-scope.ts"
+import { scopeDatabase, written, type ProjectScope } from "../project-scope.ts"
 import { inheritWorkerEnvironment } from "./worker-env.ts"
 import { frizzGithubWorkerEnv } from "../github-credential.ts"
 import { z } from "zod"
@@ -28,6 +28,7 @@ import {
   type ProviderDelivery,
   type QueueProviderResponseResult,
 } from "../interaction-store.ts"
+import { ensureCodexAppServerSchema } from "./codex-app-server-schema.ts"
 import { redactCredentialSyntax } from "../credential-redaction.ts"
 import {
   childCodexAppServerHost,
@@ -48,6 +49,35 @@ import { FRIZZ_CODEX_CLIENT_NAME, codexContextWindowConfig, type FrizzCli, type 
 import { log as frizzLog } from "../logging.ts"
 import { isLinkTo } from "../project-registry.ts"
 import { ensureRuntime, isRuntimeDeferred } from "../runtime-deferral.ts"
+import getCodexDeliveryQuery from "../../queries/codex_app_server_delivery/get_codex_delivery.sql"
+import recordCodexDeliveryQuery from "../../queries/codex_app_server_delivery/record_codex_delivery.sql"
+import getCodexMetaQuery from "../../queries/codex_app_server_meta/get_codex_meta.sql"
+import seedCodexMetaQuery from "../../queries/codex_app_server_meta/seed_codex_meta.sql"
+import setCodexMetaQuery from "../../queries/codex_app_server_meta/set_codex_meta.sql"
+import adoptCodexTurnQuery from "../../queries/codex_app_server_session/adopt_codex_turn.sql"
+import countCodexAutoResumeQuery from "../../queries/codex_app_server_session/count_codex_auto_resume.sql"
+import countCodexThreadsQuery from "../../queries/codex_app_server_session/count_codex_threads.sql"
+import deleteCodexSessionQuery from "../../queries/codex_app_server_session/delete_codex_session.sql"
+import detachActiveCodexSessionsQuery from "../../queries/codex_app_server_session/detach_active_codex_sessions.sql"
+import detachCodexBindingQuery from "../../queries/codex_app_server_session/detach_codex_binding.sql"
+import detachCodexEpochQuery from "../../queries/codex_app_server_session/detach_codex_epoch.sql"
+import endCodexTurnQuery from "../../queries/codex_app_server_session/end_codex_turn.sql"
+import findCodexBindingQuery from "../../queries/codex_app_server_session/find_codex_binding.sql"
+import findCodexTurnInFlightQuery from "../../queries/codex_app_server_session/find_codex_turn_in_flight.sql"
+import getCodexSessionQuery from "../../queries/codex_app_server_session/get_codex_session.sql"
+import getCodexSessionByThreadQuery from "../../queries/codex_app_server_session/get_codex_session_by_thread.sql"
+import getCodexThreadIdQuery from "../../queries/codex_app_server_session/get_codex_thread_id.sql"
+import insertCodexSessionQuery from "../../queries/codex_app_server_session/insert_codex_session.sql"
+import listActiveCodexSessionsQuery from "../../queries/codex_app_server_session/list_active_codex_sessions.sql"
+import listCodexSessionsToReconcileQuery from "../../queries/codex_app_server_session/list_codex_sessions_to_reconcile.sql"
+import listCodexThreadIdsQuery from "../../queries/codex_app_server_session/list_codex_thread_ids.sql"
+import reactivateCodexSessionQuery from "../../queries/codex_app_server_session/reactivate_codex_session.sql"
+import rebindCodexSessionQuery from "../../queries/codex_app_server_session/rebind_codex_session.sql"
+import rejoinCodexTurnQuery from "../../queries/codex_app_server_session/rejoin_codex_turn.sql"
+import setCodexCwdQuery from "../../queries/codex_app_server_session/set_codex_cwd.sql"
+import setCodexIntendedSandboxQuery from "../../queries/codex_app_server_session/set_codex_intended_sandbox.sql"
+import setCodexSandboxQuery from "../../queries/codex_app_server_session/set_codex_sandbox.sql"
+import startCodexTurnQuery from "../../queries/codex_app_server_session/start_codex_turn.sql"
 
 // Foundation-only bridge. It is deliberately not an AgentBackend: no current/default Codex TUI
 // session can accidentally cross this boundary. Context now wires it unconditionally
@@ -338,7 +368,6 @@ const AUTH_REPLACEMENT_WAIT_MS = 20_000
 // The re-read loop terminates on its own whenever auth.json and the process agree; this only bounds the
 // case where they never do.
 const MAX_AUTH_REPLACEMENT_ATTEMPTS = 3
-const BRIDGE_DB_SCHEMA_VERSION = 1
 
 // The app-server inherits frizz's environment minus frizz's own control plane — see worker-env.ts. This
 // was a ~35-key allowlist until 2026-08-02; it is a denylist now because the curated lists across the
@@ -2204,103 +2233,6 @@ function isAbsoluteBoundedPath(value: string): boolean {
   return value.startsWith("/") || /^[A-Za-z]:[\\/]/u.test(value)
 }
 
-/** The bridge's tables, in the order the unified-database importer copies them (frizz-db.ts). */
-export const CODEX_APP_SERVER_TABLES = ["codex_app_server_meta", "codex_app_server_session", "codex_app_server_delivery"] as const
-
-/**
- * The bridge's schema, written COMPLETE and idempotent (2026-08-27). Every table carries `project_id`
- * and one file holds every project — see project-scope.ts. The additive ALTER stack that used to
- * follow the CREATEs (daemon_generation, auto-resume, sandbox, the `fray_session_id` rename) is gone
- * from here: a database this code creates is born with every column, and a legacy per-project file
- * gets those migrations from legacy-project-db.ts immediately before its rows are imported.
- *
- * The version marker is checked BEFORE any authority table is created, so a file written by a future
- * schema is refused untouched. The required-columns assertion at the end is what catches a table that
- * already existed with the wrong shape — CREATE TABLE IF NOT EXISTS silently keeps whatever is there.
- */
-export function ensureCodexAppServerSchema(db: Database): void {
-  try {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS codex_app_server_schema (
-        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-        version   INTEGER NOT NULL
-      );
-      INSERT OR IGNORE INTO codex_app_server_schema (singleton, version)
-        VALUES (1, ${BRIDGE_DB_SCHEMA_VERSION});
-    `)
-  } catch {
-    throw new InteractionStoreError("schema-version", "Codex app-server bridge schema marker is invalid")
-  }
-  const schemaVersion = db.prepare<[], { version: number }>(
-    "SELECT version FROM codex_app_server_schema WHERE singleton = 1",
-  ).get()?.version
-  if (schemaVersion !== BRIDGE_DB_SCHEMA_VERSION) {
-    throw new InteractionStoreError("schema-version", `unsupported Codex app-server bridge schema ${String(schemaVersion)}`)
-  }
-  try {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS codex_app_server_meta (
-        project_id            TEXT PRIMARY KEY,
-        connection_epoch      INTEGER NOT NULL CHECK (connection_epoch >= 0),
-        capability_revision   INTEGER NOT NULL CHECK (capability_revision >= 0),
-        protocol_fingerprint  TEXT NOT NULL,
-        daemon_generation     TEXT NOT NULL DEFAULT ''
-      );
-
-      CREATE TABLE IF NOT EXISTS codex_app_server_session (
-        frizz_session_id      TEXT PRIMARY KEY,
-        project_id            TEXT NOT NULL,
-        thread_slug           TEXT NOT NULL,
-        codex_thread_id       TEXT NOT NULL,
-        codex_session_id      TEXT NOT NULL,
-        session_epoch         INTEGER NOT NULL CHECK (session_epoch >= 1),
-        capability_revision   INTEGER NOT NULL CHECK (capability_revision >= 1),
-        connection_epoch      INTEGER NOT NULL CHECK (connection_epoch >= 1),
-        current_turn_id       TEXT,
-        cwd                   TEXT NOT NULL,
-        ephemeral             INTEGER NOT NULL CHECK (ephemeral IN (0, 1)),
-        state                 TEXT NOT NULL CHECK (state IN ('active', 'detached')),
-        created_at            TEXT NOT NULL,
-        updated_at            TEXT NOT NULL,
-        auto_resumed_turn_id  TEXT,
-        auto_resume_count     INTEGER NOT NULL DEFAULT 0,
-        sandbox               TEXT,
-        intended_sandbox      TEXT,
-        UNIQUE (project_id, thread_slug),
-        UNIQUE (project_id, codex_thread_id)
-      );
-      CREATE INDEX IF NOT EXISTS codex_app_server_session_thread
-        ON codex_app_server_session (project_id, codex_thread_id, state);
-
-      CREATE TABLE IF NOT EXISTS codex_app_server_delivery (
-        delivery_id           TEXT PRIMARY KEY,
-        project_id            TEXT NOT NULL,
-        thread_slug           TEXT NOT NULL,
-        turn_id               TEXT NOT NULL,
-        mode                  TEXT NOT NULL CHECK (mode IN ('steer', 'start')),
-        created_at            TEXT NOT NULL
-      );
-    `)
-  } catch {
-    throw new InteractionStoreError("schema-version", "Codex app-server bridge schema could not be created safely")
-  }
-  const columns = (table: (typeof CODEX_APP_SERVER_TABLES)[number]) => new Set(
-    db.prepare<[], { name: string }>(`PRAGMA table_info(${table})`).all().map((column) => column.name),
-  )
-  const requiredMeta = ["project_id", "connection_epoch", "capability_revision", "protocol_fingerprint", "daemon_generation"]
-  const requiredSession = [
-    "frizz_session_id", "project_id", "thread_slug", "codex_thread_id", "codex_session_id", "session_epoch",
-    "capability_revision", "connection_epoch", "current_turn_id", "cwd", "ephemeral", "state",
-    "created_at", "updated_at", "auto_resumed_turn_id", "auto_resume_count", "sandbox", "intended_sandbox",
-  ]
-  const requiredDelivery = ["delivery_id", "project_id", "thread_slug", "turn_id", "mode", "created_at"]
-  if (requiredMeta.some((column) => !columns("codex_app_server_meta").has(column)) ||
-    requiredSession.some((column) => !columns("codex_app_server_session").has(column)) ||
-    requiredDelivery.some((column) => !columns("codex_app_server_delivery").has(column))) {
-    throw new InteractionStoreError("schema-version", "Codex app-server bridge schema is missing required columns")
-  }
-}
-
 export class CodexAppServerBridge {
   private readonly db: Database
   private readonly scope: ProjectScope
@@ -2417,11 +2349,7 @@ export class CodexAppServerBridge {
     // One meta row per project, seeded on first use. Everything the handshake negotiates (the
     // connection epoch, the capability revision, the daemon generation) lives in this row, so it must
     // exist before the first connect reads it.
-    this.scope.prepare(`
-      INSERT OR IGNORE INTO codex_app_server_meta (
-        project_id, connection_epoch, capability_revision, protocol_fingerprint
-      ) VALUES (@project_id, 0, 0, '')
-    `).run()
+    this.scope.run(seedCodexMetaQuery)
     // A bridge that has just been constructed holds NO connection, so no binding it inherits from the
     // previous process can still be active. close()/handleDisconnect normally assert that, but a
     // SIGKILLed frizz runs neither — leaving rows claiming `active` at the last epoch, which every
@@ -2429,10 +2357,7 @@ export class CodexAppServerBridge {
     // here so the registry is honest before anything reads it. `current_turn_id` is deliberately left
     // in place: detach preserves it for diagnosis, and updateResumedBinding retires it — together with
     // the cards scoped to it — at the one edge that can do so coherently.
-    this.scope.prepare(`
-      UPDATE codex_app_server_session SET state = 'detached', updated_at = ?
-      WHERE project_id = @project_id AND state = 'active'
-    `).run(this.now().toISOString())
+    this.scope.run(detachActiveCodexSessionsQuery, { at: this.now().toISOString() })
   }
 
   async startDisposableSession(input: StartCodexAppServerSessionInput): Promise<CodexAppServerSessionBinding> {
@@ -2450,7 +2375,7 @@ export class CodexAppServerBridge {
       if (this.bindingForScope(input.threadSlug, input.sessionId)) {
         throw new Error("Codex app-server session is already owned by this bridge")
       }
-      if (this.scope.prepare("SELECT 1 FROM codex_app_server_session WHERE project_id = @project_id AND (thread_slug = ? OR frizz_session_id = ?)").get(input.threadSlug, input.sessionId)) {
+      if (this.scope.run(findCodexBindingQuery, { threadSlug: input.threadSlug, sessionId: input.sessionId, codexThreadId: null })) {
         throw new Error("Codex app-server thread slug or session id is already bound")
       }
 
@@ -2472,26 +2397,19 @@ export class CodexAppServerBridge {
       }))
       if (response.thread.ephemeral !== ephemeral) throw new Error("Codex app-server returned an incompatible persistence mode")
       const at = this.now().toISOString()
-      this.scope.prepare(`
-        INSERT INTO codex_app_server_session (
-          project_id, frizz_session_id, thread_slug, codex_thread_id, codex_session_id,
-          session_epoch, capability_revision, connection_epoch, current_turn_id,
-          cwd, ephemeral, state, created_at, updated_at, sandbox, intended_sandbox
-        ) VALUES (@project_id, ?, ?, ?, ?, 1, ?, ?, NULL, ?, ?, 'active', ?, ?, ?, ?)
-      `).run(
-        input.sessionId,
-        input.threadSlug,
-        response.thread.id,
-        response.thread.sessionId,
-        this.capabilityRevision,
-        this.connectionEpoch,
-        input.cwd,
-        ephemeral ? 1 : 0,
+      this.scope.run(insertCodexSessionQuery, {
+        sessionId: input.sessionId,
+        threadSlug: input.threadSlug,
+        codexThreadId: response.thread.id,
+        codexSessionId: response.thread.sessionId,
+        capabilityRevision: this.capabilityRevision,
+        connectionEpoch: this.connectionEpoch,
+        cwd: input.cwd,
+        ephemeral: ephemeral ? 1 : 0,
         at,
-        at,
-        startedSandbox,
-        startedSandbox,
-      )
+        sandbox: startedSandbox,
+        intendedSandbox: startedSandbox,
+      })
       if (!ephemeral) this.configApplied.add(input.sessionId)
       return bindingFromRow(this.bindingForScope(input.threadSlug, input.sessionId)!)
     } finally {
@@ -2611,8 +2529,7 @@ export class CodexAppServerBridge {
     try {
       const existing = this.bindingForScope(input.threadSlug, input.sessionId)
       if (existing) return bindingFromRow(existing)
-      if (this.scope.prepare("SELECT 1 FROM codex_app_server_session WHERE project_id = @project_id AND (thread_slug = ? OR frizz_session_id = ? OR codex_thread_id = ?)")
-        .get(input.threadSlug, input.sessionId, input.codexThreadId)) {
+      if (this.scope.run(findCodexBindingQuery, { threadSlug: input.threadSlug, sessionId: input.sessionId, codexThreadId: input.codexThreadId })) {
         throw new Error("Codex app-server thread slug, session id, or rollout is already bound")
       }
       const connection = await this.ensureConnected()
@@ -2638,25 +2555,19 @@ export class CodexAppServerBridge {
         throw new Error("Codex app-server resumed a different or disposable thread")
       }
       const at = this.now().toISOString()
-      this.scope.prepare(`
-        INSERT INTO codex_app_server_session (
-          project_id, frizz_session_id, thread_slug, codex_thread_id, codex_session_id,
-          session_epoch, capability_revision, connection_epoch, current_turn_id,
-          cwd, ephemeral, state, created_at, updated_at, sandbox, intended_sandbox
-        ) VALUES (@project_id, ?, ?, ?, ?, 1, ?, ?, NULL, ?, 0, 'active', ?, ?, ?, ?)
-      `).run(
-        input.sessionId,
-        input.threadSlug,
-        response.thread.id,
-        response.thread.sessionId,
-        this.capabilityRevision,
-        this.connectionEpoch,
-        input.cwd,
+      this.scope.run(insertCodexSessionQuery, {
+        ephemeral: 0,
+        sessionId: input.sessionId,
+        threadSlug: input.threadSlug,
+        codexThreadId: response.thread.id,
+        codexSessionId: response.thread.sessionId,
+        capabilityRevision: this.capabilityRevision,
+        connectionEpoch: this.connectionEpoch,
+        cwd: input.cwd,
         at,
-        at,
-        effectiveResumeSandbox(rawResponse) ?? null,
-        adoptionOverride.sandbox ?? null,
-      )
+        sandbox: effectiveResumeSandbox(rawResponse) ?? null,
+        intendedSandbox: adoptionOverride.sandbox ?? null,
+      })
       this.configApplied.add(input.sessionId)
       return bindingFromRow(this.bindingForScope(input.threadSlug, input.sessionId)!)
     } finally {
@@ -2683,10 +2594,7 @@ export class CodexAppServerBridge {
         // the one moment it can be rebuilt without interrupting anything, and the turn about to start
         // is the first thing that would run on the old config. Detaching the binding sends it down
         // the ordinary rebind, which releases the thread and resumes it with this server's bag.
-        this.scope.prepare(`
-          UPDATE codex_app_server_session SET state = 'detached', updated_at = ?
-          WHERE project_id = @project_id AND frizz_session_id = ? AND thread_slug = ?
-        `).run(this.now().toISOString(), input.sessionId, input.threadSlug)
+        this.scope.run(detachCodexBindingQuery, { at: this.now().toISOString(), sessionId: input.sessionId, threadSlug: input.threadSlug })
         await this.resumeOwnedSession(input.threadSlug, input.sessionId)
         binding = this.bindingForScope(input.threadSlug, input.sessionId)!
         if (this.configApplied.has(input.sessionId)) {
@@ -2713,11 +2621,13 @@ export class CodexAppServerBridge {
         if (witnessed.current_turn_id !== null && witnessed.current_turn_id !== response.turn.id) {
           throw new Error("Codex app-server turn/start response disagreed with the witnessed turn")
         }
-        const changed = this.scope.prepare(`
-          UPDATE codex_app_server_session SET current_turn_id = ?, updated_at = ?
-          WHERE project_id = @project_id AND frizz_session_id = ? AND thread_slug = ? AND connection_epoch = ? AND state = 'active'
-            AND (current_turn_id IS NULL OR current_turn_id = ?)
-        `).run(response.turn.id, this.now().toISOString(), input.sessionId, input.threadSlug, this.connectionEpoch, response.turn.id).changes
+        const changed = written(this.scope.run(startCodexTurnQuery, {
+          turnId: response.turn.id,
+          at: this.now().toISOString(),
+          sessionId: input.sessionId,
+          threadSlug: input.threadSlug,
+          connectionEpoch: this.connectionEpoch,
+        }))
         if (changed !== 1) throw new Error("Codex app-server turn ownership changed during start")
         return { turnId: response.turn.id }
       } finally {
@@ -2928,9 +2838,7 @@ export class CodexAppServerBridge {
     input: StartCodexAppServerTurnInput & { deliveryId?: string },
   ): Promise<{ turnId: string; mode: "steer" | "start"; deduped: boolean }> {
     if (input.deliveryId) {
-      const prior = this.scope.prepare<{ turn_id: string; mode: string }>(
-        "SELECT turn_id, mode FROM codex_app_server_delivery WHERE project_id = @project_id AND delivery_id = ?",
-      ).get(input.deliveryId)
+      const prior = this.scope.run(getCodexDeliveryQuery, { deliveryId: input.deliveryId })
       if (prior) return { turnId: prior.turn_id, mode: prior.mode === "steer" ? "steer" : "start", deduped: true }
     }
     const binding = this.bindingForScope(input.threadSlug, input.sessionId)
@@ -2950,9 +2858,13 @@ export class CodexAppServerBridge {
       result = { turnId: (await this.startTurn(input)).turnId, mode: "start" }
     }
     if (input.deliveryId) {
-      this.scope.prepare(
-        "INSERT OR IGNORE INTO codex_app_server_delivery (project_id, delivery_id, thread_slug, turn_id, mode, created_at) VALUES (@project_id, ?, ?, ?, ?, ?)",
-      ).run(input.deliveryId, input.threadSlug, result.turnId, result.mode, this.now().toISOString())
+      this.scope.run(recordCodexDeliveryQuery, {
+        deliveryId: input.deliveryId,
+        threadSlug: input.threadSlug,
+        turnId: result.turnId,
+        mode: result.mode,
+        at: this.now().toISOString(),
+      })
     }
     return { ...result, deduped: false }
   }
@@ -3039,14 +2951,12 @@ export class CodexAppServerBridge {
    */
   async warmUp(): Promise<void> {
     if (this.closed || this.dbReleased) return
-    const count = (where: string): number => this.scope.prepare<{ n: number }>(
-      `SELECT COUNT(*) AS n FROM codex_app_server_session WHERE project_id = @project_id AND ephemeral = 0${where}`,
-    ).get()?.n ?? 0
-    if (count("") === 0) {
+    const { threads, mid_turn } = this.scope.run(countCodexThreadsQuery)
+    if (threads === 0) {
       if (this.appServerRunning()) await this.stopAppServer({ reason: "unused" }).catch(() => undefined)
       return
     }
-    if (!this.appServerRunning() && count(" AND current_turn_id IS NOT NULL") === 0) return
+    if (!this.appServerRunning() && mid_turn === 0) return
     const releaseOperation = this.beginOperation()
     try {
       const connection = await this.ensureConnected()
@@ -3136,10 +3046,7 @@ export class CodexAppServerBridge {
     try {
       this.forgetCorrelatedFileItems(row.codex_thread_id)
       this.options.interactions.cancelForSession(threadSlug, sessionId, reason)
-      this.scope.prepare(`
-        DELETE FROM codex_app_server_session
-        WHERE project_id = @project_id AND thread_slug = ? AND frizz_session_id = ?
-      `).run(threadSlug, sessionId)
+      this.scope.run(deleteCodexSessionQuery, { threadSlug, sessionId })
     } finally {
       if (ownsCurrentProcess) this.disconnectOwnedProcess()
     }
@@ -3174,10 +3081,7 @@ export class CodexAppServerBridge {
       if (!this.dbReleased) {
         // A clean Frizz shutdown may later resume a persisted native session, but no binding may stay
         // active against the process being killed. Preserve current_turn_id for witnessed replay/rebind.
-        this.scope.prepare(`
-          UPDATE codex_app_server_session SET state = 'detached', updated_at = ?
-          WHERE project_id = @project_id AND state = 'active'
-        `).run(this.now().toISOString())
+        this.scope.run(detachActiveCodexSessionsQuery, { at: this.now().toISOString() })
       }
     } catch (error) {
       detachError = error
@@ -3210,10 +3114,7 @@ export class CodexAppServerBridge {
       let finalDetachError: unknown
       try {
         if (!this.dbReleased) {
-          this.scope.prepare(`
-            UPDATE codex_app_server_session SET state = 'detached', updated_at = ?
-            WHERE project_id = @project_id AND state = 'active'
-          `).run(this.now().toISOString())
+          this.scope.run(detachActiveCodexSessionsQuery, { at: this.now().toISOString() })
         }
       } catch (error) {
         finalDetachError = error
@@ -3294,9 +3195,7 @@ export class CodexAppServerBridge {
       if (this.hasInFlightTurns()) return "turn-in-flight"
       if ([...this.liveExecs.values()].some((execs) => execs.size > 0)) return "background-command"
       if (this.mcpOAuthListeners.size > 0) return "mcp-sign-in"
-      const bound = this.scope.prepare<BindingRow>(
-        "SELECT * FROM codex_app_server_session WHERE project_id = @project_id AND state = 'active'",
-      ).all()
+      const bound = this.scope.run(listActiveCodexSessionsQuery)
       for (const row of bound) {
         const scope = { projectId: this.options.projectId, threadSlug: row.thread_slug, sessionId: row.frizz_session_id }
         if (this.options.interactions.listPending(scope).length > 0) return "awaiting-a-human"
@@ -3416,10 +3315,7 @@ export class CodexAppServerBridge {
     const epoch = this.connectionEpoch
     this.forgetCorrelatedFileItems()
     try {
-      this.scope.prepare(`
-        UPDATE codex_app_server_session SET state = 'detached', updated_at = ?
-        WHERE project_id = @project_id AND state = 'active'
-      `).run(this.now().toISOString())
+      this.scope.run(detachActiveCodexSessionsQuery, { at: this.now().toISOString() })
     } finally {
       if (this.connection) {
         const connection = this.connection
@@ -3438,24 +3334,15 @@ export class CodexAppServerBridge {
     }
   }
 
-  // Compiled once. This is the bridge's hottest read by a wide margin — every per-thread question the
-  // board and the tailer ask comes through it — and compiling the SELECT cost about three times what
-  // running it does.
-  private bindingForScopeStatement: ReturnType<ProjectScope["prepare"]> | undefined
-  private codexThreadIdStatement: ReturnType<ProjectScope["prepare"]> | undefined
-
+  // The bridge's hottest read by a wide margin: every per-thread question the board and the tailer ask
+  // comes through it.
   private bindingForScope(threadSlug: string, sessionId: string): BindingRow | undefined {
-    this.bindingForScopeStatement ??= this.scope.prepare<BindingRow>(`
-      SELECT * FROM codex_app_server_session WHERE project_id = @project_id AND thread_slug = ? AND frizz_session_id = ?
-    `)
-    const row = this.bindingForScopeStatement.get(threadSlug, sessionId) as BindingRow | undefined
+    const row = this.scope.run(getCodexSessionQuery, { threadSlug, sessionId })
     return row ? checkedBindingRow(row) : undefined
   }
 
   private bindingForCodexThread(threadId: string): BindingRow | undefined {
-    const row = this.scope.prepare<BindingRow>(`
-      SELECT * FROM codex_app_server_session WHERE project_id = @project_id AND codex_thread_id = ?
-    `).get(threadId)
+    const row = this.scope.run(getCodexSessionByThreadQuery, { codexThreadId: threadId })
     return row ? checkedBindingRow(row) : undefined
   }
 
@@ -3568,11 +3455,7 @@ export class CodexAppServerBridge {
 
   private hasInFlightTurns(): boolean {
     if (this.pendingTurnStarts.size > 0) return true
-    return Boolean(this.scope.prepare(`
-      SELECT 1 FROM codex_app_server_session
-      WHERE project_id = @project_id AND state = 'active' AND connection_epoch = ? AND current_turn_id IS NOT NULL
-      LIMIT 1
-    `).get(this.connectionEpoch))
+    return this.scope.run(findCodexTurnInFlightQuery, { connectionEpoch: this.connectionEpoch }) !== null
   }
 
   private whenTurnsIdle(): Promise<void> {
@@ -3747,9 +3630,7 @@ export class CodexAppServerBridge {
       }
       handshaking = false
       const negotiated = this.db.transaction(() => {
-        const rawMeta = this.scope.prepare<Record<string, unknown>>(
-          "SELECT * FROM codex_app_server_meta WHERE project_id = @project_id",
-        ).get()
+        const rawMeta = this.scope.run(getCodexMetaQuery)
         const parsedMeta = BridgeMetaRowSchema.safeParse(rawMeta)
         if (!parsedMeta.success) throw new InteractionStoreError("corrupt-journal", "Codex app-server bridge metadata is corrupt")
         const meta = parsedMeta.data
@@ -3768,11 +3649,12 @@ export class CodexAppServerBridge {
         const sameProcess = attachment.reattached
           && meta.daemon_generation === attachment.generation
           && attachment.droppedWhileDetached === 0
-        this.scope.prepare(`
-          UPDATE codex_app_server_meta
-          SET connection_epoch = ?, capability_revision = ?, protocol_fingerprint = ?, daemon_generation = ?
-          WHERE project_id = @project_id
-        `).run(connectionEpoch, capabilityRevision, PROTOCOL_FINGERPRINT, attachment.generation)
+        this.scope.run(setCodexMetaQuery, {
+          connectionEpoch,
+          capabilityRevision,
+          protocolFingerprint: PROTOCOL_FINGERPRINT,
+          daemonGeneration: attachment.generation,
+        })
         return { connectionEpoch, capabilityRevision, sameProcess, previousGeneration: meta.daemon_generation }
       })()
       this.connectionEpoch = negotiated.connectionEpoch
@@ -3864,10 +3746,7 @@ export class CodexAppServerBridge {
     // makes setSandbox report `unconfirmed` — honest: we do not know that it took.
     this.releaseSettingsWaiters()
     if (this.closed || this.dbReleased) return
-    this.scope.prepare(`
-      UPDATE codex_app_server_session SET state = 'detached', updated_at = ?
-      WHERE project_id = @project_id AND connection_epoch = ? AND state = 'active'
-    `).run(this.now().toISOString(), epoch)
+    this.scope.run(detachCodexEpochQuery, { at: this.now().toISOString(), connectionEpoch: epoch })
     this.notifyTurnIdleWaiters()
     this.options.diagnostic?.({ event: "disconnected", connectionEpoch: epoch, reason })
   }
@@ -3898,26 +3777,23 @@ export class CodexAppServerBridge {
     sameProcess: boolean,
     execThreads: readonly string[] = [],
   ): Promise<void> {
-    const rows = this.scope.prepare<BindingRow>(`
-      SELECT * FROM codex_app_server_session
-      WHERE project_id = @project_id AND (state = 'active' OR (state = 'detached' AND current_turn_id IS NOT NULL))
-    `).all().map(checkedBindingRow)
+    const rows = this.scope.run(listCodexSessionsToReconcileQuery).map(checkedBindingRow)
     for (const threadId of execThreads) {
       if (rows.some((row) => row.codex_thread_id === threadId)) continue
       const row = this.bindingForCodexThread(threadId)
       if (row) rows.push(row)
     }
     const detach = (row: BindingRow): void => {
-      this.scope.prepare("UPDATE codex_app_server_session SET state = 'detached', updated_at = ? WHERE project_id = @project_id AND frizz_session_id = ?")
-        .run(this.now().toISOString(), row.frizz_session_id)
+      this.scope.run(detachCodexBindingQuery, { at: this.now().toISOString(), sessionId: row.frizz_session_id, threadSlug: row.thread_slug })
     }
     for (const row of rows) {
       if (row.ephemeral === 1) { detach(row); continue }
       if (sameProcess) {
-        this.scope.prepare(`
-          UPDATE codex_app_server_session SET state = 'active', connection_epoch = ?, updated_at = ?
-          WHERE project_id = @project_id AND frizz_session_id = ?
-        `).run(this.connectionEpoch, this.now().toISOString(), row.frizz_session_id)
+        this.scope.run(reactivateCodexSessionQuery, {
+          connectionEpoch: this.connectionEpoch,
+          at: this.now().toISOString(),
+          sessionId: row.frizz_session_id,
+        })
         // The TURN survived our restart, but its in-flight approval did not: that request was issued on
         // the client connection we just lost, and its rpc id means nothing on this new socket. Nothing
         // retires those cards on this path — the thread stays bound and never takes the resume branch
@@ -3975,17 +3851,13 @@ export class CodexAppServerBridge {
           && row.capability_revision === this.capabilityRevision
           && resumedThreadHasLiveTurn(rawResponse)
         ) {
-          this.scope.prepare(`
-            UPDATE codex_app_server_session SET
-              codex_session_id = ?, connection_epoch = ?, state = 'active', updated_at = ?, sandbox = ?
-            WHERE project_id = @project_id AND frizz_session_id = ?
-          `).run(
-            response.thread.sessionId,
-            this.connectionEpoch,
-            this.now().toISOString(),
-            effectiveResumeSandbox(rawResponse) ?? row.sandbox,
-            row.frizz_session_id,
-          )
+          this.scope.run(rejoinCodexTurnQuery, {
+            codexSessionId: response.thread.sessionId,
+            connectionEpoch: this.connectionEpoch,
+            at: this.now().toISOString(),
+            sandbox: effectiveResumeSandbox(rawResponse) ?? row.sandbox,
+            sessionId: row.frizz_session_id,
+          })
           continue
         }
         this.updateResumedBinding(row, response.thread.sessionId, effectiveResumeSandbox(rawResponse))
@@ -4050,10 +3922,7 @@ export class CodexAppServerBridge {
       // case their message already IS the continuation and a nudge would be noise.
       const current = this.bindingForScope(row.thread_slug, row.frizz_session_id)
       if (!current || current.state !== "active" || current.current_turn_id !== null) continue
-      this.scope.prepare(`
-        UPDATE codex_app_server_session SET auto_resumed_turn_id = ?, auto_resume_count = auto_resume_count + 1, updated_at = ?
-        WHERE project_id = @project_id AND frizz_session_id = ?
-      `).run(interruptedTurn, this.now().toISOString(), row.frizz_session_id)
+      this.scope.run(countCodexAutoResumeQuery, { turnId: interruptedTurn, at: this.now().toISOString(), sessionId: row.frizz_session_id })
       try {
         await this.startTurn({
           threadSlug: row.thread_slug,
@@ -4090,21 +3959,16 @@ export class CodexAppServerBridge {
     // one read that is right whether our override applied (cold resume from disk) or was ignored (a
     // rejoin of a thread the server still had loaded). Recording anything else would let setSandbox
     // report a false no-op success later. `null` when the server did not report one → "unknown".
-    this.scope.prepare(`
-      UPDATE codex_app_server_session SET
-        codex_session_id = ?, capability_revision = ?, connection_epoch = ?, state = 'active',
-        current_turn_id = NULL, updated_at = ?, sandbox = ?
-      WHERE project_id = @project_id AND frizz_session_id = ? AND thread_slug = ? AND codex_thread_id = ?
-    `).run(
+    this.scope.run(rebindCodexSessionQuery, {
       codexSessionId,
-      this.capabilityRevision,
-      this.connectionEpoch,
-      this.now().toISOString(),
-      effectiveSandbox ?? null,
-      row.frizz_session_id,
-      row.thread_slug,
-      row.codex_thread_id,
-    )
+      capabilityRevision: this.capabilityRevision,
+      connectionEpoch: this.connectionEpoch,
+      at: this.now().toISOString(),
+      sandbox: effectiveSandbox ?? null,
+      sessionId: row.frizz_session_id,
+      threadSlug: row.thread_slug,
+      codexThreadId: row.codex_thread_id,
+    })
   }
 
   /**
@@ -4263,8 +4127,7 @@ export class CodexAppServerBridge {
 
   private recordResumedCwd(row: Pick<BindingRow, "frizz_session_id">, override: { cwd?: string }): void {
     if (!override.cwd) return
-    this.scope.prepare("UPDATE codex_app_server_session SET cwd = ?, updated_at = ? WHERE project_id = @project_id AND frizz_session_id = ?")
-      .run(override.cwd, this.now().toISOString(), row.frizz_session_id)
+    this.scope.run(setCodexCwdQuery, { cwd: override.cwd, at: this.now().toISOString(), sessionId: row.frizz_session_id })
   }
 
   /**
@@ -4300,10 +4163,7 @@ export class CodexAppServerBridge {
     if (this.liveExecs.size === 0) return []
     // With one live SOMEWHERE, this is asked of every codex thread several times a second, so it reads the
     // one column it needs rather than the whole binding, checked field by field.
-    this.codexThreadIdStatement ??= this.scope.prepare<{ codex_thread_id: string }>(`
-      SELECT codex_thread_id FROM codex_app_server_session WHERE project_id = @project_id AND thread_slug = ? AND frizz_session_id = ?
-    `)
-    const bound = this.codexThreadIdStatement.get(threadSlug, sessionId) as { codex_thread_id: string } | undefined
+    const bound = this.scope.run(getCodexThreadIdQuery, { threadSlug, sessionId })
     const byProcess = bound && this.liveExecs.get(bound.codex_thread_id)
     return byProcess ? [...byProcess.values()] : []
   }
@@ -4400,8 +4260,12 @@ export class CodexAppServerBridge {
       // Record the INTENT before the wire call, and independently of whether it lands. Even a change
       // the app-server never confirms must survive to the next cold resume — that is the whole promise
       // behind "saved for the next resume", and frizz's own registry cannot hold it for a codex row.
-      this.scope.prepare("UPDATE codex_app_server_session SET intended_sandbox = ?, updated_at = ? WHERE project_id = @project_id AND frizz_session_id = ? AND thread_slug = ?")
-        .run(input.sandbox, this.now().toISOString(), input.sessionId, input.threadSlug)
+      this.scope.run(setCodexIntendedSandboxQuery, {
+        sandbox: input.sandbox,
+        at: this.now().toISOString(),
+        sessionId: input.sessionId,
+        threadSlug: input.threadSlug,
+      })
       // Sampled BEFORE the update: whether the operator's change was made against a running turn is
       // what decides the wording, and the turn can end while we wait for the confirmation.
       const turnInFlight = binding.current_turn_id !== null || this.pendingTurnStarts.has(turnKey(binding))
@@ -4484,10 +4348,7 @@ export class CodexAppServerBridge {
         }
         // A server request may race the turn/start response. The provider-issued turn id is the
         // authority; pin it before journaling rather than inventing a client-side id.
-        this.scope.prepare(`
-          UPDATE codex_app_server_session SET current_turn_id = ?, updated_at = ?
-          WHERE project_id = @project_id AND frizz_session_id = ? AND connection_epoch = ? AND current_turn_id IS NULL
-        `).run(turnId, this.now().toISOString(), row.frizz_session_id, this.connectionEpoch)
+        this.scope.run(adoptCodexTurnQuery, { turnId, at: this.now().toISOString(), codexThreadId: threadId, connectionEpoch: this.connectionEpoch })
         return this.bindingForCodexThread(threadId)!
       }
     }
@@ -4960,9 +4821,7 @@ export class CodexAppServerBridge {
 
   private boundCodexThreadIds(): string[] {
     try {
-      return this.scope.prepare<{ codex_thread_id: string }>(
-        "SELECT codex_thread_id FROM codex_app_server_session WHERE project_id = @project_id",
-      ).all().map((row) => row.codex_thread_id)
+      return this.scope.run(listCodexThreadIdsQuery).map((row) => row.codex_thread_id)
     } catch {
       return []
     }
@@ -5098,8 +4957,7 @@ export class CodexAppServerBridge {
       // Keep the cache honest for EVERY thread, including ones changed by someone else's client.
       const binding = this.bindingForCodexThread(parsed.data.threadId)
       if (binding) {
-        this.scope.prepare("UPDATE codex_app_server_session SET sandbox = ?, updated_at = ? WHERE project_id = @project_id AND codex_thread_id = ?")
-          .run(observed.sandbox ?? null, this.now().toISOString(), parsed.data.threadId)
+        this.scope.run(setCodexSandboxQuery, { sandbox: observed.sandbox ?? null, at: this.now().toISOString(), codexThreadId: parsed.data.threadId })
       }
       for (const waiter of [...(this.settingsWaiters.get(parsed.data.threadId) ?? [])]) waiter(observed)
       return
@@ -5124,10 +4982,12 @@ export class CodexAppServerBridge {
       // research thread the operator could not steer). A turn the app-server starts on Frizz's own
       // connection is Frizz's turn: adopt it, and `turn/completed` retires it like any other.
       this.providerErrors.delete(binding.frizz_session_id)
-      this.scope.prepare(`
-        UPDATE codex_app_server_session SET current_turn_id = ?, updated_at = ?
-        WHERE project_id = @project_id AND codex_thread_id = ? AND connection_epoch = ? AND current_turn_id IS NULL
-      `).run(parsed.data.turn.id, this.now().toISOString(), parsed.data.threadId, this.connectionEpoch)
+      this.scope.run(adoptCodexTurnQuery, {
+        turnId: parsed.data.turn.id,
+        at: this.now().toISOString(),
+        codexThreadId: parsed.data.threadId,
+        connectionEpoch: this.connectionEpoch,
+      })
       return
     }
     if (method === "turn/completed") {
@@ -5155,10 +5015,12 @@ export class CodexAppServerBridge {
       // A turn that reaches its own ending proves the thread is healthy again, so the restart-recovery
       // budget is restored. Without this reset a thread that had been nudged MAX_AUTO_RESUMES times
       // over its whole life could never be auto-recovered again, however long ago those were.
-      this.scope.prepare(`
-        UPDATE codex_app_server_session SET current_turn_id = NULL, auto_resume_count = 0, updated_at = ?
-        WHERE project_id = @project_id AND codex_thread_id = ? AND connection_epoch = ? AND current_turn_id = ?
-      `).run(this.now().toISOString(), parsed.data.threadId, this.connectionEpoch, parsed.data.turn.id)
+      this.scope.run(endCodexTurnQuery, {
+        at: this.now().toISOString(),
+        codexThreadId: parsed.data.threadId,
+        connectionEpoch: this.connectionEpoch,
+        turnId: parsed.data.turn.id,
+      })
       this.notifyTurnIdleWaiters()
       this.options.onStatusChange?.()
     }

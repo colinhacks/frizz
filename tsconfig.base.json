@@ -20,5 +20,8 @@
     // the point. Turn it back on only with a 7 that carries the fix, and a planted edit to workerd.d.ts
     // failing a warm check.
     "types": ["node"]
-  }
+  },
+  // The server's .sql imports are typed from the tables packages/server/queries/database.mjs creates. Here
+  // rather than in the server's config, because any package that imports server code can reach one.
+  "contentMappers": [{ "package": "reylo" }]
 }

@@ -176,7 +176,7 @@ test("full control starts a thread and writes on a card, and what a limited sess
 // call is a good one, so the refusals above it are the gate's and not a malformed request's.
 test("read and answer cannot answer or cancel a real approval card, and full control and this machine can", async () => {
   const dir = mkdtempSync(join(tmpdir(), "remote-gate-card-"))
-  const store = createInteractionStore(new Database(":memory:"))
+  const store = createInteractionStore(new Database(":memory:"), { projectId: "served" })
   const owner = { projectId: "served", threadSlug: "the-thread", sessionId: "the-session", cwd: dir }
   const card = (requestId: string) => store.create(buildClaudePermissionInteraction({
     requestId, toolUseId: `use-${requestId}`, toolName: "Bash", input: { command: "git push --force origin main" }, suggestions: [],

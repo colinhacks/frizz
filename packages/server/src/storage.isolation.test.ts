@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import { threadIdentityName } from "@frizz/shared"
 import Database from "./sqlite.ts"
@@ -240,17 +241,30 @@ test("the memoised whole-table read is not invalidated by another project's writ
 
 test("another project's storage on the shared connection compiles no statements of its own", () => {
   // Each project used to compile its own copy of every statement — ~190 of them, ~1.4 MB of SQLite
-  // malloc per project the server serves. They share one copy per SQL text now (sqlite.ts #compiled),
-  // and the isolation above is what proves sharing the text did not share the rows.
+  // malloc per project the server serves. They share one copy per SQL text now, and the isolation above
+  // is what proves sharing the text did not share the rows. Counted at node:sqlite, where both the .sql
+  // files and what is still prepared by hand end up.
   const db = new Database(join(mkdtempSync(join(tmpdir(), "frizz-storage-share-")), "ui.db"))
+  const prepare = DatabaseSync.prototype.prepare
+  let compiled: string[] = []
+  DatabaseSync.prototype.prepare = function (...args) {
+    if (!args[0].startsWith("PRAGMA")) compiled.push(args[0])
+    return prepare.apply(this, args)
+  }
+  const use = (projectId: string): void => {
+    const storage = createStorage(db, projectId)
+    storage.upsertSession(row("alpha-thread", "sess-a"))
+    storage.setTitle("alpha-thread", projectId)
+    assert.equal(storage.allSessions()[0]!.title, projectId)
+  }
   try {
-    const first = createStorage(db, "project-0")
-    first.allSessions()
-    const compiled = db.compiledStatements
-    assert.ok(compiled > 50, `one storage compiles its statements (${compiled})`)
-    for (let i = 1; i < 12; i++) createStorage(db, `project-${i}`).allSessions()
-    assert.equal(db.compiledStatements, compiled)
+    use("project-0")
+    assert.ok(compiled.length > 0)
+    compiled = []
+    use("project-1")
+    assert.deepEqual(compiled, [])
   } finally {
+    DatabaseSync.prototype.prepare = prepare
     db.close()
   }
 })

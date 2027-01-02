@@ -1,4 +1,23 @@
 import type { ProjectScope } from "./project-scope.ts"
+import acknowledgeWake from "../queries/wake/acknowledge_wake.sql"
+import adoptWake from "../queries/wake/adopt_wake.sql"
+import claimWake from "../queries/wake/claim_wake.sql"
+import confirmWake from "../queries/wake/confirm_wake.sql"
+import countTerminalWakes from "../queries/wake/count_terminal_wakes.sql"
+import deferWakeFailure from "../queries/wake/defer_wake_failure.sql"
+import getWake from "../queries/wake/get_wake.sql"
+import insertWake from "../queries/wake/insert_wake.sql"
+import readLastHandoff from "../queries/wake/last_handoff.sql"
+import listOpenWakes from "../queries/wake/list_open_wakes.sql"
+import listWakes from "../queries/wake/list_wakes.sql"
+import markWakeSent from "../queries/wake/mark_wake_sent.sql"
+import nextDueWake from "../queries/wake/next_due_wake.sql"
+import pendingWakesFor from "../queries/wake/pending_wakes_for.sql"
+import pruneTerminalWakes from "../queries/wake/prune_terminal_wakes.sql"
+import recoverExpiredWake from "../queries/wake/recover_expired_wake.sql"
+import releaseWake from "../queries/wake/release_wake.sql"
+import reopenRefusedWake from "../queries/wake/reopen_refused_wake.sql"
+import supersedeWake from "../queries/wake/supersede_wake.sql"
 import type Database from "./sqlite.ts"
 
 export type WakeDeliveryState = "pending" | "leased" | "delivered" | "superseded" | "exhausted"
@@ -119,27 +138,6 @@ export interface WakeDelivery extends WakeDeliveryInput {
   sentAt: number | null
 }
 
-interface WakeDeliveryRow {
-  id: string
-  thread_slug: string
-  session_id: string
-  fence_id: string
-  hint_key: string
-  message: string
-  reason: string
-  state: WakeDeliveryState
-  attempts: number
-  next_attempt_at: number
-  lease_owner: string | null
-  lease_until: number | null
-  last_error: string | null
-  created_at: number
-  updated_at: number
-  delivered_at: number | null
-  terminal_at: number | null
-  sent_at: number | null
-}
-
 export interface WakeDeliveryStore {
   /** Idempotent on the unique key (project, slug, session, fence id): a second enqueue of the same fence
    *  returns the row that is already there, in whatever state it reached, and touches nothing — which is
@@ -178,8 +176,10 @@ export interface WakeDeliveryStore {
 }
 
 const OUTBOX_CAP = 2_000
+/** Finding the oldest sorts every finished row, so this many go past the cap before they are deleted together. */
+const PRUNE_BATCH = 100
 
-function delivery(row: WakeDeliveryRow): WakeDelivery {
+function delivery(row: NonNullable<ReturnType<typeof getWake.runSync>>): WakeDelivery {
   return {
     id: row.id,
     slug: row.thread_slug,
@@ -188,7 +188,7 @@ function delivery(row: WakeDeliveryRow): WakeDelivery {
     hintKey: row.hint_key,
     message: row.message,
     reason: row.reason,
-    state: row.state,
+    state: row.state as WakeDeliveryState, // the table's CHECK holds it to these
     attempts: row.attempts,
     nextAttemptAt: row.next_attempt_at,
     leaseOwner: row.lease_owner,
@@ -198,7 +198,7 @@ function delivery(row: WakeDeliveryRow): WakeDelivery {
     updatedAt: row.updated_at,
     deliveredAt: row.delivered_at,
     terminalAt: row.terminal_at,
-    sentAt: row.sent_at ?? null,
+    sentAt: row.sent_at,
   }
 }
 
@@ -207,7 +207,7 @@ export const WAKE_DELIVERY_TABLES = ["wake_delivery"] as const
 export function ensureWakeDeliverySchema(db: Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS wake_delivery (
-      id              TEXT PRIMARY KEY,
+      id              TEXT PRIMARY KEY NOT NULL,
       project_id      TEXT NOT NULL,
       thread_slug     TEXT NOT NULL,
       session_id      TEXT NOT NULL,
@@ -238,116 +238,7 @@ export function createWakeDeliveryStore(scope: ProjectScope, options: WakeDelive
   ensureWakeDeliverySchema(db)
   const quietWindowMs = Math.max(0, options.quietWindowMs ?? WAKE_QUIET_WINDOW_MS)
 
-  const byId = scope.prepare<[string], WakeDeliveryRow>("SELECT * FROM wake_delivery WHERE project_id = @project_id AND id = ?")
-  const all = scope.prepare<[], WakeDeliveryRow>("SELECT * FROM wake_delivery WHERE project_id = @project_id ORDER BY created_at, id")
-  const open = scope.prepare<[], WakeDeliveryRow>(
-    "SELECT * FROM wake_delivery WHERE project_id = @project_id AND state IN ('pending', 'leased') ORDER BY created_at, id",
-  )
-  const pendingForStmt = scope.prepare<[string, string], WakeDeliveryRow>(
-    "SELECT * FROM wake_delivery WHERE project_id = @project_id AND thread_slug = ? AND session_id = ? AND state = 'pending' ORDER BY created_at, id",
-  )
-  // The thread's last HANDOFF: the newest instant any of its rows was sent to the runtime or filed as
-  // delivered. `sent_at` survives confirmation and supersession, and `delivered_at` is only ever set at
-  // or after it, so the scalar max of the pair per row, aggregated, is the instant the thread's most
-  // recent wake-turn began. Keyed on the slug alone: a session change is the same thread restarting, and
-  // it is the thread's turns that are being rationed.
-  const lastHandoffStmt = scope.prepare<[string], { at: number | null }>(`
-    SELECT MAX(MAX(COALESCE(delivered_at, 0), COALESCE(sent_at, 0))) AS at
-    FROM wake_delivery WHERE project_id = @project_id AND thread_slug = ?
-  `)
-  const insert = scope.prepare(`
-    INSERT INTO wake_delivery (
-      project_id, id, thread_slug, session_id, fence_id, hint_key, message, reason, state, attempts,
-      next_attempt_at, lease_owner, lease_until, last_error, created_at, updated_at,
-      delivered_at, terminal_at
-    ) VALUES (
-      @project_id, @id, @slug, @sessionId, @fenceId, @hintKey, @message, @reason, 'pending', 0,
-      @notBefore, NULL, NULL, NULL, @now, @now, NULL, NULL
-    )
-    ON CONFLICT DO NOTHING
-  `)
-  const terminalCount = scope.prepare<[], { count: number }>(
-    "SELECT COUNT(*) AS count FROM wake_delivery WHERE project_id = @project_id AND state IN ('delivered', 'superseded', 'exhausted')",
-  )
-  const pruneTerminal = scope.prepare(`
-    DELETE FROM wake_delivery WHERE project_id = @project_id AND id IN (
-      SELECT id FROM wake_delivery
-      WHERE project_id = @project_id AND state IN ('delivered', 'superseded', 'exhausted')
-      ORDER BY terminal_at, created_at, id
-      LIMIT ?
-    )
-  `)
-  const due = scope.prepare<[number, number], WakeDeliveryRow>(`
-    SELECT * FROM wake_delivery
-    WHERE project_id = @project_id AND state = 'pending' AND next_attempt_at <= ? AND attempts < ?
-    ORDER BY next_attempt_at, created_at, id
-    LIMIT 1
-  `)
-  const claimStmt = scope.prepare(`
-    UPDATE wake_delivery SET
-      state = 'leased', attempts = attempts + 1, lease_owner = @owner, lease_until = @leaseUntil,
-      last_error = NULL, sent_at = NULL, updated_at = @now
-    WHERE project_id = @project_id AND id = @id AND state = 'pending' AND next_attempt_at <= @now AND attempts < @maxAttempts
-  `)
-  // `claim` minus the due check — see `adopt` on the interface.
-  const adoptStmt = scope.prepare(`
-    UPDATE wake_delivery SET
-      state = 'leased', attempts = attempts + 1, lease_owner = @owner, lease_until = @leaseUntil,
-      last_error = NULL, sent_at = NULL, updated_at = @now
-    WHERE project_id = @project_id AND id = @id AND state = 'pending' AND attempts < @maxAttempts
-  `)
-  const deferFailureStmt = scope.prepare(`
-    UPDATE wake_delivery SET
-      lease_until = @retryAt, last_error = @error, updated_at = @now
-    WHERE project_id = @project_id AND id = @id AND state = 'leased' AND lease_owner = @owner
-  `)
-  const releaseStmt = scope.prepare(`
-    UPDATE wake_delivery SET
-      state = 'pending', attempts = MAX(attempts - 1, 0), lease_owner = NULL, lease_until = NULL,
-      next_attempt_at = @retryAt, last_error = @error, updated_at = @now
-    WHERE project_id = @project_id AND id = @id AND state = 'leased' AND lease_owner = @owner AND sent_at IS NULL
-  `)
-  const markSentStmt = scope.prepare(`
-    UPDATE wake_delivery SET
-      sent_at = @now, lease_until = @confirmUntil, last_error = NULL, updated_at = @now
-    WHERE project_id = @project_id AND id = @id AND state = 'leased' AND lease_owner = @owner
-  `)
-  const reopenRefusedStmt = scope.prepare(`
-    UPDATE wake_delivery SET
-      state = 'pending', attempts = 0, next_attempt_at = @now, updated_at = @now,
-      last_error = NULL, terminal_at = NULL
-    WHERE project_id = @project_id AND id = @id AND state = 'exhausted'
-      AND sent_at IS NULL AND delivered_at IS NULL AND last_error = @error
-  `)
-  const recoverExpiredStmt = scope.prepare(`
-    UPDATE wake_delivery SET
-      state = CASE WHEN attempts >= @maxAttempts THEN 'exhausted' ELSE 'pending' END,
-      next_attempt_at = @retryAt,
-      lease_owner = NULL,
-      lease_until = NULL,
-      last_error = @error,
-      updated_at = @now,
-      terminal_at = CASE WHEN attempts >= @maxAttempts THEN @now ELSE NULL END
-    WHERE project_id = @project_id AND id = @id AND state = 'leased' AND lease_until <= @now
-  `)
-  const acknowledgeStmt = scope.prepare(`
-    UPDATE wake_delivery SET
-      state = 'delivered', lease_owner = NULL, lease_until = NULL, last_error = NULL,
-      delivered_at = @now, terminal_at = @now, updated_at = @now
-    WHERE project_id = @project_id AND id = @id AND state = 'leased' AND lease_owner = @owner
-  `)
-  const confirmStmt = scope.prepare(`
-    UPDATE wake_delivery SET
-      state = 'delivered', lease_owner = NULL, lease_until = NULL, last_error = NULL,
-      delivered_at = @now, terminal_at = @now, updated_at = @now
-    WHERE project_id = @project_id AND id = @id AND state IN ('pending', 'leased')
-  `)
-  const supersedeStmt = scope.prepare(`
-    UPDATE wake_delivery SET
-      state = 'superseded', lease_owner = NULL, lease_until = NULL, last_error = @reason,
-      terminal_at = @now, updated_at = @now
-    WHERE project_id = @project_id AND id = @id AND state IN ('pending', 'leased')
-  `)
+  // The statements live in ../queries/wake and are typed from the table (../queries/database.mjs).
 
   const enqueueTxn = db.transaction((input: WakeDeliveryInput, now: number) => {
     // The quiet window, applied at enqueue and carried by `next_attempt_at` so `claim`'s due check and
@@ -356,11 +247,16 @@ export function createWakeDeliveryStore(scope: ProjectScope, options: WakeDelive
     // the window to end — and is merged into whatever else waited with it when it does.
     let notBefore = now
     if (quietWindowMs > 0 && !isQuietWindowExempt(input.hintKey)) {
-      const lastHandoff = lastHandoffStmt.get(input.slug)?.at ?? 0
+      // The newest instant any of the thread's rows was sent to the runtime or filed as delivered.
+      // `sent_at` survives confirmation and supersession, and `delivered_at` is only ever set at or after
+      // it, so the scalar max of the pair per row, aggregated, is the instant the thread's most recent
+      // wake-turn began. Keyed on the slug alone: a session change is the same thread restarting, and it
+      // is the thread's turns that are being rationed.
+      const lastHandoff = scope.run(readLastHandoff, { slug: input.slug }).at ?? 0
       if (lastHandoff > 0) notBefore = Math.max(now, lastHandoff + quietWindowMs)
     }
-    const created = insert.run({ ...input, now, notBefore }).changes === 1
-    const row = byId.get(input.id)
+    const created = scope.run(insertWake, { ...input, now, notBefore }) !== null
+    const row = scope.run(getWake, { id: input.id })
     if (!row) throw new Error("wake delivery disappeared while it was being enqueued")
     if (
       row.thread_slug !== input.slug ||
@@ -372,50 +268,50 @@ export function createWakeDeliveryStore(scope: ProjectScope, options: WakeDelive
     ) {
       throw new Error(`wake delivery id collision for ${input.id}`)
     }
-    const count = terminalCount.get()?.count ?? 0
-    if (count > OUTBOX_CAP) pruneTerminal.run(count - OUTBOX_CAP)
+    const count = scope.run(countTerminalWakes).count
+    if (count > OUTBOX_CAP + PRUNE_BATCH) scope.run(pruneTerminalWakes, { limit: count - OUTBOX_CAP })
     return { effect: created ? "created" as const : "existing" as const, delivery: delivery(row) }
   })
 
   const claimTxn = db.transaction((owner: string, now: number, leaseUntil: number, maxAttempts: number) => {
-    const candidate = due.get(now, maxAttempts)
+    const candidate = scope.run(nextDueWake, { now, maxAttempts })
     if (!candidate) return undefined
-    if (claimStmt.run({ id: candidate.id, owner, now, leaseUntil, maxAttempts }).changes !== 1) return undefined
-    return delivery(byId.get(candidate.id)!)
+    if (scope.run(claimWake, { id: candidate.id, owner, now, leaseUntil, maxAttempts }) === null) return undefined
+    return delivery(scope.run(getWake, { id: candidate.id })!)
   })
   const adoptTxn = db.transaction((id: string, owner: string, now: number, leaseUntil: number, maxAttempts: number) => {
-    if (adoptStmt.run({ id, owner, now, leaseUntil, maxAttempts }).changes !== 1) return undefined
-    return delivery(byId.get(id)!)
+    if (scope.run(adoptWake, { id, owner, now, leaseUntil, maxAttempts }) === null) return undefined
+    return delivery(scope.run(getWake, { id })!)
   })
 
   return {
     enqueue: (input, now) => enqueueTxn.immediate(input, now),
     get: (id) => {
-      const row = byId.get(id)
+      const row = scope.run(getWake, { id })
       return row ? delivery(row) : undefined
     },
-    list: () => all.all().map(delivery),
-    listOpen: () => open.all().map(delivery),
-    pendingFor: (slug, sessionId) => pendingForStmt.all(slug, sessionId).map(delivery),
+    list: () => scope.run(listWakes).map(delivery),
+    listOpen: () => scope.run(listOpenWakes).map(delivery),
+    pendingFor: (slug, sessionId) => scope.run(pendingWakesFor, { slug, sessionId }).map(delivery),
     claim: (owner, now, leaseUntil, maxAttempts) => claimTxn.immediate(owner, now, leaseUntil, maxAttempts),
     adopt: (id, owner, now, leaseUntil, maxAttempts) => adoptTxn.immediate(id, owner, now, leaseUntil, maxAttempts),
-    deferFailure: (id, owner, now, retryAt, error) => deferFailureStmt.run({
+    deferFailure: (id, owner, now, retryAt, error) => scope.run(deferWakeFailure, {
       id,
       owner,
       retryAt,
       error: error.slice(0, 500),
       now,
-    }).changes === 1,
-    release: (id, owner, now, retryAt, error) => releaseStmt.run({ id, owner, retryAt, error: error.slice(0, 500), now }).changes === 1,
-    reopenRefused: (id, error, now) => reopenRefusedStmt.run({ id, error, now }).changes === 1,
+    }) !== null,
+    release: (id, owner, now, retryAt, error) => scope.run(releaseWake, { id, owner, retryAt, error: error.slice(0, 500), now }) !== null,
+    reopenRefused: (id, error, now) => scope.run(reopenRefusedWake, { id, error, now }) !== null,
     recoverExpired: (id, now, retryAt, maxAttempts, error) => {
-      if (recoverExpiredStmt.run({ id, now, retryAt, maxAttempts, error: error.slice(0, 500) }).changes !== 1) return undefined
-      const row = byId.get(id)
+      if (scope.run(recoverExpiredWake, { id, now, retryAt, maxAttempts, error: error.slice(0, 500) }) === null) return undefined
+      const row = scope.run(getWake, { id })
       return row ? delivery(row) : undefined
     },
-    acknowledge: (id, owner, now) => acknowledgeStmt.run({ id, owner, now }).changes === 1,
-    markSent: (id, owner, now, confirmUntil) => markSentStmt.run({ id, owner, now, confirmUntil }).changes === 1,
-    confirm: (id, now) => confirmStmt.run({ id, now }).changes === 1,
-    supersede: (id, now, reason) => supersedeStmt.run({ id, now, reason: reason.slice(0, 500) }).changes === 1,
+    acknowledge: (id, owner, now) => scope.run(acknowledgeWake, { id, owner, now }) !== null,
+    markSent: (id, owner, now, confirmUntil) => scope.run(markWakeSent, { id, owner, now, confirmUntil }) !== null,
+    confirm: (id, now) => scope.run(confirmWake, { id, now }) !== null,
+    supersede: (id, now, reason) => scope.run(supersedeWake, { id, now, reason: reason.slice(0, 500) }) !== null,
   }
 }

@@ -433,7 +433,7 @@ function versionedHarness(initialVersion: string) {
 function skewBridge(h: ReturnType<typeof versionedHarness>, diagnostics: unknown[], supportedVersions?: { audited: string; minimum: string }) {
   const db = new Database(join(h.stateDir, "ui.db"))
   db.pragma("journal_mode = WAL")
-  const interactions = createInteractionStore(db)
+  const interactions = createInteractionStore(db, { projectId: PROJECT })
   const bridge = new CodexAppServerBridge({
     projectId: PROJECT,
     projectDir: h.stateDir,

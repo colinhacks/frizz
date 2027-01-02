@@ -121,13 +121,13 @@ function providerBinding(over: Record<string, unknown> = {}) {
   }
 }
 
-function dbHarness() {
+function dbHarness(projectId = "project-1") {
   const path = join(mkdtempSync(join(tmpdir(), "frizz-interactions-")), "ui.db")
   const db = new Database(path)
   db.pragma("journal_mode = WAL")
   let current = new Date(T0)
   let ids = 0
-  const store = createInteractionStore(db, { now: () => current, id: () => `interaction-${++ids}` })
+  const store = createInteractionStore(db, { projectId, now: () => current, id: () => `interaction-${++ids}` })
   return {
     path,
     db,
@@ -461,7 +461,7 @@ test("provider RPC ids and send claims remain single-owner across SQLite connect
   const h = dbHarness()
   const secondDb = new Database(h.path)
   secondDb.pragma("journal_mode = WAL")
-  const second = createInteractionStore(secondDb)
+  const second = createInteractionStore(secondDb, { projectId: "project-1" })
   const first = h.store.createProviderRequest(request(), providerBinding()).interaction
   const collidingRequest = request(undefined, {
     providerRequestId: "provider-request-collision",
@@ -483,7 +483,7 @@ test("provider RPC ids and send claims remain single-owner across SQLite connect
 test("generated interaction id collisions never masquerade as successful creates", () => {
   const path = join(mkdtempSync(join(tmpdir(), "frizz-interaction-id-collision-")), "ui.db")
   const db = new Database(path)
-  const store = createInteractionStore(db, { now: () => new Date(T0), id: () => "fixed-interaction-id" })
+  const store = createInteractionStore(db, { projectId: "project-1", now: () => new Date(T0), id: () => "fixed-interaction-id" })
   const changes: string[] = []
   store.subscribe((change) => changes.push(`${change.interactionId}:${change.lifecycle}`))
   const first = store.create(request()).interaction
@@ -503,7 +503,7 @@ test("resolve is CAS-safe and idempotent exactly once across two SQLite connecti
   const h = dbHarness()
   const secondDb = new Database(h.path)
   secondDb.pragma("journal_mode = WAL")
-  const second = createInteractionStore(secondDb, { now: () => new Date(T0), id: () => "unused-id" })
+  const second = createInteractionStore(secondDb, { projectId: "project-1", now: () => new Date(T0), id: () => "unused-id" })
   const created = h.store.create(request()).interaction
   const firstInput = resolutionInput(created, { responseId: "response-winner" })
   const losingInput = resolutionInput(created, { responseId: "response-loser", decisionId: "deny" })
@@ -595,7 +595,7 @@ test("pending interactions recover after restart and expired interactions transi
 
   const reopenedDb = new Database(h.path)
   let current = new Date(T0)
-  const reopened = createInteractionStore(reopenedDb, { now: () => current })
+  const reopened = createInteractionStore(reopenedDb, { projectId: "project-1", now: () => current })
   assert.deepEqual(reopened.listPending(scope(pending)).map((record) => record.id), [pending.id])
 
   const expiring = reopened.create(request(undefined, {
@@ -668,7 +668,7 @@ test("secret question answers are validated transiently and never persisted or e
 })
 
 test("diagnostics never include provider-controlled identifiers, labels, prompts, or decisions", () => {
-  const h = dbHarness()
+  const h = dbHarness("secret-project-id")
   const secrets = [
     "secret-provider-name",
     "secret-provider-version",
@@ -923,7 +923,7 @@ test("interaction schema migration is additive/idempotent and refuses a newer in
   const legacyPath = join(dir, "legacy.db")
   const legacy = new Database(legacyPath)
   legacy.exec("CREATE TABLE interaction_journal_schema (singleton INTEGER PRIMARY KEY, version INTEGER NOT NULL); INSERT INTO interaction_journal_schema VALUES (1, 1)")
-  const migrated = createInteractionStore(legacy)
+  const migrated = createInteractionStore(legacy, { projectId: "project-1" })
   assert.equal(legacy.prepare<[], { version: number }>(
     "SELECT version FROM interaction_journal_schema WHERE singleton = 1",
   ).get()?.version, INTERACTION_DB_SCHEMA_VERSION)
@@ -934,7 +934,7 @@ test("interaction schema migration is additive/idempotent and refuses a newer in
   const futurePath = join(dir, "future.db")
   const future = new Database(futurePath)
   future.exec(`CREATE TABLE interaction_journal_schema (singleton INTEGER PRIMARY KEY, version INTEGER NOT NULL); INSERT INTO interaction_journal_schema VALUES (1, ${INTERACTION_DB_SCHEMA_VERSION + 1})`)
-  expectCode(() => createInteractionStore(future), "schema-version")
+  expectCode(() => createInteractionStore(future, { projectId: "project-1" }), "schema-version")
   future.close()
 })
 

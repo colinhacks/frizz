@@ -642,8 +642,8 @@ test("post-compaction: a SECOND compaction fires again, and the stamp reads back
   } finally { h.close() }
 })
 
-// The outbox row was this source's only memory of a bump, and terminal rows are pruned past 2,000 per
-// project (wake-store.ts OUTBOX_CAP): forty days of one busy board's traffic. After that the same
+// The outbox row was this source's only memory of a bump, and terminal rows are pruned past 2,100 per
+// project (wake-store.ts OUTBOX_CAP + PRUNE_BATCH): forty days of one busy board's traffic. After that the same
 // compaction minted the same delivery id into an empty slot, and a thread that had rested since was
 // woken to "your context was just compacted". The session row's stamp is the memory now.
 test("post-compaction: the SAME compaction never fires again, even once its outbox row has been pruned", async () => {
@@ -661,7 +661,7 @@ test("post-compaction: the SAME compaction never fires again, even once its outb
     // Another thread's ordinary business: enough terminal rows to push this one's out of the store.
     const outbox = createWakeDeliveryStore(h.storage.scope, { quietWindowMs: 0 })
     const at = Date.now()
-    for (let i = 0; i < 2001; i++) {
+    for (let i = 0; i < 2101; i++) {
       const id = `filler-${i}`
       outbox.enqueue({ id, slug: "busy-neighbour", sessionId: "sid-busy", fenceId: `shell:filler-${i}`, hintKey: `shell:filler-${i}`, message: "m", reason: "filler" }, at + 1000 + i)
       outbox.supersede(id, at + 1000 + i, "filler")

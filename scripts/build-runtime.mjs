@@ -4,6 +4,7 @@
 import { dirname, join } from "node:path";
 import { existsSync, writeFileSync } from "node:fs";
 import { build } from "esbuild";
+import reylo from "reylo/esbuild";
 import { DETACHED_DAEMON_ENTRIES, detachedDaemonOutputName } from "../packages/server/src/detached-daemons.ts";
 import { RUNTIME_NATIVE_EXTERNALS } from "../src/runtime-native-externals.ts";
 
@@ -23,6 +24,7 @@ const shared = {
   },
   external: [...RUNTIME_NATIVE_EXTERNALS, "vite"],
   logLevel: "silent",
+  plugins: [reylo()],
 };
 
 await build({ ...shared, entryPoints: ["src/index.ts"], outfile: output });

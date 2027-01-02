@@ -29,7 +29,7 @@ symlinkSync(join(outside, "wiki"), join(project, "wiki"))
 const db = new Database(join(dir, "ui.db"))
 db.pragma("journal_mode = WAL")
 let iid = 0, cid = 0
-const interactions = createInteractionStore(db, { now: () => new Date(), id: () => `i-${++iid}` })
+const interactions = createInteractionStore(db, { projectId: "live", now: () => new Date(), id: () => `i-${++iid}` })
 const children: import("node:child_process").ChildProcess[] = []
 const spawn: CodexAppServerSpawn = (binary, args, options) => {
   const child = spawnChild(binary, [...args], { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"] })

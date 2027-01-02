@@ -31,7 +31,7 @@ const dir = mkdtempSync(join(tmpdir(), "frizz-live-sandbox-"))
 const db = new Database(join(dir, "ui.db"))
 db.pragma("journal_mode = WAL")
 let iid = 0, cid = 0
-const interactions = createInteractionStore(db, { now: () => new Date(), id: () => `i-${++iid}` })
+const interactions = createInteractionStore(db, { projectId: "live-sandbox", now: () => new Date(), id: () => `i-${++iid}` })
 
 const spawnedPids: number[] = []
 const spawn: CodexAppServerSpawn = (binary, args, options) => {

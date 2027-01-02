@@ -302,6 +302,7 @@ function harness(
   let clientId = 0
   const diagnostics: unknown[] = []
   const interactions = createInteractionStore(db, {
+    projectId: "project-1",
     now: () => now,
     id: () => `interaction-${++interactionId}`,
   })
@@ -2539,7 +2540,7 @@ test("bridge persistence refuses malformed or future authority schemas before sp
   const dir = mkdtempSync(join(tmpdir(), "frizz-codex-app-server-corrupt-"))
   const dbPath = join(dir, "ui.db")
   const db = new Database(dbPath)
-  const interactions = createInteractionStore(db)
+  const interactions = createInteractionStore(db, { projectId: "project-1" })
   db.exec("CREATE TABLE codex_app_server_meta (singleton INTEGER PRIMARY KEY)")
   let spawned = false
   assert.throws(
@@ -2561,7 +2562,7 @@ test("bridge persistence refuses malformed or future authority schemas before sp
 
   const futurePath = join(dir, "future.db")
   const futureDb = new Database(futurePath)
-  const futureInteractions = createInteractionStore(futureDb)
+  const futureInteractions = createInteractionStore(futureDb, { projectId: "project-1" })
   futureDb.exec(`
     CREATE TABLE codex_app_server_schema (singleton INTEGER PRIMARY KEY, version INTEGER NOT NULL);
     INSERT INTO codex_app_server_schema VALUES (1, 2);
@@ -2604,7 +2605,7 @@ function scriptedHostHarness(
   const now = new Date("2026-07-13T12:00:00.000Z")
   let clientId = 0
   const diagnostics: unknown[] = []
-  const interactions = createInteractionStore(db, { now: () => now, id: () => `interaction-${++clientId}` })
+  const interactions = createInteractionStore(db, { projectId: "project-1", now: () => now, id: () => `interaction-${++clientId}` })
   const processes: FakeAppServerProcess[] = []
   const bridges: CodexAppServerBridge[] = []
   /** What each app-server was STARTED with — its process-wide config, as opposed to a thread's bag. */
@@ -3813,7 +3814,7 @@ function lifetimeHarness(options: { running?: boolean } = {}) {
   let clockMs = Date.parse("2026-12-17T10:00:00.000Z")
   let messageId = 0
   const diagnostics: unknown[] = []
-  const interactions = createInteractionStore(db, { now: () => new Date(clockMs), id: () => `interaction-${++messageId}` })
+  const interactions = createInteractionStore(db, { projectId: "project-1", now: () => new Date(clockMs), id: () => `interaction-${++messageId}` })
   /** The project's long-lived app-servers, in the order the bridge started them. */
   const servers: FakeAppServerProcess[] = []
   /** The children started for one reading each. */

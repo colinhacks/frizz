@@ -40,7 +40,7 @@ const env: NodeJS.ProcessEnv = {
 mkdirSync(join(home, ".config/opencode"), { recursive: true })
 writeFileSync(join(home, ".config/opencode/service.json"), JSON.stringify({ port: 20_000 + Math.floor(Math.random() * 20_000) }) + "\n")
 
-const store = createInteractionStore(new Database(":memory:"))
+const store = createInteractionStore(new Database(":memory:"), { projectId: "live-probe" })
 const hub = new OpencodeHub(env)
 // frizzCli is what puts the thread's identity (FRIZZ_THREAD_SLUG, FRIZZ_PROJECT_ID) into a session's shell.
 const frizzCli = { binDir: join(root, "bin"), stateDir: join(root, "state"), projectId: "live-probe" }

@@ -51,6 +51,9 @@ function main(): void {
   }
   const index = openTranscriptIndex(dbPath)
   const readerEntry = resolveDetachedDaemonEntry(import.meta.url, "transcript-search-reader")
+  // From source, the reader's imports reach .sql files, and nothing else it inherits is sure to load them
+  // (dev-bootstrap.ts). In a bundle they are compiled in.
+  const readerFlags = readerEntry.endsWith(".ts") ? [`--import=${new URL("../../../scripts/sql-imports.mjs", import.meta.url).href}`] : []
   let latest: Extract<DaemonRequest, { type: "sync" }> | undefined
   let working = false
   let reader: ChildProcess | undefined
@@ -65,7 +68,7 @@ function main(): void {
       const byKey = new Map(due.map((d) => [d.source.key, d]))
       let inHand: string | undefined
       let started = 0
-      const child = spawn(process.execPath, [readerEntry, dbPath], { stdio: ["ignore", "ignore", "inherit", "ipc"] })
+      const child = spawn(process.execPath, [...readerFlags, readerEntry, dbPath], { stdio: ["ignore", "ignore", "inherit", "ipc"] })
       reader = child
       child.on("message", (reply: ReaderReply) => {
         if (reply.type === "reading") {

@@ -161,7 +161,7 @@ async function codex(): Promise<void> {
   process.env.PATH = `${bin}${delimiter}${process.env.PATH}`
   const db = new Database(join(root, "ui.db"))
   let id = 0
-  const interactions = createInteractionStore(db, { now: () => new Date(), id: () => `i-${++id}` })
+  const interactions = createInteractionStore(db, { projectId: "checks", now: () => new Date(), id: () => `i-${++id}` })
   const bridge = new CodexAppServerBridge({
     projectId: "checks", projectDir: repo, stateDir: root, db, interactions,
     workerConfig: (_slug, session) => codexScratchpadHookConfig(join(plugin, "hooks", "scratchpad.mjs"), session),

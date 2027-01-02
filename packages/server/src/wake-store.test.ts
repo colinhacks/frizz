@@ -197,3 +197,19 @@ test("a window of zero disables the hold", () => {
   assert.equal(outbox.claim("me", T0 + 1_000, T0 + 31_000, 6)?.id, "b")
   storage.close()
 })
+
+test("finished wakes past the cap are deleted a batch at a time, oldest first, and an open one never is", () => {
+  const { storage, outbox } = store(0)
+  outbox.enqueue(wake("open"), T0)
+  const finish = (n: number) => {
+    outbox.enqueue(wake(`w${n}`), T0 + n)
+    outbox.confirm(`w${n}`, T0 + n)
+  }
+  for (let n = 1; n <= 2_101; n++) finish(n)
+  assert.equal(outbox.list().length, 2_102, "a full batch is not past the cap yet when the last one is enqueued")
+  finish(2_102)
+  const kept = outbox.list().map((d) => d.id)
+  assert.equal(kept.length, 2_002, "2,000 finished, the open one and the one just enqueued")
+  assert.deepEqual(kept.slice(0, 2), ["open", "w102"])
+  storage.close()
+})
