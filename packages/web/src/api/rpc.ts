@@ -337,7 +337,7 @@ async function call(name: string, type: ProcType, rawInput?: unknown, opts?: Rpc
   }
   const board = fixedBase === undefined ? shownBoardOf(routed) : null
   const send = async () => {
-    // The board on screen is the one this phone kept: nothing goes out until the server has answered for it.
+    // The board on screen is a kept one (lib/savedBoards.ts): nothing goes out until the server has answered for it.
     if (board !== null && boardIsSaved(board)) {
       await heldFor(board, name, routed)
       opts?.signal?.throwIfAborted()

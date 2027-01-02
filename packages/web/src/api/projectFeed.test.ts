@@ -120,7 +120,8 @@ test("nothing from the project the page has left reaches the UI", async () => {
   }
 
   try {
-    const { store, setBoard } = await import("../store.ts")
+    const { store, setBoard, resetProjectState } = await import("../store.ts")
+    const { boardIsSaved } = await import("../lib/savedBoards.ts")
 
     // 1. THE FEED ANSWERS FOR ITSELF. The router asks "are you already on this project?" and the answer
     //    comes from the module holding the connection — not from a note some component kept, which is
@@ -182,7 +183,21 @@ test("nothing from the project the page has left reaches the UI", async () => {
     fallback.rebindProject()
     assert.equal(FakeEventSource.instances[1]?.url, "/_frizz/beta/events", "the fallback must follow the switch")
 
-    // 5. A BARE `/` THAT FORWARDS reads the board it forwards to, and never the launching project's.
+    // 5. …AND A PROJECT IT HAS SHOWN IS DRAWN FROM THE PAGE, as over the socket, until its stream answers.
+    const beta = FakeEventSource.instances[1]!
+    beta.onmessage!({ data: JSON.stringify({ type: "board", board: board("beta"), seq: 4, bootId: "beta-boot" }) })
+    resetProjectState()
+    here.pathname = "/project/alpha"
+    fallback.rebindProject()
+    assert.equal(store.board, null, "alpha has shown nothing")
+    resetProjectState()
+    here.pathname = "/project/beta"
+    fallback.rebindProject()
+    assert.deepEqual([(store.board as BoardSnapshot | null)?.projectName, boardIsSaved("")], ["beta", true])
+    FakeEventSource.instances.at(-1)!.onmessage!({ data: JSON.stringify({ type: "board", board: board("beta"), seq: 5, bootId: "beta-boot" }) })
+    assert.equal(boardIsSaved(""), false)
+
+    // 6. A BARE `/` THAT FORWARDS reads the board it forwards to, and never the launching project's.
     here.pathname = "/"
     asked.length = 0
     const forwarded = await fresh("forwarded")

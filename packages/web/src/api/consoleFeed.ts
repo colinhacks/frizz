@@ -14,8 +14,8 @@ import { invalidateInteractionQueries } from "./interaction-cache.ts"
 import { rpcFor } from "./rpc.ts"
 import { writeTranscriptPush } from "./transcript-push.ts"
 import { cachedMessages, expandBoardDelta, serverTakes, TranscriptTails, WS_PATCH_QUERY, type ServerTakes } from "./wirePatch.ts"
-import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, readFamiliesOf, readingChildren, readResting, setDoneSource } from "../lib/doneHistory.ts"
-import { boardIsSaved, clearBoardSaved, keepBoard, markBoardSaved, readSavedBoard, stopKeepingBoard } from "../lib/savedBoards.ts"
+import { childrenLeftOut, forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, readFamiliesOf, readingChildren, readResting, setDoneSource } from "../lib/doneHistory.ts"
+import { boardInPage, boardIsSaved, clearBoardSaved, keepBoard, letGoOfBoards, markBoardSaved, readSavedBoard, stopKeepingBoard } from "../lib/savedBoards.ts"
 import { setSessionSource } from "../lib/sessionHistory.ts"
 import { setMessageSource } from "../lib/messageSearch.ts"
 
@@ -215,6 +215,8 @@ class ProjectFeed {
   keyframed = false
   /** Has the server said this project is open? Until then the feed only draws the board this phone kept. */
   started = false
+  // Its threads were drawn from the copy the page had, so only what changed since is asked for.
+  private fromPage = false
   // This project's board without its threads, which live on the merged one: what is kept with them.
   private head: BoardSnapshot | null = null
   private confirmed = false
@@ -256,6 +258,9 @@ class ProjectFeed {
       send: (bootId, seq) => {
         if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ t: "board", bootId, seq } satisfies SocketClientMsg))
       },
+      missed: (bootId, seq) => rpcFor(project).boardDeltas({ bootId, seq }),
+      apply: (event) => this.handleEvent(event),
+      current: () => this.live(),
     })
     // The Done threads this project's board left out are read from it, and land on the merged board keyed.
     setDoneSource(project, {
@@ -287,32 +292,44 @@ class ProjectFeed {
     })
   }
 
-  /** Read the board and open the socket together: the read is the long pole, so it does not wait for hello. */
+  /**
+   * Read the board and open the socket together: the read is the long pole, so it does not wait for hello. A
+   * board the page already had is not read again, only what changed since.
+   */
   start(): void {
     this.started = true
-    this.resume.prefetch()
+    if (this.fromPage) this.resume.catchUp()
+    else this.resume.prefetch()
     this.connect()
   }
 
-  /** Draw this project's threads as this phone last saw them (lib/savedBoards.ts), until its board answers. */
+  /**
+   * Draw this project's threads as this page last showed them or, on a phone that has just opened, as it kept
+   * them on disk (lib/savedBoards.ts), until its board answers.
+   */
   restoreSaved(): void {
-    void readSavedBoard(this.project).then((saved) => {
-      if (!saved || this.closed || this.keyframed) return
-      const { board, bootId, seq } = saved.state
-      if (board.projectSlug && board.projectSlug !== this.project) return
-      if (!this.adoptKeyframe(board, saved.savedAt)) return
-      this.boot = bootId
-      this.seq = seq
-    })
+    const held = boardInPage(this.project)
+    this.fromPage = held !== null && this.drawSaved(held)
+    if (!held) void readSavedBoard(this.project).then((saved) => void (saved && this.drawSaved(saved)))
+  }
+
+  private drawSaved({ state: { board, bootId, seq }, savedAt }: { state: BoardState; savedAt: number }): boolean {
+    if (this.closed || this.keyframed) return false
+    if (board.projectSlug && board.projectSlug !== this.project) return false
+    if (!this.adoptKeyframe(board, savedAt)) return false
+    this.boot = bootId
+    this.seq = seq
+    return true
   }
 
   /** The server vouched for this project's threads on the merged board (api/board-stream.ts `live`). */
   private live(): void {
-    clearBoardSaved(this.project)
+    if (this.resume.behind()) return
+    clearBoardSaved(this.project, this.head?.projectId)
     keepBoard(this.project, () => {
       const union = store.board ?? staged
       if (!union || !this.head || this.boot === null || this.seq < 0 || !active || readingChildren(this.project)) return null
-      const head = { ...this.head }
+      const head = { ...this.head, ...childrenLeftOut(this.project) }
       const threads = union.threads
       const prefix = threadKey(this.project, "")
       return { bootId: this.boot, seq: this.seq, board: () => ({ ...head, threads: threads.filter((t) => t.id.startsWith(prefix)).map(unkeyThread) }) }
@@ -547,11 +564,8 @@ class ProjectFeed {
       noteServerBootId(out.bootId)
       this.failures = 0
       if (this.state !== "open") this.setState("open")
-      // A board read since the request went out (a restart, a resync) is newer than what was asked
-      // about; its own next poll carries it forward.
-      if (this.boot !== held.bootId) return
-      if ("resync" in out) this.resume.resync()
-      else for (const event of out.deltas) this.handleEvent(event)
+      // A board read since (a restart, a resync) is not the one asked about; its own next poll carries it forward.
+      this.resume.caughtUp(held.bootId, out)
     } catch {
       if (this.fellBack) {
         this.failures++
@@ -570,7 +584,7 @@ class ProjectFeed {
         this.subTakes = serverTakes(msg)
         this.takesPing = msg.ping === true
         this.becomeReady()
-        this.resume.hello(msg.bootId)
+        this.resume.hello(msg.bootId, msg.seq)
         // A (re)connect may have missed draft pushes: settle the shared drafts (lib/sharedDrafts.ts).
         if (draftCarrier === this) void sharedDraftSync.reconcile()
         return true
@@ -718,7 +732,7 @@ class ProjectFeed {
     if (!consoleShown() || !active) return false
     mergeKeyframe(store.board ?? (staged ??= emptyUnion()), this.project, board)
     this.head = { ...board, threads: [] }
-    if (savedAt !== undefined) markBoardSaved(this.project, savedAt)
+    if (savedAt !== undefined) markBoardSaved(this.project, savedAt, board.projectId)
     noteBoardKeyframe(this.project, board, savedAt !== undefined)
     // The repo this project's `#123` and commit hashes link to. The merged board carries no project's
     // repo, so this board — the project's own — is the one place that knows it (lib/githubAutolink.ts).
@@ -887,15 +901,11 @@ export function setConsoleProjects(projects: readonly string[], confirmed = true
     draftCarrier = null
     feeds.values().next().value?.carryDrafts()
   }
-  for (const project of wanted) {
-    let feed = feeds.get(project)
-    if (!feed) {
-      feed = new ProjectFeed(project)
-      feeds.set(project, feed)
-      feed.restoreSaved()
-    }
-    if (confirmed && !feed.started) feed.start()
-  }
+  // Every new feed stands before any draws its board: the merged board is shown once none is waited for.
+  const fresh = [...wanted].filter((project) => !feeds.has(project))
+  for (const project of fresh) feeds.set(project, new ProjectFeed(project))
+  for (const project of fresh) feeds.get(project)!.restoreSaved()
+  if (confirmed) for (const feed of feeds.values()) if (!feed.started) feed.start()
   installHealth()
   reportConnection()
   // No project to wait for (none is open) publishes the empty board now; otherwise each board read asks.
@@ -943,6 +953,8 @@ export function startConsoleFeed(): void {
   // A restart keeps the projects it already has, so the set is known; a first start learns it from the
   // route (setConsoleProjects).
   projectsKnown = [...feeds.values()].some((feed) => feed.started)
+  // None of them has answered this start, which the first to draw its board would otherwise show as the whole.
+  for (const feed of feeds.values()) feed.keyframed = false
   for (const feed of feeds.values()) feed.restart()
   store.connection = "connecting"
   if (publishDeadline) clearTimeout(publishDeadline)
@@ -955,6 +967,9 @@ export function startConsoleFeed(): void {
 /** Close every connection and forget the merged board. Leaving the Console for a project calls this. */
 export function stopConsoleFeed(): void {
   if (!active && feeds.size === 0) return
+  // Before anything here is dropped, for the Projects page, which takes the feed with no board to switch to. A
+  // move to a project has let go of them already (store.ts resetProjectState).
+  letGoOfBoards()
   active = false
   projectsKnown = false
   projectsUnread = false

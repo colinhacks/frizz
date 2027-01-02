@@ -8,7 +8,7 @@ import { setMessageSource } from "../lib/messageSearch.ts"
 import { ELSEWHERE } from "../lib/searchScopes.ts"
 import { BoardStream, refreshProjectList } from "./board-stream.ts"
 import { BoardResume } from "./board-resume.ts"
-import { readSavedBoard } from "../lib/savedBoards.ts"
+import { boardInPage, readSavedBoard } from "../lib/savedBoards.ts"
 import { noteServerBootId } from "./boot.ts"
 import { rpc, rpcFor } from "./rpc.ts"
 import { connectSSE, rebindSSEProject, suspendSSE } from "./sse.ts"
@@ -93,6 +93,7 @@ const stream = new BoardStream(
   },
   () => refreshProjectList(qc),
   () => resume.progressed(),
+  () => resume.behind(),
 )
 
 // The list the address check read is the registry as it stands: the rail draws from it at once, rather
@@ -114,15 +115,28 @@ const resume = new BoardResume({
   send: (bootId, seq) => {
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "board", bootId, seq } satisfies SocketClientMsg))
   },
+  missed: (bootId, seq) => rpc.boardDeltas({ bootId, seq }),
+  apply: (event) => stream.handle(event),
+  current: () => stream.live(),
 })
 
-/** Draw the board this phone last saw, if the page is still on that project and has no board yet. */
-function restoreSavedBoard(): void {
+/**
+ * Draw the board this page last showed of its project, and say whether it had one: it needs only what changed
+ * since. A phone that has just opened has none, and draws the one it kept on disk, if it is still on that
+ * project with no board by then.
+ */
+function restoreSavedBoard(): boolean {
   const project = projectSlug()
-  if (!project) return
+  if (!project) return false
+  const held = boardInPage(project)
+  if (held) {
+    stream.restore(held.state, held.savedAt)
+    return stream.held() !== null
+  }
   void readSavedBoard(project).then((saved) => {
     if (saved && feedIsBoundTo(project) && projectSlug() === project) stream.restore(saved.state, saved.savedAt)
   })
+  return false
 }
 
 // The Done threads the page's board read left out are read from the page's own project, and land on its
@@ -261,7 +275,7 @@ function connect(): void {
         // `projects-changed` published while this tab had no socket is caught up here instead. Not on
         // the first generation: the rail's own mount read is at most seconds old.
         if (liveGenerations > 1) refreshProjectList(qc)
-        resume.hello(msg.bootId)
+        resume.hello(msg.bootId, msg.seq)
       }
     } catch (err) {
       console.error("bad /ws message", err)
@@ -740,11 +754,14 @@ export function rebindProject(): void {
   // written for this and never wired up: it sat exported with no caller in the repo, so on any server
   // without `/ws` a project switch left the board fed by the project you just left. Same bug as
   // `0fb8574`, second instance, found while auditing the first.
+  const restored = restoreSavedBoard()
+  // The stream opens with the whole board, which answers for a restored one.
   if (fellBack) rebindSSEProject()
   else {
-    // Read the new project's board now rather than when its socket says hello: the read is the long pole.
-    resume.prefetch()
-    restoreSavedBoard()
+    // Asked for now rather than when the new project's socket says hello: the board is the long pole. One the
+    // page already has needs only what changed since.
+    if (restored) resume.catchUp()
+    else resume.prefetch()
     connect()
   }
 }
