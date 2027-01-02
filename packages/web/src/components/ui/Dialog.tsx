@@ -7,6 +7,11 @@ import { keepMovedFocus, PAGE_CROSS_FADE_DELAY_MS, PAGE_CROSS_MS, PAGE_CROSS_OUT
 import { prefersReducedMotion } from "../../lib/sheet.ts"
 import { Z_DIALOG } from "../../lib/layers.ts"
 
+// ON A PHONE THE DIALOG HANGS FROM THE TOP, not the middle. The on-screen keyboard shrinks only the visual
+// viewport (lib/keyboardInset.ts), so a dialog centered in the layout viewport of a 390x844 phone had its
+// field under the keyboard the field had just summoned.
+export const PHONE_FROM_TOP = "phone:left-3 phone:right-3 phone:top-[calc(env(safe-area-inset-top)+12px)] phone:w-auto phone:max-w-none phone:translate-x-0 phone:translate-y-0"
+
 // Centered modal dialog on Radix. Dark scrim, elevated panel with a soft shadow and a titled
 // header with a close affordance. Shared by the frizz-document viewer and settings.
 //

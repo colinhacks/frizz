@@ -12,7 +12,7 @@ import { Bone, useSkeletonReveal } from "./Skeleton.tsx"
 import { useVisibleHeight } from "../lib/keyboardInset.ts"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { NO_AUTOFILL } from "../lib/autofill.ts"
-import { Dialog } from "./ui/Dialog.tsx"
+import { Dialog, PHONE_FROM_TOP } from "./ui/Dialog.tsx"
 
 /** What an "Add a project" control draws from (useAddProject). */
 export interface AddProject {
@@ -294,10 +294,6 @@ function InsideProjectDialog({ inside, onClose, onAdded }: { inside: FolderInsid
   )
 }
 
-// ON A PHONE THE DIALOG HANGS FROM THE TOP, not the middle. The on-screen keyboard shrinks only the visual
-// viewport (lib/keyboardInset.ts), so a dialog centered in the layout viewport of a 390x844 phone had its
-// field under the keyboard the field had just summoned.
-const PHONE_FROM_TOP = "phone:left-3 phone:right-3 phone:top-[calc(env(safe-area-inset-top)+12px)] phone:w-auto phone:max-w-none phone:translate-x-0 phone:translate-y-0"
 // Under a finger the footer's answers split it at 44px, the target ui/Dialog gives its ×.
 const FOOTER_BUTTON = "flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px] outline-none disabled:opacity-50 phone:min-h-[44px] phone:flex-1 phone:text-[15px] phone:leading-5"
 const FOOTER_DEFAULT = "bg-accent-fill font-medium text-on-accent hover:brightness-110 focus-visible:ring-1 focus-visible:ring-focus-accent-60"
