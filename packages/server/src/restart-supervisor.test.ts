@@ -1398,8 +1398,12 @@ test("setPublicOrigin flips the gate on a running board, and clearing it flips i
     const exchange = await proxied(port, `/?frizz_code=${minted.code}`, publicHeaders)
     assert.equal(exchange.status, 302)
     const session = String(exchange.headers?.["set-cookie"]).split(";")[0]!
-    assert.equal((await proxied(port, "/", { ...publicHeaders, cookie: session })).status, 200)
+    const lastUsed = () => proxy.signedInDeviceList()[0]!.usedAt!
+    proxy.signedInDeviceList()[0]!.usedAt = 1
     assert.equal((await proxied(port, "/", loopback)).status, 200)
+    assert.equal(lastUsed(), 1, "the computer's own tab is not the phone")
+    assert.equal((await proxied(port, "/", { ...publicHeaders, cookie: session })).status, 200)
+    assert.ok(Date.now() - lastUsed() < 60_000, "the phone's request is a use of its sign-in")
 
     proxy.setPublicOrigin(undefined)
     assert.equal(proxy.issueAccessCode(), null)

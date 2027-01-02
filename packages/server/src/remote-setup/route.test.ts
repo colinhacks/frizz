@@ -5,7 +5,7 @@ import { join } from "node:path"
 import test from "node:test"
 import type { RemoteSetupAnswer, RemoteSetupConfig, RemoteSetupContext, RemoteSetupEvent } from "../remote-setup-protocol.ts"
 import { freshClaims } from "./claim.ts"
-import { createRemoteSetupRoute, type RemoteSetupRouteOptions } from "./route.ts"
+import { createRemoteSetupRoute, parseRemoteSetupRequest, type RemoteSetupRouteOptions } from "./route.ts"
 
 // The route between the shell and the server's R menu (route.ts): sessions, the effects the menu asks the
 // shell for, and the wait a screen drawn later rides on. The menu itself is pane.test.ts's; the shell's
@@ -170,4 +170,12 @@ test("what the shell sends is checked before anything reads it", async () => {
     assert.equal((await route.handle(body)).status, 400, JSON.stringify(body))
   }
   assert.equal(route.size(), 0)
+})
+
+test("a device's last use is read from a shell that sends it, and its absence or a bad one costs only that", () => {
+  const device = { id: "s1", label: "Safari on iPhone", createdAt: 1 }
+  const context = { port: 9393, columns: 80, rows: 40, current: null, devices: [{ ...device, usedAt: 2 }, device, { ...device, usedAt: "2" }], sandbox: false }
+  const request = parseRemoteSetupRequest({ protocol: 1, event: { type: "open" }, context })
+  assert.ok(!("error" in request))
+  assert.deepEqual(request.context.devices, [{ ...device, usedAt: 2 }, device, device])
 })

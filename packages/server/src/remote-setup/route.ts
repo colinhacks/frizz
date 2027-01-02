@@ -268,7 +268,7 @@ function parseContext(value: unknown): RemoteSetupContext | undefined {
   const devices: RemoteSetupDevice[] = []
   for (const device of value.devices) {
     if (!isObject(device) || typeof device.id !== "string" || typeof device.label !== "string" || typeof device.createdAt !== "number") return undefined
-    devices.push({ id: device.id, label: device.label.slice(0, 200), createdAt: device.createdAt })
+    devices.push({ id: device.id, label: device.label.slice(0, 200), createdAt: device.createdAt, ...(typeof device.usedAt === "number" ? { usedAt: device.usedAt } : {}) })
   }
   return { port: port as number, columns: sizeOf(value.columns, 80), rows: sizeOf(value.rows, 24), current, devices, sandbox: value.sandbox === true }
 }

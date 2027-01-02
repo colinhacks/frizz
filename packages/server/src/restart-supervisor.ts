@@ -1160,7 +1160,7 @@ export class RestartSupervisorProxy {
    */
   private sessionAccepted(req: IncomingMessage): boolean {
     if (!this.publicOrigin) return !this.relayedSockets.has(req.socket)
-    return this.access.verifySession(readCookie(req.headers.cookie, SESSION_COOKIE))
+    return this.access.admit(readCookie(req.headers.cookie, SESSION_COOKIE))
   }
 
   /**

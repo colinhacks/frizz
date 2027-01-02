@@ -1,5 +1,5 @@
 import { isAnonymousClaimName } from "@frizz/shared/claim"
-import { signedInAgo } from "../access-codes.ts"
+import { deviceSeen } from "../access-codes.ts"
 import { qrAreaOf, renderQrLines } from "../qr.ts"
 import type { RemoteSetupContext, RemoteSetupDevice } from "../remote-setup-protocol.ts"
 import type { CloudflaredProbe, TailscaleProbe } from "./probes.ts"
@@ -159,7 +159,7 @@ function choicesFor(current: CloudConfig | null, devices: RemoteSetupDevice[], g
     ...(current && isRelayConfig(current)
       ? [{ kind: "access" as const, title: "Signed-in devices", blurb: `${accessChoice(current.relayAccess).title}: ${accessChoice(current.relayAccess).blurb}` }]
       : []),
-    ...devices.map((device) => ({ kind: "device" as const, title: device.label, blurb: `signed in ${signedInAgo(device.createdAt)}`, id: device.id })),
+    ...devices.map((device) => ({ kind: "device" as const, title: device.label, blurb: deviceSeen(device), id: device.id })),
     ...(devices.length > 1 ? [{ kind: "sign-out-all" as const, title: "Sign out all", blurb: "" }] : []),
   ]
   if (customNamesOffered()) {
@@ -615,7 +615,7 @@ export function createRemoteSetupPane(options: RemoteSetupPaneOptions): RemoteSe
   const confirmSignOut = (device: Choice, back: Extract<Screen, { name: "menu" }>) => {
     screen = {
       name: "confirm",
-      lines: [`Sign out ${device.title}?`, "", ...wrap(`It ${device.blurb}. To get back in, it needs a new sign-in link from L.`)],
+      lines: [`Sign out ${device.title}?`, "", ...wrap(`${device.blurb.charAt(0).toUpperCase()}${device.blurb.slice(1)}. To get back in, it needs a new sign-in link from L.`)],
       then: () =>
         void (async () => {
           screen = { name: "busy", message: "signing out…" }

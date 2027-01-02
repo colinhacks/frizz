@@ -1,3 +1,4 @@
+import type { RemoteSetupDevice } from "@frizz/server/remote-setup-protocol";
 import type { AccessLink } from "./access-pane.ts";
 import { type CloudConfig, establishCloudConfig } from "./cloud.ts";
 import { frizzGithubLogin, frizzGithubSignIn } from "./github-claim-identity.ts";
@@ -10,7 +11,7 @@ import { createRemoteSetupClient } from "./remote-setup-client.ts";
 /** What the R menu needs of the supervisor: sign-in links and the devices signed in. */
 export interface RemoteMenuSupervisor {
   issueAccessLink(): AccessLink | null;
-  signedInDeviceList(): Array<{ id: string; label: string; createdAt: number }>;
+  signedInDeviceList(): RemoteSetupDevice[];
   signOutDevice(id: string): boolean;
   signOutAllDevices(): number;
   forgetSessionsFor(hostname: string): unknown;

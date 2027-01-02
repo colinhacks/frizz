@@ -484,8 +484,13 @@ test("moving a read-and-answer board to a new frizz.sh setup asks again, with it
   assert.match(lastScreen(out.text()), /❯ Read and answer/)
 })
 
-/** A signed-in device, `hours` after it signed in. */
-const device = (id: string, label: string, hours: number) => ({ id, label, createdAt: Date.now() - hours * 3_600_000 })
+/** A signed-in device, `hours` after it signed in and `usedHours` after it was last used, if that is known. */
+const device = (id: string, label: string, hours: number, usedHours?: number) => ({
+  id,
+  label,
+  createdAt: Date.now() - hours * 3_600_000,
+  ...(usedHours === undefined ? {} : { usedAt: Date.now() - usedHours * 3_600_000 }),
+})
 
 /** A board whose signed-in devices are `held`; the sign-outs it was asked for land in `signedOut`. */
 function withDevices(held: Array<ReturnType<typeof device>>, overrides: BuildOptions = {}) {
@@ -524,6 +529,18 @@ test("each signed-in device is a row of its own under Devices, named by its brow
   assert.doesNotMatch(screen, /remote devices? signed in/, "no count standing in for the list")
 })
 
+test("a device whose last use is known gives it beside its sign-in, in its row and before it is signed out", () => {
+  const { pane, out } = withDevices([device("s1", "Safari on iPhone", 50, 3), device("s2", "Chrome on macOS", 50)])
+  pane.open()
+  const agesIn = (text: string | undefined) => text?.match(/\d+[mhd] ago/g)
+  const rows = lastScreen(out.text()).split("\n")
+  assert.deepEqual(agesIn(rows.find((row) => row.includes("Safari on iPhone"))), ["3h ago", "2d ago"])
+  assert.deepEqual(agesIn(rows.find((row) => row.includes("Chrome on macOS"))), ["2d ago"], "no use recorded: its sign-in alone")
+  pane.key("7")
+  pane.key("\r")
+  assert.deepEqual(agesIn(lastScreen(out.text())), ["3h ago", "2d ago"])
+})
+
 test("on the relay, what a device may do is a section of its own, apart from the devices", () => {
   const { pane, out } = withDevices([device("s1", "Safari on iPhone", 3)], { current: () => ({ hostname: "ada.frizz.sh", claim: "ada", serve: "relay" }) })
   pane.open()
@@ -540,7 +557,7 @@ test("a device's row asks before it signs that one device out, and escape keeps 
   pane.key("7")
   pane.key("\r")
   const asked = lastScreen(out.text())
-  assert.match(prose(asked), /^Sign out Safari on iPhone\? It signed in 3h ago\. To get back in, it needs a new sign-in link from L\./)
+  assert.match(prose(asked), /Safari on iPhone.*3h ago/)
   assert.match(asked, /enter sign out · esc back/)
   assert.deepEqual(signedOut, [], "nothing is signed out by choosing the row")
   pane.key("\x1b")

@@ -35,6 +35,8 @@ export interface RemoteSetupDevice {
   id: string
   label: string
   createdAt: number
+  /** Absent when no use is recorded, and from a shell that does not send it. */
+  usedAt?: number
 }
 
 /** What only the shell knows, sent with every request, so the menu always draws what is true now. */
