@@ -189,6 +189,8 @@ import {
   ProviderQuota,
   OpencodeUsage,
   QuotaSnapshot,
+  UseAccountInput,
+  UseAccountResult,
   MachineStatus,
   AuthSnapshot,
   AccountLogoutInput,
@@ -8163,6 +8165,17 @@ export function createRouter(ctx: AppContext) {
       input: z.object({ force: z.union([z.boolean(), z.enum(["claude", "codex"])]).optional() }).strict().optional(),
       output: QuotaSnapshot,
       handler: async ({ input }) => withHelperAccounts(await readQuota({ claudeBin: ctx.claudeBin, codexBin: ctx.codexBin, force: input?.force }), ctx.accountHelper),
+    }),
+
+    // "Use this account" on the usage card: the account helper makes the account the human picked active, and
+    // every thread the old one stopped continues on it. The one thing about an account the human cannot ask
+    // an agent for: with the account in use refused, no agent runs.
+    useAccount: mutation({
+      input: UseAccountInput,
+      output: UseAccountResult,
+      handler: async ({ input }) => ctx.accountHelper
+        ? ctx.accountHelper.use(input.provider, input.id)
+        : { outcome: "none" as const, reason: "No account helper is set up" },
     }),
 
     // This machine's disk, uptime, processor, memory and battery, for Settings' readings of it on the phone and the
