@@ -326,6 +326,11 @@ test("while an iPhone's new-thread page waits for the keyboard, Escape closes it
     assert.deepEqual(left, [], "the page is gone, and the field holding the keyboard with it")
 
     const arrived = () => page.waitForFunction(() => document.activeElement?.closest("[role=dialog]") != null, { timeout: 5_000 })
+    // A page that asked for no keyboard says nothing of whether one comes: the next still waits.
+    await page.click("[data-fixture-open-with-files]")
+    await arrived()
+    await page.keyboard.press("Escape")
+    await page.waitForSelector("[role=dialog]", { hidden: true, timeout: 2_000 })
     assert.equal(await phaseSoonAfterTheTap(), "entering")
     await page.touchscreen.tap(195, 700)
     await arrived()

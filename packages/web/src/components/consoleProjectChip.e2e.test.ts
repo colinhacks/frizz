@@ -152,7 +152,7 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
     await page.evaluate(async () => {
       const store = "/src/store.ts"
       const { openNewThread } = await import(/* @vite-ignore */ store)
-      openNewThread()
+      openNewThread({ typing: true })
     })
     await page.waitForSelector(`[role="dialog"] ${CHIP}[data-console-project-chip="${clicked}"]`)
     assert.equal(await page.evaluate((chip) => {

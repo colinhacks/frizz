@@ -30,6 +30,7 @@ import { useVisibleHeight } from "../lib/keyboardInset.ts"
 import { useBackClosesLayer } from "../lib/backDismiss.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { useTouchPrimary } from "../lib/touch.ts"
+import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { searchDone, type DoneSearch } from "../lib/doneHistory.ts"
 import { openOlderSession, searchSessions, type OlderSessionHit, type SessionSearch } from "../lib/sessionHistory.ts"
 import { requestMessageJump } from "../lib/messageJump.ts"
@@ -98,6 +99,7 @@ function PaletteDialog() {
   // the keyboard shrinks only the visual viewport (lib/keyboardInset.ts), so a list sized in `vh` ran on
   // under it, as AddProjectDialog's folder browser does not.
   const touch = useTouchPrimary()
+  const readAndAnswer = useReadAndAnswerHost() !== null
   const phone = useIsMobile()
   const visibleHeight = useVisibleHeight(touch && snap.showPalette)
 
@@ -342,7 +344,7 @@ function PaletteDialog() {
           <Command.Group heading="Actions" className="cmdk-group">
             {/* "Home" died with the Home view (the dispatch box is always visible on the queue);
                 "New thread" opens the anywhere-modal. Queue remains as the way back from a status list. */}
-            <Item value="new thread create home" onSelect={() => run(() => openNewThread())}>
+            <Item value="new thread create home" onSelect={() => run(() => openNewThread({ typing: !readAndAnswer }))}>
               {/* The plus's ink fills its box's middle, so at the phone's 15px rows the shared half pixel sets it
                   0.75px low (real 2x, 2026-12-07); lifted 0.5px there, it reads +0.25px. */}
               <ActionIcon><Plus size={14} className="phone:-translate-y-[0.5px]" /></ActionIcon>

@@ -161,6 +161,10 @@ function PhonePage() {
       <button type="button" data-fixture-open-new-thread onClick={() => { holdKeyboard(); setOpen(true) }} className="rounded-md border border-border px-3 py-1.5 text-[14px] text-fg">
         New
       </button>
+      {/* As the phone board's long-press on its + opens it, after the tap: no keyboard is asked for. */}
+      <button type="button" data-fixture-open-with-files onClick={() => setOpen(true)} className="ml-2 rounded-md border border-border px-3 py-1.5 text-[14px] text-fg">
+        New with files
+      </button>
       {sidebar && (
         <>
           <button

@@ -134,7 +134,8 @@ export function holdKeyboard(): void {
  */
 export function handKeyboardTo(el: HTMLInputElement | HTMLTextAreaElement | null | undefined): void {
   const typed = standIn?.value
-  comes = keyboardUp()
+  // Only of a keyboard that was asked for: a page opened with files has none to wait for, and says nothing of the next.
+  if (standIn) comes = keyboardUp()
   el?.focus({ preventScroll: true })
   dropStandIn()
   if (!el || !typed) return

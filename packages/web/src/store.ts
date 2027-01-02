@@ -169,15 +169,16 @@ export const store = proxy({
 export const newThreadIntake = new FileIntakeHandle()
 
 /** `files`: start the thread with these attached — the phone board's long-press on its + (PhoneNewThreadSheet).
- *  `typing: false` on a read-and-answer session, whose page has no prompt to raise a keyboard for. */
-export function openNewThread(files?: File[], { typing = true }: { typing?: boolean } = {}): void {
+ *  `typing`: whether the page has a prompt to raise the keyboard for, which a read-and-answer session's has not. Every
+ *  way in says which: until 2027-01-02 it was an option, and the phone's search left it out. */
+export function openNewThread(start: { files: File[] } | { typing: boolean }): void {
   // A phone's page slides up from below the screen, and its prompt takes the focus once it has arrived:
   // until then a stand-in on screen holds the keyboard this tap raises (lib/focusInTap.ts holdKeyboard).
   // Not with files: they come from a picker or the clipboard, after the tap, when no keyboard can be raised.
   // Files an earlier start held for a page that never mounted are dropped first: they belong to no thread now.
   newThreadIntake.drop()
-  if (files?.length) newThreadIntake.give(files)
-  else if (typing && isMobileViewport()) holdKeyboard()
+  if ("files" in start) newThreadIntake.give(start.files)
+  else if (start.typing && isMobileViewport()) holdKeyboard()
   store.showNewThread = true
 }
 
