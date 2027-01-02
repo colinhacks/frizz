@@ -1,4 +1,5 @@
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent, type TransitionEvent } from "react"
+import { keyboardRising } from "./focusInTap.ts"
 import { prefersReducedMotion } from "./sheet.ts"
 import { noteLayerLeft } from "./steadyPress.ts"
 
@@ -95,11 +96,7 @@ export const SheetPresence = memo(function SheetPresence({ children, onPresenceC
  * The phase a sheet draws as `data-sheet-phase`, and the handler its panel calls when a transition ends.
  * `animated: false` (the desktop's new-thread dialog, which does not move) leaves at once.
  */
-export function useSheetPhase({ animated = true, after }: {
-  animated?: boolean
-  /** What the entrance waits for, read once as the panel mounts: nothing, when it returns undefined. */
-  after?: () => Promise<void> | undefined
-} = {}): {
+export function useSheetPhase({ animated = true }: { animated?: boolean } = {}): {
   phase: SheetPhase
   /** The entrance has finished: the panel is where it rests, and what is measured or focused in it is
    *  where it will stay. */
@@ -108,17 +105,18 @@ export function useSheetPhase({ animated = true, after }: {
 } {
   const exit = useContext(SheetExitContext)
   const leaving = exit?.leaving ?? false
-  // Open on the next frame: a sheet mounted already open would skip its entrance.
+  // Open on the next frame: a sheet mounted already open would skip its entrance. One whose tap asked for the
+  // keyboard waits below the screen until that is coming up, since Safari draws nothing before then (lib/focusInTap
+  // keyboardRising).
   const [entered, setEntered] = useState(false)
-  const afterRef = useRef(after)
   useEffect(() => {
     let raf = 0
     let gone = false
     const enter = () => {
       if (!gone) raf = requestAnimationFrame(() => setEntered(true))
     }
-    const first = afterRef.current?.()
-    if (first) void first.then(enter)
+    const rising = animated ? keyboardRising() : undefined
+    if (rising) void rising.then(enter)
     else enter()
     return () => {
       gone = true
@@ -151,7 +149,8 @@ export function useSheetPhase({ animated = true, after }: {
   }, [])
   useEffect(() => {
     if (!leaving) return
-    if (!animated) {
+    // One closed before it entered is still below the screen, with no transition to end.
+    if (!animated || !entered) {
       exitedRef.current?.()
       return
     }

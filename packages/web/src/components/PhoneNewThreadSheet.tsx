@@ -52,7 +52,7 @@ export const PhoneNewThreadFab = memo(function PhoneNewThreadFab({ bottomOffset 
         type="button"
         data-mobile-new-thread
         aria-label="New thread"
-        onClick={() => openNewThread()}
+        onClick={() => openNewThread(undefined, { typing: !readAndAnswer })}
         // No callout, no text selection: a hold on the + is the attach gesture.
         style={{ WebkitTouchCallout: "none", WebkitUserSelect: "none", userSelect: "none", right: FAB_GAP_PX, bottom: `calc(${bottomOffset + FAB_GAP_PX}px + env(safe-area-inset-bottom))`, width: FAB_PX, height: FAB_PX }}
         className={`button-outline fixed ${Z_CHROME} flex items-center justify-center rounded-full bg-fg text-bg shadow-[0_6px_18px_rgb(0_0_0/0.22)] active:brightness-90`}

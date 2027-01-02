@@ -74,14 +74,8 @@ export function MobileBottomSheet({
   usePageCrossing(scrollKey, { scroller: () => scroller, active: phase === "open", sheet: content })
   const opensAtRef = useRef(opensAt)
   opensAtRef.current = opensAt
-  const placed = useRef<HTMLDivElement | null>(null)
   useLayoutEffect(() => {
     if (!scroller) return
-    // A scroller that has just mounted is at its top already. Writing that to it laid the whole page out inside the
-    // tap that opened the sheet, before its first frame.
-    const mounted = placed.current !== scroller
-    placed.current = scroller
-    if (mounted && !opensAtRef.current) return
     scroller.scrollTop = 0
     scroller.scrollTop = opensAtRef.current?.(scroller) ?? 0
   }, [scrollKey, scroller])
