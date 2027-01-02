@@ -145,6 +145,17 @@ export function QuotaGauge({ placement = "row" }: { placement?: GaugePlacement }
   const [open, setOpen] = useState(false)
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const button = useRef<HTMLButtonElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  // THE KEYBOARD'S WAY IN AND OUT. Focus on the gauge opens the panel and stays put, so Enter steps into it, where the
+  // account rows are controls, and Escape steps back out. `entering` is an Enter that found the panel shut and
+  // waits for it to mount; `leaving` is focus coming back to the gauge, which must not open it again.
+  const entering = useRef(false)
+  const leaving = useRef(false)
+  const enterPanel = () => {
+    entering.current = panel.current === null
+    const first = panel.current?.querySelector<HTMLElement>("button:not(:disabled), [tabindex='0']")
+    ;(first ?? panel.current)?.focus()
+  }
   useEffect(() => () => clearTimeout(closeTimer.current), [])
 
   const recheck = () => {
@@ -234,9 +245,10 @@ export function QuotaGauge({ placement = "row" }: { placement?: GaugePlacement }
           onPointerEnter={(event) => { if (event.pointerType !== "touch") openNow() }}
           onPointerLeave={(event) => { if (event.pointerType !== "touch") closeSoon() }}
           // Keyboard reaches the same panel the pointer does: tab to the gauge and the breakdown shows.
-          onFocus={openNow}
-          onClick={() => {
+          onFocus={() => { if (!leaving.current) openNow() }}
+          onClick={(event) => {
             openNow()
+            if (event.detail === 0) enterPanel() // no pointer pressed it: Enter, Space or a screen reader
             // The CLICK is the recheck — a true server-side cache bypass, not a replay of the last cached failure
             // with a decorative spinner. The hover is not: it shows the reading the 30s poll already holds,
             // because a forced Claude read spends the usage endpoint's per-token budget (about one request in
@@ -276,8 +288,22 @@ export function QuotaGauge({ placement = "row" }: { placement?: GaugePlacement }
         onMouseLeave={closeSoon}
         onInteractOutside={keepGaugeInteractions}
         // Hover opened it, so focus stays where the operator left it: pulling focus into the panel would steal
-        // the caret from the prompt box the pointer merely passed over.
-        onOpenAutoFocus={(event) => event.preventDefault()}
+        // the caret from the prompt box the pointer merely passed over. Enter on a shut panel is the one that asks.
+        ref={panel}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          if (entering.current) enterPanel()
+        }}
+        onEscapeKeyDown={(event) => {
+          event.stopPropagation() // this panel's Escape, not the window's (ui/Popover.tsx)
+          // <body> too: the button a pick just grayed out has let go of its focus.
+          leaving.current = document.activeElement === document.body || (panel.current?.contains(document.activeElement) ?? false)
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          if (leaving.current) button.current?.focus()
+          leaving.current = false
+        }}
         // Any provider can bring an account list, not just the one the dial reads. Give addresses room beside
         // the countdowns, up to the space Radix found on this side of the anchor: a list with one window needs
         // less of it, and at the two-window width left a wide gap between each address and its number. The second
