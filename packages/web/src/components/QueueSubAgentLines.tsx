@@ -1,7 +1,7 @@
 import type { SubAgentView } from "@frizz/shared"
 import { pushSubAgentDrawer } from "../store.ts"
 import { visibleChildOps } from "../lib/childOps.ts"
-import { childOpDismisser } from "../lib/dismissChildOp.ts"
+import { useChildOpDismisser } from "../lib/dismissChildOp.ts"
 import { heldCallback, heldKey } from "../lib/heldCallback.ts"
 import { ChildOpRow } from "./ChildOpRow.tsx"
 
@@ -38,6 +38,7 @@ export function QueueSubAgentLines({
   className?: string
   density?: "card" | "panel"
 }) {
+  const childOpDismisser = useChildOpDismisser()
   const visible = visibleChildOps(subAgents, "card")
   if (visible.length === 0) return null
   return (

@@ -6,6 +6,7 @@ import { ConsoleSidebar } from "./components/ConsoleSidebar.tsx"
 import { Sidebar } from "./components/Sidebar.tsx"
 import { PaneLayout } from "./components/ThreadPane.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
+import { SUPERVISOR_STATUS_KEY } from "./api/supervisorStatus.ts"
 import { setConsoleGroup } from "./lib/consoleBoard.ts"
 import { threadKey } from "./lib/threadKey.ts"
 import { store } from "./store.ts"
@@ -123,6 +124,7 @@ const json = (result: unknown) => new Response(JSON.stringify({ result }), { hea
 const nativeFetch = window.fetch.bind(window)
 window.fetch = async (input, init) => {
   const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, window.location.origin)
+  if (url.pathname === "/_frizz/control/status") return new Response(JSON.stringify({ protocol: 1, state: "ready", updateRestart: false }), { headers: { "content-type": "application/json" } })
   const rpc = /^\/_frizz\/(?:[\w-]+\/)?rpc\/(\w+)/.exec(url.pathname)?.[1]
   if (!rpc) return nativeFetch(input, init)
   if (rpc === "projectsList") return json(projects)
@@ -135,7 +137,7 @@ window.fetch = async (input, init) => {
 
 declare global {
   interface Window {
-    __sidebarFixture: { delta(): void; retitle(): void; rest(): void; subagent(): void; start(): void }
+    __sidebarFixture: { delta(): void; retitle(): void; rest(): void; subagent(): void; start(): void; poll(): void }
   }
 }
 /** Thread `i` with `fields` changed and every other field the same object, as a patched delta leaves it. */
@@ -162,6 +164,10 @@ window.__sidebarFixture = {
     const t = threads[0]!
     patch(0, { subAgents: [...t.subAgents, { id: `toolu_more_${++tick}`, label: "Audit more", subagentType: "general-purpose", startedAt: at(0), state: "running" }] })
   },
+  /** The launcher answers its status poll again, with the same state. The page asks every 8s. */
+  poll() {
+    void queryClient.refetchQueries({ queryKey: SUPERVISOR_STATUS_KEY })
+  },
   /** A thread starts in beta: its block and the Running count move. */
   start() {
     threads = [...threads, running("beta", `beta-new-${threads.length}`)]
@@ -169,8 +175,9 @@ window.__sidebarFixture = {
   },
 }
 
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
 createRoot(document.getElementById("root")!).render(
-  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })}>
+  <QueryClientProvider client={queryClient}>
     <TooltipProvider>
       <MemoryRouter initialEntries={[consoleSurface ? "/console" : "/project/alpha"]}>
         <div className="relative h-dvh overflow-clip bg-bg text-fg text-sm">

@@ -101,8 +101,10 @@ test("every child-operation surface offers the dismiss ×, through the one share
   // guard against a surface silently dropping the control again, and against one of them growing its
   // own dismiss call: `childOpDismisser` is where the direct-child / has-an-id rule lives, and a local
   // `rpc.stopBackgroundOp` would route around it.
-  for (const file of ["components/QueueSubAgentLines.tsx", "components/Sidebar.tsx", "components/ChatView.tsx"]) {
+  for (const file of ["components/QueueSubAgentLines.tsx", "components/Sidebar.tsx", "components/ChatView.tsx", "components/threadWorkGroups.tsx"]) {
     const source = readFileSync(join(SRC, file), "utf8")
+    // Through the hook, which withholds the × from a read-and-answer session.
+    assert.match(source, /const childOpDismisser = useChildOpDismisser\(\)/, `${file} must take the dismisser from useChildOpDismisser`)
     assert.match(source, /onDismiss=\{childOpDismisser\(/, `${file} must pass the shared dismisser to its ChildOpRow`)
   }
   const callers = sourceFiles(SRC).filter((path) => /\brpc\.stopBackgroundOp\(/.test(readFileSync(path, "utf8")))

@@ -50,7 +50,7 @@ import { ThreadActionsSheet, useModelEffortLabel } from "./MobileThreadActionsSh
 // opened from that board said nowhere whose it was. Before the model and effort, which is what gives way
 // when the line runs out.
 //
-// The rest of what the desktop header and the prompt box's rail hold — Goal, the registered files, Pin,
+// The rest of what the desktop header and the prompt box's rail hold — Goal, what the thread has running, the registered files, Pin,
 // Rename, Copy link, Fork, and Retry / Restart worker where the header offers them — is in the ⋯ sheet
 // (ThreadActionsSheet). Snooze and Mark done are the bottom bar's (PhoneBarMenu).
 export function MobileThreadHeader({ slug, onClose }: { slug: string; onClose: () => void }) {
@@ -158,7 +158,7 @@ export function MobileThreadHeader({ slug, onClose }: { slug: string; onClose: (
       </button>
       {/* Mark as done and Snooze from the sheet leave the thread the way the bottom bar's do — the next
           thread that needs you, or back to the board — not the desktop close (lib/mobileTriage). */}
-      <SheetPresence>{sheetOpen && <ThreadActionsSheet slug={slug} underHeader={{ modelInView: !subtitleClipped, barActs }} onClose={() => setSheetOpen(false)} onFiled={() => leaveFiledThread(slug, listedAtOpen.current)} />}</SheetPresence>
+      <SheetPresence>{sheetOpen && <ThreadActionsSheet slug={slug} underHeader={{ modelInView: !subtitleClipped, barActs }} messages={transcript.data?.messages} onClose={() => setSheetOpen(false)} onFiled={() => leaveFiledThread(slug, listedAtOpen.current)} />}</SheetPresence>
     </header>
   )
 }

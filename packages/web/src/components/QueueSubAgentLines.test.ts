@@ -1,12 +1,13 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { createElement } from "react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { renderToStaticMarkup } from "react-dom/server"
 import { QueueSubAgentLines } from "./QueueSubAgentLines.tsx"
 import { effortLabel } from "../lib/options.ts"
 
 test("queue cards show BOTH running and stale child work, and no model+effort tag", () => {
-  const html = renderToStaticMarkup(createElement(QueueSubAgentLines, {
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(QueueSubAgentLines, {
     slug: "parent-thread",
     subAgents: [
       {
@@ -23,7 +24,7 @@ test("queue cards show BOTH running and stale child work, and no model+effort ta
         state: "stale",
       },
     ],
-  }))
+  })))
 
   assert.match(html, /data-queue-subagents/)
   assert.match(html, /Complete GVS fix differential repro/)

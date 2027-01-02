@@ -96,8 +96,14 @@ export function readAndAnswerHost(status: FrizzSupervisorStatus | null | undefin
   return status?.remoteAccess === "read-and-answer" ? status.remoteHost ?? ANY_HOST : null
 }
 
+const pageHref = () => (typeof location === "undefined" ? undefined : location.href)
+const selectReadAndAnswerHost = (status: StampedSupervisorStatus | null) => readAndAnswerHost(status, pageHref())
+
+// Selected, so a caller re-renders when the limit changes and not on every poll: each answer is stamped, so no
+// two are equal. Every sidebar row that lists sub-agents asks this (useChildOpDismisser).
 export function useReadAndAnswerHost(): string | null {
-  return readAndAnswerHost(useSupervisorStatus().data, typeof location === "undefined" ? undefined : location.href)
+  const { data } = useQuery({ ...supervisorStatusQueryOptions, select: selectReadAndAnswerHost })
+  return data === undefined ? readAndAnswerHost(undefined, pageHref()) : data
 }
 
 let wakeClient: QueryClient | null = null

@@ -2,10 +2,8 @@ import { ExternalLink, File, FileDiff, FileMinus, FilePlus, FileText, Folder } f
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useSnapshot } from "valtio"
-import { isDirectSubAgent, type EditedFile, type ScratchFiles, type ThreadLinkView, type ThreadView, type WorktreeChangedFile, type WorktreeChanges } from "@frizz/shared"
-import { useChildThreads, useHomeDir, useMissingChildThreads, useProjectDir, useTranscript, type TranscriptData } from "../hooks.ts"
-import { shellWatched, threadOps } from "../lib/threadOps.ts"
-import { childOpDismisser } from "../lib/dismissChildOp.ts"
+import { type EditedFile, type ScratchFiles, type ThreadLinkView, type ThreadView, type WorktreeChangedFile, type WorktreeChanges } from "@frizz/shared"
+import { useHomeDir, useProjectDir, useTranscript, type TranscriptData } from "../hooks.ts"
 import { editedFileTree, flattenEditedFileTree } from "../lib/editedFileTree.ts"
 import { newestFileChangeKey } from "../lib/editedFilesRefresh.ts"
 import { DrawnRefreshGate, onReturnToApp, refreshThreadFiles, refreshThreadFilesOnReturn } from "../lib/threadFilesRefresh.ts"
@@ -17,8 +15,8 @@ import { useNowMs } from "../lib/liveClock.ts"
 import { splitPath, tildePath } from "../lib/paths.ts"
 import { prefs } from "../lib/prefs.ts"
 import { PRIMER } from "../lib/primer.ts"
-import { AgentRow, BgShellRow, ChildThreadRow, childThreadRowView, CommandWatchRow, GithubWatchRow, MissingChildThreadRow, ON_CAP, ROW_INSET, TimerRow, WaitGrid, WaitRow, type WaitGroup } from "./AwaitingBackgroundCard.tsx"
-import { transcriptBackgroundShells } from "../lib/transcriptShells.ts"
+import { ON_CAP, ROW_INSET, WaitGrid, WaitRow, type WaitGroup } from "./AwaitingBackgroundCard.tsx"
+import { useThreadWorkGroups } from "./threadWorkGroups.tsx"
 import { useAsideRailRows } from "./AsideRail.tsx"
 
 // THE FULLSCREEN PAGE'S OPERATIONAL RAIL — what is going on in this thread, listed beside the transcript
@@ -437,25 +435,11 @@ function FocusRailRows({ thread, transcript, centred, view, updateView }: { thre
   const scratch = transcript?.scratch
   const changeHeads = changesHeads(changes)
   const homeDir = useHomeDir()
-  // THE ROWS ARE lib/threadOps' — what the line of counts over the prompt box and its panels list, by the
-  // same rules, because on /full this rail is that line's replacement (ff185621) and a row it drops is
-  // shown nowhere. All but the human's to-dos, which beside this rail the line keeps drawing (ChatView
-  // TODO_ONLY): they are the reader's work, not the agent's. The shells include the transcript's: a Codex background exec is transcript-native and
-  // the board reports none for it (lib/transcriptShells). A STALE child — quiet past its
-  // window — and a STALE shell — a process the OS confirmed gone — stay listed, and their rows say so
-  // (AgentRow, BgShellRow). Each agent and shell row carries the strip's stop/clear ×, under its gate,
-  // and a shell a watch names says so in its tooltip, as the strip's row does (shellWatched).
-  const transcriptShells = useMemo(() => transcriptBackgroundShells(transcript?.messages ?? []), [transcript?.messages])
-  // The thread's CHILD THREADS, the same list its rail rows and the counts over its prompt box draw.
-  const childThreads = useChildThreads(thread.id)
-  const missingChildren = useMissingChildThreads(thread.id)
-  const { agents: unresolved, children, shells, prs, issues, runs, commands, timers } = threadOps(thread, transcriptShells, childThreads)
-  const isWatched = shellWatched(thread)
-  // ONE LEVEL of children: the rail's rows are the awaiting card's table (AgentRow), which draws no tree,
-  // where the panel over a prompt box indents a child's own children under it (ChildOpRow `depth`). A
-  // RESTED child is one whose own run ended while sub-agents it dispatched are still working (the server
-  // emits it only while that fan-out runs, tailer anchorRoots), so it stands for its branch here.
-  const agents = unresolved.filter(isDirectSubAgent)
+  // What the line of counts over the prompt box and its panels list, by the same rules, because on /full this
+  // rail is that line's replacement (ff185621) and a row it drops is shown nowhere. All but the human's
+  // to-dos, which beside this rail the line keeps drawing (ChatView TODO_ONLY): they are the reader's work,
+  // not the agent's.
+  const workGroups = useThreadWorkGroups(thread, transcript?.messages)
   // The thread's side questions (AsideRail), on a thread that has them.
   const asideRows = useAsideRailRows(thread, now, view.asidesOpen, updateView)
   const { railFilesCollapsed, railChangesCollapsed, railScratchCollapsed } = useSnapshot(prefs)
@@ -473,18 +457,7 @@ function FocusRailRows({ thread, transcript, centred, view, updateView }: { thre
   const groups: WaitGroup[] = [
     // FIRST: the human's own questions, whose answer is what they are waiting to read (2026-12-04).
     { head: "Asides", rows: asideRows },
-    { head: "Sub-agents", rows: agents.map((a) => <AgentRow key={a.id ?? a.label} agent={a} slug={thread.id} now={now} onDismiss={childOpDismisser(thread.id, a)} />) },
-    // Beside the sub-agents they resemble, as the counts over a prompt box order them (lib/queueOpsCounts).
-    { head: "Child threads", rows: [
-      ...children.map((c) => <ChildThreadRow key={c.id} {...childThreadRowView(c)} now={now} />),
-      ...Array.from({ length: missingChildren }, (_, i) => <MissingChildThreadRow key={`missing-${i}`} index={i} />),
-    ] },
-    { head: "Background shells", rows: shells.map((s) => <BgShellRow key={s.id ?? s.label} shell={s} slug={thread.id} now={now} onDismiss={childOpDismisser(thread.id, s, "SHELL")} watched={isWatched(s)} />) },
-    { head: "Pull requests", rows: prs.map((w) => <GithubWatchRow key={w.id} watch={w} />) },
-    { head: "Issues", rows: issues.map((w) => <GithubWatchRow key={w.id} watch={w} />) },
-    { head: "Workflow runs", rows: runs.map((w) => <GithubWatchRow key={w.id} watch={w} />) },
-    { head: "Monitors", rows: commands.map((w) => <CommandWatchRow key={w.id} watch={w} slug={thread.id} now={now} />) },
-    { head: "Timers", rows: timers.map((w) => <TimerRow key={w.id} watch={w} slug={thread.id} now={now} />) },
+    ...workGroups,
     // Saved references, not waits, so they follow every live row. Ahead of the edited files, though:
     // the worker chose these for the human to keep at hand, and the tree can run to dozens of rows.
     { head: "Files and links", rows: (thread.links ?? []).map((l) => <SavedLinkRow key={l.id} link={l} />) },

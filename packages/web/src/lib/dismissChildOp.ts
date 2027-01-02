@@ -1,5 +1,6 @@
 import { isDirectSubAgent } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
+import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { showToast } from "../store.ts"
 import { heldCallback, heldKey } from "./heldCallback.ts"
 
@@ -39,6 +40,14 @@ export function dismissChildOp(slug: string, id: string, kind: "AGENT" | "SHELL"
       showToast(`Couldn’t stop: ${(error instanceof Error ? error.message : String(error)).slice(0, 100)}`, { duration: 7000 })
     })
 }
+
+// What a surface calls. The server refuses a clear from a read-and-answer session (remote-gate.ts), so its
+// rows carry no ×.
+export function useChildOpDismisser(): typeof childOpDismisser {
+  return useReadAndAnswerHost() === null ? childOpDismisser : noDismisser
+}
+
+const noDismisser: typeof childOpDismisser = () => undefined
 
 // WHICH rows may carry the ×, on every surface. Three independent reasons to withhold it, and the
 // rule is simple: hide the control if it cannot do what it promises. A shell’s × once cleared the row

@@ -21,7 +21,7 @@ import { ChildOpRow } from "./ChildOpRow.tsx"
 import { ChildThreadRows } from "./ChildThreadRows.tsx"
 import { visibleChildOps } from "../lib/childOps.ts"
 import { railChildThread } from "../lib/childThreads.ts"
-import { childOpDismisser } from "../lib/dismissChildOp.ts"
+import { useChildOpDismisser } from "../lib/dismissChildOp.ts"
 import { heldCallback, heldKey } from "../lib/heldCallback.ts"
 import { MarkAsButton } from "./MarkAsButton.tsx"
 import { DispatchForm } from "./NewThreadModal.tsx"
@@ -1384,6 +1384,7 @@ function childOpTitle(s: { label: string; subagentType?: string }): string {
 // to be passed in, where `memo` compares it too. Until 2026-12-18 every row's sub-agent list re-rendered with
 // the rail on each delta to any thread, a few thousand renders every 15s with a dozen threads running.
 export const SubAgentRows = memo(function SubAgentRows({ parent, subAgents }: { parent: string; subAgents: ThreadView["subAgents"] }) {
+  const childOpDismisser = useChildOpDismisser()
   const subs = visibleChildOps(subAgents ?? [], "rail")
   const childThreads = useChildThreads(parent).filter(railChildThread)
   if (subs.length === 0 && childThreads.length === 0) return null
