@@ -46,13 +46,16 @@ test("a linked page that reads its storage draws in a tab, on a phone and in the
   const large = join(dir, "large.html")
   writeFileSync(large, pageHtml(`<!--${"x".repeat(9 * 1024 * 1024)}-->`))
   // The icon of a page that names none is its project's, and one that names its own keeps it.
-  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8" fill="teal"/></svg>'
-  const projectIcon = `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`
+  const dot = (fill: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8" fill="${fill}"/></svg>`
+  const dataUri = (svg: string) => `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`
+  const svg = dot("teal")
+  const projectIcon = dataUri(svg)
   const { id } = (await api.query("projectsList") as { id: string; slug: string }[]).find((project) => project.slug === projectSlug)!
   await api.mutate("projectIconSet", { id, name: "icon.svg", data: Buffer.from(svg).toString("base64") })
-  const ownIcon = "data:image/gif;base64,R0lGODlhAQABAAAAACw="
+  // One for each theme, the light one last, then an address the sandbox never loads. The browser here is dark.
+  const [darkIcon, lightIcon] = [dataUri(dot("white")), dataUri(dot("black"))]
   const own = join(dir, "own-icon.html")
-  writeFileSync(own, pageHtml().replace("</head>", `<link rel="shortcut icon" href="${ownIcon}"></head>`))
+  writeFileSync(own, pageHtml().replace("</head>", `<link rel="shortcut icon" media="(prefers-color-scheme: dark)" href="${darkIcon}"><link rel="icon" media="(prefers-color-scheme: light)" href="${lightIcon}"><link rel="icon" href="/favicon.ico"></head>`))
   const icons = (page: Pick<Page, "$$eval">) => page.$$eval('link[rel~="icon"]', (links) => [...new Set(links.map((link) => (link as HTMLLinkElement).href))])
   const turns = join(dir, "turns.json")
   writeFileSync(turns, JSON.stringify({ think: 100, turns: [{ text: `The picks are ready: [the picks page](file://${file}).` }] }))
@@ -99,7 +102,7 @@ test("a linked page that reads its storage draws in a tab, on a phone and in the
     assert.equal(await root(streamed), DRAWN, "a page too large to read whole")
     assert.deepEqual(await icons(streamed), [projectIcon], "its project's icon on its tab")
     await streamed.goto(`${baseUrl}/_frizz/local-file?path=${encodeURIComponent(own)}`)
-    assert.deepEqual(await icons(streamed), [ownIcon])
+    assert.deepEqual(await icons(streamed), [darkIcon, lightIcon, `${new URL(baseUrl!).origin}/favicon.ico`], "a page that names icons gets no other")
 
     // FRIZZ'S OWN FRAME, once pages are interactive.
     await api.mutate("settingsSet", { ...settings, interactivePages: true })
@@ -112,7 +115,7 @@ test("a linked page that reads its storage draws in a tab, on a phone and in the
     const framedOwn = await browser.newPage()
     await framedOwn.goto(`${baseUrl}/project/${projectSlug}/thread/${slug}/page?path=${encodeURIComponent(own)}`, { waitUntil: "networkidle2" })
     await framedOwn.waitForSelector("[data-page-feedback] iframe:not(.invisible)", { timeout: 15_000 })
-    assert.deepEqual(await icons(framedOwn), [ownIcon])
+    assert.deepEqual(await icons(framedOwn), [darkIcon])
     await framedOwn.close()
     await framed.bringToFront()
     // Twice, so the frame that took the first one's place can be left as well.

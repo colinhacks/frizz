@@ -541,7 +541,8 @@ const BRIDGE = String.raw`(() => {
       port = event.ports[0]
       port.onmessage = (e) => take(e.data)
       asked = asks()
-      const icon = [...document.querySelectorAll('link[rel~="icon" i]')].at(-1)?.href ?? ""
+      // Of several, the last this theme draws that Frizz will take (web pageFeedback.ts): a picture the page carries.
+      const icon = [...document.querySelectorAll('link[rel~="icon" i]')].filter((link) => /^data:image\//i.test(link.href) && matchMedia(link.media).matches).at(-1)?.href
       post({ type: "ready", title: document.title, icon, asks: asked })
     })
     window.parent.postMessage({ frizz: "page-hello" }, "*")

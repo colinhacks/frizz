@@ -1319,6 +1319,11 @@ const TAB_ICON_MAX_BYTES = 64 * 1024
 
 /** A project's icon for the tab of a page that cannot fetch it (page-sandbox.ts), or undefined where there is none to send. */
 export function projectIconDataUri(id: string, options: { home?: string } = {}): string | undefined {
-  const r = resolveProjectIconResponse(id, { ...options, size: TAB_ICON_PX })
-  return r.status === 200 && r.body.length <= TAB_ICON_MAX_BYTES ? `data:${r.contentType};base64,${r.body.toString("base64")}` : undefined
+  try {
+    const r = resolveProjectIconResponse(id, { ...options, size: TAB_ICON_PX })
+    return r.status === 200 && r.body.length <= TAB_ICON_MAX_BYTES ? `data:${r.contentType};base64,${r.body.toString("base64")}` : undefined
+  } catch {
+    // A lookup also writes what it found, and a registry it cannot write must not cost the page.
+    return undefined
+  }
 }
