@@ -3,6 +3,8 @@ import type { BoardState, ServerEvent } from "@frizz/shared"
 import { deltaAction } from "@frizz/shared"
 import { store, setBoard, applyDelta, openThread } from "../store.ts"
 import { noteServerBootId } from "./boot.ts"
+import { clearBoardSaved, keepBoard, markBoardSaved } from "../lib/savedBoards.ts"
+import { readingChildren } from "../lib/doneHistory.ts"
 import { isConsolePath, projectSlug } from "../lib/base-path.ts"
 import { boardThreadHref } from "../lib/router.ts"
 import { expandBoardDelta } from "./wirePatch.ts"
@@ -66,11 +68,40 @@ export class BoardStream {
    */
   adopt(state: BoardState): boolean {
     noteServerBootId(state.bootId)
-    if (this.boot === state.bootId && this.currentSeq >= state.seq) return true
-    if (!setBoard(state.board)) return false
+    if (this.boot !== state.bootId || this.currentSeq < state.seq) {
+      if (!setBoard(state.board)) return false
+      this.boot = state.bootId
+      this.currentSeq = state.seq
+    }
+    this.live()
+    return true
+  }
+
+  /**
+   * Draw the board this phone kept from last time (lib/savedBoards.ts) while the live one is on its way. It
+   * is a board whose connection dropped: the read replaces it, or a catch-up from its seq carries it on. Its
+   * boot is not news of the server's, so `noteServerBootId` is not told.
+   */
+  restore(state: BoardState, savedAt: number): void {
+    if (store.board !== null || !setBoard(state.board, true)) return
     this.boot = state.bootId
     this.currentSeq = state.seq
-    return true
+    markBoardSaved("", savedAt)
+  }
+
+  /** The server vouched for the board on the page: nothing waits on it any more, and it is kept for next time. */
+  private live(): void {
+    if (isConsolePath()) return
+    clearBoardSaved("")
+    const named = store.board?.projectSlug
+    const project = named ?? projectSlug()
+    if (!project) return
+    // Read again as the page leaves, when the address is already the next page's and the board is still this one.
+    keepBoard(project, () => {
+      const held = this.held()
+      const board = store.board
+      return held && board && board.projectSlug === named && !readingChildren("") ? { ...held, board: () => board } : null
+    })
   }
 
   handle(event: ServerEvent): void {
@@ -82,6 +113,7 @@ export class BoardStream {
         // never deltas, so seq tracking is moot against it — we just keep taking whole boards).
         this.currentSeq = typeof event.seq === "number" ? event.seq : -1
         this.boot = event.bootId ?? null
+        this.live()
         break
       case "board-delta":
         noteServerBootId(event.bootId)
@@ -102,6 +134,7 @@ export class BoardStream {
             }
             if (applyDelta(whole)) {
               this.currentSeq = event.seq
+              this.live()
               this.applied()
             } else this.resync() // no base board yet — fetch one
             break

@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { FAB_CLEARANCE, PhoneNewThreadFab } from "./PhoneNewThreadSheet.tsx"
+import { SavedBoardNote } from "./SavedBoardNote.tsx"
 import { useSnapshot } from "valtio"
 import { Link, useLocation, useParams } from "react-router"
 import { useQueryClient } from "@tanstack/react-query"
@@ -66,6 +67,7 @@ import { useLongPress } from "../lib/longPress.ts"
 import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
 import { useCurrentProject } from "./ProjectActions.tsx"
 import { trackBottomFloat } from "../lib/queueDockInset.ts"
+import { useSavedBoardAt } from "../lib/savedBoards.ts"
 import { PHONE_HEADER_HIT_SPLIT, PHONE_HEADER_HIT_Y, PhoneSettingsButton } from "./PhoneSettingsButton.tsx"
 import { markDoneFromList } from "../lib/mobileTriage.ts"
 import { useNearScreen } from "../lib/nearScreen.ts"
@@ -962,9 +964,10 @@ const BOARD_ARRIVAL_MS = 700
 /**
  * Whether the board's first snapshot landed a moment ago, while this board was drawn waiting for it. Its
  * rows then arrive (styles.css `data-board-arriving`) instead of cutting in under the loader. A board that
- * was already loaded when this mounted is not an arrival, and neither is a tab opened later.
+ * was already loaded when this mounted is not an arrival, and neither is a tab opened later. Nor is the board
+ * this phone kept (lib/savedBoards.ts): it is there to be read at once, and the live one lands on its rows.
  */
-function useBoardArrival(loaded: boolean): boolean {
+function useBoardArrival(loaded: boolean, saved: boolean): boolean {
   const waited = useRef(!loaded)
   const [arriving, setArriving] = useState(false)
   // A layout effect, so the frame the rows are first painted in already carries the attribute.
@@ -975,8 +978,8 @@ function useBoardArrival(loaded: boolean): boolean {
     }
     if (!waited.current) return
     waited.current = false
-    setArriving(true)
-  }, [loaded])
+    if (!saved) setArriving(true)
+  }, [loaded, saved])
   useEffect(() => {
     if (!arriving) return
     const timer = setTimeout(() => setArriving(false), BOARD_ARRIVAL_MS)
@@ -1624,7 +1627,7 @@ export function MobileBoard() {
   // the board's first read, an older thread's own lookup, or a Console project's first snapshot. Its sheet
   // opens, or the page goes where the slug lives, in the commit that clears it.
   const parkedThread = snap.routeThreadSlug
-  const arriving = useBoardArrival(!!board)
+  const arriving = useBoardArrival(!!board, useSavedBoardAt() !== null)
 
   return (
     // NO VIEWPORT HEIGHT, here or on the list below: a phone page is as tall as what is in it (EmptyStage).
@@ -1753,6 +1756,7 @@ export function MobileBoard() {
         <PhoneBoardSkeleton rows={placeholderRows} />
       </SkeletonExit>
 
+      <SavedBoardNote />
       <PhoneNewThreadFab bottomOffset={BAR_PX} />
 
       {/* THE BAR. Fixed to the bottom edge and never moved by a script: no scroll listener hides it, and

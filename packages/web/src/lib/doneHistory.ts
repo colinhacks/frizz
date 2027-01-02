@@ -102,16 +102,20 @@ function scopeOf(id: string): string {
   return splitThreadKey(id)?.project ?? ""
 }
 
-/** A board was read: its window replaces whatever this scope had paged in. */
-export function noteBoardKeyframe(scope: string, board: BoardSnapshot): void {
+/**
+ * A board was read: its window replaces whatever this scope had paged in. `saved` is a board this phone kept
+ * (lib/savedBoards.ts), which lacks every thread started since and counts none of the resting children left out
+ * since, so what it does not hold is asked for too.
+ */
+export function noteBoardKeyframe(scope: string, board: BoardSnapshot, saved = false): void {
   const key = sources.get(scope)?.key ?? ((slug: string) => slug)
   const before = board.olderDone?.before ?? null
   doneHistory.scopes[scope] = {
     before,
     boundary: before ? { at: before.at, id: key(before.id) } : null,
     doneCount: board.doneCount,
-    windowed: board.olderDone !== undefined || board.restingChildren !== undefined,
-    childless: board.restingChildren !== undefined,
+    windowed: saved || board.olderDone !== undefined || board.restingChildren !== undefined,
+    childless: saved || board.restingChildren !== undefined,
     loading: false,
     failed: false,
     generation: ++generation,
@@ -214,6 +218,14 @@ function hold(scope: string, threads: ThreadView[], asked: number): void {
 // The parents whose children this scope's board read has asked for, by the board's id. `again`: a delta named
 // one of them while the read was out, so what it brings is already old.
 const childReads = new Map<string, Map<string, { reading: boolean; again: boolean }>>()
+
+/**
+ * Is a read of resting children still out? The board may then hold one as it was before the delta that named it, at
+ * a seq that says it is current, so a board kept now would never be told of it again (lib/savedBoards.ts).
+ */
+export function readingChildren(scope: string): boolean {
+  return [...(childReads.get(scope)?.values() ?? [])].some((read) => read.reading)
+}
 
 /** Read a thread's resting children onto the board, once per board read, and have them kept current. */
 export function requestRestingChildren(id: string): void {
