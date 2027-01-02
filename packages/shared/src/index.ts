@@ -2803,6 +2803,7 @@ export function parseTimerWake(text: string): TimerWake | null {
  *  the useful thing to add is only WHY it stopped and that it should pick the work back up rather than
  *  re-plan or re-report. */
 export function limitResumeSteer(window: LimitWindow): string {
+  if (window === "plan") return PLAN_RESUME
   const which = window === "weekly" ? "weekly usage limit" : window === "session" ? "session usage limit" : window === "model" ? "model usage limit" : "usage limit"
   if (window === "unknown") return "⏳ Capacity is available again after the usage limit that interrupted you. Continue exactly where you left off."
   return `⏳ The ${which} that interrupted you has reset. Continue exactly where you left off.`
@@ -2834,14 +2835,21 @@ export function parseLimitModelSwitchWake(text: string): { capped: string; to: s
  *  account after this thread hit a limit. Nothing reset, so it cannot borrow `limitResumeSteer`, and it
  *  names no account: the label is the helper's to choose, often an email, and a transcript is shared. */
 export function limitAccountSwitchSteer(window: LimitWindow): string {
+  if (window === "plan") return PLAN_ACCOUNT_SWITCH
   const which = window === "weekly" ? "weekly usage limit" : window === "session" ? "session usage limit" : window === "model" ? "model usage limit" : "usage limit"
   return `⏳ The ${which} that interrupted you is still closed on that account — Frizz switched to another account. Continue exactly where you left off.`
 }
+
+// An account with no active plan is no usage limit: nothing about it closes or resets, so its two wakes say what
+// happened.
+const PLAN_RESUME = "⏳ The account that refused your last request is accepted again. Continue exactly where you left off."
+const PLAN_ACCOUNT_SWITCH = "⏳ The account you were running on has no active plan, so Frizz switched to another account. Continue exactly where you left off."
 
 const LIMIT_ACCOUNT_SWITCH = /^⏳ The (weekly usage limit|session usage limit|model usage limit|usage limit) that interrupted you is still closed on that account — Frizz switched to another account\. Continue exactly where you left off\.$/
 
 /** Which window sent the thread to another account, or `null` when this is not an account-switch wake. */
 export function parseLimitAccountSwitchWake(text: string): { window: LimitWindow } | null {
+  if (text.trim() === PLAN_ACCOUNT_SWITCH) return { window: "plan" }
   const m = LIMIT_ACCOUNT_SWITCH.exec(text.trim())
   if (!m) return null
   return { window: m[1] === "weekly usage limit" ? "weekly" : m[1] === "session usage limit" ? "session" : m[1] === "model usage limit" ? "model" : "unknown" }
@@ -2853,6 +2861,7 @@ const LIMIT_RESUME = /^⏳ The (weekly usage limit|session usage limit|model usa
  *  it; the amber pause card already standing above it carries the weight of the interruption itself. */
 export function parseLimitResumeWake(text: string): { window: LimitWindow } | null {
   if (text.trim() === limitResumeSteer("unknown")) return { window: "unknown" }
+  if (text.trim() === PLAN_RESUME) return { window: "plan" }
   const m = LIMIT_RESUME.exec(text.trim())
   if (!m) return null
   return { window: m[1] === "weekly usage limit" ? "weekly" : m[1] === "session usage limit" ? "session" : m[1] === "model usage limit" ? "model" : "unknown" }
@@ -4806,8 +4815,22 @@ export type ThreadFence = z.infer<typeof ThreadFence>
 // MODEL-SCOPED weekly cap ("You've reached your Fable 5 limit. Switch to another model…", CLI
 // ≥2.1.251 — the usage endpoint reports it as a `weekly-<model>` scoped window); "unknown" is a limit
 // stop whose phrasing we could not attribute — never auto-resumed on a text-derived clock.
-export const LimitWindow = z.enum(["session", "weekly", "model", "unknown"])
+// "plan" is no window at all but the same stop: Claude refuses the ACCOUNT (`oauth_org_not_allowed`),
+// because its plan ended or a payment is past due. Nothing resets, so what ends it is another account or
+// a renewal, and it shares the limits' recovery because that is already how both are answered.
+export const LimitWindow = z.enum(["session", "weekly", "model", "plan", "unknown"])
 export type LimitWindow = z.infer<typeof LimitWindow>
+
+/** What a thread stopped on, as a watch's wake says it: board-watch.ts writes it, and the transcript's hairline
+ *  reads it back (FrizzWake.tsx watchNews). A Record, so a new window has its words before either compiles.
+ *  Claude's refusal also covers a payment past due and a seat without Claude Code, so it never says "ended". */
+export const LIMIT_STOP_NAME: Record<LimitWindow, string> = {
+  session: "a usage limit",
+  weekly: "a usage limit",
+  model: "a usage limit",
+  plan: "an account with no active plan",
+  unknown: "a usage limit",
+}
 
 // A thread whose turn was cut off mid-work by an exhausted subscription window, plus what frizz will
 // do about it. `resumesAt` is a unix-seconds instant resolved from the provider's own reset clock (or
@@ -6400,6 +6423,10 @@ export const HelperAccount = z.object({
   label: z.string(),
   state: z.enum(["ok", "spent", "reserved", "needs-login", "error"]),
   detail: z.string().optional(), // why the state is what it is, in the helper's words
+  // What stands behind an `error`, when the helper knows: "no-plan" is an account the provider refuses
+  // because its plan has ended or a payment is past due. A word this build does not know is dropped, never
+  // the account that carries it.
+  problem: z.enum(["no-plan"]).optional().catch(undefined),
   // The account's sign-in email, so Frizz can file its own reading of the provider under this account
   // (server/quota.ts). Without it, a `label` that is an email address stands in.
   email: z.string().optional(),
@@ -6415,8 +6442,23 @@ export const AccountList = z.object({
   active: z.string().optional(), // the id of the account the provider's CLI is signed in as
   accounts: z.array(HelperAccount),
   readAt: z.number().optional(), // when Frizz received this answer, unix milliseconds
+  // Whether the helper can make an account of the human's choosing active (its `use` op), which is what
+  // puts "Use this account" on the rows.
+  canUse: z.boolean().optional(),
 })
 export type AccountList = z.infer<typeof AccountList>
+
+// "Use this account": the account the human picked, and what came of it. `reason` is the helper's own words.
+export const UseAccountInput = z.object({
+  provider: z.enum(["claude", "codex", "antigravity"]),
+  id: z.string().min(1).max(500),
+}).strict()
+export type UseAccountInput = z.infer<typeof UseAccountInput>
+export const UseAccountResult = z.discriminatedUnion("outcome", [
+  z.object({ outcome: z.literal("switched"), label: z.string() }),
+  z.object({ outcome: z.literal("none"), reason: z.string() }),
+])
+export type UseAccountResult = z.infer<typeof UseAccountResult>
 
 // One provider's quota. `status: "ok"` carries live windows; "unavailable" means we could not read it
 // (no recent session, endpoint unreachable, not logged in) and the UI shows a neutral dash + `detail`.

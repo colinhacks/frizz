@@ -14,6 +14,8 @@
 // Proxy) live in rpc.ts, which is browser-only and never enters the server program.
 import type { SetSharedDraftInput, SharedDraft } from "@frizz/shared"
 import type {
+  UseAccountInput,
+  UseAccountResult,
   UpsertOwnLinkInput,
   UpsertOwnLinkResult,
   DropOwnLinkInput,
@@ -574,6 +576,8 @@ export interface Api {
   // Provider subscription quota (5h + weekly windows) for the sidebar status bar. `force` names the
   // provider whose freshness window an explicit user recheck bypasses (a bare `true` is Claude's).
   quota(input?: { force?: boolean | "claude" | "codex" }, opts?: RpcCallOpts): Promise<QuotaSnapshot>
+  // Makes one of the account helper's accounts the active one (docs/account-helper.md, `use`).
+  useAccount(input: UseAccountInput): Promise<UseAccountResult>
   // The Frizz machine's disk, uptime and load: asked only while Settings is open.
   machineStatus(input?: Record<string, never>, opts?: RpcCallOpts): Promise<MachineStatus>
   // Per-provider LOCAL credential presence for the new-thread dispatch gate. Distinct from quota's
@@ -823,6 +827,7 @@ export const PROCEDURES = {
   antigravityQuota: "query",
   opencodeUsage: "query",
   quota: "query",
+  useAccount: "mutation",
   machineStatus: "query",
   authStatus: "query",
   accountLogout: "mutation",

@@ -181,6 +181,8 @@ export const REMOTE_ACCESS = {
   mcpSignInFinish: "full",
   mcpSignInCancel: "full",
   accountLogout: "full",
+  // The usage card's "Use this account": the account helper replaces this machine's credential.
+  useAccount: "full",
   // The sign-in card's login runs the provider's CLI and replaces this machine's credential.
   accountLoginStart: "full",
   accountLoginStatus: "full",
