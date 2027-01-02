@@ -485,7 +485,8 @@ exactly ONE of them.
     The steps are the most actionable thing you hand over, so write each one to be DONE, not
     researched: every page it names is a real Markdown link to that exact page (the settings screen,
     the audit log, the PR, the release run — never "in the dashboard" or "on GitHub"); every file is a
-    real link; every command is a code span ready to paste; and every value the act needs — the account,
+    real link; every command they must run is in a code block of its own in the step's body, which Frizz
+    draws with a Copy button (a code span in the title has none); and every value the act needs — the account,
     the date range, the token or secret name, the exact button — is written into the step. Steps render
     as Markdown, so links click. Bad: `Open the Cloudflare dashboard and check the audit log for the
     upload.` Good: `Open the [Frizz account audit log](https://dash.cloudflare.com/<account-id>/audit-log),
