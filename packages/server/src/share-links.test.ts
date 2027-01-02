@@ -231,14 +231,27 @@ test("a shared page loads nothing from the network, unlike the board's own previ
 })
 
 test("a shared picture is sent as one, and an SVG, which can carry script, as a download", () => {
-  const sent = (name: string) => shareHeaders({ path: `/app/${name}`, name, size: 1, etag: 'W/"1"', pdf: false, html: false })
-  const picture = sent("attachment card.PNG")
-  assert.equal(picture["content-type"], "image/png")
-  assert.equal(picture["content-disposition"], "inline; filename*=UTF-8''attachment%20card.PNG")
-  assert.equal(picture["content-security-policy"], "default-src 'none'; sandbox")
-  for (const name of ["logo.svg", "notes.txt"]) {
-    assert.equal(sent(name)["content-type"], "application/octet-stream", name)
-    assert.match(sent(name)["content-disposition"]!, /^attachment; /, name)
+  const h = home()
+  try {
+    const sent = (name: string) => {
+      const record: ShareRecord = { ...memoryShareDirectory().mint(h.file(name), HOUR), tokenHash: "" }
+      const opened = openShare(record, [h.dir])!
+      closeSync(opened.fd)
+      return shareHeaders(opened.file)
+    }
+    const picture = sent("attachment card.PNG")
+    assert.equal(picture["content-type"], "image/png")
+    assert.equal(picture["content-disposition"], "inline; filename*=UTF-8''attachment%20card.PNG")
+    assert.equal(picture["x-content-type-options"], "nosniff", "the type is the name's, so a page named .png must stay a broken picture")
+    // Nothing it holds runs or loads; only the browser's own styles for a picture do.
+    assert.equal(picture["content-security-policy"], "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+    for (const name of ["logo.svg", "notes.txt"]) {
+      assert.equal(sent(name)["content-type"], "application/octet-stream", name)
+      assert.match(sent(name)["content-disposition"]!, /^attachment; /, name)
+      assert.equal(sent(name)["content-security-policy"], "default-src 'none'; sandbox", name)
+    }
+  } finally {
+    h.done()
   }
 })
 

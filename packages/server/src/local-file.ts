@@ -230,8 +230,12 @@ export function readLocalTextFile(rawPath: string, roots: readonly LocalFileRoot
   }
 }
 
-/** `size` and `etag` are the file's own. What is SENT for an HTML page is longer and tagged apart: see localFileHeaders. */
-export type ServedLocalFile = { path: string; size: number; name: string; pdf: boolean; html: boolean; etag: string }
+/**
+ * `size` and `etag` are the file's own. What is SENT for an HTML page is longer and tagged apart: see localFileHeaders.
+ * `image`: the type to show a picture as, in the browser. Only a share link sets it (share-links.ts openShare). The
+ * board shows a picture in its own viewer, through `/local-image`, so one asked for here is being downloaded.
+ */
+export type ServedLocalFile = { path: string; size: number; name: string; pdf: boolean; html: boolean; image?: string; etag: string }
 
 /**
  * A local file's BYTES, for the `/local-file` route: behind the same openable roots as the readers,
@@ -307,9 +311,9 @@ export function localFileEtag(stat: { size: bigint; mtimeNs: bigint; ino: bigint
 export function localFileHeaders(file: ServedLocalFile, feedback = false): Record<string, string> {
   // RFC 6266 / 5987: the name percent-encoded, plus the characters encodeURIComponent leaves alone.
   const name = encodeURIComponent(file.name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
-  const inline = file.pdf || file.html
+  const inline = file.pdf || file.html || file.image !== undefined
   return {
-    "content-type": file.pdf ? "application/pdf" : file.html ? "text/html; charset=utf-8" : "application/octet-stream",
+    "content-type": file.pdf ? "application/pdf" : file.html ? "text/html; charset=utf-8" : file.image ?? "application/octet-stream",
     // An HTML page goes out with page-sandbox.ts's script in it, so it is that much longer and an entity of its own.
     "content-length": String(file.html ? pageLength(file.size) : file.size),
     "content-disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${name}`,
@@ -327,7 +331,8 @@ export function localFileHeaders(file: ServedLocalFile, feedback = false): Recor
       : file.html
         // The path is in this URL; a link out of the page must not hand it to the site it links to.
         ? { "content-security-policy": feedback ? HTML_FEEDBACK_CSP : HTML_PAGE_CSP, "referrer-policy": "no-referrer" }
-        : { "content-security-policy": "default-src 'none'; sandbox" }),
+        // A browser shows a picture in a page of its own, centered by inline styles that `default-src` alone refuses.
+        : { "content-security-policy": file.image ? "default-src 'none'; style-src 'unsafe-inline'; sandbox" : "default-src 'none'; sandbox" }),
   }
 }
 

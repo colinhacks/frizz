@@ -261,6 +261,8 @@ export function openShare(
         etag: localFileEtag(opened),
         pdf: PDF_FILE_EXT.test(checked.path),
         html: HTML_FILE_EXT.test(checked.path),
+        // A chat that previews a shared page reads its `og:image` from a share link too, and shows only `image/*`.
+        image: imageContentType(checked.path),
       },
     }
   } catch (error) {
@@ -269,17 +271,10 @@ export function openShare(
   }
 }
 
-/**
- * The answer's headers: the board's for a local file, with the stricter sandbox, and no Referer or index.
- * A picture goes out as one, where the board sends a download: a chat previewing a shared page fetches its
- * `og:image` from a share link too, and shows no picture that is not sent as `image/*`.
- */
+/** The answer's headers: the board's for a local file, with the stricter sandbox, and no Referer or index. */
 export function shareHeaders(file: ServedLocalFile): Record<string, string> {
-  const headers = localFileHeaders(file)
-  const image = imageContentType(file.path)
   return {
-    ...headers,
-    ...(image ? { "content-type": image, "content-disposition": headers["content-disposition"]!.replace(/^attachment/, "inline") } : {}),
+    ...localFileHeaders(file),
     ...(file.html ? { "content-security-policy": SHARE_PAGE_CSP } : {}),
     "referrer-policy": "no-referrer",
     "x-robots-tag": "noindex",
