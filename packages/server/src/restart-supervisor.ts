@@ -1041,6 +1041,7 @@ export class RestartSupervisorProxy {
       fetchDest: firstHeader(req.headers["sec-fetch-dest"]),
       vouched,
       rpcCall: req.headers[RPC_CALL_HEADER] !== undefined,
+      pageKey: false,
     })
     if (this.authorityAccepted(req, allowMissingOrigin)) return false
     refuseOrigin(req, res)

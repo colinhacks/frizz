@@ -173,7 +173,8 @@ import { markSmoothScroll, smoothScrollInFlight } from "../lib/smoothScroll.ts"
 import { buildVirtualTranscriptMessageRows, earlierLoadGate, initialTranscriptOffset, NO_READER_SCROLL, nextReaderScroll, nextTailFollow, readerMovement, TAIL_FOLLOW_PX, tailFollowBand, tailHold, type ReaderScroll, type VirtualTranscriptMessageRow } from "../lib/virtualTranscript.ts"
 import { withoutRedundantRestDividers } from "../lib/restDividers.ts"
 import { coalesceToolActivityMessages, editedFileCount, historicalToolActivityMessages, isPictureTool, isSettledAsk, isToolActivityException, liveRuntimeStartedAt, liveToolActivityRun, liveToolActivityTail, settledToolActivityLabel, thinkingToolActivityLabel, toolActivityLabel, type ListedLive, type ToolActivityMessage } from "../lib/toolActivity.ts"
-import { CodexDirectiveCard, MermaidDiagram } from "./CodexRichOutput.tsx"
+import { CodexDirectiveCard } from "./CodexRichOutput.tsx"
+import { TranscriptDiagram } from "./TranscriptDiagram.tsx"
 import { LightboxGallery } from "./Lightbox.tsx"
 import { lightboxEntryForPath } from "../lib/lightbox.ts"
 import { TranscriptSkeleton } from "./ThreadSkeleton.tsx"
@@ -5776,6 +5777,13 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
   // message, as the placement is (lib/questionShadow placeQuestions), and only once a follow-up asks.
   let claimedParents: Set<string> | undefined
   const followUpParents = () => (claimedParents ??= new Set(followUpParentsIn(m.text, m.refusedFences)))
+  // How many diagrams each source has drawn so far: two drawn from the same one take their own changes.
+  const diagramCopies = new Map<string, number>()
+  const nextCopy = (source: string) => {
+    const copy = diagramCopies.get(source) ?? 0
+    diagramCopies.set(source, copy + 1)
+    return copy
+  }
   const renderText = (text: string, keyBase: string) => {
     // Split SIGNAL fences (```done / ```awaiting) out first — each renders as a card in place of the
     // raw block — then run the remaining prose runs through the question/image pipeline. Fences never
@@ -5821,7 +5829,7 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
               : p.kind === "file" ? <BlockFile key={partKey} path={p.path} />
               : p.kind === "visualization" ? <InlineVisualization key={partKey} file={p.file} />
               : p.kind === "directive" ? <CodexDirectiveCard key={partKey} directive={p.directive} />
-              : p.kind === "mermaid" ? <MermaidDiagram key={partKey} source={p.source} />
+              : p.kind === "mermaid" ? <TranscriptDiagram key={partKey} source={p.source} copy={nextCopy(p.source)} />
               : p.kind === "lightbox" ? <LightboxGallery key={partKey} entries={p.entries} />
               : <ProseHtml key={partKey} md={p.text} />,
             )
@@ -6509,7 +6517,7 @@ export function LimitPauseCard({ slug, sessionId, pause }: { slug: string; sessi
           card (transcript.ts keeps every API error's bubble). So this
           card says only what THAT line cannot: what frizz is going to do about it. */}
       <span className={CARD_BODY}>
-        {when ? `Continuing automatically ${when}.` : "Continue it whenever you have capacity again."}
+        {when ? `Continuing automatically ${when}.` : pause.window === "plan" ? "Continue it once the plan is renewed or another account is in use." : "Continue it whenever you have capacity again."}
       </span>
       <ContinueNowButton slug={slug} />
     </TranscriptCard>

@@ -234,6 +234,7 @@ export function useKeyboardInset(ref: RefObject<HTMLElement | null>, enabled: bo
 }
 
 /** The height the visual viewport leaves, which the on-screen keyboard takes from; null where there is none.
+ *  At the page's own scale: zoomed in, the viewport shows less of the page, and that is not a keyboard either.
  *  What a phone dialog anchored to the top sizes itself by, so its rows stay above the keyboard
  *  (AddProjectDialog's folder browser, the command palette). */
 export function useVisibleHeight(enabled: boolean): number | null {
@@ -241,7 +242,7 @@ export function useVisibleHeight(enabled: boolean): number | null {
   useEffect(() => {
     const viewport = window.visualViewport
     if (!enabled || !viewport) return
-    const read = () => setHeight(viewport.height)
+    const read = () => setHeight(Math.round(viewport.height * viewport.scale))
     read()
     viewport.addEventListener("resize", read)
     return () => viewport.removeEventListener("resize", read)

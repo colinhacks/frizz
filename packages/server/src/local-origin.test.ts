@@ -131,8 +131,8 @@ test("HTTP requires the present Origin to match Host and narrowly opts missing O
 })
 
 test("one rule says which requests may omit Origin, at every gate", () => {
-  const tab = { fetchSite: "none", fetchMode: "navigate", fetchDest: "document", vouched: false, rpcCall: false }
-  const none = { fetchSite: undefined, fetchMode: undefined, fetchDest: undefined, vouched: false, rpcCall: false }
+  const tab = { fetchSite: "none", fetchMode: "navigate", fetchDest: "document", vouched: false, rpcCall: false, pageKey: false }
+  const none = { fetchSite: undefined, fetchMode: undefined, fetchDest: undefined, vouched: false, rpcCall: false, pageKey: false }
   const cases: Array<[string, Parameters<typeof missingOriginAllowed>[0], boolean]> = [
     ["the launcher's join probe", { ...none, method: "GET", path: "/_frizz/health" }, true],
     ["a control call", { ...none, method: "POST", path: "/_frizz/control/stop" }, true],
@@ -153,6 +153,11 @@ test("one rule says which requests may omit Origin, at every gate", () => {
     ["a route that only ends like one", { ...tab, method: "GET", path: "/_frizz/a/b/local-file" }, false],
     ["a frame's own history step", { ...tab, fetchDest: "iframe", method: "GET", path: "/_frizz/local-image" }, false],
     ["an <img>", { ...tab, fetchMode: "no-cors", fetchDest: "image", method: "GET", path: "/_frizz/local-image" }, false],
+    ["an HTML page's own reload, its key in its address", { ...tab, fetchSite: "cross-site", pageKey: true, method: "GET", path: "/_frizz/local-file" }, true],
+    ["the key on a write", { ...tab, fetchSite: "cross-site", pageKey: true, method: "POST", path: "/_frizz/local-file" }, false],
+    ["the key in another site's frame", { ...tab, fetchSite: "cross-site", fetchDest: "iframe", pageKey: true, method: "GET", path: "/_frizz/local-file" }, false],
+    ["the key on another site's fetch", { ...tab, fetchSite: "cross-site", fetchMode: "cors", fetchDest: "empty", pageKey: true, method: "GET", path: "/_frizz/local-file" }, false],
+    ["the key on an RPC", { ...tab, fetchSite: "cross-site", pageKey: true, method: "GET", path: "/_frizz/rpc/board" }, false],
     ["another site's link", { ...tab, fetchSite: "cross-site", method: "GET", path: "/_frizz/local-file" }, false],
     ["a sibling site's link", { ...tab, fetchSite: "same-site", method: "GET", path: "/_frizz/local-file" }, false],
   ]

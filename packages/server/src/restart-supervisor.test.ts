@@ -25,6 +25,7 @@ import { signOutOlderSessionEpoch } from "./session-epoch-child.ts"
 import { CALLER_HEADER, decodeCallerStamp, encodeCallerStamp } from "./audit.ts"
 import { ATTACHMENT_MAX_BODY_BYTES } from "./attachment-intake.ts"
 import { projectStateDir } from "./frizz-paths.ts"
+import { withPageKey } from "./page-key.ts"
 import { registerProject } from "./project-registry.ts"
 import { encodePng } from "./raster.ts"
 
@@ -1160,6 +1161,12 @@ test("--public-origin without a session is not a reachable state: the gate cover
     const flipped = session.slice(0, -1) + (session.endsWith("a") ? "b" : "a")
     assert.equal((await proxied(port, "/", { ...publicHeaders, cookie: flipped })).status, 401)
     assert.equal((await proxied(port, "/", { ...publicHeaders, cookie: "__Host-frizz_session=short" })).status, 401)
+
+    // The key in an HTML page's address (page-key.ts) speaks for the origin alone: its reload still needs the session.
+    const reload = { host: "maple.frizz.sh", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" }
+    const keyed = `/_frizz/demo/local-file${withPageKey(join(mkdtempSync(join(tmpdir(), "frizz-page-key-")), "projects", "p1"), "?path=%2FUsers%2Fme%2Fa.html")}`
+    assert.equal((await proxied(port, keyed, reload)).status, 401)
+    assert.equal((await proxied(port, keyed, { ...reload, cookie: session })).status, 200)
 
     // The board socket and every terminal ride this gate too.
     assert.equal(await upgradeStatus(port, publicHeaders), "401")

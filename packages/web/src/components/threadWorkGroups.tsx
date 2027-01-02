@@ -1,11 +1,11 @@
 import { useMemo } from "react"
 import { isDirectSubAgent, type ThreadView } from "@frizz/shared"
-import { useChildThreads, type ChatMessage } from "../hooks.ts"
+import { useChildThreads, useMissingChildThreads, type ChatMessage } from "../hooks.ts"
 import { useChildOpDismisser } from "../lib/dismissChildOp.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { shellWatched, threadOps, type ThreadOps } from "../lib/threadOps.ts"
 import { transcriptBackgroundShells } from "../lib/transcriptShells.ts"
-import { AgentRow, BgShellRow, ChildThreadRow, childThreadRowView, CommandWatchRow, GithubWatchRow, TimerRow, type WaitGroup } from "./AwaitingBackgroundCard.tsx"
+import { AgentRow, BgShellRow, ChildThreadRow, childThreadRowView, CommandWatchRow, GithubWatchRow, MissingChildThreadRow, TimerRow, type WaitGroup } from "./AwaitingBackgroundCard.tsx"
 
 /** WHAT A THREAD HAS RUNNING OR IS WAITING ON, as groups of rows: the full-screen page's rail (FocusRail) and
  *  the phone's ⋯ → Running (MobileThreadActionsSheet) draw these same groups, each at its own size. The
@@ -31,13 +31,17 @@ export function useThreadWorkGroups(thread: ThreadView, messages: readonly ChatM
   const transcriptShells = useMemo(() => transcriptBackgroundShells(messages ?? []), [messages])
   // The thread's CHILD THREADS, the same list its rail rows and the counts over its prompt box draw.
   const childThreads = useChildThreads(thread.id)
+  const missingChildren = useMissingChildThreads(thread.id)
   const ops = threadOps(thread, transcriptShells, childThreads)
   const agents = descendants ? ops.agents : ops.agents.filter(isDirectSubAgent)
   const isWatched = shellWatched(thread)
   // Most alive first, the order of the counts over a prompt box (lib/queueOpsCounts).
   const groups = {
     agents: { head: "Sub-agents", rows: agents.map((a, i) => <AgentRow key={a.id ?? `agent-${i}`} agent={a} slug={thread.id} now={now} onDismiss={childOpDismisser(thread.id, a)} />) },
-    children: { head: "Child threads", rows: ops.children.map((c) => <ChildThreadRow key={c.id} {...childThreadRowView(c)} now={now} />) },
+    children: { head: "Child threads", rows: [
+      ...ops.children.map((c) => <ChildThreadRow key={c.id} {...childThreadRowView(c)} now={now} />),
+      ...Array.from({ length: missingChildren }, (_, i) => <MissingChildThreadRow key={`missing-${i}`} index={i} />),
+    ] },
     shells: { head: "Background shells", rows: ops.shells.map((s, i) => <BgShellRow key={s.id ?? s.launchId ?? `shell-${i}`} shell={s} slug={thread.id} now={now} onDismiss={childOpDismisser(thread.id, s, "SHELL")} watched={isWatched(s)} />) },
     prs: { head: "Pull requests", rows: ops.prs.map((w) => <GithubWatchRow key={w.id} watch={w} />) },
     issues: { head: "Issues", rows: ops.issues.map((w) => <GithubWatchRow key={w.id} watch={w} />) },

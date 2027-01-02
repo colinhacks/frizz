@@ -982,8 +982,6 @@ function RowTitleEditor({ rename, trailers }: { rename: ThreadRename<HTMLTextAre
         {...rename.editorProps}
         rows={1}
         spellCheck={false}
-        // A title is never a credential; 1Password reads a bare textarea as a place for an SSH key.
-        data-1p-ignore
         // The pinned band starts a drag on a press anywhere in its row; a press here selects text.
         onPointerDown={(e) => e.stopPropagation()}
         className="col-start-1 row-start-1 w-full min-w-0 resize-none overflow-hidden whitespace-pre-wrap break-words bg-transparent px-[3px] py-0 outline-none"

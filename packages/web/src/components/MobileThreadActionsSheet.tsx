@@ -51,8 +51,10 @@ import { useShownLabels } from "./ThreadLabels.tsx"
 import { useLabelsEnabled } from "../lib/threadLabels.ts"
 import { phoneRestVerb } from "./PhoneDoneButton.tsx"
 import { useThreadWorkGroups } from "./threadWorkGroups.tsx"
-import type { ChatMessage } from "../hooks.ts"
+import { useMissingChildThreads, type ChatMessage } from "../hooks.ts"
+import { useRestingChildren } from "../lib/doneHistory.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
+import { NO_AUTOFILL, useNoAutofill } from "../lib/autofill.ts"
 
 // THE PHONE'S ⋯ SHEET — everything a thread can do that is not on its bottom bar.
 //
@@ -439,7 +441,7 @@ export function CustomSnoozeView({ thread, back, dismiss, onFiled }: SnoozePageP
         </label>
         <textarea
           id={promptId}
-          data-1p-ignore
+          {...NO_AUTOFILL}
           rows={3}
           maxLength={SNOOZE_PROMPT_MAX}
           placeholder="e.g. Check whether CI went green and land it if so."
@@ -489,6 +491,8 @@ const rowCount = (groups: readonly WaitGroup[]) => groups.reduce((n, group) => n
 // for: everything the thread has running or is waiting on, in the full-screen rail's own groups and rows
 // (threadWorkGroups), at this sheet's size. A tap opens what the rail's row opens.
 function RunningView({ thread, messages, back, dismiss }: { thread: ThreadView; messages: ThreadActionsSheetProps["messages"]; back: () => void; dismiss: (then?: () => void) => void }) {
+  // A long-press on the board opens this over no thread surface, which is what reads them elsewhere.
+  useRestingChildren(thread.id, useMissingChildThreads(thread.id))
   const groups = useThreadWorkGroups(thread, messages, { descendants: true })
   const rows = useMemo(() => ({ open: dismiss }), [dismiss])
   return (
@@ -614,6 +618,7 @@ function RenameView({ thread, field, back, dismiss }: {
   back: () => void
   dismiss: (then?: () => void) => void
 }) {
+  const noAutofill = useNoAutofill()
   const shown = useShownTitle(thread)
   const [draft, setDraft] = useState(() => manualThreadTitleSeed(shown, thread.id))
   const aiRename = useMutation({ mutationFn: () => rpc.aiRenameThread({ slug: thread.id }) })
@@ -637,6 +642,7 @@ function RenameView({ thread, field, back, dismiss }: {
         <input
           ref={field}
           aria-label="Thread title"
+          {...noAutofill}
           value={draft}
           maxLength={THREAD_TITLE_MAX_LENGTH}
           onChange={(event) => setDraft(event.target.value)}

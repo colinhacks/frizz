@@ -27,7 +27,10 @@ import {
   diffRowsRange,
   diffSelection,
   findPassage,
+  diagramCopyOf,
+  diagramLocationLabel,
   inTranscriptOrder,
+  isDiagramLocation,
   isEditOf,
   messageEditKeys,
   messageEdits,
@@ -64,6 +67,7 @@ import { useThreadSnapshot, type ChatMessage } from "../hooks.ts"
 import { coalesceToolActivityMessages } from "../lib/toolActivity.ts"
 import type { HidesAwaiting } from "../lib/fenceBlocks.ts"
 import { fitTextareaHeight } from "../lib/textareaHeight.ts"
+import { NO_AUTOFILL } from "../lib/autofill.ts"
 
 // INLINE COMMENTS, DRAWN. lib/transcriptComments.ts says what a comment is and what a send carries; this
 // draws them on a thread's surface: the Comment button over a selection in an agent message, the highlight
@@ -552,6 +556,8 @@ function CommentLayer({ root, controller, chord = true }: {
     const soft: Range[] = []
     const active: Range[] = []
     for (const comment of controller.comments) {
+      // A diagram shows its own (TranscriptDiagram): it has no passage to paint.
+      if (comment.diagram) continue
       const range = comment.diff ? resolveRows(root, comment, inCopy) : resolveIn(messageIn(root, comment.sourceId), comment)
       if (!range) continue
       next.set(comment.id, range)
@@ -757,6 +763,10 @@ function CommentLayer({ root, controller, chord = true }: {
   const reveal = controller?.reveal
   useEffect(() => {
     if (!reveal || !root) return
+    const diagram = "id" in reveal
+      ? root.querySelector(`[data-diagram-comment="${CSS.escape(reveal.id)}"]`)
+      : "lines" in reveal && isDiagramLocation(reveal.lines.quote) ? sentDiagram(root, reveal.lines) : null
+    if (diagram) return smoothScrollIntoView(diagram, { block: "center" })
     if ("lines" in reveal || ("id" in reveal && controller?.comments.find((c) => c.id === reveal.id)?.diff)) {
       let frame = 0
       let tries = 0
@@ -823,7 +833,7 @@ function CommentLayer({ root, controller, chord = true }: {
   }, [cardOpen])
 
   if (!controller || !root) return null
-  const open = focus.id && !draft ? controller.comments.find((c) => c.id === focus.id) : undefined
+  const open = focus.id && !draft ? controller.comments.find((c) => c.id === focus.id && !c.diagram) : undefined
   // ASK ASIDE ON A PASSAGE (2026-12-04, colinhacks/frizz#216): a new comment's words, with the passage
   // they are on, asked as a side question the thread never sees (lib/aside.ts) instead of left for the
   // next send. A Claude thread's only (offersFork). The card stays open until the server has taken the
@@ -1175,7 +1185,7 @@ export function CommentCard({ saved, subject, onSave, onCancel, onDelete, onAskA
       rows={1}
       aria-label={isNew ? subject?.label ?? "Comment on this passage" : "Comment"}
       placeholder={isNew ? subject?.placeholder ?? "Comment on this passage…" : undefined}
-      data-1p-ignore
+      {...NO_AUTOFILL}
       // While an Ask aside is on its way the words are the question as sent: an edit then would be lost
       // when the server takes it and the card closes.
       readOnly={asking}
@@ -1633,7 +1643,7 @@ export function SentCommentsList({ items, divided }: { items: readonly SentComme
               <>
                 <span data-sent-anchor="" className="block truncate">{item.quote}</span>
                 <span data-sent-lines="" className="mt-0.5 line-clamp-3 block whitespace-pre-wrap font-mono text-[11px] leading-[16px] [overflow-wrap:anywhere]">
-                  {item.lines.map((line) => `${line.sign}${line.text}`).join("\n")}
+                  {(isDiagramLocation(item.quote) ? item.lines.filter((line) => line.sign !== " ") : item.lines).map((line) => `${line.sign}${line.text}`).join("\n")}
                 </span>
               </>
             ) : item.quote}
@@ -1696,6 +1706,40 @@ export function EditsCommentScope({ edits, children }: {
     return { keys }
   }, [edits])
   return <DiffScopeContext.Provider value={value}>{children}</DiffScopeContext.Provider>
+}
+
+/** The diagram a sent change was made on: the one still drawn from the source its diff started at. */
+function sentDiagram(root: HTMLElement, { quote, lines }: SentLines): Element | undefined {
+  const source = lines.filter((row) => row.sign !== "+").map((row) => row.text).join("\n").trimEnd()
+  const same = [...root.querySelectorAll("[data-diagram]")].filter((el) => el.getAttribute("data-diagram")!.trimEnd() === source)
+  return same[diagramCopyOf(quote)] ?? same[0]
+}
+
+export interface DiagramSuggestion {
+  /** The change waiting on this diagram, if one is. */
+  pending: TranscriptComment | undefined
+  save(change: { edited: string; note: string; at?: number }): void
+  discard(): void
+}
+
+/** The suggested change to one diagram of an agent message, or null where it takes none. `copy` tells apart
+ *  the diagrams a message draws from the same source, from 0. */
+export function useDiagramSuggestion(source: string, copy: number): DiagramSuggestion | null {
+  const controller = useTranscriptComments()
+  const sourceId = useContext(DiffScopeContext)?.sourceId
+  return useMemo(() => {
+    if (!controller || !sourceId) return null
+    const pending = controller.comments.find((c) => c.sourceId === sourceId && c.diagram?.source === source && (c.diagram.copy ?? 0) === copy)
+    return {
+      pending,
+      save: ({ edited, note, at }) => {
+        if (pending) controller.remove(pending.id)
+        const diagram = { source, edited, ...(at === undefined ? {} : { at }), ...(copy ? { copy } : {}) }
+        controller.add({ sourceId, start: 0, end: 1, quote: diagramLocationLabel(diagram), text: note, diagram })
+      },
+      discard: () => { if (pending) controller.remove(pending.id) },
+    }
+  }, [controller, sourceId, source, copy])
 }
 
 /** An edit's scope: its own, or, for one its message's list does not hold, a key of its own in that message. */
