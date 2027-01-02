@@ -17,6 +17,7 @@ import { SKELETON_TURNS } from "./ThreadSkeleton.tsx"
 // jumping on every phone load. This keeps the copy equal to the app's own.
 const html = readFileSync(fileURLToPath(new URL("../../index.html", import.meta.url)), "utf8")
 const mobileBoard = readFileSync(fileURLToPath(new URL("./MobileBoard.tsx", import.meta.url)), "utf8")
+const routes = readFileSync(fileURLToPath(new URL("../routes.tsx", import.meta.url)), "utf8")
 
 test("the boot mark asks the shell's own question for a phone, and draws no Frizz mark", () => {
   assert.ok(html.includes(`matchMedia("${PHONE_QUERY}")`), `index.html must ask matchMedia("${PHONE_QUERY}")`)
@@ -139,4 +140,26 @@ test("a thread's boot placeholders are ThreadSkeleton's turns, over the whole sc
   assert.ok(html.includes(`mark.style.cssText = "position: fixed; inset: 0;`), "a thread's boot placeholders cover the screen")
   // MobileBoard's landing placeholder stands over the whole screen too, where the boot's did.
   assert.match(mobileBoard, /className=\{`fixed inset-0 \$\{Z_CHROME\} flex flex-col bg-panel pt-\[env\(safe-area-inset-top\)\]`\}>\n\s*<ThreadSkeleton phone\b/)
+})
+
+// WHAT EACH ADDRESS DRAWS. The boot script reads the address by hand, and only a placeholder's mount takes its
+// bones off, so bones drawn over a page that has no placeholder hide it until the deadline: a linked page sat
+// behind its thread's until 2027-01-01. A route added to the table has to say here what it draws.
+test("every route draws its own surface's boot placeholder, or none", () => {
+  const kinds: Record<string, "board" | "thread" | undefined> = {
+    "questions": "board",
+    "status/:status": undefined,
+    "thread/:thread": "thread",
+    "thread/:thread/full": "thread",
+    "thread/:thread/page": undefined,
+  }
+  const table = routes.slice(routes.indexOf("const boardChildren = ["))
+  const shapes = [...table.matchAll(/\bpath: ["`](?:\$\{PROJECT_PATH\})?\/?([^"`]*)["`]/g)].map((m) => m[1]!).filter((shape) => shape !== "" && shape !== "*")
+  assert.deepEqual([...new Set(shapes)].sort(), Object.keys(kinds).sort(), "a route added or removed in routes.tsx is decided here")
+  for (const [shape, kind] of Object.entries(kinds)) {
+    const address = `/project/acme/${shape.replace(/:\w+/g, "x")}`
+    assert.equal(bootOn(address, {}).kind, kind, address)
+  }
+  assert.equal(bootOn("/thread/x/page", {}).kind, undefined, "the launching project's linked page, unprefixed")
+  assert.equal(bootOn("/project/acme/thread/page", {}).kind, "thread", "a thread named page is a thread")
 })
