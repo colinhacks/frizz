@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { Readable } from "node:stream"
 import { buffer } from "node:stream/consumers"
 import { test } from "node:test"
-import { pageEtag, pageLength, pageScriptInserter, pageScriptOffset, withPageScript } from "./page-sandbox.ts"
+import { pageEtag, pageLength, pageScript, pageScriptInserter, pageScriptOffset, withPageScript } from "./page-sandbox.ts"
 
 const script = withPageScript(Buffer.alloc(0)).toString()
 const source = JSON.parse(script.slice("<script>(0, eval)(".length, -")</script>".length)) as string
@@ -80,4 +80,22 @@ test("so does a cookie, and what the browser does allow is left alone", () => {
     return [before, both, document.cookie]
   `), ["", "a=1=1; b=2", "b=2"])
   assert.deepEqual(inPage("return [localStorage, sessionStorage, document.cookie]", false), Array(3).fill("the browser's own"))
+})
+
+test("a page with no icon of its own gets its project's, and one that has one keeps it", () => {
+  const icon = "data:image/svg+xml,</script>"
+  const sent = pageScript(icon)
+  const added = sent.bytes.toString().slice(script.length)
+  assert.ok(sent.bytes.toString().startsWith(script) && !added.includes("\n"))
+  assert.equal(added.indexOf("</script>"), added.length - "</script>".length, "nothing in the icon closes it early")
+  assert.notEqual(sent.tag, pageScript().tag, "a new icon is a new entity")
+  assert.equal(pageLength(10, sent), 10 + sent.bytes.length)
+  const iconsOf = (own: object[]) => {
+    const links = [...own]
+    const document = { currentScript: { remove() {} }, querySelector: () => links[0] ?? null, createElement: () => ({}), head: { append: (link: object) => links.push(link) } }
+    new Function("document", "addEventListener", added.slice("<script>".length, -"</script>".length))(document, (_event: string, run: () => void) => run())
+    return links
+  }
+  assert.deepEqual(iconsOf([]), [{ rel: "icon", href: icon }])
+  assert.deepEqual(iconsOf([{ rel: "icon" }]), [{ rel: "icon" }])
 })

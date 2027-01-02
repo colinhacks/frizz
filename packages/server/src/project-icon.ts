@@ -1311,3 +1311,14 @@ export function resolveProjectIconResponse(
   }
   return { status: 200, contentType, body, hash, etag: `W/"${hash}"` }
 }
+
+/** A browser tab draws its icon at 16 CSS px, and this is that at 4x. */
+const TAB_ICON_PX = 64
+/** The most an icon may add to every page it is sent in. A rendition at 64px is a few KB; an SVG or a JPEG has none. */
+const TAB_ICON_MAX_BYTES = 64 * 1024
+
+/** A project's icon for the tab of a page that cannot fetch it (page-sandbox.ts), or undefined where there is none to send. */
+export function projectIconDataUri(id: string, options: { home?: string } = {}): string | undefined {
+  const r = resolveProjectIconResponse(id, { ...options, size: TAB_ICON_PX })
+  return r.status === 200 && r.body.length <= TAB_ICON_MAX_BYTES ? `data:${r.contentType};base64,${r.body.toString("base64")}` : undefined
+}

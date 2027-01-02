@@ -541,7 +541,8 @@ const BRIDGE = String.raw`(() => {
       port = event.ports[0]
       port.onmessage = (e) => take(e.data)
       asked = asks()
-      post({ type: "ready", title: document.title, asks: asked })
+      const icon = [...document.querySelectorAll('link[rel~="icon" i]')].at(-1)?.href ?? ""
+      post({ type: "ready", title: document.title, icon, asks: asked })
     })
     window.parent.postMessage({ frizz: "page-hello" }, "*")
   }
