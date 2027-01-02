@@ -107,6 +107,10 @@ function main(config: AgentHostConfig): void {
   /** By record path: one session per thread, whichever kind. */
   const sessions = new Map<string, Entry>()
   let starting = 0
+  const loginProbe = config.loginProbe ?? (process.platform === "darwin" ? MACOS_SERVICE_PROBE : undefined)
+  // For good: an ended login session does not come back. One answer for every start from then on, so two of one
+  // thread, one of whose probes gave no verdict, are never split between this host and the next.
+  let cutOff = false
   let lingerTimer: NodeJS.Timeout | undefined
 
   const failSession = (entry: Entry, reason: "uncaught-exception" | "unhandled-rejection", error: unknown): void => {
@@ -120,8 +124,7 @@ function main(config: AgentHostConfig): void {
     if (Date.now() > request.by) throw new Error("the host got to this session after its asker had given up")
     const key = request.config.recordPath
     // Asked before the thread's last run is looked for, so nothing is awaited between that and `sessions.set`.
-    const loginProbe = config.loginProbe ?? (process.platform === "darwin" ? MACOS_SERVICE_PROBE : undefined)
-    const cutOff = request.loggedIn === true && loginProbe !== undefined && await probeLoginSession(LOGIN_PROBE_MS, loginProbe) === false
+    if (request.loggedIn && loginProbe && !cutOff && await probeLoginSession(LOGIN_PROBE_MS, loginProbe) === false) cutOff = true
     // The same thread again while its last session is still closing: a resume right behind a stop. Two
     // sessions never write one transcript, so the new one waits for the old one's agent to be gone. Frizz has
     // nearly always signaled that agent already, and it is given a moment to go and say so in its own log
@@ -135,7 +138,7 @@ function main(config: AgentHostConfig): void {
       else await session.end("replaced")
       if (sessions.get(key) === previous) sessions.delete(key)
     }
-    if (cutOff) {
+    if (request.loggedIn && cutOff) {
       letGoOfPath()
       throw new CutOffError("this host's login session is gone")
     }
@@ -209,10 +212,18 @@ function main(config: AgentHostConfig): void {
   })
 
   // Whether the path still leads to this process. A $TMPDIR cleaner may delete it, and the next Frizz to find
-  // nothing there puts a host of its own on it, whose file is not this one's to remove. Closing a server
-  // unlinks its path by name (socket-ownership.ts), so the same question gates that.
+  // nothing there puts a host of its own on it, whose file is not this one's to remove.
+  //
+  // The file goes and the server stays open: closing it drops every connection the kernel has taken and this
+  // process has yet to read, and thirty threads woken together put a dozen there. Left open it answers those,
+  // and nobody new finds it. It is never closed later either, since that unlinks the path by name, which may be
+  // the next host's by then (socket-ownership.ts). A named pipe has no file, so on Windows closing is all there is.
   let pathIsOurs: () => boolean = () => false
-  const letGoOfPath = (): void => { if (pathIsOurs()) server.close() }
+  const letGoOfPath = (): void => {
+    if (!pathIsOurs()) return
+    if (process.platform === "win32") { server.close(); return }
+    try { unlinkSync(config.socketPath) } catch { /* gone already */ }
+  }
 
   const exit = (code: number, event: string): never => { log(event, { sessions: sessions.size, upMs: Date.now() - startedAt }); process.exit(code) }
 

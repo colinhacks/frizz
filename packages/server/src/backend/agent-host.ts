@@ -180,7 +180,7 @@ export async function startHostedSession(session: HostedSessionStart, options: A
   // A Mac's question alone: nowhere else does a process that outlives its login session lose anything by it.
   const serverProbe = options.loginProbe?.server ?? (process.platform === "darwin" ? MACOS_SERVICE_PROBE : undefined)
   // A server that is cut off itself can only start hosts that are too, so it takes the one it has.
-  const loggedIn = serverProbe !== undefined && await probeLoginSession(LOGIN_PROBE_MS, serverProbe) === true
+  let loggedIn = serverProbe !== undefined && await probeLoginSession(LOGIN_PROBE_MS, serverProbe) === true
   // Asked again when nothing is there: a host exits when it is empty, and one can go between the two.
   for (let attempt = 0; ; attempt++) {
     const socketPath = agentHostSocketPath(entry)
@@ -190,8 +190,9 @@ export async function startHostedSession(session: HostedSessionStart, options: A
     } catch (error) {
       if (error instanceof SilentHostError && socketPath === agentHostSocketPath(entry)) silent.set(entry, (silent.get(entry) ?? 0) + 1)
       if (attempt === 3) throw error
-      // Its socket is gone by now. Asked again first: another thread may have a new host there already.
-      if (error instanceof CutOffHostError) continue
+      // Its socket is gone by now. Asked again first: another thread may have a new host there already. Whatever
+      // is there next was started from this login session, so it is not asked about its own.
+      if (error instanceof CutOffHostError) { loggedIn = false; continue }
       if (!isAbsent(error)) throw error
     }
     let launched = launching.get(socketPath)

@@ -234,18 +234,22 @@ test("a host whose login session is gone keeps its threads, and the next ones st
   assert.equal((await start("first")).hostPid, before.hostPid, "a server that is cut off too would only start another like it")
 
   rmSync(serverLoggedOut)
+  // As a server waking its threads does: a few milliseconds apart, so some reach the old host as it lets go.
+  const many = await Promise.all(Array.from({ length: 24 }, async (_, i) => { await delay(i / 4); return start("second") }))
+  const host = many[0].hostPid
+  assert.notEqual(host, before.hostPid)
+  assert.ok(many.every((r) => r.hostPid === host), "one new host, however many asked at once, and none of them refused")
+
+  appendFileSync(`${loggedOut}-second`, "")
   const again = randomUUID()
-  const [one, two, ...twice] = await Promise.allSettled([start("second"), start("second"), start("second", again), start("second", again)])
-  assert.ok(one.status === "fulfilled" && two.status === "fulfilled")
-  assert.notEqual(one.value.hostPid, before.hostPid)
-  assert.equal(two.value.hostPid, one.value.hostPid, "one new host, however many asked at once")
+  const twice = await Promise.allSettled([start("third", again), start("third", again)])
   const started = twice.flatMap((r) => r.status === "fulfilled" ? [r.value] : [])
   await until("one agent for the thread started twice", () => started.filter((r) => alive(r.daemonPid)).length === 1)
   assert.ok(await answers(before), "and the old host's threads carry on")
 
   assert.equal(killBroker(p.dir, before.sessionId), true)
-  const moved = await start("second", before.sessionId)
-  assert.equal(moved.hostPid, one.value.hostPid, "a thread that slept there wakes in the new one")
+  const moved = await start("third", before.sessionId)
+  assert.equal(moved.hostPid, started[0].hostPid, "a thread that slept there wakes in the new one")
   assert.ok(await answers(moved))
 })
 
