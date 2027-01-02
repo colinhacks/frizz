@@ -1296,8 +1296,10 @@ const SHARE = {
     "Frizz. `frizzctl share /abs/path/page.html --for 24h` prints `https://<board>/s/<token>` on this board's " +
     "public address (the Frizz relay or a tunnel; with none, it is refused). Whoever holds the link gets that " +
     "one file and nothing else, with no sign-in: an HTML page opens sandboxed, scripts running but with no " +
-    "network and nothing loaded from anywhere (not even a CDN), a PDF inline, anything else as a download. A link or popup in the page still goes where it points. It shows the file as it is when opened, so a page " +
-    "you rewrite updates for them, and a file you delete or move stops the link.\n\n" +
+    "network and nothing loaded from anywhere (not even a CDN), a PDF or a picture inline, anything else as a download. A link or popup in the page still goes where it points. It shows the file as it is when opened, so a page " +
+    "you rewrite updates for them, and a file you delete or move stops the link. A chat the link is pasted into may " +
+    "fetch it for a preview, and keep that copy after the link ends. To put a picture in a page's preview, share the " +
+    "picture too and name its link in the page's `og:image`.\n\n" +
     "ONLY WHEN THE HUMAN ASKED for the file to be shared: the link publishes it to anyone it reaches. Only " +
     "a file in one of this board's projects or a thread's scratch folder (copy anything else into your own " +
     "scratch folder first), never one in a hidden folder but a project's `.frizz/threads/` and " +

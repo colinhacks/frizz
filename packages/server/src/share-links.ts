@@ -7,6 +7,7 @@ import { writePrivateAtomic } from "./access-codes.ts"
 import { CALLER_HEADER, recordAudit, requestOriginFrom, withRequestOrigin, type AuditLog } from "./audit.ts"
 import { etagMatches } from "./compression.ts"
 import { HTML_PAGE_CSP, localFileEtag, localFileHeaders, type ServedLocalFile } from "./local-file.ts"
+import { imageContentType } from "./local-image.ts"
 import { DOCUMENT_ISOLATION_HEADERS } from "./local-origin.ts"
 import { normalizeLocalPath } from "./local-path.ts"
 import { pageScriptInserter } from "./page-sandbox.ts"
@@ -260,6 +261,8 @@ export function openShare(
         etag: localFileEtag(opened),
         pdf: PDF_FILE_EXT.test(checked.path),
         html: HTML_FILE_EXT.test(checked.path),
+        // A chat that previews a shared page reads its `og:image` from a share link too, and shows only `image/*`.
+        image: imageContentType(checked.path),
       },
     }
   } catch (error) {

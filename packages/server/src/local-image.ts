@@ -24,6 +24,11 @@ const VIDEO_CONTENT_TYPE: Record<string, string> = {
 
 const CONTENT_TYPE: Record<string, string> = { ...IMAGE_CONTENT_TYPE, ...VIDEO_CONTENT_TYPE }
 
+/** A picture's type by its name, or undefined for any other file. SVG is left out: it can carry script. */
+export function imageContentType(path: string): string | undefined {
+  return IMAGE_CONTENT_TYPE[extname(path).toLowerCase()]
+}
+
 /**
  * What `/local-image` answers. `start`/`end` are the INCLUSIVE byte span to send: the whole file for a
  * 200, the requested range for a 206. A 416 carries the size its `content-range` must name.
