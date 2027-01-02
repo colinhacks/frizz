@@ -581,3 +581,32 @@ test("a sign-in code redeems only on the name it was minted for, and still does 
   assert.ok(redeemed.ok, "the control: on its own name the same code still works, once")
   assert.equal(store.sessions.get(redeemed.id)?.host, "ada.frizz.sh")
 })
+
+test("a request's sign-in notes when its device was used, without moving its expiry or writing on every request", () => {
+  const time = clock()
+  const minute = 60_000
+  const store = new AccessStore({ now: time.now })
+  const phone = store.redeem(store.issue().code, "iPhone")
+  assert.ok(phone.ok)
+  const record = () => store.sessions.get(phone.id)!
+  const start = time.now()
+  assert.equal(record().usedAt, start, "signing in is a use")
+  const { expiresAt } = record()
+
+  time.advance(2 * minute)
+  assert.equal(store.admit(phone.session), true)
+  assert.equal(record().usedAt, start, "not worth a write yet")
+  time.advance(10 * minute)
+  store.verifySession(phone.session)
+  store.sessionIdOf(phone.session)
+  assert.equal(record().usedAt, start, "looking a session up is not a use")
+  assert.equal(store.admit(phone.session), true)
+  assert.equal(record().usedAt, start + 12 * minute)
+  assert.equal(record().expiresAt, expiresAt)
+
+  store.revokeSession(phone.id)
+  time.advance(10 * minute)
+  assert.equal(store.admit(phone.session), false)
+  assert.equal(record().usedAt, start + 12 * minute, "a signed-out device is not used")
+  assert.equal(store.admit(undefined), false)
+})

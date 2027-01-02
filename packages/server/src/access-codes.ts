@@ -53,6 +53,9 @@ export const DEFAULT_SESSION_TTL_MS = 30 * 24 * 60 * 60_000
  */
 export const SESSION_EPOCH = 1
 
+/** How closely `usedAt` follows a device, so a busy one is not a write per request. */
+const USE_NOTED_EVERY_MS = 5 * 60_000
+
 export interface AccessCode {
   code: string
   createdAt: number
@@ -117,6 +120,8 @@ export interface SessionRecord {
    * declares one.
    */
   host?: string
+  /** When the device last reached the board, to within USE_NOTED_EVERY_MS. Absent until its first use after 2027-01-02. */
+  usedAt?: number
 }
 
 /**
@@ -169,8 +174,13 @@ export function liveSessions(directory: Pick<SessionDirectory, "list">, now = Da
   return directory.list().filter((session) => session.revokedAt === undefined && (session.expiresAt === undefined || session.expiresAt > now))
 }
 
+/** What a device's row says to tell it from the others: when it was last used, or signed in if no use was recorded. */
+export function deviceSeen({ createdAt, usedAt }: Pick<SessionRecord, "createdAt" | "usedAt">, now = Date.now()): string {
+  return usedAt === undefined ? `signed in ${signedInAgo(createdAt, now)}` : `last used ${signedInAgo(usedAt, now)}`
+}
+
 /**
- * How long ago a device signed in, for the R pane's device rows and `frizz --sessions`: "just now",
+ * How long ago a device signed in or was used, for the R pane's device rows and `frizz --sessions`: "just now",
  * then `40m ago`, `3h ago`, `2d ago` in the house duration grammar. Coarse on purpose, because it only
  * has to tell two devices apart.
  */
@@ -300,7 +310,7 @@ export class AccessStore {
     this.options.onConsumed?.(code)
     const minted = this.mintSession(now)
     const expiresAt = now + this.options.sessionTtlMs
-    this.sessions.record({ id: minted.id, label: device ?? "unknown device", createdAt: now, expiresAt, ...(this.host ? { host: this.host } : {}) })
+    this.sessions.record({ id: minted.id, label: device ?? "unknown device", createdAt: now, usedAt: now, expiresAt, ...(this.host ? { host: this.host } : {}) })
     return { ok: true, session: minted.session, expiresAt, id: minted.id }
   }
 
@@ -411,6 +421,16 @@ export class AccessStore {
     // never been told a host: a test, or a board between public setups, where no public request arrives.
     if (record.host !== this.host) return false
     return expiresAt <= (record.expiresAt ?? record.createdAt + this.options.sessionTtlMs)
+  }
+
+  /** Verify the session a request arrived with, and note that its device was used. */
+  admit(session: string | undefined): boolean {
+    const record = this.recordOf(session)
+    if (!record) return false
+    const now = this.options.now()
+    // An earlier time than the one on record is a clock that moved back, and is the truer of the two.
+    if (Math.abs(now - (record.usedAt ?? 0)) >= USE_NOTED_EVERY_MS) this.sessions.record({ ...record, usedAt: now })
+    return true
   }
 
   /**

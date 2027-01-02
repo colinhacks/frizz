@@ -171,3 +171,13 @@ test("what the shell sends is checked before anything reads it", async () => {
   }
   assert.equal(route.size(), 0)
 })
+
+test("a device's last use reaches the menu from a shell that sends it, and one that does not still opens", async () => {
+  const { send, context } = shell()
+  const now = Date.now()
+  context.devices = [
+    { id: "s1", label: "Safari on iPhone", createdAt: now - 50 * 3_600_000, usedAt: now - 3 * 3_600_000 },
+    { id: "s2", label: "Chrome on macOS", createdAt: now - 50 * 3_600_000 },
+  ]
+  assert.match(plain((await send({ type: "open" })).screen), /Safari on iPhone +last used 3h ago\s+Chrome on macOS +signed in 2d ago/)
+})

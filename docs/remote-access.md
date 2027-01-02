@@ -23,7 +23,7 @@ Whichever you pick, the board itself stays on localhost, and a frizz.sh subdomai
 
 ```sh
 npx frizz link          # a fresh link for a board that is already running — over SSH, for a headless box
-npx frizz sessions      # the devices holding a session
+npx frizz sessions      # the devices holding a session, and when each was last used
 npx frizz sign-out all  # revoke them
 ```
 

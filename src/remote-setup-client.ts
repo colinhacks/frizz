@@ -31,7 +31,7 @@ import type { Pane, PaneHandle } from "./pane-host.ts";
 
 export interface RemoteSetupShellActs {
   current(): CloudConfig | null;
-  devices(): Array<{ id: string; label: string; createdAt: number }>;
+  devices(): Array<{ id: string; label: string; createdAt: number; usedAt?: number }>;
   apply(next: CloudConfig | null, options?: { justClaimed?: boolean }): Promise<void>;
   setRelayAccess(access: RelayAccess): void | Promise<void>;
   issueLink(): AccessLink | null;
@@ -133,7 +133,7 @@ export function createRemoteSetupClient(options: RemoteSetupClientOptions): Pane
     columns: output.columns ?? 80,
     rows: output.rows ?? 24,
     current: options.acts.current(),
-    devices: options.acts.devices().map(({ id, label, createdAt }) => ({ id, label, createdAt })),
+    devices: options.acts.devices().map(({ id, label, createdAt, usedAt }) => ({ id, label, createdAt, usedAt })),
     sandbox: options.sandbox,
   });
 
